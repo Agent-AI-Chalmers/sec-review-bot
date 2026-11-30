@@ -133,9 +133,10 @@ async def test_joern_capability(case: ExternalToolCase, tmp_path: Path) -> None:
             )
         )
         async with amanaged_backend(backend):
+            # Follow the prompt's default path: let Joern detect the language
+            # instead of relying on an explicit frontend name.
             parsed = await backend.aexecute(
-                "cd /workspace && joern-parse --language c . "
-                "-o /tmp/external-tools-cpg.bin",
+                "cd /workspace && joern-parse . -o /tmp/external-tools-cpg.bin",
                 timeout=120,
             )
             assert parsed.exit_code == 0, parsed.output
