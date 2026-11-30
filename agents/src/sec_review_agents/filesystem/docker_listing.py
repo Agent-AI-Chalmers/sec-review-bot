@@ -6,6 +6,8 @@ import shlex
 
 from deepagents.backends.protocol import ExecuteResponse, LsResult
 
+from sec_review_agents.filesystem.command_output import strip_stderr_lines
+
 
 def directory_listing_script(path: str) -> str:
     encoded = base64.b64encode(path.encode("utf-8")).decode("ascii")
@@ -31,7 +33,7 @@ def parse_directory_listing(result: ExecuteResponse, path: str) -> LsResult:
             error=f"Path '{path}': {result.output or 'directory listing failed'}"
         )
     try:
-        entries = json.loads(result.output)
+        entries = json.loads(strip_stderr_lines(result.output))
         if not isinstance(entries, list) or any(
             not isinstance(entry, dict)
             or not isinstance(entry.get("path"), str)
