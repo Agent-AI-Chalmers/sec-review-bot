@@ -27,7 +27,7 @@ from dataclasses import dataclass
 
 import pytest
 
-from sec_review_agents.filesystem.docker_listing import directory_listing_script
+from sec_review_agents.filesystem.docker_listing import DIRECTORY_LISTING_SCRIPT
 from sec_review_agents.filesystem.docker_transfer_ops import docker_transfer_script
 
 
@@ -48,7 +48,7 @@ SANDBOX_SCRIPTS = (
     SandboxScript(
         name="directory_listing_script",
         minimum_python=(3, 5),
-        build_source=lambda: directory_listing_script("/workspace"),
+        build_source=lambda: DIRECTORY_LISTING_SCRIPT,
     ),
     SandboxScript(
         name="docker_transfer_script_program.py",
