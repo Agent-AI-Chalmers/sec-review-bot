@@ -49,6 +49,10 @@ CLI 可以通过子命令、`--help`、结构化输出、退出状态、标准�
 
 在出现这类缺口之前，只提示命令存在并允许 Agent 查看 `--help`，是更小也更容易维护的集成方式。
 
+<!-- doc-time-sensitive: external-tool-cli-prompt-facts; checked=2026-11-30; source=agents/src/sec_review_agents/resources/prompts/external-tools/joern.md, agents/src/sec_review_agents/resources/prompts/external-tools/playwright.md -->
+
+> 有些 CLI 行为仍必须写在选中的工具提示词里，因为 `--help` 无法可靠提供。例如 Playwright 的 `--browser chromium`（已安装，但帮助文本未列入可选值）、Joern 的 `joern --script /dev/stdin`（script 接口期待文件，可能不退出），以及 Joern 的语言标识符（例如 `C`、`JAVASRC`、`JAVASCRIPT`、`GOLANG`、`PYTHONSRC`，可用 `joern-parse --list-languages` 查看）。这些是部署事实而非工作流指导，因此留在提示词中，而不是 Skill。
+
 ## 为什么 Joern 和 Playwright 只使用 CLI
 
 Joern 提供代码属性图、结构查询、调用关系和数据流分析；Playwright 提供浏览器交互和运行时证据。
@@ -67,12 +71,6 @@ Joern 提供代码属性图、结构查询、调用关系和数据流分析；Pl
 因此，MCP layer 暴露的能力大体相同，却会增加 tool schema 和 connection lifecycle。它尚未证明能够提供默认工作流所需的额外能力。默认使用 CLI 是因为它在这里已经足够，并不表示 CLI 在所有场景都优于 MCP。
 
 Skill 对 Joern 和 Playwright 是可选的，Agent 不需要 Skill 也能使用这两个工具。Skill 可以在确有帮助时补充工作流或结果解释指导，但默认集成不依赖 skills。
-
-Playwright 的 Agent 提示词会显式选择 `--browser chromium`。工作区镜像安装的是 Playwright Chromium，但 CLI 默认寻找系统 Chrome；当前帮助文本也没有把实际可用的 `chromium` 列在可选值中。这项部署知识目前无法由 `--help` 可靠提供，因此应当进入选中的工具提示词，而不是另建 skill。
-
-Capability tests 使用显式 `println` marker 固定 Joern query 的证据。Joern 的交互输出包含 ANSI 格式；稳定 marker 让确定性测试能够断言语义值，而不与终端渲染绑定。Agent 正常使用 Joern 时不需要遵循这项约定。
-
-Joern 的 Agent 提示词还记录了一项通过 discovery probe 发现、但 `--help` 未说明的 CLI 行为：script 接口期待文件，因此 `joern --script /dev/stdin` 可能持续运行而不退出。Agent 的非交互查询应先用 `joern-parse` 创建 CPG，再从可写目录把 `importCpg` 和 query 作为独立的交互输入行管道给 `joern`。Prompt 只保留这项很小的运行约束，其余 query DSL 仍由 Agent 自行发现。
 
 ## 可选 MCP 集成
 

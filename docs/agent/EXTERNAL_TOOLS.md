@@ -47,6 +47,10 @@ A CLI does not automatically need a skill. Do not copy its command reference int
 
 Until such a gap appears, advertising the command and allowing the agent to inspect `--help` is the smaller and more maintainable integration.
 
+<!-- doc-time-sensitive: external-tool-cli-prompt-facts; checked=2026-11-30; source=agents/src/sec_review_agents/resources/prompts/external-tools/joern.md, agents/src/sec_review_agents/resources/prompts/external-tools/playwright.md -->
+
+> Some CLI behavior still has to live in the selected tool prompt because `--help` cannot supply it reliably. Examples are Playwright's `--browser chromium` (installed, but not listed among accepted values), Joern's `joern --script /dev/stdin` (may not terminate because the script interface expects a file), and Joern's language identifiers (for example `C`, `JAVASRC`, `JAVASCRIPT`, `GOLANG`, and `PYTHONSRC`, discoverable with `joern-parse --list-languages`). These are deployment facts rather than workflow guidance, so they stay in the prompt instead of a skill.
+
 ## Why Joern And Playwright Use Only CLIs
 
 Joern contributes code property graphs, structural queries, call relationships, and data-flow analysis. Playwright contributes browser interaction and runtime evidence.
@@ -65,12 +69,6 @@ The project enables the installed commands independently with `AGENT_JOERN_ENABL
 An MCP layer would therefore expose substantially the same capabilities while adding tool schemas and connection lifecycle. It has not demonstrated an additional capability that the default workflow needs. CLI is the default because it is sufficient here; that does not make CLI better than MCP in general.
 
 Skills are optional for Joern and Playwright; agents can use either tool without one. A skill may provide additional workflow or interpretation guidance when that guidance proves useful, but the default integration does not depend on them.
-
-The Playwright agent prompt explicitly selects `--browser chromium`. The workspace image installs Playwright Chromium, but the CLI defaults to a system Chrome executable and its current help text does not list `chromium` among the accepted values even though the option works. This is deployment knowledge that `--help` cannot currently supply reliably, so it belongs in the selected tool prompt rather than in a skill.
-
-Capability tests use explicit `println` markers for Joern query evidence. Joern's interactive output contains ANSI formatting, so a stable marker gives the deterministic test oracle a semantic value to assert without coupling it to terminal rendering. Agents do not need this convention to use Joern normally.
-
-The Joern agent prompt also records one CLI behavior that discovery probes showed `--help` does not make safe: `joern --script /dev/stdin` may remain running because the script interface expects a file. Non-interactive agent queries instead create a CPG with `joern-parse` and pipe `importCpg` plus the query as separate interactive input lines to `joern` from a writable directory. The prompt preserves this small operational constraint while leaving the query DSL discoverable.
 
 ## Optional MCP Integrations
 
