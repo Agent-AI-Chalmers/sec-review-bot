@@ -47,9 +47,9 @@ A CLI does not automatically need a skill. Do not copy its command reference int
 
 Until such a gap appears, advertising the command and allowing the agent to inspect `--help` is the smaller and more maintainable integration.
 
-<!-- doc-time-sensitive: external-tool-cli-prompt-facts; checked=2026-11-30; source=agents/src/sec_review_agents/resources/prompts/external-tools/joern.md, agents/src/sec_review_agents/resources/prompts/external-tools/playwright.md -->
+<!-- doc-time-sensitive: external-tool-cli-prompt-facts; checked=2026-12-02; source=agents/src/sec_review_agents/resources/prompts/external-tools/joern.md, agents/src/sec_review_agents/resources/prompts/external-tools/playwright.md -->
 
-> Some CLI behavior still has to live in the selected tool prompt because `--help` cannot supply it reliably. Examples are Playwright's `--browser chromium` (installed, but not listed among accepted values), Joern's `joern --script /dev/stdin` (may not terminate because the script interface expects a file), and Joern's language identifiers (for example `C`, `JAVASRC`, `JAVASCRIPT`, `GOLANG`, and `PYTHONSRC`, discoverable with `joern-parse --list-languages`). These are deployment facts rather than workflow guidance, so they stay in the prompt instead of a skill.
+> Some CLI behavior still has to live in the selected tool prompt because `--help` cannot supply it reliably. Examples are Playwright's `--browser chromium` (installed, but not listed among accepted values), Joern's `joern --script /dev/stdin` (may not terminate because the script interface expects a file), and Joern's language identifiers (for example `C`, `JAVASRC`, `JAVASCRIPT`, `GOLANG`, and `PYTHONSRC`, discoverable with `joern-parse --list-languages`). These deployment facts stay in the prompt. The Joern prompt also carries a short CPGQL evidence protocol, because it applies only when Joern is selected.
 
 ## Why Joern And Playwright Use Only CLIs
 

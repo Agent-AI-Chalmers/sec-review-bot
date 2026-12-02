@@ -49,9 +49,9 @@ CLI 可以通过子命令、`--help`、结构化输出、退出状态、标准�
 
 在出现这类缺口之前，只提示命令存在并允许 Agent 查看 `--help`，是更小也更容易维护的集成方式。
 
-<!-- doc-time-sensitive: external-tool-cli-prompt-facts; checked=2026-11-30; source=agents/src/sec_review_agents/resources/prompts/external-tools/joern.md, agents/src/sec_review_agents/resources/prompts/external-tools/playwright.md -->
+<!-- doc-time-sensitive: external-tool-cli-prompt-facts; checked=2026-12-02; source=agents/src/sec_review_agents/resources/prompts/external-tools/joern.md, agents/src/sec_review_agents/resources/prompts/external-tools/playwright.md -->
 
-> 有些 CLI 行为仍必须写在选中的工具提示词里，因为 `--help` 无法可靠提供。例如 Playwright 的 `--browser chromium`（已安装，但帮助文本未列入可选值）、Joern 的 `joern --script /dev/stdin`（script 接口期待文件，可能不退出），以及 Joern 的语言标识符（例如 `C`、`JAVASRC`、`JAVASCRIPT`、`GOLANG`、`PYTHONSRC`，可用 `joern-parse --list-languages` 查看）。这些是部署事实而非工作流指导，因此留在提示词中，而不是 Skill。
+> 有些 CLI 行为仍必须写在选中的工具提示词里，因为 `--help` 无法可靠提供。例如 Playwright 的 `--browser chromium`（已安装，但帮助文本未列入可选值）、Joern 的 `joern --script /dev/stdin`（script 接口期待文件，可能不退出），以及 Joern 的语言标识符（例如 `C`、`JAVASRC`、`JAVASCRIPT`、`GOLANG`、`PYTHONSRC`，可用 `joern-parse --list-languages` 查看）。这些部署事实留在提示词中。Joern 提示词还包含一段简短的 CPGQL 证据协议，因为它只在选中 Joern 时适用。
 
 ## 为什么 Joern 和 Playwright 只使用 CLI
 

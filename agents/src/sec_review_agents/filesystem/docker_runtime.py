@@ -11,6 +11,7 @@ from sec_review_agents.filesystem.limits import DEFAULT_COMMAND_TIMEOUT_MS
 from sec_review_agents.utils.env import bool_env, env_value, int_env
 
 DEFAULT_DOCKER_SANDBOX_IMAGE = "mcr.microsoft.com/devcontainers/universal:6-noble"
+SANDBOX_HOSTNAME = "sec-review-sandbox"
 
 
 def is_docker_runtime_available(docker_bin: str) -> bool:
@@ -133,6 +134,18 @@ class DockerContainerResource:
         args.extend(
             ["--name", self.container_name, "--workdir", self.working_directory]
         )
+        # Offline (`none`) sandboxes have no hosts entry for the container hostname, so
+        # log4j/Joern and other JVM tools emit UnknownHostException traces from
+        # InetAddress.getLocalHost(). Other network modes already resolve the hostname.
+        if self.network_mode == "none":
+            args.extend(
+                [
+                    "--hostname",
+                    SANDBOX_HOSTNAME,
+                    "--add-host",
+                    f"{SANDBOX_HOSTNAME}:127.0.0.1",
+                ]
+            )
         # Callers may group containers for inspection or cleanup with a run identifier.
         # This is independent of any workflow or benchmark; unset means no added label.
         # Select the group with: docker ps -a --filter label=sec-review.run=<identifier>
@@ -209,7 +222,10 @@ def create_docker_container_resource(
         start_command="while true; do sleep 3600; done",
         mounts=mounts,
         working_directory=working_directory,
-        environment={},
+        environment={
+            "TERM": "dumb",
+            "NO_COLOR": "1",
+        },
         auto_remove=bool_env("AGENT_DOCKER_AUTO_REMOVE", True),
         network_mode=env_value("AGENT_DOCKER_NETWORK_MODE") or "none",
         user=env_value("AGENT_DOCKER_USER") or None,

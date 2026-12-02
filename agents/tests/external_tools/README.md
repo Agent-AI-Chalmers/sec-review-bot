@@ -42,7 +42,7 @@ Workspaces, trajectories, workflow artifacts, and comparison summaries are retai
 
 Playwright probes specify `--browser chromium` because the image installs Playwright Chromium while the CLI otherwise looks for an unavailable system Chrome.
 
-Joern queries pipe interactive input instead of using `--script /dev/stdin`, which may not terminate because Joern expects a script file. Capability probes print explicit evidence markers because interactive Joern output contains ANSI formatting; those markers make deterministic assertions stable and are not required in normal agent workflows.
+Joern capability probes follow the agent prompt: they write the query to `/tmp/query.sc` inside an `@main def exec()` wrapper and run `joern --script /tmp/query.sc`, not `--script /dev/stdin`, which may not terminate because Joern expects a script file. Script mode does not echo expression values, so each probe prints an explicit evidence marker with `println`; the case's expected marker is asserted against that output.
 
 ## Running Tests
 

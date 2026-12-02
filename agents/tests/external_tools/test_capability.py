@@ -141,10 +141,15 @@ async def test_joern_capability(case: ExternalToolCase, tmp_path: Path) -> None:
             )
             assert parsed.exit_code == 0, parsed.output
             query = _JOERN_QUERIES[case.capability.probe]
+            script = (
+                "@main def exec() = {\n"
+                '  importCpg("/tmp/external-tools-cpg.bin")\n'
+                f"  {query}\n"
+                "}\n"
+            )
             result = await backend.aexecute(
-                "cd /tmp && printf '%s\\n' "
-                "'importCpg(\"/tmp/external-tools-cpg.bin\")' "
-                f"'{query}' | joern",
+                f"cd /tmp && printf '%s' {shlex.quote(script)} > /tmp/query.sc"
+                " && joern --script /tmp/query.sc",
                 timeout=120,
             )
 
