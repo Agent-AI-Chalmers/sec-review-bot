@@ -6,7 +6,7 @@
 
 ## CPGQL evidence protocol
 
-Use CPGQL evidence for graph claims. Grep is not evidence for call paths, dataflow, dominance, or reachability.
+Use CPGQL evidence when a conclusion depends on call relationships, reachability, dataflow, or dominance. Grep is not evidence for those relationships.
 
 Prefer documented traversal steps. Avoid arbitrary Scala and undocumented helpers; `.map` and `.filter` are allowed for filtering and shaping results. The `@main def exec()` wrapper and `println(...)` shown under Execution notes are script plumbing, not arbitrary Scala:
 
@@ -18,13 +18,17 @@ Prefer documented traversal steps. Avoid arbitrary Scala and undocumented helper
 - CFG nodes: `cpg.method.name("F").cfgNode.l` (attach `cfgNode` to a method, not directly to a `Call`).
 - Dominance: `cpg.call.name("SINK").dominatedBy.code.l` lists the nodes that dominate the sink; `.dominates`, `.postDominates`, and `.postDominatedBy` are the other control-flow steps. Do not use `.dominator` or `.postDominator`; they are not Joern steps.
 
-For a graph claim, record:
+For such a conclusion, record:
 
-1. Its type: `EXISTENCE`, `REACHABILITY`, `COVERAGE`, or `BYPASS`. `BYPASS` is an attempt to find a path that avoids the validation; "none found" is a valid result.
+1. The evidence type, as one of these labels:
+   - `call_path`: a caller/callee chain.
+   - `reachability`: dataflow from a source to a sink.
+   - `coverage`: the check dominates the sink.
+   - `bypass`: a search for a path to the sink that avoids the check. "None found" is a valid result, but does not by itself establish `coverage`.
 2. A one-line query plan: source, sink, validation, expected result.
 3. The CPGQL, its result summary, and your interpretation.
 
-A bare call-name or literal lookup without caller/path context is not sufficient evidence. Do not claim `COVERAGE` from the presence of a check; show dominator or path evidence. If the CPG lacks the needed edge or language feature, name it and mark the claim unsupported.
+A bare call-name or literal lookup without caller/path context is not sufficient evidence. Do not claim `coverage` from the presence of a check; show dominator or path evidence. If the CPG lacks the needed edge or language feature, name it and state that the conclusion is unsupported.
 
 ## Execution notes
 
