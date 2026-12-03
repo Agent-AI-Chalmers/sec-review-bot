@@ -91,6 +91,7 @@ def _backend(
     routes: list[DockerRoute] | None = None,
     container_name: str = "test-container",
     image: str | None = None,
+    network_mode: str = "none",
 ) -> DockerSandboxBackend:
     resolved_mounts = mounts or []
     container = DockerContainerResource(
@@ -102,7 +103,7 @@ def _backend(
         working_directory="/workspace",
         environment={},
         auto_remove=True,
-        network_mode="none",
+        network_mode=network_mode,
         user=None,
         timeout_ms=None,
     )
@@ -255,6 +256,36 @@ def test_sandbox_backend_rejects_unknown_mode() -> None:
         ),
     ):
         selected_sandbox_backend_kind()
+
+
+@pytest.mark.parametrize(
+    ("network_mode", "injects_hostname"),
+    [("none", True), ("bridge", False), ("container:other", False), ("host", False)],
+)
+def test_start_container_injects_hostname_only_without_network(
+    network_mode: str, injects_hostname: bool
+) -> None:
+    """Offline sandboxes need a loopback hosts entry so JVM tools can resolve the
+    hostname. Networked modes already resolve it; mapping it to loopback there
+    could shadow the container IP, and container-network mode rejects the flags."""
+    backend = _backend(network_mode=network_mode)
+    with (
+        patch(
+            "sec_review_agents.filesystem.docker_runtime.run_docker_command",
+        ) as run_command,
+        patch("sec_review_agents.filesystem.docker_runtime.exec_shell"),
+    ):
+        backend.container.ensure_started()
+
+    args = next(
+        call.args[0] for call in run_command.call_args_list if call.args[0][1] == "run"
+    )
+    if injects_hostname:
+        assert args[args.index("--hostname") + 1] == "sec-review-sandbox"
+        assert args[args.index("--add-host") + 1] == "sec-review-sandbox:127.0.0.1"
+    else:
+        assert "--hostname" not in args
+        assert "--add-host" not in args
 
 
 def test_start_container_marks_only_read_only_mounts_readonly(monkeypatch) -> None:
@@ -858,13 +889,12 @@ def test_download_missing_returns_agent_path() -> None:
     assert responses[0].error == "file_not_found"
 
 
-def test_container_resource_has_empty_environment_and_unique_name() -> None:
-    """Isolation baseline: containers start with no injected environment and a
-    per-run unique name.
+def test_container_resource_has_terminal_environment_and_unique_name() -> None:
+    """Containers start with a fixed terminal environment and a per-run unique name.
 
-    The empty environment is what the sandbox relies on: the setup declaration
-    is the only supported way to influence it, so anything that
-    leaks in from the host would be an unintended, untracked dependency.
+    The environment contains no host-derived values: the setup declaration is the
+    only supported way to influence it, so anything that leaks in from the host
+    would be an unintended, untracked dependency.
     """
     first = create_docker_container_resource(
         container_name_prefix="test",
@@ -879,7 +909,7 @@ def test_container_resource_has_empty_environment_and_unique_name() -> None:
         image="test-image",
     )
 
-    assert first.environment == {}
+    assert first.environment == {"TERM": "dumb", "NO_COLOR": "1"}
     assert first.container_name.startswith("test-")
     assert first.container_name != second.container_name
 
