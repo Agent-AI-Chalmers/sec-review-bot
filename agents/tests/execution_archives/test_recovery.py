@@ -10,12 +10,28 @@ from pathlib import Path
 from unittest.mock import Mock
 
 import pytest
-from botocore.exceptions import ClientError  # type: ignore[import-untyped]
+from botocore.exceptions import ClientError
 
 from sec_review_agents.execution_archives.publication import (
     ExecutionArchivePublicationRequest,
     publish_execution_archive_activity,
 )
+
+
+def _client_error(status: int, operation: str) -> ClientError:
+    """Build a ClientError carrying the response metadata botocore always sets."""
+    return ClientError(
+        {
+            "ResponseMetadata": {
+                "RequestId": "test",
+                "HostId": "test",
+                "HTTPHeaders": {},
+                "RetryAttempts": 0,
+                "HTTPStatusCode": status,
+            }
+        },
+        operation,
+    )
 
 
 @pytest.fixture
@@ -25,9 +41,7 @@ def storage(monkeypatch):
 
     def head_object(*, Bucket, Key):
         if Key not in objects:
-            raise ClientError(
-                {"ResponseMetadata": {"HTTPStatusCode": 404}}, "HeadObject"
-            )
+            raise _client_error(404, "HeadObject")
         blob, media_type, metadata = objects[Key]
         return {
             "ContentLength": len(blob),
@@ -38,9 +52,7 @@ def storage(monkeypatch):
     def put_object(*, Bucket, Key, Body, ContentType, Metadata, IfNoneMatch):
         assert IfNoneMatch == "*"
         if Key in objects:
-            raise ClientError(
-                {"ResponseMetadata": {"HTTPStatusCode": 412}}, "PutObject"
-            )
+            raise _client_error(412, "PutObject")
         objects[Key] = (Body.read(), ContentType, Metadata)
 
     client.list_objects_v2.side_effect = lambda *, Bucket, Prefix, MaxKeys: {
@@ -168,17 +180,10 @@ def test_recovery_does_not_rebuild_when_storage_is_uncertain_or_invalid(
     request = request_for(root)
     publish_execution_archive_activity(request)
     if fault == "listing":
-        client.list_objects_v2.side_effect = ClientError(
-            {"ResponseMetadata": {"HTTPStatusCode": 503}}, "ListObjectsV2"
-        )
+        client.list_objects_v2.side_effect = _client_error(503, "ListObjectsV2")
     elif fault in {"forbidden", "server_error"}:
-        client.head_object.side_effect = ClientError(
-            {
-                "ResponseMetadata": {
-                    "HTTPStatusCode": 403 if fault == "forbidden" else 500
-                }
-            },
-            "HeadObject",
+        client.head_object.side_effect = _client_error(
+            403 if fault == "forbidden" else 500, "HeadObject"
         )
     elif fault == "download":
         client.get_object.side_effect = TimeoutError("read interrupted")

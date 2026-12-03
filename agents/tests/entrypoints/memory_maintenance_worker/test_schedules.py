@@ -1,3 +1,4 @@
+from typing import cast
 from unittest.mock import AsyncMock
 
 import pytest
@@ -99,15 +100,11 @@ class _FakeScheduleClient:
         return self.handle
 
 
-def _client(value: _FakeScheduleClient) -> Client:
-    return value  # type: ignore[return-value]
-
-
 @pytest.mark.asyncio
 async def test_ensure_schedule_creates_and_updates() -> None:
     created = _FakeScheduleClient()
     result = await ensure_memory_maintenance_schedule(
-        _client(created),
+        cast(Client, created),
         MemoryMaintenanceScheduleRequest(timeout_seconds=30, interval_seconds=60),
     )
     assert created.created is True
@@ -115,7 +112,7 @@ async def test_ensure_schedule_creates_and_updates() -> None:
 
     updated = _FakeScheduleClient(already_exists=True)
     result = await ensure_memory_maintenance_schedule(
-        _client(updated),
+        cast(Client, updated),
         MemoryMaintenanceScheduleRequest(
             timeout_seconds=30,
             interval_seconds=60,
@@ -141,7 +138,7 @@ async def test_default_schedule_uses_worker_task_queue(monkeypatch) -> None:
     )
     client = _FakeScheduleClient()
     assert await ensure_default_memory_maintenance_schedule(
-        _client(client),
+        cast(Client, client),
         task_queue="memory-test",
     ) == {"ok": True}
     assert calls[0][1].task_queue == "memory-test"
@@ -163,7 +160,9 @@ async def test_configured_schedules_ensure_only_maintenance(monkeypatch) -> None
         fake_ensure,
     )
     client = _FakeScheduleClient()
-    await ensure_configured_memory_schedules(_client(client), task_queue="memory-test")
+    await ensure_configured_memory_schedules(
+        cast(Client, client), task_queue="memory-test"
+    )
     assert calls == [(client, "memory-test")]
 
 
@@ -176,7 +175,7 @@ async def test_configured_schedules_require_catalog_when_processing_is_enabled(
 
     with pytest.raises(ValueError, match="AGENT_MEMORY_CATALOG_URL"):
         await ensure_configured_memory_schedules(
-            _client(_FakeScheduleClient()),
+            cast(Client, _FakeScheduleClient()),
             task_queue="memory-test",
         )
 
@@ -193,7 +192,9 @@ async def test_configured_schedules_delete_existing_schedules_when_processing_di
     )
     client = _FakeScheduleClient()
 
-    await ensure_configured_memory_schedules(_client(client), task_queue="memory-test")
+    await ensure_configured_memory_schedules(
+        cast(Client, client), task_queue="memory-test"
+    )
 
     assert client.requested_schedule_ids == [
         MEMORY_MAINTENANCE_SCHEDULE_ID,
@@ -211,7 +212,9 @@ async def test_disabled_schedule_cleanup_ignores_not_found(monkeypatch) -> None:
         delete_error=RPCError("missing", RPCStatusCode.NOT_FOUND, b""),
     )
 
-    await ensure_configured_memory_schedules(_client(client), task_queue="memory-test")
+    await ensure_configured_memory_schedules(
+        cast(Client, client), task_queue="memory-test"
+    )
 
     assert client.requested_schedule_ids == [
         MEMORY_MAINTENANCE_SCHEDULE_ID,
@@ -230,7 +233,7 @@ async def test_disabled_schedule_cleanup_propagates_other_rpc_errors(
 
     with pytest.raises(RPCError) as captured:
         await ensure_configured_memory_schedules(
-            _client(client),
+            cast(Client, client),
             task_queue="memory-test",
         )
 
@@ -259,6 +262,6 @@ async def test_schedule_initialization_failure_propagates(monkeypatch, failure) 
     )
     with pytest.raises(type(failure)) as captured:
         await ensure_configured_memory_schedules(
-            _client(_FakeScheduleClient()), task_queue="memory-test"
+            cast(Client, _FakeScheduleClient()), task_queue="memory-test"
         )
     assert captured.value is failure

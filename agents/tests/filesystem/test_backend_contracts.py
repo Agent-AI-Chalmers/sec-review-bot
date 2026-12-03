@@ -322,7 +322,7 @@ def test_repository_analyzer_skills_middleware_loads_analysis_agent_skills(
     middleware = SkillsMiddleware(backend=analyzer_backend, sources=["/skills/"])
     state_update = middleware.before_agent(
         {"messages": []},
-        None,  # type: ignore[arg-type]  # Runtime is unused by this metadata load.
+        None,  # pyright: ignore[reportArgumentType]  # Runtime is unused by this metadata load.
         {},
     )
 

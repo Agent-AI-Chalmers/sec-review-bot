@@ -285,7 +285,6 @@ Execution Gateway 接收 HTTP 执行请求，并通过 Temporal client 启动和
 ```bash
 uv run ruff check .
 uv run black --check .
-uv run mypy .
 uv run pyright .
 uv run python -m pytest
 ```

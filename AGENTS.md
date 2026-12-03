@@ -85,7 +85,6 @@ Run them from `agents/`, and prefer `uv run ...` so the local `.venv` and packag
 ```bash
 uv run ruff check .
 uv run black --check .
-uv run mypy .
 uv run pyright .
 uv run python -m pytest
 ```

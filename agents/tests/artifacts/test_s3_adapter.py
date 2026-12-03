@@ -3,13 +3,29 @@ from pathlib import Path
 from unittest.mock import Mock, patch
 
 import pytest
-from botocore.exceptions import ClientError  # type: ignore[import-untyped]
+from botocore.exceptions import ClientError
 
 from sec_review_agents.artifacts.reference import local_artifact_reference
 from sec_review_agents.artifacts.s3_adapter import (
     download_s3_object,
     publish_immutable_s3_artifact,
 )
+
+
+def _client_error(status: int, operation: str) -> ClientError:
+    """Build a ClientError carrying the response metadata botocore always sets."""
+    return ClientError(
+        {
+            "ResponseMetadata": {
+                "RequestId": "test",
+                "HostId": "test",
+                "HTTPHeaders": {},
+                "RetryAttempts": 0,
+                "HTTPStatusCode": status,
+            }
+        },
+        operation,
+    )
 
 
 @pytest.mark.parametrize("style", ["auto", "path", "virtual"])
@@ -206,9 +222,7 @@ def test_publish_immutable_s3_artifact_reuses_identical_existing_object(
     artifact.write_bytes(b"archive")
     reference = local_artifact_reference(artifact)
     client = Mock()
-    client.put_object.side_effect = ClientError(
-        {"ResponseMetadata": {"HTTPStatusCode": 412}}, "PutObject"
-    )
+    client.put_object.side_effect = _client_error(412, "PutObject")
     client.head_object.return_value = {
         "Metadata": {
             "sha256": reference.digest.removeprefix("sha256:"),
@@ -246,9 +260,7 @@ def test_publish_immutable_s3_artifact_rejects_conflicting_existing_object(
     artifact.write_bytes(b"archive")
     reference = local_artifact_reference(artifact)
     client = Mock()
-    client.put_object.side_effect = ClientError(
-        {"ResponseMetadata": {"HTTPStatusCode": 412}}, "PutObject"
-    )
+    client.put_object.side_effect = _client_error(412, "PutObject")
     client.head_object.return_value = {
         "Metadata": {"sha256": "0" * 64, "size-bytes": "7"},
         "ContentLength": 7,
@@ -279,13 +291,7 @@ def test_publication_probe_distinguishes_absence_from_uncertainty(monkeypatch, s
 
     monkeypatch.setenv("SEC_REVIEW_ARTIFACT_S3_BUCKET", "sec-review")
     client = Mock()
-    client.head_object.side_effect = ClientError(
-        {
-            "ResponseMetadata": {"HTTPStatusCode": status},
-            "Error": {"Code": str(status)},
-        },
-        "HeadObject",
-    )
+    client.head_object.side_effect = _client_error(status, "HeadObject")
     monkeypatch.setattr(
         "sec_review_agents.artifacts.s3_adapter._s3_client", lambda: client
     )
@@ -295,10 +301,7 @@ def test_publication_probe_distinguishes_absence_from_uncertainty(monkeypatch, s
         media_type="application/zstd",
         size_bytes=42,
     )
-    client.list_objects_v2.side_effect = ClientError(
-        {"ResponseMetadata": {"HTTPStatusCode": 403}, "Error": {"Code": "403"}},
-        "ListObjectsV2",
-    )
+    client.list_objects_v2.side_effect = _client_error(403, "ListObjectsV2")
     with pytest.raises(ClientError):
         s3_artifact_exists(reference)
     if status == 500:
@@ -395,13 +398,7 @@ def test_publication_probe_uses_scoped_listing_after_ambiguous_head(
         size_bytes=42,
     )
     client = Mock()
-    failure = ClientError(
-        {
-            "ResponseMetadata": {"HTTPStatusCode": status},
-            "Error": {"Code": str(status)},
-        },
-        "HeadObject",
-    )
+    failure = _client_error(status, "HeadObject")
     client.head_object.side_effect = failure
     # A longer key sharing the prefix must not be mistaken for the exact object.
     client.list_objects_v2.return_value = {
@@ -427,8 +424,8 @@ def test_memory_publication_probe_against_s3(monkeypatch, tmp_path):
     import os
     import secrets
 
-    import boto3  # type: ignore[import-untyped]
-    from botocore.config import Config  # type: ignore[import-untyped]
+    import boto3
+    from botocore.config import Config
 
     from sec_review_agents.artifacts.reference import local_artifact_reference
     from sec_review_agents.artifacts.s3_adapter import (

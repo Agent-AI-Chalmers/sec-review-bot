@@ -49,7 +49,7 @@ async def test_legacy_python_skill_discovery_and_transfers(tmp_path: Path) -> No
             backend=backend, sources=["/skills/"]
         ).abefore_agent(
             {"messages": []},
-            None,  # type: ignore[arg-type]  # Metadata loading does not use Runtime.
+            None,  # pyright: ignore[reportArgumentType]  # Metadata loading does not use Runtime.
             {},
         )
         assert state is not None

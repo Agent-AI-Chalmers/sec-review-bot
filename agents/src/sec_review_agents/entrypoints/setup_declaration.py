@@ -11,7 +11,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 import yaml
-import yamlcore  # type: ignore[import-untyped]
+import yamlcore
 
 DEFAULT_STEP_TIMEOUT_SECONDS = 300
 MAX_STEP_TIMEOUT_ENV = "SEC_REVIEW_SETUP_STEP_MAX_SECONDS"

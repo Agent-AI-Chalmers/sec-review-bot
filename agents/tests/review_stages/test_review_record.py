@@ -366,7 +366,7 @@ def test_review_record_builder_does_not_hide_invalid_stage_result_as_not_run() -
     """Only None means a stage did not run; broken internal values must fail."""
     with pytest.raises(ValidationError):
         build_review_record(
-            analysis_result="broken",  # type: ignore[arg-type]
+            analysis_result="broken",  # pyright: ignore[reportArgumentType]
             mitigation_result=None,
             verifier_result=None,
             cvss_result=None,

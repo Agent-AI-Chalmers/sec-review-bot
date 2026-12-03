@@ -1,11 +1,12 @@
 """Read and publish immutable artifact objects in S3-compatible storage."""
 
+from collections.abc import Mapping
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
-import boto3  # type: ignore[import-untyped]
-from botocore.config import Config  # type: ignore[import-untyped]
-from botocore.exceptions import ClientError  # type: ignore[import-untyped]
+import boto3
+from botocore.config import Config
+from botocore.exceptions import ClientError
 
 from sec_review_agents.artifacts.reference import ArtifactReference
 from sec_review_agents.artifacts.uri import (
@@ -19,16 +20,17 @@ ARTIFACT_S3_ENDPOINT_ENV = "SEC_REVIEW_ARTIFACT_S3_ENDPOINT"
 ARTIFACT_S3_ADDRESSING_STYLE_ENV = "SEC_REVIEW_ARTIFACT_S3_ADDRESSING_STYLE"
 
 
-def _s3_addressing_style() -> str:
+def _s3_addressing_style() -> Literal["auto", "path", "virtual"]:
     style = env_value(ARTIFACT_S3_ADDRESSING_STYLE_ENV) or "auto"
-    if style not in {"auto", "path", "virtual"}:
+    if style != "auto" and style != "path" and style != "virtual":
         raise ValueError(
             f"{ARTIFACT_S3_ADDRESSING_STYLE_ENV} must be auto, path, or virtual."
         )
     return style
 
 
-def _s3_client() -> Any:
+def _s3_client():
+    # Infer S3Client from boto3-stubs without importing development types at runtime.
     return boto3.client(
         "s3",
         endpoint_url=env_value(ARTIFACT_S3_ENDPOINT_ENV),
@@ -99,7 +101,7 @@ def read_s3_artifact_reference(*, key: str) -> ArtifactReference | None:
     # HEAD can report 403 for a missing key without bucket-wide ListBucket.
     # Listing the exact prefix works with a narrowly scoped s3:prefix grant.
     listed = client.list_objects_v2(Bucket=bucket, Prefix=key, MaxKeys=1)
-    if not any(item["Key"] == key for item in listed.get("Contents", [])):
+    if not any(item.get("Key") == key for item in listed.get("Contents", [])):
         return None
     head = client.head_object(Bucket=bucket, Key=key)
     metadata = head.get("Metadata", {})
@@ -143,7 +145,7 @@ def s3_artifact_exists(reference: ArtifactReference) -> bool:
             # HEAD cannot distinguish absence from denied access without broad
             # ListBucket. An exact-prefix LIST uses the narrower publisher grant.
             listed = client.list_objects_v2(Bucket=bucket, Prefix=key, MaxKeys=1)
-            if not any(item["Key"] == key for item in listed.get("Contents", [])):
+            if not any(item.get("Key") == key for item in listed.get("Contents", [])):
                 return False
         raise
     _assert_existing_object_matches(
@@ -201,7 +203,7 @@ def publish_immutable_s3_artifact(
 
 
 def _assert_existing_object_matches(
-    head: dict[str, Any],
+    head: Mapping[str, Any],
     *,
     reference: ArtifactReference,
     description: str,

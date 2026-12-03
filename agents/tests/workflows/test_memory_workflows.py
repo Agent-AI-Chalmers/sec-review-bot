@@ -105,7 +105,7 @@ def test_memory_tree_commit_input_rejects_invalid_invariants(
     values.update(overrides)
 
     with pytest.raises((TypeError, ValueError), match=message):
-        MemoryTreeVersionCommitInput(**values)  # type: ignore[arg-type]
+        MemoryTreeVersionCommitInput(**values)  # pyright: ignore[reportArgumentType]
 
 
 def test_reorganization_commit_input_accepts_empty_observation_ids() -> None:
@@ -148,7 +148,7 @@ def test_commit_input_enforces_source_kind_extraction_invariants(
     }
     values.update(overrides)
     with pytest.raises((TypeError, ValueError), match=message):
-        MemoryTreeVersionCommitInput(**values)  # type: ignore[arg-type]
+        MemoryTreeVersionCommitInput(**values)  # pyright: ignore[reportArgumentType]
 
 
 @pytest.mark.parametrize(
@@ -170,7 +170,7 @@ def test_memory_maintenance_request_validates_mode(
     values: dict[str, object] = {"timeout_seconds": 30}
     values.update(overrides)
     with pytest.raises(ValueError, match=message):
-        MemoryMaintenanceRequest(**values)  # type: ignore[arg-type]
+        MemoryMaintenanceRequest(**values)  # pyright: ignore[reportArgumentType]
 
 
 @pytest.mark.parametrize(

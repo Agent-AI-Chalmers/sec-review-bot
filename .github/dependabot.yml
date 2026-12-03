@@ -40,7 +40,9 @@ updates:
         patterns:
           - 'ruff'
           - 'black'
-          - 'mypy'
+          - 'boto3-stubs'
+          - 'botocore-stubs'
+          - 'mypy-boto3-*'
           - 'pyright'
           - 'pytest'
           - 'pytest-asyncio'
