@@ -68,6 +68,11 @@ updates:
     commit-message:
       prefix: 'build(deps)'
       prefix-development: 'build(deps-dev)'
+    groups:
+      aws-sdk:
+        patterns:
+          - 'boto3'
+          - 'botocore'
 
   - package-ecosystem: 'github-actions'
     cooldown:
