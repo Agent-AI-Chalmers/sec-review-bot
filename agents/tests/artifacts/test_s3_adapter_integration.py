@@ -2,9 +2,9 @@ import os
 import secrets
 from pathlib import Path
 
-import boto3  # type: ignore[import-untyped]
+import boto3
 import pytest
-from botocore.config import Config  # type: ignore[import-untyped]
+from botocore.config import Config
 
 from sec_review_agents.artifacts.s3_adapter import download_s3_object
 

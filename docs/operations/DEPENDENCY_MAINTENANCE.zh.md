@@ -60,7 +60,6 @@ Agents 包在 `agents/` 下使用 `uv`。直接依赖声明在 [`agents/pyprojec
 uv sync --group dev
 uv run ruff check .
 uv run black --check .
-uv run mypy .
 uv run pyright .
 uv run python -m pytest
 ```

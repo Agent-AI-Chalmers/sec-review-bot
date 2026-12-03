@@ -501,7 +501,7 @@ async def test_async_filesystem_methods_use_local_async_semantics() -> None:
             exit_code=0,
         )
 
-    backend.aexecute = aexecute  # type: ignore[method-assign]
+    backend.aexecute = aexecute
 
     assert isinstance(backend, SandboxBackendProtocol)
     result = await backend.als("/workspace")

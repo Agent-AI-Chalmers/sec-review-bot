@@ -22,10 +22,10 @@ def workspace_tar_filter(
             return None
         # tarfile extraction filters use None to clear ownership metadata.
         return filtered.replace(
-            uid=None,  # type: ignore[arg-type]
-            gid=None,  # type: ignore[arg-type]
-            uname=None,  # type: ignore[arg-type]
-            gname=None,  # type: ignore[arg-type]
+            uid=None,  # pyright: ignore[reportArgumentType]
+            gid=None,  # pyright: ignore[reportArgumentType]
+            uname=None,  # pyright: ignore[reportArgumentType]
+            gname=None,  # pyright: ignore[reportArgumentType]
             deep=False,
         )
     return tarfile.data_filter(member, destination)

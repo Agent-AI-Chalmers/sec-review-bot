@@ -6,9 +6,9 @@ import shutil
 from pathlib import Path
 from unittest.mock import Mock
 
-import boto3  # type: ignore[import-untyped]
+import boto3
 import pytest
-from botocore.config import Config  # type: ignore[import-untyped]
+from botocore.config import Config
 
 from sec_review_agents.execution_archives.bundle import (
     execution_archive_s3_key,

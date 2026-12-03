@@ -5,7 +5,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-import cvss  # type: ignore[import-untyped]
+import cvss
 
 from sec_review_agents.agents.cvss.agent import run_cvss_agent
 from sec_review_agents.agents.cvss.model import (

@@ -58,7 +58,6 @@ Checks:
 uv sync --group dev
 uv run ruff check .
 uv run black --check .
-uv run mypy .
 uv run pyright .
 uv run python -m pytest
 ```

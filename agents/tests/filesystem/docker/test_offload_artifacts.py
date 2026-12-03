@@ -65,7 +65,7 @@ async def test_deepagents_human_message_offload_is_readable_in_docker() -> None:
         )
 
         middleware.wrap_model_call(
-            request,  # type: ignore[arg-type]  # Minimal fake request for hook-level offload behavior.
+            request,  # pyright: ignore[reportArgumentType]  # Minimal fake request for hook-level offload behavior.
             lambda updated_request: captured.setdefault(
                 "messages",
                 updated_request.messages,
@@ -108,7 +108,7 @@ async def test_deepagents_tool_result_offload_is_readable_in_docker() -> None:
         )
 
         message = middleware.wrap_tool_call(
-            request,  # type: ignore[arg-type]  # Minimal fake request for hook-level offload behavior.
+            request,  # pyright: ignore[reportArgumentType]  # Minimal fake request for hook-level offload behavior.
             lambda _request: ToolMessage(
                 content=payload,
                 tool_call_id="offload-tool-call",

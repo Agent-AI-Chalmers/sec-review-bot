@@ -1305,7 +1305,7 @@ class TestRepositoryDeliveryExecution:
                     deliveries=[
                         DeliveryEntry(
                             delivery_id="delivery-invalid",
-                            strategy="unknown-strategy",  # type: ignore[arg-type]
+                            strategy="unknown-strategy",  # pyright: ignore[reportArgumentType]
                             case_ids=["case-1"],
                             reason="bad strategy",
                         )

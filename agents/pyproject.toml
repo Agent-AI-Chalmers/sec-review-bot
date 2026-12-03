@@ -33,7 +33,7 @@ test = ["pytest>=9.2.0", "pytest-asyncio>=1.5.0", "pytest-timeout>=2.4.0"]
 lint = ["black>=26.10.1", "ruff>=0.17.5"]
 typecheck = [
   "hatchling>=1.33.0",
-  "mypy>=2.4.0",
+  "boto3-stubs[s3]>=1.44.16,<1.45",
   "pyright>=1.1.414",
   "types-PyYAML>=6.0.12.20261113",
   "types-jsonschema>=4.26.0.20261006"
@@ -84,12 +84,10 @@ extend-exclude = '/\.agent-artifacts/'
 # Keep Black and Ruff on the same width (see [tool.ruff] above).
 line-length = 88
 
-[tool.mypy]
-check_untyped_defs = true
-exclude = "^tests/.*/cases/[^/]+/workspace/"
-
 [tool.pyright]
 pythonVersion = "3.14"
+enableTypeIgnoreComments = false
+reportUnnecessaryTypeIgnoreComment = "error"
 exclude = ["tests/**/cases/*/workspace"]
 reportUnusedFunction = "error"
 reportUnusedClass = "error"

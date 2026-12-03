@@ -132,7 +132,7 @@ async def test_v2_events_keep_finish_reason_in_empty_turn_diagnostics(
     ) as log:
         ModelTurnDiagnosticsMiddleware(agent_name="probe").after_model(
             {"messages": [message]},
-            runtime=None,  # type: ignore[arg-type]  # Diagnostics do not access runtime.
+            runtime=None,  # pyright: ignore[reportArgumentType]  # Diagnostics do not access runtime.
         )
     assert log.call_args.kwargs["reason"] == "empty_ai_turn"
     assert (
