@@ -92,30 +92,31 @@ test('empty filtered results can clear the query without changing the page size'
   await expect(page.getByRole('button', { name: 'Previous page' })).toBeDisabled()
 })
 
-test('mobile filters disclose controls and retain an applied summary when collapsed', async ({
-  page
-}, testInfo) => {
-  test.skip(testInfo.project.name !== 'mobile', 'Disclosure is specific to narrow screens.')
-  await openAuthenticatedRuns(page)
-  const toggle = page.getByRole('button', { name: /^Filters/ })
-  await expect(toggle).toHaveAttribute('aria-expanded', 'false')
-  await expect(page.getByRole('combobox', { name: 'Execution', exact: true })).toBeHidden()
-  await toggle.click()
-  await expect(page.getByRole('combobox', { name: 'Time range', exact: true })).toBeVisible()
-  await page.getByRole('combobox', { name: 'Execution', exact: true }).click()
-  await page.getByRole('option', { name: 'Succeeded', exact: true }).click()
-  await expect(toggle).toHaveAccessibleName('Filters (1)')
-  await expect(page.locator('tbody tr').first()).toBeVisible()
-  // The applied summary must remain readable alongside the expanded controls.
-  const accessibility = await new AxeBuilder({ page })
-    .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa'])
-    .analyze()
-  expect(accessibility.violations).toEqual([])
-  await toggle.click()
-  await expect(toggle).toHaveAttribute('aria-expanded', 'false')
-  await expect(page.getByRole('combobox', { name: 'Execution', exact: true })).toBeHidden()
-  await expect(page.getByText('Execution: Succeeded', { exact: true })).toBeVisible()
-  await page.getByRole('button', { name: 'Clear filters', exact: true }).click()
-  await expect(toggle).toHaveAccessibleName('Filters')
-  await expect(page).toHaveURL((url) => url.search === '')
-})
+test(
+  'mobile filters disclose controls and retain an applied summary when collapsed',
+  { tag: '@mobile-only' },
+  async ({ page }) => {
+    await openAuthenticatedRuns(page)
+    const toggle = page.getByRole('button', { name: /^Filters/ })
+    await expect(toggle).toHaveAttribute('aria-expanded', 'false')
+    await expect(page.getByRole('combobox', { name: 'Execution', exact: true })).toBeHidden()
+    await toggle.click()
+    await expect(page.getByRole('combobox', { name: 'Time range', exact: true })).toBeVisible()
+    await page.getByRole('combobox', { name: 'Execution', exact: true }).click()
+    await page.getByRole('option', { name: 'Succeeded', exact: true }).click()
+    await expect(toggle).toHaveAccessibleName('Filters (1)')
+    await expect(page.locator('tbody tr').first()).toBeVisible()
+    // The applied summary must remain readable alongside the expanded controls.
+    const accessibility = await new AxeBuilder({ page })
+      .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa'])
+      .analyze()
+    expect(accessibility.violations).toEqual([])
+    await toggle.click()
+    await expect(toggle).toHaveAttribute('aria-expanded', 'false')
+    await expect(page.getByRole('combobox', { name: 'Execution', exact: true })).toBeHidden()
+    await expect(page.getByText('Execution: Succeeded', { exact: true })).toBeVisible()
+    await page.getByRole('button', { name: 'Clear filters', exact: true }).click()
+    await expect(toggle).toHaveAccessibleName('Filters')
+    await expect(page).toHaveURL((url) => url.search === '')
+  }
+)
