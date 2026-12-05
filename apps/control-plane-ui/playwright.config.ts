@@ -53,10 +53,14 @@ export default defineConfig({
   projects: [
     {
       name: 'desktop',
+      grepInvert: /@mobile-only\b/,
       use: { viewport: { width: 1440, height: 900 } }
     },
     {
       name: 'mobile',
+      // Shared fixture regressions run once; feature files use tags for individual cases.
+      testIgnore: ['**/browser-clock.spec.ts', '**/navigation-readiness.spec.ts'],
+      grepInvert: /@desktop-only\b/,
       use: { viewport: { width: 390, height: 844 } }
     }
   ]

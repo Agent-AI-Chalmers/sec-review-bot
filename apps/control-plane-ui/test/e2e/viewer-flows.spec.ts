@@ -89,79 +89,38 @@ test('failed analysis retains readable tool errors and repeated prompt navigatio
   ).toHaveCount(0)
   const errors = page.locator('.trajectory-tool-call[data-result-status="error"]')
   await expect(errors).toHaveCount(5)
-  for (const theme of ['light', 'dark']) {
-    await page.evaluate((value) => {
-      document.documentElement.setAttribute('data-mantine-color-scheme', value)
-    }, theme)
-    const callBadgeStyle = await errors
-      .first()
-      .locator('.mantine-Badge-root')
-      .evaluate((element) => ({
-        background: getComputedStyle(element).backgroundColor,
-        foreground: getComputedStyle(element).color,
-        variant: element.getAttribute('data-variant')
-      }))
-    expect(callBadgeStyle.variant).toBe('light')
-    const resultErrors = page
-      .locator('[data-trajectory-role="tool"] .mantine-Badge-root')
-      .filter({ hasText: /^error$/i })
-    await expect(resultErrors).toHaveCount(5)
-    for (const badge of await resultErrors.all()) {
-      const style = await badge.evaluate((element) => ({
-        background: getComputedStyle(element).backgroundColor,
-        foreground: getComputedStyle(element).color,
-        variant: element.getAttribute('data-variant')
-      }))
-      expect(style).toEqual(callBadgeStyle)
-      const background = style.background
-      const [red, green, blue] = (background.match(/[\d.]+/g) ?? []).map(Number)
-      expect(red).toBeGreaterThan(green)
-      expect(red).toBeGreaterThan(blue)
-    }
-    const card = errors.first()
-    await card.scrollIntoViewIfNeeded()
-    const viewport = page.viewportSize()
-    expect(viewport).not.toBeNull()
-    if (viewport === null) {
-      throw new Error('Viewer flow requires a viewport')
-    }
-    const appearance = await card.evaluate((element, viewportWidth) => {
-      const identity = element.querySelector('.trajectory-tool-call-identity')
-      if (identity === null) {
-        throw new Error('Missing tool identity')
-      }
-      const name = identity.querySelector('.mantine-Text-root')
-      const badge = identity.querySelector('.mantine-Badge-root')
-      const icon = identity.querySelector('svg')
-      const isRed = (color: string) => {
-        const channels = (color.match(/[\d.]+/g) ?? []).map(Number)
-        return channels[0] > channels[1] && channels[0] > channels[2]
-      }
-      if (badge === null || name === null || icon === null) {
-        throw new Error('Missing tool identity content')
-      }
-      const badgeBox = badge.getBoundingClientRect()
-      const nameBox = name.getBoundingClientRect()
-      return {
-        redBorder: isRed(getComputedStyle(element).borderLeftColor),
-        redName: isRed(getComputedStyle(name).color),
-        redIcon: isRed(getComputedStyle(icon).stroke),
-        badgeBesideName:
-          badgeBox.left >= nameBox.right && Math.abs(badgeBox.top - nameBox.top) < 10,
-        fitsViewport: element.getBoundingClientRect().right <= viewportWidth
-      }
-    }, viewport.width)
-    expect(appearance).toEqual({
-      redBorder: true,
-      redName: true,
-      redIcon: true,
-      badgeBesideName: true,
-      fitsViewport: true
-    })
-    await card.screenshot({
-      path: test.info().outputPath(`failed-tool-${theme}.png`)
-    })
+  const card = errors.first()
+  await card.scrollIntoViewIfNeeded()
+  const viewport = page.viewportSize()
+  expect(viewport).not.toBeNull()
+  if (viewport === null) {
+    throw new Error('Viewer flow requires a viewport')
   }
+  const appearance = await card.evaluate((element, viewportWidth) => {
+    const identity = element.querySelector('.trajectory-tool-call-identity')
+    if (identity === null) {
+      throw new Error('Missing tool identity')
+    }
+    const name = identity.querySelector('.mantine-Text-root')
+    const badge = identity.querySelector('.mantine-Badge-root')
+    const icon = identity.querySelector('svg')
+    if (badge === null || name === null || icon === null) {
+      throw new Error('Missing tool identity content')
+    }
+    const badgeBox = badge.getBoundingClientRect()
+    const nameBox = name.getBoundingClientRect()
+    return {
+      badgeBesideName: badgeBox.left >= nameBox.right && Math.abs(badgeBox.top - nameBox.top) < 10,
+      fitsViewport: element.getBoundingClientRect().right <= viewportWidth
+    }
+  }, viewport.width)
+  expect(appearance).toEqual({
+    badgeBesideName: true,
+    fitsViewport: true
+  })
+  await card.screenshot({
+    path: test.info().outputPath('failed-tool.png')
+  })
 })
 
 test('truncated trajectory shows a parse alert outside message cards', async ({ page }) => {

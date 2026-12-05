@@ -118,29 +118,33 @@ test('fixture run list covers pagination, filters and identity navigation', asyn
   })
 })
 
-test('fixture time ranges wait for filtered responses', async ({ page, fixtureRuntime }) => {
-  test.skip(
-    fixtureRuntime.server === undefined,
-    'Time range expectations require stable local fixtures.'
-  )
-  await page.addInitScript(() => localStorage.setItem('ui-auto-refresh', 'false'))
-  await openAuthenticatedRuns(page)
-  let delayed = false
-  await page.route('**/api/runs?*', async (route) => {
-    if (!delayed && new URL(route.request().url()).searchParams.has('from')) {
-      delayed = true
-      // Deliberate network latency exceeds the old 5s DOM polling budget.
-      // This is a fault injection, never a wait for the page to become ready.
-      await delay(6500)
+test(
+  'fixture time ranges wait for filtered responses',
+  { tag: '@desktop-only' },
+  async ({ page, fixtureRuntime }) => {
+    test.skip(
+      fixtureRuntime.server === undefined,
+      'Time range expectations require stable local fixtures.'
+    )
+    await page.addInitScript(() => localStorage.setItem('ui-auto-refresh', 'false'))
+    await openAuthenticatedRuns(page)
+    let delayed = false
+    await page.route('**/api/runs?*', async (route) => {
+      if (!delayed && new URL(route.request().url()).searchParams.has('from')) {
+        delayed = true
+        // Deliberate network latency exceeds the old 5s DOM polling budget.
+        // This is a fault injection, never a wait for the page to become ready.
+        await delay(6500)
+      }
+      await route.continue()
+    })
+    try {
+      await runFixtureRunRangeFlow({ page })
+    } finally {
+      await page.unrouteAll({ behavior: 'wait' })
     }
-    await route.continue()
-  })
-  try {
-    await runFixtureRunRangeFlow({ page })
-  } finally {
-    await page.unrouteAll({ behavior: 'wait' })
   }
-})
+)
 
 test('fixture run detail explains statistics and transitions', async ({
   page,
@@ -211,23 +215,23 @@ test('run timeline preserves time and state semantics', async ({
   })
 })
 
-test('fixture admin controls isolate credentials and paginate transitions', async ({
-  page,
-  fixtureRuntime
-}, testInfo) => {
-  test.skip(testInfo.project.name !== 'desktop')
-  test.skip(
-    fixtureRuntime.server === undefined,
-    'Fixture admin scenarios are not run against an external deployment.'
-  )
-  await openAuthenticatedRuns(page)
-  await runFixtureAdminFlow({
-    name: testInfo.project.name,
-    page,
-    base: fixtureRuntime.baseURL,
-    waitUntil
-  })
-})
+test(
+  'fixture admin controls isolate credentials and paginate transitions',
+  { tag: '@desktop-only' },
+  async ({ page, fixtureRuntime }, testInfo) => {
+    test.skip(
+      fixtureRuntime.server === undefined,
+      'Fixture admin scenarios are not run against an external deployment.'
+    )
+    await openAuthenticatedRuns(page)
+    await runFixtureAdminFlow({
+      name: testInfo.project.name,
+      page,
+      base: fixtureRuntime.baseURL,
+      waitUntil
+    })
+  }
+)
 
 test('run errors distinguish session expiry from backend failure', async ({
   page,
@@ -242,37 +246,37 @@ test('run errors distinguish session expiry from backend failure', async ({
   })
 })
 
-test('running duration advances without a refetch', async ({
-  page,
-  browser,
-  fixtureRuntime
-}, testInfo) => {
-  await openAuthenticatedRuns(page)
-  await skipEmptyExternalRuns(page, fixtureRuntime)
-  await runRunsClockCheck({
-    name: testInfo.project.name,
-    viewport: page.viewportSize(),
-    browser,
-    base: fixtureRuntime.baseURL,
-    storageState: await page.context().storageState(),
-    now: await page.evaluate(() => Date.now()),
-    waitUntil
-  })
-})
+test(
+  'running duration advances without a refetch',
+  { tag: '@desktop-only' },
+  async ({ page, browser, fixtureRuntime }, testInfo) => {
+    await openAuthenticatedRuns(page)
+    await skipEmptyExternalRuns(page, fixtureRuntime)
+    await runRunsClockCheck({
+      name: testInfo.project.name,
+      viewport: page.viewportSize(),
+      browser,
+      base: fixtureRuntime.baseURL,
+      storageState: await page.context().storageState(),
+      now: await page.evaluate(() => Date.now()),
+      waitUntil
+    })
+  }
+)
 
-test('Chinese run wording preserves publication and duration semantics', async ({
-  page,
-  browser,
-  fixtureRuntime
-}, testInfo) => {
-  await openAuthenticatedRuns(page)
-  await skipEmptyExternalRuns(page, fixtureRuntime)
-  await runRunsChineseCheck({
-    name: testInfo.project.name,
-    viewport: page.viewportSize(),
-    browser,
-    base: fixtureRuntime.baseURL,
-    storageState: await page.context().storageState(),
-    waitUntilValue
-  })
-})
+test(
+  'Chinese run wording preserves publication and duration semantics',
+  { tag: '@desktop-only' },
+  async ({ page, browser, fixtureRuntime }, testInfo) => {
+    await openAuthenticatedRuns(page)
+    await skipEmptyExternalRuns(page, fixtureRuntime)
+    await runRunsChineseCheck({
+      name: testInfo.project.name,
+      viewport: page.viewportSize(),
+      browser,
+      base: fixtureRuntime.baseURL,
+      storageState: await page.context().storageState(),
+      waitUntilValue
+    })
+  }
+)

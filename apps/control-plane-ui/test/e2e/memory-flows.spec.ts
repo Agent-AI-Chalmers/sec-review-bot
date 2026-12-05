@@ -28,20 +28,19 @@ async function waitUntil(
   }
 }
 
-test('memory request races and partial failures', async ({
-  page,
-  context,
-  fixtureRuntime
-}, testInfo) => {
-  test.skip(testInfo.project.name !== 'desktop')
-  await openAuthenticatedRuns(page)
-  await runMemoryPreflightFlow({
-    name: testInfo.project.name,
-    context,
-    base: fixtureRuntime.baseURL,
-    server: fixtureRuntime.server
-  })
-})
+test(
+  'memory request races and partial failures',
+  { tag: '@desktop-only' },
+  async ({ page, context, fixtureRuntime }, testInfo) => {
+    await openAuthenticatedRuns(page)
+    await runMemoryPreflightFlow({
+      name: testInfo.project.name,
+      context,
+      base: fixtureRuntime.baseURL,
+      server: fixtureRuntime.server
+    })
+  }
+)
 
 test.describe('local memory fixtures', () => {
   test.beforeEach(async ({ page, fixtureRuntime }) => {

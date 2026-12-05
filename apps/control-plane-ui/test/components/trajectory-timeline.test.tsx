@@ -3,11 +3,13 @@ import failedAnalysis from '../fixtures/trajectory-failed-analysis.jsonl?raw'
 import { readTrajectoryJsonl } from '../../shared/trajectory-events.js'
 import { screen, waitFor, within } from '@testing-library/react'
 import { userEvent } from 'vitest/browser'
-import { expect, test, vi } from 'vitest'
+import { afterEach, expect, test, vi } from 'vitest'
 
 import { TrajectoryTimeline } from '../../browser/features/trajectory/TrajectoryTimeline.js'
 import type { TrajectoryEvent } from '../../browser/features/trajectory/trajectory-model.js'
 import { renderComponent } from './render.js'
+
+afterEach(() => document.documentElement.removeAttribute('data-mantine-color-scheme'))
 
 const events: TrajectoryEvent[] = [
   {
@@ -766,3 +768,48 @@ test('failed analysis displays tool errors and prompt references without raw fun
   expect(screen.getAllByText('error').length).toBeGreaterThanOrEqual(5)
   expect(screen.getByText('/workspace/project/src')).toBeInTheDocument()
 })
+
+test.each(['light', 'dark'] as const)(
+  'failed tool calls and results share error styling in %s mode',
+  async (theme) => {
+    const { container } = renderComponent(
+      <TrajectoryTimeline events={readTrajectoryJsonl(failedAnalysis)} />
+    )
+    document.documentElement.setAttribute('data-mantine-color-scheme', theme)
+    await userEvent.click(screen.getByRole('button', { name: 'Expand all' }))
+    const calls = container.querySelectorAll<HTMLElement>(
+      '.trajectory-tool-call[data-result-status="error"]'
+    )
+    expect(calls).toHaveLength(5)
+    const badge = calls[0].querySelector<HTMLElement>('.mantine-Badge-root')!
+    const badgeStyle = (element: Element) => ({
+      background: getComputedStyle(element).backgroundColor,
+      foreground: getComputedStyle(element).color,
+      variant: element.getAttribute('data-variant')
+    })
+    const isRed = (color: string) => {
+      const channels = (color.match(/[\d.]+/g) ?? []).map(Number)
+      return channels[0] > channels[1] && channels[0] > channels[2]
+    }
+    await waitFor(() => {
+      const expected = badgeStyle(badge)
+      expect(expected.variant).toBe('light')
+      expect(isRed(expected.background)).toBe(true)
+      const results = [
+        ...container.querySelectorAll('[data-trajectory-role="tool"] .mantine-Badge-root')
+      ].filter((element) => /^error$/i.test(element.textContent ?? ''))
+      expect(results).toHaveLength(5)
+      for (const result of results) {
+        expect(badgeStyle(result)).toEqual(expected)
+      }
+      for (const call of calls) {
+        expect(isRed(getComputedStyle(call).borderLeftColor)).toBe(true)
+        const identity = call.querySelector('.trajectory-tool-call-identity')!
+        expect(isRed(getComputedStyle(identity.querySelector('.mantine-Text-root')!).color)).toBe(
+          true
+        )
+        expect(isRed(getComputedStyle(identity.querySelector('svg')!).stroke)).toBe(true)
+      }
+    })
+  }
+)
