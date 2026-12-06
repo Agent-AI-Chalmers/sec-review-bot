@@ -14,7 +14,6 @@ export type ErrorResponse = {
    * `INVALID_PATH_PARAMETER` identify which part of the request failed schema
    * validation; the `PUBLICATION_STEP_*` codes are terminal publication failures.
    *
-   * @type string | undefined
    */
   code?:
     | 'INVALID_QUERY'
@@ -28,43 +27,36 @@ export type ErrorResponse = {
 
 /**
  * @description Durable preparation state for the run's preparation axis. This is an operational summary only; it never exposes connector-owned preparation input. It is not nullable: admission creates a run, its preparation, and its execution in one transaction and nothing deletes an axis on its own, so every readable run carries a summary. A row whose preparation is missing is corrupt — Review Runs drops it from list reads and answers 404 for a single-run read, logging the fault — rather than reported with a null summary.
- * @type object
  */
 export type PreparationSummary = {
   /**
    * @description Preparation lifecycle. `preparing` means a preparer currently owns the claim; it is the preparation axis's own "in progress" state and is unrelated to the Execution API provider, which is only submitted to once preparation reaches `submitted`.
-   * @type string
    */
   status: 'pending' | 'preparing' | 'uncertain' | 'disconnected' | 'submitted' | 'failed'
   /**
    * @minimum 0
-   * @type integer
    */
   attempt_count: number
   /**
    * @description Non-null only while `status` is `disconnected`: the reason the run's own records do not admit the transition an expired lease would make, so automatic work cannot conclude it. It names that conflict and nothing else - what an operator may do about it is the `disconnected` state's business, not this field's. The value today is `EXECUTION_ALREADY_ADVANCED`.
-   * @type string
    */
   disconnect_reason: string | null
   /**
    * @description Immutable instant the preparation phase began (a preparer first claimed the work); null while it is still pending. A retry that returns the row to pending and claims it again does not move it, so it is a safe start bound for the phase.
    *
    * Format: `date-time`
-   * @type string
    */
   started_at: string | null
   /**
    * @description Immutable instant the preparation phase reached a terminal state (`submitted` or `failed`); null while it is pending or preparing. Distinct from `updated_at`, which also moves on claim heartbeats and input checkpoints and cannot mark the phase end.
    *
    * Format: `date-time`
-   * @type string
    */
   finished_at: string | null
   /**
    * @description Last time the preparation axis was written, including claim heartbeats and input checkpoints. This is the activity freshness the console reports, not a phase bound — use `started_at` and `finished_at` for that. A preparation that is still being built keeps advancing here even though its bounds do not.
    *
    * Format: `date-time`
-   * @type string
    */
   updated_at: string
   failure_code: string | null
@@ -73,7 +65,6 @@ export type PreparationSummary = {
 export type ExecutionSummary = {
   /**
    * @description The execution lifecycle as coordinated through Execution API provider. `pending` means the run has been admitted but its prepared input has not yet been submitted to the Execution API provider; preparation progress is reported separately by `preparation`. `skipped` means execution never ran because preparation failed; the reason is on `preparation`, not here. `uncertain` means a submission may have reached the Execution API provider but its result could not be confirmed; a recovery replays it under the same identity. `disconnected` means automatic recovery stopped after its finite budget without a conclusive answer, so it is not a failure.
-   * @type string
    */
   status:
     | 'pending'
@@ -88,21 +79,18 @@ export type ExecutionSummary = {
    * @description Immutable instant the prepared Execution input was accepted and execution began; null while the run is still pending, and also null for `skipped`, which is concluded without ever having started. Written once, so a recovery replay does not move it.
    *
    * Format: `date-time`
-   * @type string
    */
   started_at: string | null
   /**
    * @description Immutable instant the execution axis reached a terminal state (`succeeded`, `failed`, or `skipped`); null while it is pending, queued, running, uncertain, or disconnected. Together with `started_at` it times the phase (only when `started_at` is non-null, since `skipped` has an end without a start).
    *
    * Format: `date-time`
-   * @type string
    */
   finished_at: string | null
   /**
    * @description Last time the execution axis was written: a polling confirmation, a state transition, or a submission/recovery write. This is the observation freshness the console reports ("observed Ns ago"), not a phase bound — use `started_at` and `finished_at` for that.
    *
    * Format: `date-time`
-   * @type string
    */
   updated_at: string
 }
@@ -120,21 +108,18 @@ export type PublicationSummary = {
    * @description Immutable instant the publication phase began (the work was first claimed); null while it is pending, and null for `skipped`, which is concluded without ever having started. A retryable failure that returns the row to pending and claims it again does not move it.
    *
    * Format: `date-time`
-   * @type string
    */
   started_at: string | null
   /**
    * @description Immutable instant the publication axis reached a terminal state (`published`, `failed`, or `skipped`); null while it is pending or publishing. It is set for every terminal outcome. The instant the result became visible is this field read together with `status: published`.
    *
    * Format: `date-time`
-   * @type string
    */
   finished_at: string | null
   /**
    * @description Last time the publication axis was written, including claim heartbeats. This is the activity freshness the console reports, not a phase bound — use `started_at` and `finished_at` for that. Unlike them it keeps advancing while a long publication runs.
    *
    * Format: `date-time`
-   * @type string
    */
   updated_at: string
 }
@@ -151,18 +136,15 @@ export type ArtifactStorage =
         kind: 'execution_archive'
         /**
          * @pattern ^s3://[^/]+/runs/[^/]+/artifacts/execution-archive\.v1\.tar\.zst$
-         * @type string
          */
         uri: string
         media_type: 'application/tar+zstd'
         /**
          * @pattern ^sha256:[0-9a-f]{64}$
-         * @type string
          */
         digest: string
         /**
          * @minimum 0
-         * @type integer
          */
         size_bytes: number
       }
@@ -171,7 +153,6 @@ export type ArtifactStorage =
 
 /**
  * @description Delivery state of one user-visible coordination notice.
- * @type object
  */
 export type RunNoticeSummary = {
   notice_id: string
@@ -188,19 +169,16 @@ export type RunNoticeSummary = {
 export type ReviewRunRecord = {
   /**
    * @minLength 1
-   * @type string
    */
   run_id: string
   workflow: 'issue-review' | 'pull-request-review' | 'repository-review'
   /**
    * @description The source code hosting platform used for stable cross-connector aggregation.
-   * @type string
    */
   source_platform: 'github'
   /**
    * @description The connector namespace that admitted and owns the run.
    * @minLength 1
-   * @type string
    */
   connector_id: string
   publish_context: {
@@ -211,7 +189,6 @@ export type ReviewRunRecord = {
   }
   /**
    * @description Durable preparation state for the run's preparation axis. This is an operational summary only; it never exposes connector-owned preparation input. It is not nullable: admission creates a run, its preparation, and its execution in one transaction and nothing deletes an axis on its own, so every readable run carries a summary. A row whose preparation is missing is corrupt — Review Runs drops it from list reads and answers 404 for a single-run read, logging the fault — rather than reported with a null summary.
-   * @type object
    */
   preparation: PreparationSummary
   ingress_kind?: 'github_webhook' | 'github_actions_dispatch'
@@ -221,7 +198,6 @@ export type ReviewRunRecord = {
   /**
    * @description
    * Format: `date-time`
-   * @type string
    */
   created_at: string
   failure_code: string | null
@@ -229,7 +205,6 @@ export type ReviewRunRecord = {
   artifact_storage: ArtifactStorage
   /**
    * @description User-visible notices caused by this run's coordination events, in creation order.
-   * @type array
    */
   notices: RunNoticeSummary[]
 }
@@ -243,18 +218,15 @@ export type ReviewRunAdmission = {
 export type InputBundleReference = {
   /**
    * @minLength 1
-   * @type string
    */
   uri: string
   /**
    * @pattern ^sha256:[0-9a-f]{64}$
-   * @type string
    */
   digest: string
   media_type: 'application/tar+zstd'
   /**
    * @minimum 0
-   * @type integer
    */
   size_bytes: number
 }
@@ -263,7 +235,6 @@ export type InputBundleCandidate = {
   run_id: string
   /**
    * @pattern ^sha256:[0-9a-f]{64}$
-   * @type string
    */
   digest: string
   reference: InputBundleReference
@@ -279,13 +250,11 @@ export type InputBundleCandidate = {
 export type PreparationWork = {
   /**
    * @minLength 1
-   * @type string
    */
   run_id: string
   workflow: 'issue-review' | 'pull-request-review' | 'repository-review'
   /**
    * @minLength 1
-   * @type string
    */
   input_version: string
   input: {
@@ -293,29 +262,24 @@ export type PreparationWork = {
   }
   /**
    * @minLength 1
-   * @type string
    */
   claim_token: string
   /**
    * @minimum 1
-   * @type integer
    */
   attempt_count: number
 }
 
 /**
  * @description One pending user-visible notice, claimed by the component that can deliver it.
- * @type object
  */
 export type RunNoticeWork = {
   /**
    * @minLength 1
-   * @type string
    */
   notice_id: string
   /**
    * @minLength 1
-   * @type string
    */
   run_id: string
   input: {
@@ -326,7 +290,6 @@ export type RunNoticeWork = {
   reason_code: string | null
   /**
    * @minLength 1
-   * @type string
    */
   claim_token: string
 }
@@ -334,19 +297,16 @@ export type RunNoticeWork = {
 export type PublicationWork = {
   /**
    * @minLength 1
-   * @type string
    */
   run_id: string
   workflow: 'issue-review' | 'pull-request-review' | 'repository-review'
   /**
    * @description The source code hosting platform used for stable cross-connector aggregation.
-   * @type string
    */
   source_platform: 'github'
   /**
    * @description The connector namespace that admitted and owns the run.
    * @minLength 1
-   * @type string
    */
   connector_id: string
   publish_context: {
@@ -357,7 +317,6 @@ export type PublicationWork = {
   }
   /**
    * @description Durable preparation state for the run's preparation axis. This is an operational summary only; it never exposes connector-owned preparation input. It is not nullable: admission creates a run, its preparation, and its execution in one transaction and nothing deletes an axis on its own, so every readable run carries a summary. A row whose preparation is missing is corrupt — Review Runs drops it from list reads and answers 404 for a single-run read, logging the fault — rather than reported with a null summary.
-   * @type object
    */
   preparation: PreparationSummary
   ingress_kind?: 'github_webhook' | 'github_actions_dispatch'
@@ -367,7 +326,6 @@ export type PublicationWork = {
   /**
    * @description
    * Format: `date-time`
-   * @type string
    */
   created_at: string
   failure_code: string | null
@@ -375,13 +333,11 @@ export type PublicationWork = {
   artifact_storage: ArtifactStorage
   /**
    * @description User-visible notices caused by this run's coordination events, in creation order.
-   * @type array
    */
   notices: RunNoticeSummary[]
   workflow_result: unknown
   /**
    * @minLength 1
-   * @type string
    */
   claim_token: string
 }
@@ -389,7 +345,6 @@ export type PublicationWork = {
 export type PublicationStepRecord = {
   /**
    * @minLength 1
-   * @type string
    */
   step_key: string
   status:
@@ -403,27 +358,23 @@ export type PublicationStepRecord = {
   /**
    * @description How many times this step has been claimed and started. More than one means an earlier owner began the side effect, so a reclaiming publisher must reconcile against the remote object (`remote_object_id`/`remote_object_url`) instead of assuming nothing happened.
    * @minimum 0
-   * @type integer
    */
   attempt_count: number
   /**
    * @description When the latest claim of this step started; null until the step is claimed once. Together with `attempt_count` it distinguishes a step that never started from one whose publisher died mid-effect.
    *
    * Format: `date-time`
-   * @type string
    */
   last_attempt_at: string | null
   /**
    * @description How many reconciliations of this `uncertain` step failed without an answer. A caller reporting the next one sends it back as `expected_unresolved_recovery_count`, so a repeated report of the same failure is not counted twice.
    * @minimum 0
-   * @type integer
    */
   unresolved_recovery_count: number
   remote_object_id: string | null
   /**
    * @description
    * Format: `uri`
-   * @type string
    */
   remote_object_url: string | null
   failure_code: string | null
@@ -433,7 +384,6 @@ export type PublicationStepRecord = {
 export type ObservedPublicationStep = {
   /**
    * @minLength 1
-   * @type string
    */
   step_key: string
   status:
@@ -447,13 +397,11 @@ export type ObservedPublicationStep = {
   /**
    * @description How many attempts this step has started against its budget. A count above one on a successful step means the side effect was reached after a retry or a recovery, not on the first try.
    * @minimum 0
-   * @type integer
    */
   attempt_count: number
   /**
    * @description
    * Format: `uri`
-   * @type string
    */
   remote_object_url: string | null
   failure_code: string | null
@@ -462,43 +410,36 @@ export type ObservedPublicationStep = {
 
 /**
  * @description Token totals for the model calls this object covers, using OpenTelemetry GenAI semantics. Null means the value could not be established for every covered call, never that it is zero. input_tokens, output_tokens and their subsets are independently nullable; total_tokens is null whenever input_tokens or output_tokens is null. Cache and reasoning values are subsets of input_tokens and output_tokens and must never be added to them. Producers guarantee cache_read_input_tokens + cache_creation_input_tokens <= input_tokens and reasoning_tokens <= output_tokens whenever the relevant values are present.
- * @type object
  */
 export type ExecutionTokenUsage = {
   /**
    * @description Total input tokens using OpenTelemetry GenAI semantics. Includes tokens read from cache and tokens written to cache; the cache fields below are subsets, not additional tokens.
    * @minimum 0
-   * @type integer
    */
   input_tokens: number | null
   /**
    * @description Total output tokens using OpenTelemetry GenAI semantics. Includes reasoning tokens when the provider reports them; reasoning_tokens is a subset.
    * @minimum 0
-   * @type integer
    */
   output_tokens: number | null
   /**
    * @description Total tokens for the same calls, computed by the producer as input_tokens + output_tokens. It is null whenever either component is null; a total reported by the source is not passed through. Consumers must not derive it by adding cache or reasoning tokens on top.
    * @minimum 0
-   * @type integer
    */
   total_tokens: number | null
   /**
    * @description Input-token subset served from a prompt cache. Never an additional count on top of input_tokens.
    * @minimum 0
-   * @type integer
    */
   cache_read_input_tokens: number | null
   /**
    * @description Input-token subset written to a prompt cache. Never an additional count on top of input_tokens.
    * @minimum 0
-   * @type integer
    */
   cache_creation_input_tokens: number | null
   /**
    * @description Output-token subset used for model reasoning. Never an additional count on top of output_tokens.
    * @minimum 0
-   * @type integer
    */
   reasoning_tokens: number | null
 }
@@ -506,60 +447,49 @@ export type ExecutionTokenUsage = {
 export type ExecutionStatisticsGroup = {
   /**
    * @minLength 1
-   * @type string
    */
   agent_name: string
   /**
    * @description Repository case identity, or null for run-level work.
-   * @type string
    */
   case_id: string | null
   /**
    * @description Repository delivery identity, or null outside delivery execution.
-   * @type string
    */
   delivery_id: string | null
   /**
    * @description Agent task phase such as initial, feedback, draft, or refinement; null when not classified.
-   * @type string
    */
   agent_phase: string | null
   /**
    * @description One-based verifier-feedback retry number; null outside feedback retries.
    * @minimum 1
-   * @type integer
    */
   feedback_retry_index: number | null
   /**
    * @description One-based draft batch number for batched triage or delivery planning; null for non-batched work.
    * @minimum 1
-   * @type integer
    */
   batch_index: number | null
   /**
    * @description Discovery scan chunk identity, or null outside repository discovery.
-   * @type string
    */
   chunk_id: string | null
   /**
    * @minLength 1
-   * @type string
    */
   provider: string
   model: string | null
   /**
    * @minimum 1
-   * @type integer
    */
   model_call_count: number
   /**
    * @minimum 0
-   * @type integer
    */
   usage_reported_call_count: number
   /**
    * @description Token totals for the model calls this object covers, using OpenTelemetry GenAI semantics. Null means the value could not be established for every covered call, never that it is zero. input_tokens, output_tokens and their subsets are independently nullable; total_tokens is null whenever input_tokens or output_tokens is null. Cache and reasoning values are subsets of input_tokens and output_tokens and must never be added to them. Producers guarantee cache_read_input_tokens + cache_creation_input_tokens <= input_tokens and reasoning_tokens <= output_tokens whenever the relevant values are present.
-   * @type object
    */
   token_usage: ExecutionTokenUsage
 }
@@ -569,45 +499,37 @@ export type ExecutionStatisticsSummary = {
   ingestion_status: ('settled' | 'partial_window' | 'no_observations' | 'unavailable') | null
   /**
    * @description Coverage for calls returned by Langfuse. It is not proof that every real model call was uploaded.
-   * @type string
    */
   usage_coverage: ('complete_for_observed_calls' | 'partial' | 'unavailable') | null
   /**
    * @minimum 0
-   * @type integer
    */
   root_trace_count: number
   /**
    * @minimum 0
-   * @type integer
    */
   excluded_non_review_root_count: number
   /**
    * @minimum 0
-   * @type integer
    */
   observed_call_count: number
   /**
    * @minimum 0
-   * @type integer
    */
   usage_reported_call_count: number
   /**
    * @description Token totals for the model calls this object covers, using OpenTelemetry GenAI semantics. Null means the value could not be established for every covered call, never that it is zero. input_tokens, output_tokens and their subsets are independently nullable; total_tokens is null whenever input_tokens or output_tokens is null. Cache and reasoning values are subsets of input_tokens and output_tokens and must never be added to them. Producers guarantee cache_read_input_tokens + cache_creation_input_tokens <= input_tokens and reasoning_tokens <= output_tokens whenever the relevant values are present.
-   * @type object
    */
   token_usage: ExecutionTokenUsage
   groups: ExecutionStatisticsGroup[]
   /**
    * @description
    * Format: `date-time`
-   * @type string
    */
   settled_at: string | null
   /**
    * @description
    * Format: `date-time`
-   * @type string
    */
   updated_at: string
 }
@@ -615,24 +537,20 @@ export type ExecutionStatisticsSummary = {
 export type ObservedRun = {
   /**
    * @minLength 1
-   * @type string
    */
   run_id: string
   workflow: 'issue-review' | 'pull-request-review' | 'repository-review'
   /**
    * @description The source code hosting platform used for stable cross-connector aggregation.
-   * @type string
    */
   source_platform: 'github'
   /**
    * @description The connector namespace that admitted and owns the run.
    * @minLength 1
-   * @type string
    */
   connector_id: string
   /**
    * @description Durable preparation state for the run's preparation axis. This is an operational summary only; it never exposes connector-owned preparation input. It is not nullable: admission creates a run, its preparation, and its execution in one transaction and nothing deletes an axis on its own, so every readable run carries a summary. A row whose preparation is missing is corrupt — Review Runs drops it from list reads and answers 404 for a single-run read, logging the fault — rather than reported with a null summary.
-   * @type object
    */
   preparation: PreparationSummary
   execution: ExecutionSummary
@@ -644,14 +562,12 @@ export type ObservedRun = {
   /**
    * @description
    * Format: `date-time`
-   * @type string
    */
   created_at: string
   failure_code: string | null
   artifact_storage: ArtifactStorage
   /**
    * @description User-visible notices caused by this run's coordination events, in creation order.
-   * @type array
    */
   notices: RunNoticeSummary[]
 }
@@ -659,48 +575,40 @@ export type ObservedRun = {
 export type ReviewRunEvent = {
   /**
    * @description Monotonic identifier; also the tie-breaker within one occurred_at.
-   * @type integer
    */
   event_id: number
   axis: 'execution' | 'preparation' | 'publication'
   /**
    * @description Null when the axis itself moved. On the `publication` axis, names the publication step that moved instead; its states are those of `x-state-machines.publication.step`.
-   * @type string
    */
   step_key: string | null
   /**
    * @description State before the transition; null for the first event on an axis.
-   * @type string
    */
   from_status: string | null
   to_status: string
   /**
    * @description Machine-readable cause for a failure or reversion, when there is one.
-   * @type string
    */
   reason_code: string | null
   /**
    * @description
    * Format: `date-time`
-   * @type string
    */
   occurred_at: string
 }
 
 /**
  * @description One run the system stopped working on by itself, and the axis it is parked on. A queue that listed only preparation left an operator unable to find a run whose execution or publication stalled.
- * @type object
  */
 export type ParkedRun = {
   /**
    * @minLength 1
-   * @type string
    */
   run_id: string
   axis: 'preparation' | 'execution' | 'publication'
   /**
    * @description Why automation stopped. A publication parks when a step's reconciliation budget is spent; the steps themselves record which one and what its last failure was.
-   * @type string
    */
   reason:
     | 'EXECUTION_ALREADY_ADVANCED'
@@ -710,7 +618,6 @@ export type ParkedRun = {
    * @description When the axis entered the parked state, taken from its disconnected transition event. The row's updated_at is only a fallback for data written before transition events existed.
    *
    * Format: `date-time`
-   * @type string
    */
   parked_at: string
 }
@@ -769,13 +676,11 @@ export type GetReadinessResponseBody = GetReadinessStatus200
 export type ListRunsQuery = {
   /**
    * @description The list filters. Each declared property is a query parameter of the same name; any other query parameter is rejected.
-   * @type object | undefined
    */
   filter?: {
     /**
      * @minimum 1
      * @maximum 100
-     * @type integer | undefined
      */
     limit?: number
     cursor?: string
@@ -797,7 +702,6 @@ export type ListRunsQuery = {
       | 'skipped'
     /**
      * @description Matches the run's redacted preparation summary by state. Every readable run carries that summary, so the filter never has to decide what a missing one means: a stored run that lacks its preparation row is corrupt, is dropped from list reads, and therefore cannot appear under any value of this filter.
-     * @type string | undefined
      */
     preparation_status?: 'pending' | 'preparing' | 'submitted' | 'failed'
     source_platform?: 'github'
@@ -805,13 +709,11 @@ export type ListRunsQuery = {
     /**
      * @description
      * Format: `date-time`
-     * @type string | undefined
      */
     from?: string
     /**
      * @description
      * Format: `date-time`
-     * @type string | undefined
      */
     to?: string
   }
@@ -867,7 +769,6 @@ export type AdmitRunBody = {
   }
   /**
    * @minLength 1
-   * @type string
    */
   preparation_input_version: string
   preparation_input: {
@@ -876,7 +777,6 @@ export type AdmitRunBody = {
   ingress_kind: 'github_webhook' | 'github_actions_dispatch'
   /**
    * @minLength 1
-   * @type string
    */
   ingress_key: string
 }
@@ -905,7 +805,6 @@ export type GetRunPath = {
   /**
    * @description The run identifier Review Runs assigned at admission (a UUID).
    * @pattern ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$
-   * @type string
    */
   runId: string
 }
@@ -946,7 +845,6 @@ export type ListRunPublicationStepsPath = {
   /**
    * @description The run identifier Review Runs assigned at admission (a UUID).
    * @pattern ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$
-   * @type string
    */
   runId: string
 }
@@ -988,7 +886,6 @@ export type ListRunEventsPath = {
   /**
    * @description The run identifier Review Runs assigned at admission (a UUID).
    * @pattern ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$
-   * @type string
    */
   runId: string
 }
@@ -1030,7 +927,6 @@ export type SubmitPreparedRunPath = {
   /**
    * @description The run identifier Review Runs assigned at admission (a UUID).
    * @pattern ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$
-   * @type string
    */
   runId: string
 }
@@ -1052,7 +948,6 @@ export type SubmitPreparedRunStatus500 = ErrorResponse
 export type SubmitPreparedRunBody = {
   /**
    * @minLength 1
-   * @type string
    */
   preparation_token: string
   publish_context: {
@@ -1087,7 +982,6 @@ export type RenewPreparationClaimPath = {
   /**
    * @description The run identifier Review Runs assigned at admission (a UUID).
    * @pattern ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$
-   * @type string
    */
   runId: string
 }
@@ -1105,7 +999,6 @@ export type RenewPreparationClaimStatus500 = ErrorResponse
 export type RenewPreparationClaimBody = {
   /**
    * @minLength 1
-   * @type string
    */
   token: string
 }
@@ -1158,7 +1051,6 @@ export type CheckpointPreparationInputPath = {
   /**
    * @description The run identifier Review Runs assigned at admission (a UUID).
    * @pattern ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$
-   * @type string
    */
   runId: string
 }
@@ -1176,7 +1068,6 @@ export type CheckpointPreparationInputStatus500 = ErrorResponse
 export type CheckpointPreparationInputBody = {
   /**
    * @minLength 1
-   * @type string
    */
   token: string
   input: {
@@ -1208,7 +1099,6 @@ export type FailPreparationPath = {
   /**
    * @description The run identifier Review Runs assigned at admission (a UUID).
    * @pattern ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$
-   * @type string
    */
   runId: string
 }
@@ -1216,7 +1106,6 @@ export type FailPreparationPath = {
 export type FailPreparationStatus200 = {
   /**
    * @description False when the failure is terminal or exhausted its retry budget.
-   * @type boolean
    */
   retry_scheduled: boolean
 }
@@ -1232,7 +1121,6 @@ export type FailPreparationStatus500 = ErrorResponse
 export type FailPreparationBody = {
   /**
    * @minLength 1
-   * @type string
    */
   token: string
   failure: {
@@ -1241,13 +1129,11 @@ export type FailPreparationBody = {
   }
   /**
    * @default false
-   * @type boolean | undefined
    */
   retry?: boolean
   /**
    * @description Delay before the durable preparation is claimable again.
    * @minimum 0
-   * @type integer | undefined
    */
   retry_after_ms?: number
 }
@@ -1299,7 +1185,6 @@ export type ClaimNextRunNoticeResponseBody = ClaimNextRunNoticeStatus200
 export type RenewRunNoticeClaimPath = {
   /**
    * @description The claimed notice identifier.
-   * @type string
    */
   noticeId: string
 }
@@ -1317,7 +1202,6 @@ export type RenewRunNoticeClaimStatus500 = ErrorResponse
 export type RenewRunNoticeClaimBody = {
   /**
    * @minLength 1
-   * @type string
    */
   token: string
 }
@@ -1345,7 +1229,6 @@ export type RenewRunNoticeClaimResponseBody = RenewRunNoticeClaimStatus200
 export type CompleteRunNoticePath = {
   /**
    * @description The claimed notice identifier.
-   * @type string
    */
   noticeId: string
 }
@@ -1364,7 +1247,6 @@ export type CompleteRunNoticeBody =
   | {
       /**
        * @minLength 1
-       * @type string
        */
       token: string
       delivered: true
@@ -1372,14 +1254,12 @@ export type CompleteRunNoticeBody =
        * @description The comment the requester can read.
        *
        * Format: `uri`
-       * @type string
        */
       comment_url: string
     }
   | {
       /**
        * @minLength 1
-       * @type string
        */
       token: string
       delivered: false
@@ -1418,7 +1298,6 @@ export type ClaimNextPublicationStatus500 = ErrorResponse
 export type ClaimNextPublicationBody = {
   /**
    * @minimum 0
-   * @type integer | undefined
    */
   wait_ms?: number
 }
@@ -1447,7 +1326,6 @@ export type RenewPublicationClaimPath = {
   /**
    * @description The run identifier Review Runs assigned at admission (a UUID).
    * @pattern ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$
-   * @type string
    */
   runId: string
 }
@@ -1465,7 +1343,6 @@ export type RenewPublicationClaimStatus500 = ErrorResponse
 export type RenewPublicationClaimBody = {
   /**
    * @minLength 1
-   * @type string
    */
   token: string
 }
@@ -1494,7 +1371,6 @@ export type InitializePublicationStepsPath = {
   /**
    * @description The run identifier Review Runs assigned at admission (a UUID).
    * @pattern ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$
-   * @type string
    */
   runId: string
 }
@@ -1514,7 +1390,6 @@ export type InitializePublicationStepsStatus500 = ErrorResponse
 export type InitializePublicationStepsBody = {
   /**
    * @minLength 1
-   * @type string
    */
   token: string
   step_keys: string[]
@@ -1545,13 +1420,11 @@ export type RequirePublicationStepClaimPath = {
   /**
    * @description The run identifier Review Runs assigned at admission (a UUID).
    * @pattern ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$
-   * @type string
    */
   runId: string
   /**
    * @description The publication step key, as supplied at initializePublicationSteps.
    * @minLength 1
-   * @type string
    */
   stepKey: string
 }
@@ -1571,7 +1444,6 @@ export type RequirePublicationStepClaimStatus500 = ErrorResponse
 export type RequirePublicationStepClaimBody = {
   /**
    * @minLength 1
-   * @type string
    */
   token: string
 }
@@ -1601,13 +1473,11 @@ export type CompletePublicationStepPath = {
   /**
    * @description The run identifier Review Runs assigned at admission (a UUID).
    * @pattern ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$
-   * @type string
    */
   runId: string
   /**
    * @description The publication step key, as supplied at initializePublicationSteps.
    * @minLength 1
-   * @type string
    */
   stepKey: string
 }
@@ -1625,13 +1495,11 @@ export type CompletePublicationStepStatus500 = ErrorResponse
 export type CompletePublicationStepBody = {
   /**
    * @minLength 1
-   * @type string
    */
   token: string
   remote_object?: {
     /**
      * @description The created object's numeric id in its canonical string form. It is persisted as text and read back with `Number(...)`; a `null` id means the step produced no remote object.
-     * @type string | undefined
      */
     id?: string | null
     url?: string | null
@@ -1662,13 +1530,11 @@ export type SettleExhaustedPublicationStepPath = {
   /**
    * @description The run identifier Review Runs assigned at admission (a UUID).
    * @pattern ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$
-   * @type string
    */
   runId: string
   /**
    * @description The publication step key, as supplied at initializePublicationSteps.
    * @minLength 1
-   * @type string
    */
   stepKey: string
 }
@@ -1686,17 +1552,14 @@ export type SettleExhaustedPublicationStepStatus500 = ErrorResponse
 export type SettleExhaustedPublicationStepBody = {
   /**
    * @minLength 1
-   * @type string
    */
   token: string
   /**
    * @description Whether the connector found the side effect already present on the remote system. `false` means the connector looked and confirmed it is absent.
-   * @type boolean
    */
   found: boolean
   /**
    * @description The remote object the connector matched when `found` is true; ignored otherwise.
-   * @type object | undefined
    */
   remote_object?: {
     id?: string | null
@@ -1728,13 +1591,11 @@ export type FailPublicationStepPath = {
   /**
    * @description The run identifier Review Runs assigned at admission (a UUID).
    * @pattern ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$
-   * @type string
    */
   runId: string
   /**
    * @description The publication step key, as supplied at initializePublicationSteps.
    * @minLength 1
-   * @type string
    */
   stepKey: string
 }
@@ -1752,7 +1613,6 @@ export type FailPublicationStepStatus500 = ErrorResponse
 export type FailPublicationStepBody = {
   /**
    * @minLength 1
-   * @type string
    */
   token: string
   failure: {
@@ -1763,7 +1623,6 @@ export type FailPublicationStepBody = {
   /**
    * @description The step's `unresolved_recovery_count` the caller saw before the reconciliation it is reporting. The failure is applied only while the stored count still equals it. A larger stored count means this failure was already recorded (the earlier response was lost), so nothing is written and the call answers true.
    * @minimum 0
-   * @type integer | undefined
    */
   expected_unresolved_recovery_count?: number
 }
@@ -1792,7 +1651,6 @@ export type CompletePublicationPath = {
   /**
    * @description The run identifier Review Runs assigned at admission (a UUID).
    * @pattern ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$
-   * @type string
    */
   runId: string
 }
@@ -1810,7 +1668,6 @@ export type CompletePublicationStatus500 = ErrorResponse
 export type CompletePublicationBody = {
   /**
    * @minLength 1
-   * @type string
    */
   token: string
 }
@@ -1839,7 +1696,6 @@ export type FailPublicationPath = {
   /**
    * @description The run identifier Review Runs assigned at admission (a UUID).
    * @pattern ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$
-   * @type string
    */
   runId: string
 }
@@ -1857,7 +1713,6 @@ export type FailPublicationStatus500 = ErrorResponse
 export type FailPublicationBody = {
   /**
    * @minLength 1
-   * @type string
    */
   token: string
   failure: {
@@ -1891,7 +1746,6 @@ export type GetInternalRunPath = {
   /**
    * @description The run identifier Review Runs assigned at admission (a UUID).
    * @pattern ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$
-   * @type string
    */
   runId: string
 }
@@ -1930,7 +1784,6 @@ export type ListInternalPublicationStepsPath = {
   /**
    * @description The run identifier Review Runs assigned at admission (a UUID).
    * @pattern ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$
-   * @type string
    */
   runId: string
 }
@@ -1995,7 +1848,6 @@ export type AbandonBlockedPreparationPath = {
   /**
    * @description The run identifier Review Runs assigned at admission (a UUID).
    * @pattern ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$
-   * @type string
    */
   runId: string
 }
@@ -2018,7 +1870,6 @@ export type AbandonBlockedPreparationBody = {
   /**
    * @description Why this run is being abandoned; recorded on every event it writes.
    * @minLength 1
-   * @type string
    */
   reason: string
 }
@@ -2049,7 +1900,6 @@ export type GiveUpDisconnectedRunPath = {
   /**
    * @description The run identifier Review Runs assigned at admission (a UUID).
    * @pattern ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$
-   * @type string
    */
   runId: string
 }
@@ -2072,7 +1922,6 @@ export type GiveUpDisconnectedRunBody = {
   /**
    * @description Why this outcome is being given up on; recorded on every event it writes.
    * @minLength 1
-   * @type string
    */
   reason: string
 }
@@ -2103,7 +1952,6 @@ export type ResumeDisconnectedRunPath = {
   /**
    * @description The run identifier Review Runs assigned at admission (a UUID).
    * @pattern ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$
-   * @type string
    */
   runId: string
 }
@@ -2213,7 +2061,6 @@ export type GetRunNoticeHeartbeatIntervalResponseBody = GetRunNoticeHeartbeatInt
 export type ReserveInputBundleCandidatePath = {
   /**
    * @description The admitted run identifier.
-   * @type string
    */
   runId: string
 }
@@ -2231,7 +2078,6 @@ export type ReserveInputBundleCandidateStatus500 = ErrorResponse
 export type ReserveInputBundleCandidateBody = {
   /**
    * @minLength 1
-   * @type string
    */
   token: string
   reference: InputBundleReference
@@ -2266,7 +2112,6 @@ export type ReserveInputBundleCandidateResponseBody = ReserveInputBundleCandidat
 export type ListInputBundleCandidatesPath = {
   /**
    * @description The admitted run identifier.
-   * @type string
    */
   runId: string
 }
@@ -2284,7 +2129,6 @@ export type ListInputBundleCandidatesStatus500 = ErrorResponse
 export type ListInputBundleCandidatesBody = {
   /**
    * @minLength 1
-   * @type string
    */
   token: string
 }
@@ -2312,7 +2156,6 @@ export type ListInputBundleCandidatesResponseBody = ListInputBundleCandidatesSta
 export type SettleInputBundleCandidatePath = {
   /**
    * @description The admitted run identifier.
-   * @type string
    */
   runId: string
 }
@@ -2330,12 +2173,10 @@ export type SettleInputBundleCandidateStatus500 = ErrorResponse
 export type SettleInputBundleCandidateBody = {
   /**
    * @minLength 1
-   * @type string
    */
   token: string
   /**
    * @pattern ^sha256:[0-9a-f]{64}$
-   * @type string
    */
   digest: string
   status: 'present' | 'abandoned'

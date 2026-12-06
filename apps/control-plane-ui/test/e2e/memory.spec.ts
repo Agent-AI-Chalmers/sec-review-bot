@@ -14,7 +14,10 @@ test(
     const dialog = page.getByRole('dialog', { name: 'Edit memory files' })
     const editor = dialog.getByRole('textbox', { name: 'Workspace editor' })
     const content = 'A repository-specific observation. '.repeat(20)
-    await editor.fill(content)
+    // Type through the keyboard so CodeMirror's input handling is exercised.
+    await editor.click()
+    await editor.press('ControlOrMeta+A')
+    await page.keyboard.insertText(content)
     await expect(editor).toHaveText(content)
     await expect(editor.locator('.cm-line')).toHaveCount(1)
 

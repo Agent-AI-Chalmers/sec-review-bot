@@ -17,16 +17,16 @@
     "test": "vitest run"
   },
   "dependencies": {
-    "@kubb/core": "5.26.0",
-    "@kubb/plugin-ts": "5.7.3",
-    "kubb": "5.26.0",
-    "oxfmt": "0.80.0",
+    "@kubb/core": "5.32.0",
+    "@kubb/plugin-ts": "6.0.8",
+    "kubb": "5.32.0",
+    "oxfmt": "0.81.0",
     "yaml": "2.9.1"
   },
   "devDependencies": {
     "@types/node": "^26.6.11",
-    "oxlint": "1.95.0",
-    "oxlint-tsgolint": "7.0.2008",
+    "oxlint": "1.96.0",
+    "oxlint-tsgolint": "7.0.2009",
     "tsx": "^4.23.15",
     "typescript": "7.0.2",
     "vitest": "5.1.2"

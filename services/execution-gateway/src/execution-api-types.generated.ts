@@ -9,7 +9,6 @@
 
 /**
  * @description A request to start one workflow run.
- * @type object
  */
 export type CreateRunRequest = {
   input: {
@@ -19,14 +18,12 @@ export type CreateRunRequest = {
    * @minLength 1
    * @maxLength 128
    * @pattern ^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$
-   * @type string
    */
   run_id: string
 }
 
 /**
  * @description The Execution's public projection of one stored execution archive.
- * @type object
  */
 export type ExecutionArchive = {
   digest: string
@@ -41,7 +38,6 @@ export type ExecutionArchive = {
  * The Execution API provider only attaches this once a run reaches a terminal state, and reports a failed
  * upload as a status rather than an error, because archive storage is execution metadata and not
  * the business result.
- * @type object
  */
 export type ExecutionArtifactStorage = {
   artifact?: ExecutionArchive | null
@@ -52,13 +48,11 @@ export type ExecutionArtifactStorage = {
 
 /**
  * @description The envelope every execution error carries.
- * @type object
  */
 export type ExecutionError = {
   category: 'input' | 'workflow' | 'llm' | 'runtime' | 'internal'
   /**
    * @description Stable machine-readable error code.
-   * @type string
    */
   code: string
   details?: {
@@ -72,12 +66,10 @@ export type ExecutionError = {
  * @description An error body.
  * `run_id` and `workflow` are present when the Execution API provider already knows which run the request
  * concerned, so a caller can attribute a failure without echoing its own request back.
- * @type object
  */
 export type ExecutionErrorResponse = {
   /**
    * @description The envelope every execution error carries.
-   * @type object
    */
   error: ExecutionError
   run_id?: string | null
@@ -93,7 +85,6 @@ export type HealthResponse = {
  * Optional result, diagnostic, and post-processing fields are omitted rather
  * than null until they exist, which is why the route serializes with
  * `exclude_none`.
- * @type object
  */
 export type RunResponse = {
   artifact_storage?: ExecutionArtifactStorage | null
@@ -109,7 +100,6 @@ export type RunResponse = {
 
 /**
  * @description Which runs a status query wants status tokens for.
- * @type object
  */
 export type RunStatusQuery = {
   run_ids: string[]
@@ -119,19 +109,16 @@ export type RunStatusQuery = {
  * @description One run's status, without its record.
  * A polling caller asks whether anything changed far more often than it needs results, so
  * this carries no result: the full record is fetched once per terminal run.
- * @type object
  */
 export type RunStatusToken = {
   /**
    * @minLength 1
    * @maxLength 128
    * @pattern ^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$
-   * @type string
    */
   run_id: string
   /**
    * @description The run's status as the workflow gateway reports it.
-   * @type string
    */
   status: string
 }
@@ -139,7 +126,6 @@ export type RunStatusToken = {
 export type RunStatusResponse = {
   /**
    * @description Requested run IDs the Execution API provider holds no record for.
-   * @type array
    */
   missing: string[]
   runs: RunStatusToken[]
@@ -151,7 +137,6 @@ export type HealthStatus200 = HealthResponse
  * @description An error body.
  * `run_id` and `workflow` are present when the Execution API provider already knows which run the request
  * concerned, so a caller can attribute a failure without echoing its own request back.
- * @type object
  */
 export type HealthStatus500 = ExecutionErrorResponse
 
@@ -178,7 +163,6 @@ export type GetRunStatusesStatus200 = RunStatusResponse
  * @description An error body.
  * `run_id` and `workflow` are present when the Execution API provider already knows which run the request
  * concerned, so a caller can attribute a failure without echoing its own request back.
- * @type object
  */
 export type GetRunStatusesStatus400 = ExecutionErrorResponse
 
@@ -186,7 +170,6 @@ export type GetRunStatusesStatus400 = ExecutionErrorResponse
  * @description An error body.
  * `run_id` and `workflow` are present when the Execution API provider already knows which run the request
  * concerned, so a caller can attribute a failure without echoing its own request back.
- * @type object
  */
 export type GetRunStatusesStatus413 = ExecutionErrorResponse
 
@@ -194,13 +177,11 @@ export type GetRunStatusesStatus413 = ExecutionErrorResponse
  * @description An error body.
  * `run_id` and `workflow` are present when the Execution API provider already knows which run the request
  * concerned, so a caller can attribute a failure without echoing its own request back.
- * @type object
  */
 export type GetRunStatusesStatus500 = ExecutionErrorResponse
 
 /**
  * @description Which runs a status query wants status tokens for.
- * @type object
  */
 export type GetRunStatusesBody = RunStatusQuery
 
@@ -226,7 +207,6 @@ export type GetRunStatusesResponseBody = GetRunStatusesStatus200
 export type GetRunPath = {
   /**
    * @pattern ^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$
-   * @type string
    */
   run_id: string
 }
@@ -236,7 +216,6 @@ export type GetRunPath = {
  * Optional result, diagnostic, and post-processing fields are omitted rather
  * than null until they exist, which is why the route serializes with
  * `exclude_none`.
- * @type object
  */
 export type GetRunStatus200 = RunResponse
 
@@ -244,7 +223,6 @@ export type GetRunStatus200 = RunResponse
  * @description An error body.
  * `run_id` and `workflow` are present when the Execution API provider already knows which run the request
  * concerned, so a caller can attribute a failure without echoing its own request back.
- * @type object
  */
 export type GetRunStatus404 = ExecutionErrorResponse
 
@@ -252,7 +230,6 @@ export type GetRunStatus404 = ExecutionErrorResponse
  * @description An error body.
  * `run_id` and `workflow` are present when the Execution API provider already knows which run the request
  * concerned, so a caller can attribute a failure without echoing its own request back.
- * @type object
  */
 export type GetRunStatus500 = ExecutionErrorResponse
 
@@ -283,7 +260,6 @@ export type CreateRunPath = {
  * Optional result, diagnostic, and post-processing fields are omitted rather
  * than null until they exist, which is why the route serializes with
  * `exclude_none`.
- * @type object
  */
 export type CreateRunStatus202 = RunResponse
 
@@ -291,7 +267,6 @@ export type CreateRunStatus202 = RunResponse
  * @description An error body.
  * `run_id` and `workflow` are present when the Execution API provider already knows which run the request
  * concerned, so a caller can attribute a failure without echoing its own request back.
- * @type object
  */
 export type CreateRunStatus400 = ExecutionErrorResponse
 
@@ -299,7 +274,6 @@ export type CreateRunStatus400 = ExecutionErrorResponse
  * @description An error body.
  * `run_id` and `workflow` are present when the Execution API provider already knows which run the request
  * concerned, so a caller can attribute a failure without echoing its own request back.
- * @type object
  */
 export type CreateRunStatus409 = ExecutionErrorResponse
 
@@ -307,7 +281,6 @@ export type CreateRunStatus409 = ExecutionErrorResponse
  * @description An error body.
  * `run_id` and `workflow` are present when the Execution API provider already knows which run the request
  * concerned, so a caller can attribute a failure without echoing its own request back.
- * @type object
  */
 export type CreateRunStatus413 = ExecutionErrorResponse
 
@@ -315,13 +288,11 @@ export type CreateRunStatus413 = ExecutionErrorResponse
  * @description An error body.
  * `run_id` and `workflow` are present when the Execution API provider already knows which run the request
  * concerned, so a caller can attribute a failure without echoing its own request back.
- * @type object
  */
 export type CreateRunStatus500 = ExecutionErrorResponse
 
 /**
  * @description A request to start one workflow run.
- * @type object
  */
 export type CreateRunBody = CreateRunRequest
 

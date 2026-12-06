@@ -62,7 +62,7 @@ interface SuggestionManifest {
 
 interface SuggestionPublishedResult {
   published_at: string
-  review_id: number
+  review_id: number | string
   html_url: string
   state: string
   count: number

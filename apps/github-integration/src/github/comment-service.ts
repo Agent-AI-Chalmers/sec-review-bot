@@ -3,10 +3,11 @@ import type { Octokit } from 'octokit'
 import { wasAuthoredByCurrentAppBot } from './github-app-metadata-service.js'
 import { asErrorWithResponse } from '../utils/error-utils.js'
 
-/** A single pull-request review, as the SDK returns it. */
-type GitHubPullRequestReview = Awaited<
-  ReturnType<Octokit['rest']['pulls']['listReviews']>
->['data'][number]
+/** SDK publication fields with the ID widened to a JSON-safe number or string. */
+type GitHubPullRequestReview = Pick<
+  Awaited<ReturnType<Octokit['rest']['pulls']['listReviews']>>['data'][number],
+  'html_url' | 'state'
+> & { id: number | string }
 
 export type ReviewCommentSide = 'LEFT' | 'RIGHT'
 export type PullRequestReviewEvent = 'APPROVE' | 'COMMENT' | 'REQUEST_CHANGES'
@@ -23,15 +24,10 @@ interface CreateIssueCommentUnlessMarkerExistsArgs extends CreateIssueCommentArg
   assert_publication_claim: () => Promise<void>
 }
 
-interface IssueCommentSummary {
-  id: number
-  body?: string | null
-  html_url: string
-  user?: {
-    login?: string
-    type?: string
-  } | null
-}
+type IssueCommentSummary = Pick<
+  Awaited<ReturnType<Octokit['rest']['issues']['createComment']>>['data'],
+  'html_url'
+> & { id: number | string }
 
 export interface PullRequestReviewCommentInput {
   path: string
@@ -60,6 +56,12 @@ interface CreatePullRequestReviewUnlessMarkerExistsArgs extends CreatePullReques
 // Bound the final payload, including the retry marker and truncation notice.
 const MAX_COMMENT_BODY_LENGTH = 65_536
 const HTML_ESCAPES: Partial<Record<string, string>> = { '&': '&amp;', '<': '&lt;', '>': '&gt;' }
+
+// Octokit preserves oversized GitHub IDs as bigint; publication artifacts and
+// Review Runs transport use JSON, so keep those IDs losslessly as strings.
+function publicationId(id: number | bigint): number | string {
+  return typeof id === 'bigint' ? id.toString() : id
+}
 
 function boundedCommentBody(body: string, marker = ''): string {
   if (body.length <= MAX_COMMENT_BODY_LENGTH) {
@@ -118,7 +120,7 @@ async function createIssueComment(
   octokit: Octokit,
   { owner_login, repo_name, issue_number, body }: CreateIssueCommentArgs,
   assertPublicationClaim: () => Promise<void>
-): Promise<{ id: number; html_url: string }> {
+): Promise<IssueCommentSummary> {
   await assertPublicationClaim()
   const response = await octokit.rest.issues.createComment({
     owner: owner_login,
@@ -127,7 +129,7 @@ async function createIssueComment(
     body
   })
 
-  return response.data
+  return { id: publicationId(response.data.id), html_url: response.data.html_url }
 }
 
 export async function findIssueCommentByMarker(
@@ -159,7 +161,7 @@ export async function findIssueCommentByMarker(
         continue
       }
       if (typeof comment.body === 'string' && comment.body.includes(marker)) {
-        return comment
+        return { id: publicationId(comment.id), html_url: comment.html_url }
       }
     }
 
@@ -181,7 +183,7 @@ export async function createIssueCommentUnlessMarkerExists(
     marker,
     assert_publication_claim
   }: CreateIssueCommentUnlessMarkerExistsArgs
-): Promise<{ id: number; html_url: string; reused: boolean }> {
+): Promise<IssueCommentSummary & { reused: boolean }> {
   const existing = await findIssueCommentByMarker(octokit, {
     owner_login,
     repo_name,
@@ -223,7 +225,7 @@ async function createPullRequestReview(
   }: CreatePullRequestReviewArgs & {
     assert_publication_claim: () => Promise<void>
   }
-): Promise<{ id: number; html_url: string; state: string }> {
+): Promise<GitHubPullRequestReview> {
   const request = {
     owner: owner_login,
     repo: repo_name,
@@ -250,7 +252,11 @@ async function createPullRequestReview(
     })
   }
 
-  return response.data
+  return {
+    id: publicationId(response.data.id),
+    html_url: response.data.html_url,
+    state: response.data.state
+  }
 }
 
 export async function findPullRequestReviewByMarker(
@@ -285,7 +291,7 @@ export async function findPullRequestReviewByMarker(
         continue
       }
       if (typeof review.body === 'string' && review.body.includes(marker)) {
-        return review
+        return { id: publicationId(review.id), html_url: review.html_url, state: review.state }
       }
     }
 
@@ -300,7 +306,7 @@ export async function findPullRequestReviewByMarker(
 export async function createPullRequestReviewUnlessMarkerExists(
   octokit: Octokit,
   args: CreatePullRequestReviewUnlessMarkerExistsArgs
-): Promise<{ id: number; html_url: string; state: string; reused: boolean }> {
+): Promise<GitHubPullRequestReview & { reused: boolean }> {
   const existing = await findPullRequestReviewByMarker(octokit, args)
   if (existing !== null) {
     // A run marker is the durable publication identity when a GitHub response is lost.

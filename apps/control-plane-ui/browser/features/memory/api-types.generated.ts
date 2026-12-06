@@ -7,22 +7,18 @@
 export type ArtifactReference = {
   /**
    * @pattern ^s3://
-   * @type string
    */
   uri: string
   /**
    * @pattern ^sha256:[0-9a-f]{64}$
-   * @type string
    */
   digest: string
   /**
    * @minLength 1
-   * @type string
    */
   media_type: string
   /**
    * @minimum 0
-   * @type integer
    */
   size_bytes: number
 }
@@ -30,14 +26,12 @@ export type ArtifactReference = {
 /**
  * @minLength 1
  * @pattern ^[A-Za-z0-9._:-]+$
- * @type string
  */
 export type ExtractionId = string
 
 /**
  * @minLength 1
  * @pattern ^[A-Za-z0-9._:-]+$
- * @type string
  */
 export type OperationId = string
 
@@ -45,7 +39,6 @@ export type Actor = {
   kind: 'user' | 'service'
   /**
    * @minLength 1
-   * @type string
    */
   id: string
 }
@@ -53,12 +46,10 @@ export type Actor = {
 export type ExtractionObservation = {
   /**
    * @minLength 1
-   * @type string
    */
   observation_id: string
   /**
    * @minLength 1
-   * @type string
    */
   body_markdown: string
 }
@@ -67,27 +58,22 @@ export type ExtractionRegistration = {
   /**
    * @minLength 1
    * @pattern ^[A-Za-z0-9._:-]+$
-   * @type string
    */
   extraction_id: ExtractionId
   /**
    * @minLength 1
-   * @type string
    */
   source_workflow: string
   /**
    * @minLength 1
-   * @type string
    */
   source_run_id: string
   /**
    * @minLength 1
-   * @type string
    */
   source_unit_id: string
   /**
    * @pattern ^sha256:[0-9a-f]{64}$
-   * @type string
    */
   execution_archive_digest: string
   trajectory_reference: ArtifactReference
@@ -113,44 +99,37 @@ export type AutomaticVersionPublicationOwner = {
   /**
    * @minLength 1
    * @pattern ^[A-Za-z0-9._:-]+$
-   * @type string
    */
   operation_id: string
 }
 
 /**
  * @description What the maintainer did with one consumed observation and why.
- * @type object
  */
 export type ObservationDecision = {
   /**
    * @minLength 1
-   * @type string
    */
   observation_id: string
   action: 'added' | 'merged' | 'skipped' | 'conflict'
   /**
    * @description Memory topic paths edited for this decision; empty only for skipped.
-   * @type array
    */
   topics: string[]
   /**
    * @minLength 1
    * @maxLength 2000
-   * @type string
    */
   reason: string
 }
 
 /**
  * @description Maintainer account of an automatic version. Learning reports carry exactly one decision per consumed observation; reorganization reports carry none.
- * @type object
  */
 export type MaintenanceReport = {
   /**
    * @minLength 1
    * @maxLength 4000
-   * @type string
    */
   summary: string
   observation_decisions: ObservationDecision[]
@@ -161,34 +140,29 @@ export type LearningVersionSource = {
   /**
    * @minLength 1
    * @pattern ^[A-Za-z0-9._:-]+$
-   * @type string
    */
   operation_id: OperationId
   observation_ids: ExtractionId[]
   trajectory_reference: ArtifactReference
   /**
    * @description Maintainer account of an automatic version. Learning reports carry exactly one decision per consumed observation; reorganization reports carry none.
-   * @type object
    */
   maintenance_report: MaintenanceReport
 }
 
 /**
  * @description A maintainer-only curation of existing memory that consumes no observations.
- * @type object
  */
 export type ReorganizationVersionSource = {
   kind: 'reorganization'
   /**
    * @minLength 1
    * @pattern ^[A-Za-z0-9._:-]+$
-   * @type string
    */
   operation_id: OperationId
   trajectory_reference: ArtifactReference
   /**
    * @description Maintainer account of an automatic version. Learning reports carry exactly one decision per consumed observation; reorganization reports carry none.
-   * @type object
    */
   maintenance_report: MaintenanceReport
 }
@@ -198,7 +172,6 @@ export type ManualVersionCreationSource = {
   /**
    * @minLength 1
    * @pattern ^[A-Za-z0-9._:-]+$
-   * @type string
    */
   operation_id: OperationId
 }
@@ -207,7 +180,6 @@ export type MemoryTreeVersionCreation = {
   /**
    * @description Active version that must still be current for this compare-and-swap commit.
    * @minimum 0
-   * @type integer
    */
   expected_active_version: number
   memory_tree_reference: ArtifactReference
@@ -232,27 +204,22 @@ export type ExtractionRecord = {
   /**
    * @minLength 1
    * @pattern ^[A-Za-z0-9._:-]+$
-   * @type string
    */
   extraction_id: ExtractionId
   /**
    * @minLength 1
-   * @type string
    */
   source_workflow: string
   /**
    * @minLength 1
-   * @type string
    */
   source_run_id: string
   /**
    * @minLength 1
-   * @type string
    */
   source_unit_id: string
   /**
    * @pattern ^sha256:[0-9a-f]{64}$
-   * @type string
    */
   execution_archive_digest: string
   trajectory_reference: ArtifactReference
@@ -260,7 +227,6 @@ export type ExtractionRecord = {
   /**
    * @description
    * Format: `date-time`
-   * @type string
    */
   created_at: string
 }
@@ -273,39 +239,32 @@ export type ExtractionList = {
 export type ObservationRecord = {
   /**
    * @minLength 1
-   * @type string
    */
   observation_id: string
   /**
    * @minLength 1
    * @pattern ^[A-Za-z0-9._:-]+$
-   * @type string
    */
   extraction_id: ExtractionId
   /**
    * @minLength 1
-   * @type string
    */
   source_run_id: string
   /**
    * @minLength 1
-   * @type string
    */
   source_unit_id: string
   /**
    * @minLength 1
-   * @type string
    */
   body_markdown: string
   /**
    * @minimum 1
-   * @type integer
    */
   consumed_version: number | null
   /**
    * @description
    * Format: `date-time`
-   * @type string
    */
   created_at: string
 }
@@ -318,13 +277,11 @@ export type ObservationList = {
 export type ObservationBacklog = {
   /**
    * @minimum 0
-   * @type integer
    */
   pending_count: number
   /**
    * @description
    * Format: `date-time`
-   * @type string
    */
   oldest_pending_created_at: string | null
 }
@@ -332,38 +289,31 @@ export type ObservationBacklog = {
 export type CatalogOverviewTotals = {
   /**
    * @minimum 0
-   * @type integer
    */
   completed_extraction_count: number
   /**
    * @minimum 0
-   * @type integer
    */
   extracted_unit_count: number
   /**
    * @minimum 0
-   * @type integer
    */
   units_with_observation_count: number
   /**
    * @description Distinct source run/unit pairs whose completed extractions have never produced an observation.
    * @minimum 0
-   * @type integer
    */
   units_without_observation_count: number
   /**
    * @minimum 0
-   * @type integer
    */
   observation_count: number
   /**
    * @minimum 0
-   * @type integer
    */
   pending_observation_count: number
   /**
    * @minimum 0
-   * @type integer
    */
   consumed_observation_count: number
 }
@@ -373,17 +323,14 @@ export type CatalogOverviewPoint = {
    * @description Inclusive UTC start date of the day or month represented by this point.
    *
    * Format: `date`
-   * @type string
    */
   period_start: string
   /**
    * @minimum 0
-   * @type integer
    */
   extracted_unit_count: number
   /**
    * @minimum 0
-   * @type integer
    */
   units_with_observation_count: number
 }
@@ -391,22 +338,18 @@ export type CatalogOverviewPoint = {
 export type CatalogOverviewWorkflow = {
   /**
    * @minLength 1
-   * @type string
    */
   source_workflow: string
   /**
    * @minimum 0
-   * @type integer
    */
   extracted_unit_count: number
   /**
    * @minimum 0
-   * @type integer
    */
   units_with_observation_count: number
   /**
    * @minimum 0
-   * @type integer
    */
   units_without_observation_count: number
 }
@@ -421,12 +364,10 @@ export type CatalogOverview = {
 export type LearningObservation = {
   /**
    * @minLength 1
-   * @type string
    */
   observation_id: string
   /**
    * @minLength 1
-   * @type string
    */
   body_markdown: string
 }
@@ -435,7 +376,6 @@ export type LearningInput = {
   /**
    * @description Active version that must still be current when this learning input is committed.
    * @minimum 0
-   * @type integer
    */
   expected_active_version: number
   active_memory_tree_reference: ArtifactReference | null
@@ -451,7 +391,6 @@ export type ManualVersionSource = {
   /**
    * @minLength 1
    * @pattern ^[A-Za-z0-9._:-]+$
-   * @type string
    */
   operation_id: OperationId
   actor: Actor
@@ -466,7 +405,6 @@ export type MemoryTreeVersionCreationResult = {
   created: boolean
   /**
    * @minimum 1
-   * @type integer
    */
   version: number
   source:
@@ -475,7 +413,6 @@ export type MemoryTreeVersionCreationResult = {
         /**
          * @minLength 1
          * @pattern ^[A-Za-z0-9._:-]+$
-         * @type string
          */
         operation_id: OperationId
       }
@@ -484,7 +421,6 @@ export type MemoryTreeVersionCreationResult = {
         /**
          * @minLength 1
          * @pattern ^[A-Za-z0-9._:-]+$
-         * @type string
          */
         operation_id: OperationId
       }
@@ -493,7 +429,6 @@ export type MemoryTreeVersionCreationResult = {
         /**
          * @minLength 1
          * @pattern ^[A-Za-z0-9._:-]+$
-         * @type string
          */
         operation_id: OperationId
       }
@@ -502,7 +437,6 @@ export type MemoryTreeVersionCreationResult = {
 export type MemoryTree = {
   /**
    * @minimum 0
-   * @type integer
    */
   version: number
   memory_tree_reference: ArtifactReference | null
@@ -511,13 +445,11 @@ export type MemoryTree = {
 export type MemoryTreeVersion = {
   /**
    * @minimum 1
-   * @type integer
    */
   version: number
   /**
    * @description Version that was active when this version was created; null for the first version.
    * @minimum 1
-   * @type integer
    */
   predecessor_version: number | null
   memory_tree_reference: ArtifactReference
@@ -525,7 +457,6 @@ export type MemoryTreeVersion = {
   /**
    * @description
    * Format: `date-time`
-   * @type string
    */
   created_at: string
 }
@@ -534,17 +465,14 @@ export type MemoryTreeRestoreOperation = {
   /**
    * @minLength 1
    * @pattern ^[A-Za-z0-9._:-]+$
-   * @type string
    */
   operation_id: OperationId
   /**
    * @minimum 1
-   * @type integer
    */
   expected_active_version: number
   /**
    * @minimum 1
-   * @type integer
    */
   restored_version: number
 }
@@ -553,13 +481,11 @@ export type MemoryTreeRestoreOperationResult = {
   created: boolean
   /**
    * @minimum 1
-   * @type integer
    */
   active_version: number
   /**
    * @minLength 1
    * @pattern ^[A-Za-z0-9._:-]+$
-   * @type string
    */
   operation_id: OperationId
 }
@@ -568,31 +494,26 @@ export type MemoryTreeVersionList = {
   versions: MemoryTreeVersion[]
   /**
    * @minimum 1
-   * @type integer
    */
   next_before_version: number | null
 }
 
 /**
  * @description Admission state for new learning and reorganization version commits. Pausing does not cancel running work or block manual versions, restores, extraction registration, artifact publication, or successful-operation replays.
- * @type object
  */
 export type MemoryTreeAutomation = {
   /**
    * @description Whether new learning and reorganization versions may commit; this is not a worker execution status.
-   * @type string
    */
   state: 'enabled' | 'paused'
   /**
    * @minimum 0
-   * @type integer
    */
   version: number
   changed_by: Actor
   /**
    * @description
    * Format: `date-time`
-   * @type string
    */
   changed_at: string
 }
@@ -601,12 +522,10 @@ export type MemoryTreeAutomationOperation = {
   /**
    * @minLength 1
    * @pattern ^[A-Za-z0-9._:-]+$
-   * @type string
    */
   operation_id: OperationId
   /**
    * @minimum 0
-   * @type integer
    */
   expected_version: number
 }
@@ -615,7 +534,6 @@ export type MemoryTreeAutomationOperationResult = {
   created: boolean
   /**
    * @description Admission state for new learning and reorganization version commits. Pausing does not cancel running work or block manual versions, restores, extraction registration, artifact publication, or successful-operation replays.
-   * @type object
    */
   automation: MemoryTreeAutomation
 }
@@ -660,22 +578,18 @@ export type HealthResponseBody = HealthStatus200
 export type ListExtractionsQuery = {
   /**
    * @minLength 1
-   * @type string | undefined
    */
   cursor?: string
   /**
    * @pattern ^(?:[1-9]|[1-9][0-9]|100)$
-   * @type string | undefined
    */
   limit?: string
   /**
    * @minLength 1
-   * @type string | undefined
    */
   source_workflow?: string
   /**
    * @minLength 1
-   * @type string | undefined
    */
   source_run_id?: string
   has_observation?: 'true' | 'false'
@@ -747,7 +661,6 @@ export type GetExtractionPath = {
   /**
    * @minLength 1
    * @pattern ^[A-Za-z0-9._:-]+$
-   * @type string
    */
   extraction_id: ExtractionId
 }
@@ -809,18 +722,15 @@ export type GetObservationBacklogResponseBody = GetObservationBacklogStatus200
 export type ListObservationsQuery = {
   /**
    * @minLength 1
-   * @type string | undefined
    */
   cursor?: string
   /**
    * @pattern ^(?:[1-9]|[1-9][0-9]|100)$
-   * @type string | undefined
    */
   limit?: string
   status?: 'pending' | 'consumed'
   /**
    * @pattern ^[1-9][0-9]*$
-   * @type string | undefined
    */
   consumed_version?: string
 }
@@ -855,7 +765,6 @@ export type ListObservationsResponseBody = ListObservationsStatus200
 export type GetCatalogOverviewQuery = {
   /**
    * @default '30d'
-   * @type string | undefined
    */
   range?: '30d' | '90d' | 'all'
 }
@@ -887,7 +796,6 @@ export type GetCatalogOverviewResponseBody = GetCatalogOverviewStatus200
 export type GetLearningInputQuery = {
   /**
    * @pattern ^(?:[1-9]|[1-9][0-9]|100)$
-   * @type string
    */
   limit: string
 }
@@ -966,12 +874,10 @@ export type CreateMemoryTreeVersionResponseBody =
 export type ListMemoryTreeVersionsQuery = {
   /**
    * @pattern ^[1-9][0-9]*$
-   * @type string | undefined
    */
   before_version?: string
   /**
    * @pattern ^(?:[1-9]|[1-9][0-9]|100)$
-   * @type string | undefined
    */
   limit?: string
 }
@@ -1067,7 +973,6 @@ export type RestoreMemoryTreeResponseBody = RestoreMemoryTreeStatus200 | Restore
 
 /**
  * @description Admission state for new learning and reorganization version commits. Pausing does not cancel running work or block manual versions, restores, extraction registration, artifact publication, or successful-operation replays.
- * @type object
  */
 export type GetMemoryTreeAutomationStatus200 = MemoryTreeAutomation
 
@@ -1176,7 +1081,6 @@ export type ResumeMemoryTreeAutomationResponseBody =
 export type GetMemoryTreeVersionPath = {
   /**
    * @pattern ^[1-9][0-9]*$
-   * @type string
    */
   version: string
 }
@@ -1285,7 +1189,6 @@ export type ListExtractionPublicationsPath = {
   /**
    * @minLength 1
    * @pattern ^[A-Za-z0-9._:-]+$
-   * @type string
    */
   extraction_id: string
 }
@@ -1424,7 +1327,6 @@ export type ListVersionPublicationsPath = {
   /**
    * @minLength 1
    * @pattern ^[A-Za-z0-9._:-]+$
-   * @type string
    */
   owner_id: string
 }
