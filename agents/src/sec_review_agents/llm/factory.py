@@ -59,6 +59,8 @@ def _build_openai_chat_model(
     }
     if deployment.temperature is not None:
         kwargs["temperature"] = deployment.temperature
+    if deployment.streaming:
+        kwargs["streaming"] = True
     if deployment.api_base:
         kwargs["base_url"] = deployment.api_base
     if deployment.api_version:
@@ -94,6 +96,8 @@ def _build_anthropic_chat_model(
     }
     if deployment.temperature is not None:
         kwargs["temperature"] = deployment.temperature
+    if deployment.streaming:
+        kwargs["streaming"] = True
     if DEFAULT_ANTHROPIC_MAX_TOKENS is not None:
         kwargs["max_tokens_to_sample"] = DEFAULT_ANTHROPIC_MAX_TOKENS
     if deployment.api_base:
@@ -124,6 +128,8 @@ def _build_google_chat_model(
     }
     if deployment.temperature is not None:
         kwargs["temperature"] = deployment.temperature
+    if deployment.streaming:
+        kwargs["streaming"] = True
     if timeout_seconds is not None and timeout_seconds > 0:
         kwargs["timeout"] = timeout_seconds
     if deployment.api_base:

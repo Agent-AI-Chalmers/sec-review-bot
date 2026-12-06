@@ -6,12 +6,17 @@ from unittest.mock import patch
 
 import httpx
 import pytest
-from langchain_core.messages import AIMessage
+from langchain.agents.middleware import AgentState
+from langchain_core.messages import AIMessage, HumanMessage
 from langchain_openai import ChatOpenAI
+from langgraph.runtime import Runtime
 from pydantic import SecretStr
 
 from sec_review_agents.runtime.model_turn_diagnostics import (
     ModelTurnDiagnosticsMiddleware,
+)
+from sec_review_agents.runtime.summarization_middleware import (
+    create_summarization_middleware,
 )
 
 
@@ -138,4 +143,79 @@ async def test_v2_events_keep_finish_reason_in_empty_turn_diagnostics(
     assert (
         log.call_args.kwargs["response_metadata"]["normalized_finish_reason"]
         == normalized
+    )
+
+
+@pytest.mark.parametrize("async_call", [False, True])
+@pytest.mark.asyncio
+async def test_streaming_deployment_compacts_context_on_stream_only_endpoint(
+    async_call: bool,
+) -> None:
+    """Summarization tags its call no-stream; the model's `streaming` field must still win."""
+    summary = "The accepted repair validates same-origin redirect targets."
+    chunk = {
+        "id": "chatcmpl-summary",
+        "object": "chat.completion.chunk",
+        "created": 0,
+        "model": "gpt-4.1",
+        "choices": [
+            {
+                "index": 0,
+                "delta": {"role": "assistant", "content": summary},
+                "finish_reason": "stop",
+            }
+        ],
+    }
+    stream_flags: list[object] = []
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        stream_flags.append(json.loads(request.content).get("stream"))
+        if stream_flags[-1] is not True:
+            return httpx.Response(
+                400, json={"error": {"message": "This endpoint requires stream=true."}}
+            )
+        return httpx.Response(
+            200,
+            headers={"content-type": "text/event-stream"},
+            content=f"data: {json.dumps(chunk)}\n\ndata: [DONE]\n\n",
+        )
+
+    with httpx.Client(transport=httpx.MockTransport(handle)) as sync_client:
+        async with httpx.AsyncClient(
+            transport=httpx.MockTransport(handle)
+        ) as async_client:
+            model = ChatOpenAI(
+                model="gpt-4.1",
+                api_key=SecretStr("test"),
+                base_url="https://example.test/v1",
+                max_retries=0,
+                streaming=True,
+                http_client=sync_client,
+                http_async_client=async_client,
+            )
+            with patch(
+                "sec_review_agents.runtime.summarization_middleware.resolve_bound_deployment_max_input_tokens",
+                return_value=500,
+            ):
+                middleware = create_summarization_middleware(
+                    agent_name="stream-only-summary-probe", model=model
+                )
+            state: AgentState = {
+                "messages": [
+                    HumanMessage(content="redirect evidence " * 800),
+                    HumanMessage(content="Continue verification."),
+                ]
+            }
+            update = (
+                await middleware.abefore_model(state, Runtime())
+                if async_call
+                else middleware.before_model(state, Runtime())
+            )
+
+    assert stream_flags == [True]
+    assert update is not None
+    assert any(
+        summary in message.content
+        for message in update["messages"]
+        if isinstance(message, HumanMessage)
     )

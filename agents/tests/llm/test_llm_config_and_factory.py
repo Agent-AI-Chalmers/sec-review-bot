@@ -646,3 +646,59 @@ def test_create_chat_model_reads_config_document_once(tmp_path: Path) -> None:
 
     assert type(model).__name__ == "ChatAnthropic"
     load_config_document.assert_called_once_with(required=False)
+
+
+@pytest.mark.parametrize(
+    "model_id",
+    ["openai/example", "anthropic/example", "google/example"],
+)
+@pytest.mark.parametrize(
+    ("option", "expected"), [("streaming = true", True), ("", None)]
+)
+def test_deployment_streaming_is_set_only_when_configured(
+    tmp_path: Path, model_id: str, option: str, expected: bool | None
+) -> None:
+    """An explicit model `streaming` field forces even untagged internal calls to stream."""
+    config_path = _write_toml(
+        tmp_path,
+        f"""
+        [[deployments]]
+        name = "probe"
+        model = "{model_id}"
+        max_input_tokens = 1000
+        api_key = "key"
+        {option}
+        """,
+    )
+
+    with patch.dict(
+        os.environ, {"MODEL_PROVIDERS_CONFIG_TOML": config_path}, clear=True
+    ):
+        model = create_chat_model_from_deployment(build_chat_deployments()[0])
+
+    if expected is None:
+        assert "streaming" not in model.model_fields_set
+    else:
+        assert model.streaming is expected
+
+
+def test_deployment_config_rejects_non_boolean_streaming(tmp_path: Path) -> None:
+    config_path = _write_toml(
+        tmp_path,
+        """
+        [[deployments]]
+        name = "invalid_streaming"
+        model = "openai/example"
+        max_input_tokens = 1000
+        api_key = "key"
+        streaming = "true"
+        """,
+    )
+
+    with (
+        patch.dict(
+            os.environ, {"MODEL_PROVIDERS_CONFIG_TOML": config_path}, clear=True
+        ),
+        pytest.raises(ValueError, match="streaming must be a boolean"),
+    ):
+        build_chat_deployments()
