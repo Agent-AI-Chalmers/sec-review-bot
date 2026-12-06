@@ -14,16 +14,17 @@ from sec_review_agents.llm.factory import create_chat_model_from_deployment
 
 def _config(tmp_path: Path, model: str, option: str) -> str:
     path = tmp_path / "providers.toml"
-    path.write_text(f"""[[deployments]]
-name = "probe"
-model = "{model}"
-max_input_tokens = 1000
-api_key = "local-dummy-key"
-api_base = "https://routing.invalid/v1"
-max_retries = 0
-reasoning_effort = "high"
-{option}
-""")
+    path.write_text(f"""
+        [[deployments]]
+        name = "probe"
+        model = "{model}"
+        max_input_tokens = 1000
+        api_key = "local-dummy-key"
+        api_base = "https://routing.invalid/v1"
+        max_retries = 0
+        reasoning_effort = "high"
+        {option}
+        """)
     return str(path)
 
 

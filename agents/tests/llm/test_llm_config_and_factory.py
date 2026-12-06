@@ -36,40 +36,40 @@ def _write_toml(tmp_path: Path, content: str) -> str:
 
 def _base_toml() -> str:
     return """
-[[deployments]]
-name = "openai_fast"
-model = "openai/gpt-4.1-mini"
-max_input_tokens = 1047576
-api_key = "primary-key"
-api_base = "https://primary.example/v1"
-timeout_ms = 60000
-max_retries = 3
-thinking_mode = "disabled"
-reasoning_effort = "high"
+        [[deployments]]
+        name = "openai_fast"
+        model = "openai/gpt-4.1-mini"
+        max_input_tokens = 1047576
+        api_key = "primary-key"
+        api_base = "https://primary.example/v1"
+        timeout_ms = 60000
+        max_retries = 3
+        thinking_mode = "disabled"
+        reasoning_effort = "high"
 
-[[deployments]]
-name = "anthropic_strong"
-model = "anthropic/claude-3-7-sonnet-20250219"
-max_input_tokens = 200000
-api_key = "secondary-key"
-max_retries = 4
-thinking_mode = "enabled"
-thinking_budget_tokens = 12000
-anthropic_effort = "max"
+        [[deployments]]
+        name = "anthropic_strong"
+        model = "anthropic/claude-3-7-sonnet-20250219"
+        max_input_tokens = 200000
+        api_key = "secondary-key"
+        max_retries = 4
+        thinking_mode = "enabled"
+        thinking_budget_tokens = 12000
+        anthropic_effort = "max"
 
-[[deployments]]
-name = "google_gemini"
-model = "google/gemini-2.5-pro"
-max_input_tokens = 1048576
-api_key = "google-key"
-api_base = "https://google.example"
+        [[deployments]]
+        name = "google_gemini"
+        model = "google/gemini-2.5-pro"
+        max_input_tokens = 1048576
+        api_key = "google-key"
+        api_base = "https://google.example"
 
-[agent_deployment_bindings]
-repository-discovery = "openai_fast"
-repository-triager = "openai_fast"
-issue-analyzer = "anthropic_strong"
-issue-verifier = "google_gemini"
-"""
+        [agent_deployment_bindings]
+        repository-discovery = "openai_fast"
+        repository-triager = "openai_fast"
+        issue-analyzer = "anthropic_strong"
+        issue-verifier = "google_gemini"
+        """
 
 
 def test_multi_deployment_and_agent_selection_config(tmp_path: Path) -> None:
@@ -209,16 +209,16 @@ def test_factory_allows_disabling_deployment_retries(tmp_path: Path) -> None:
     config_path = _write_toml(
         tmp_path,
         """
-[[deployments]]
-name = "anthropic_zero_retry"
-model = "anthropic/claude-3-7-sonnet-20250219"
-max_input_tokens = 200000
-api_key = "secondary-key"
-max_retries = 0
+        [[deployments]]
+        name = "anthropic_zero_retry"
+        model = "anthropic/claude-3-7-sonnet-20250219"
+        max_input_tokens = 200000
+        api_key = "secondary-key"
+        max_retries = 0
 
-[agent_deployment_bindings]
-issue-analyzer = "anthropic_zero_retry"
-""",
+        [agent_deployment_bindings]
+        issue-analyzer = "anthropic_zero_retry"
+        """,
     )
     env = {"MODEL_PROVIDERS_CONFIG_TOML": config_path}
 
@@ -244,13 +244,13 @@ def test_deployment_config_rejects_unknown_reasoning_options(
     config_path = _write_toml(
         tmp_path,
         f"""
-[[deployments]]
-name = "invalid_options"
-model = "openai/example"
-max_input_tokens = 1000
-api_key = "key"
-{field} = "{value}"
-""",
+        [[deployments]]
+        name = "invalid_options"
+        model = "openai/example"
+        max_input_tokens = 1000
+        api_key = "key"
+        {field} = "{value}"
+        """,
     )
 
     with (
@@ -338,13 +338,13 @@ def test_anthropic_enabled_thinking_requires_budget(tmp_path: Path) -> None:
     config_path = _write_toml(
         tmp_path,
         """
-[[deployments]]
-name = "anthropic_thinking"
-model = "anthropic/claude-example"
-max_input_tokens = 1000
-api_key = "key"
-thinking_mode = "enabled"
-""",
+        [[deployments]]
+        name = "anthropic_thinking"
+        model = "anthropic/claude-example"
+        max_input_tokens = 1000
+        api_key = "key"
+        thinking_mode = "enabled"
+        """,
     )
 
     with (
@@ -362,14 +362,14 @@ def test_thinking_budget_is_rejected_for_non_anthropic_provider(
     config_path = _write_toml(
         tmp_path,
         """
-[[deployments]]
-name = "openai_thinking"
-model = "openai/example"
-max_input_tokens = 1000
-api_key = "key"
-thinking_mode = "enabled"
-thinking_budget_tokens = 12000
-""",
+        [[deployments]]
+        name = "openai_thinking"
+        model = "openai/example"
+        max_input_tokens = 1000
+        api_key = "key"
+        thinking_mode = "enabled"
+        thinking_budget_tokens = 12000
+        """,
     )
 
     with (
@@ -458,12 +458,12 @@ def test_deployment_check_rejects_missing_agent_bindings(tmp_path: Path) -> None
     config_path = _write_toml(
         tmp_path,
         """
-[[deployments]]
-name = "openai_fast"
-model = "openai/gpt-4.1-mini"
-max_input_tokens = 1047576
-api_key = "primary-key"
-""",
+        [[deployments]]
+        name = "openai_fast"
+        model = "openai/gpt-4.1-mini"
+        max_input_tokens = 1047576
+        api_key = "primary-key"
+        """,
     )
     env = {"MODEL_PROVIDERS_CONFIG_TOML": config_path}
 
@@ -480,15 +480,15 @@ def test_required_agent_binding_validation_is_parameterized(tmp_path: Path) -> N
     config_path = _write_toml(
         tmp_path,
         """
-[[deployments]]
-name = "openai_fast"
-model = "openai/gpt-4.1-mini"
-max_input_tokens = 1047576
-api_key = "primary-key"
+        [[deployments]]
+        name = "openai_fast"
+        model = "openai/gpt-4.1-mini"
+        max_input_tokens = 1047576
+        api_key = "primary-key"
 
-[agent_deployment_bindings]
-issue-analyzer = "openai_fast"
-""",
+        [agent_deployment_bindings]
+        issue-analyzer = "openai_fast"
+        """,
     )
     env = {"MODEL_PROVIDERS_CONFIG_TOML": config_path}
 
@@ -532,10 +532,10 @@ def test_invalid_deployment_config_is_not_treated_as_no_model(tmp_path: Path) ->
     config_path = _write_toml(
         tmp_path,
         """
-[[deployments]]
-name = "openai_fast"
-api_key = "primary-key"
-""",
+        [[deployments]]
+        name = "openai_fast"
+        api_key = "primary-key"
+        """,
     )
     env = {"MODEL_PROVIDERS_CONFIG_TOML": config_path}
 
@@ -550,11 +550,11 @@ def test_missing_max_input_tokens_is_rejected(tmp_path: Path) -> None:
     config_path = _write_toml(
         tmp_path,
         """
-[[deployments]]
-name = "openai_fast"
-model = "openai/gpt-4.1-mini"
-api_key = "primary-key"
-""",
+        [[deployments]]
+        name = "openai_fast"
+        model = "openai/gpt-4.1-mini"
+        api_key = "primary-key"
+        """,
     )
     env = {"MODEL_PROVIDERS_CONFIG_TOML": config_path}
 
@@ -572,12 +572,12 @@ def test_non_positive_max_input_tokens_is_rejected(tmp_path: Path) -> None:
     config_path = _write_toml(
         tmp_path,
         """
-[[deployments]]
-name = "openai_fast"
-model = "openai/gpt-4.1-mini"
-max_input_tokens = 0
-api_key = "primary-key"
-""",
+        [[deployments]]
+        name = "openai_fast"
+        model = "openai/gpt-4.1-mini"
+        max_input_tokens = 0
+        api_key = "primary-key"
+        """,
     )
     env = {"MODEL_PROVIDERS_CONFIG_TOML": config_path}
 
@@ -595,11 +595,11 @@ def test_unsupported_deployment_provider_is_rejected(tmp_path: Path) -> None:
     config_path = _write_toml(
         tmp_path,
         """
-[[deployments]]
-name = "ollama_local"
-model = "ollama/qwen3"
-api_key = "local-key"
-""",
+        [[deployments]]
+        name = "ollama_local"
+        model = "ollama/qwen3"
+        api_key = "local-key"
+        """,
     )
     env = {"MODEL_PROVIDERS_CONFIG_TOML": config_path}
 
