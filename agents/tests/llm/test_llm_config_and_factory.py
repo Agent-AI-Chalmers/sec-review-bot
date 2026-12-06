@@ -277,13 +277,13 @@ def test_deployment_temperature_is_sent_only_when_configured(
     config_path = _write_toml(
         tmp_path,
         f"""
-[[deployments]]
-name = "probe"
-model = "{model_id}"
-max_input_tokens = 1000
-api_key = "key"
-{option}
-""",
+        [[deployments]]
+        name = "probe"
+        model = "{model_id}"
+        max_input_tokens = 1000
+        api_key = "key"
+        {option}
+        """,
     )
 
     with patch.dict(
@@ -316,13 +316,13 @@ def test_deployment_config_rejects_invalid_temperature(
     config_path = _write_toml(
         tmp_path,
         f"""
-[[deployments]]
-name = "invalid_temperature"
-model = "openai/example"
-max_input_tokens = 1000
-api_key = "key"
-temperature = {value}
-""",
+        [[deployments]]
+        name = "invalid_temperature"
+        model = "openai/example"
+        max_input_tokens = 1000
+        api_key = "key"
+        temperature = {value}
+        """,
     )
 
     with (
