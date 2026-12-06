@@ -395,6 +395,8 @@ def test_factory_rejects_blank_provider_model_parts() -> None:
         thinking_budget_tokens=None,
         reasoning_effort=None,
         anthropic_effort=None,
+        use_responses_api=None,
+        temperature=None,
     )
 
     with pytest.raises(ValueError, match="<provider>/<model>"):
@@ -415,6 +417,8 @@ def test_factory_rejects_negative_runtime_options() -> None:
         thinking_budget_tokens=None,
         reasoning_effort=None,
         anthropic_effort=None,
+        use_responses_api=None,
+        temperature=None,
     )
 
     with pytest.raises(ValueError, match="timeout_seconds must be >= 0"):

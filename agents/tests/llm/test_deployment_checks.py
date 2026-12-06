@@ -23,6 +23,8 @@ def _deployment() -> ChatDeploymentConfig:
         thinking_budget_tokens=None,
         reasoning_effort=None,
         anthropic_effort=None,
+        use_responses_api=None,
+        temperature=None,
     )
 
 

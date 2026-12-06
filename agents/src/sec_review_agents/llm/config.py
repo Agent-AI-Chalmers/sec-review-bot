@@ -31,10 +31,10 @@ class ChatDeploymentConfig:
     thinking_budget_tokens: int | None
     reasoning_effort: str | None  # none minimal low medium high xhigh max ultra
     anthropic_effort: str | None  # low medium high xhigh max
-    use_responses_api: bool | None = None
+    use_responses_api: bool | None
     # None omits temperature so the provider default applies; reasoning endpoints
     # may reject or ignore an explicit value.
-    temperature: float | None = None
+    temperature: float | None
 
 
 @dataclass(frozen=True)
