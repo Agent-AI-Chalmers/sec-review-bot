@@ -35,6 +35,9 @@ class ChatDeploymentConfig:
     # None omits temperature so the provider default applies; reasoning endpoints
     # may reject or ignore an explicit value.
     temperature: float | None
+    # Endpoints that accept only streamed responses need every call to stream,
+    # including internal calls such as summarization that do not stream by default.
+    streaming: bool = False
 
 
 @dataclass(frozen=True)
@@ -266,6 +269,9 @@ def _build_chat_deployments_from_payload(
         temperature = _optional_temperature(
             item, "temperature", ctx=f"deployments[{index}]"
         )
+        streaming = item.get("streaming", False)
+        if not isinstance(streaming, bool):
+            raise ValueError(f"deployments[{index}].streaming must be a boolean")
 
         if deployment_name in seen_names:
             raise ValueError(
@@ -289,6 +295,7 @@ def _build_chat_deployments_from_payload(
                 anthropic_effort=anthropic_effort,
                 use_responses_api=use_responses_api,
                 temperature=temperature,
+                streaming=streaming,
             )
         )
 

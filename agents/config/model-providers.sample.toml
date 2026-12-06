@@ -23,6 +23,9 @@ api_base = "https://your-openai-endpoint/v1"
 # Set it only where the endpoint honors it: reasoning endpoints such as GPT
 # Responses models may reject it, and DeepSeek ignores it in thinking mode.
 # temperature = 0.0
+# Set to true for endpoints that accept only streamed responses (stream=true).
+# Every model call then streams, including context summarization.
+# streaming = true
 
 [[deployments]]
 name = "anthropic_strong"
