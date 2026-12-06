@@ -129,7 +129,6 @@ def check_deployment(
     try:
         model = create_chat_model_from_deployment(
             deployment,
-            temperature=0.0,
             timeout_seconds=effective_timeout_seconds,
         )
         run_ping_probe(
@@ -146,7 +145,6 @@ def check_deployment(
         structured_started = time.perf_counter()
         model = create_chat_model_from_deployment(
             deployment,
-            temperature=0.0,
             timeout_seconds=effective_timeout_seconds,
         )
         parsed = run_structured_probe(

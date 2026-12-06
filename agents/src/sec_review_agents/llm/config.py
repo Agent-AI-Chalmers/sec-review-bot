@@ -31,6 +31,10 @@ class ChatDeploymentConfig:
     thinking_budget_tokens: int | None
     reasoning_effort: str | None  # none minimal low medium high xhigh max ultra
     anthropic_effort: str | None  # low medium high xhigh max
+    use_responses_api: bool | None
+    # None omits temperature so the provider default applies; reasoning endpoints
+    # may reject or ignore an explicit value.
+    temperature: float | None
 
 
 @dataclass(frozen=True)
@@ -154,6 +158,19 @@ def _optional_choice(
     return value
 
 
+def _optional_temperature(
+    mapping: dict[str, Any], key: str, *, ctx: str
+) -> float | None:
+    if key not in mapping:
+        return None
+    value = mapping[key]
+    if isinstance(value, bool) or not isinstance(value, int | float):
+        raise ValueError(f"{ctx}.{key} must be a number")
+    if not 0 <= value <= 2:
+        raise ValueError(f"{ctx}.{key} must be between 0 and 2")
+    return float(value)
+
+
 def reveal_secret(secret: SecretStr) -> str:
     return secret.get_secret_value()
 
@@ -209,6 +226,17 @@ def _build_chat_deployments_from_payload(
             else None
         )
         provider, _provider_model = split_provider_model(model_id)
+        use_responses_api = item.get("use_responses_api")
+        if "use_responses_api" in item:
+            if not isinstance(use_responses_api, bool):
+                raise ValueError(
+                    f"deployments[{index}].use_responses_api must be a boolean"
+                )
+            if provider != "openai":
+                raise ValueError(
+                    f"deployments[{index}].use_responses_api is only supported "
+                    "for OpenAI-compatible deployments"
+                )
         if provider != "anthropic" and thinking_budget_tokens is not None:
             raise ValueError(
                 f"deployments[{index}].thinking_budget_tokens is only supported "
@@ -235,6 +263,9 @@ def _build_chat_deployments_from_payload(
             ctx=f"deployments[{index}]",
             allowed=SUPPORTED_ANTHROPIC_EFFORTS,
         )
+        temperature = _optional_temperature(
+            item, "temperature", ctx=f"deployments[{index}]"
+        )
 
         if deployment_name in seen_names:
             raise ValueError(
@@ -256,6 +287,8 @@ def _build_chat_deployments_from_payload(
                 thinking_budget_tokens=thinking_budget_tokens,
                 reasoning_effort=reasoning_effort,
                 anthropic_effort=anthropic_effort,
+                use_responses_api=use_responses_api,
+                temperature=temperature,
             )
         )
 

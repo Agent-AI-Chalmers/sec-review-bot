@@ -49,16 +49,16 @@ def _build_openai_chat_model(
     *,
     deployment: ChatDeploymentConfig,
     provider_model: str,
-    temperature: float,
     timeout_seconds: float | None,
     max_retries: int,
 ):
     kwargs: dict[str, Any] = {
         "model": provider_model,
         "api_key": reveal_secret(deployment.api_key),
-        "temperature": temperature,
         "max_retries": max_retries,
     }
+    if deployment.temperature is not None:
+        kwargs["temperature"] = deployment.temperature
     if deployment.api_base:
         kwargs["base_url"] = deployment.api_base
     if deployment.api_version:
@@ -71,6 +71,8 @@ def _build_openai_chat_model(
         }
     if deployment.reasoning_effort:
         kwargs["reasoning_effort"] = deployment.reasoning_effort
+    if deployment.use_responses_api is not None:
+        kwargs["use_responses_api"] = deployment.use_responses_api
     return ChatOpenAI(**kwargs)
 
 
@@ -78,7 +80,6 @@ def _build_anthropic_chat_model(
     *,
     deployment: ChatDeploymentConfig,
     provider_model: str,
-    temperature: float,
     timeout_seconds: float | None,
     max_retries: int,
 ):
@@ -89,9 +90,10 @@ def _build_anthropic_chat_model(
     kwargs: dict[str, Any] = {
         "model": provider_model,
         "anthropic_api_key": reveal_secret(deployment.api_key),
-        "temperature": temperature,
         "max_retries": max_retries,
     }
+    if deployment.temperature is not None:
+        kwargs["temperature"] = deployment.temperature
     if DEFAULT_ANTHROPIC_MAX_TOKENS is not None:
         kwargs["max_tokens_to_sample"] = DEFAULT_ANTHROPIC_MAX_TOKENS
     if deployment.api_base:
@@ -112,16 +114,16 @@ def _build_google_chat_model(
     *,
     deployment: ChatDeploymentConfig,
     provider_model: str,
-    temperature: float,
     timeout_seconds: float | None,
     max_retries: int,
 ):
     kwargs: dict[str, Any] = {
         "model": provider_model,
         "api_key": reveal_secret(deployment.api_key),
-        "temperature": temperature,
         "max_retries": max_retries,
     }
+    if deployment.temperature is not None:
+        kwargs["temperature"] = deployment.temperature
     if timeout_seconds is not None and timeout_seconds > 0:
         kwargs["timeout"] = timeout_seconds
     if deployment.api_base:
@@ -132,7 +134,6 @@ def _build_google_chat_model(
 def create_chat_model_from_deployment(
     deployment: ChatDeploymentConfig,
     *,
-    temperature: float = 0.0,
     timeout_seconds: float | None = None,
     max_retries: int | None = None,
 ):
@@ -155,7 +156,6 @@ def create_chat_model_from_deployment(
         return _build_openai_chat_model(
             deployment=deployment,
             provider_model=provider_model,
-            temperature=temperature,
             timeout_seconds=effective_timeout_seconds,
             max_retries=effective_max_retries,
         )
@@ -163,7 +163,6 @@ def create_chat_model_from_deployment(
         return _build_anthropic_chat_model(
             deployment=deployment,
             provider_model=provider_model,
-            temperature=temperature,
             timeout_seconds=effective_timeout_seconds,
             max_retries=effective_max_retries,
         )
@@ -171,7 +170,6 @@ def create_chat_model_from_deployment(
         return _build_google_chat_model(
             deployment=deployment,
             provider_model=provider_model,
-            temperature=temperature,
             timeout_seconds=effective_timeout_seconds,
             max_retries=effective_max_retries,
         )
@@ -186,7 +184,6 @@ def create_chat_model(
     *,
     agent_name: str | None = None,
     deployment_override: str | None = None,
-    temperature: float = 0.0,
 ):
     deployment = resolve_chat_deployment(
         agent_name=agent_name,
@@ -194,5 +191,4 @@ def create_chat_model(
     )
     return create_chat_model_from_deployment(
         deployment,
-        temperature=temperature,
     )
