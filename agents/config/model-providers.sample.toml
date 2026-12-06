@@ -19,6 +19,10 @@ api_base = "https://your-openai-endpoint/v1"
 # timeout_ms and max_retries are optional per-deployment client settings.
 # timeout_ms = 60000
 # max_retries = 2
+# Optional sampling temperature, 0 to 2. Omit to use the provider default.
+# Set it only where the endpoint honors it: reasoning endpoints such as GPT
+# Responses models may reject it, and DeepSeek ignores it in thinking mode.
+# temperature = 0.0
 
 [[deployments]]
 name = "anthropic_strong"
@@ -61,6 +65,9 @@ api_base = "https://api.deepseek.com"
 # DeepSeek enables thinking by default. Disable it for agents that require
 # LangChain structured output through a forced tool choice.
 thinking_mode = "disabled"
+# DeepSeek recommends 0.0 for coding tasks. It applies only with thinking
+# disabled; thinking mode ignores temperature.
+temperature = 0.0
 # For a separate thinking-enabled deployment, set thinking_mode to "enabled"
 # and choose a DeepSeek-supported reasoning strength: low, high, or max.
 # reasoning_effort = "high"

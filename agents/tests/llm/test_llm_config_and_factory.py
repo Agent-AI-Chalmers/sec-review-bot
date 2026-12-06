@@ -262,6 +262,78 @@ api_key = "key"
         build_chat_deployments()
 
 
+@pytest.mark.parametrize(
+    "model_id",
+    ["openai/example", "anthropic/example", "google/example"],
+)
+@pytest.mark.parametrize(
+    ("option", "expected"),
+    [("temperature = 0", 0.0), ("temperature = 1.3", 1.3), ("", None)],
+)
+def test_deployment_temperature_is_sent_only_when_configured(
+    tmp_path: Path, model_id: str, option: str, expected: float | None
+) -> None:
+    """Reasoning endpoints can reject temperature, so omission must reach the wire."""
+    config_path = _write_toml(
+        tmp_path,
+        f"""
+[[deployments]]
+name = "probe"
+model = "{model_id}"
+max_input_tokens = 1000
+api_key = "key"
+{option}
+""",
+    )
+
+    with patch.dict(
+        os.environ, {"MODEL_PROVIDERS_CONFIG_TOML": config_path}, clear=True
+    ):
+        model = create_chat_model_from_deployment(build_chat_deployments()[0])
+
+    if isinstance(model, ChatGoogleGenerativeAI):
+        # ChatGoogleGenerativeAI substitutes its own default when unset.
+        assert model.temperature == (0.7 if expected is None else expected)
+        return
+    payload = model._get_request_payload([HumanMessage(content="hello")])
+    # Provider SDKs merge extra_body into the JSON request body.
+    body = {**payload, **payload.get("extra_body", {})}
+    assert body.get("temperature") == expected
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [
+        ("-0.1", "must be between 0 and 2"),
+        ("2.5", "must be between 0 and 2"),
+        ('"0.0"', "must be a number"),
+        ("true", "must be a number"),
+    ],
+)
+def test_deployment_config_rejects_invalid_temperature(
+    tmp_path: Path, value: str, expected: str
+) -> None:
+    config_path = _write_toml(
+        tmp_path,
+        f"""
+[[deployments]]
+name = "invalid_temperature"
+model = "openai/example"
+max_input_tokens = 1000
+api_key = "key"
+temperature = {value}
+""",
+    )
+
+    with (
+        patch.dict(
+            os.environ, {"MODEL_PROVIDERS_CONFIG_TOML": config_path}, clear=True
+        ),
+        pytest.raises(ValueError, match=expected),
+    ):
+        build_chat_deployments()
+
+
 def test_anthropic_enabled_thinking_requires_budget(tmp_path: Path) -> None:
     config_path = _write_toml(
         tmp_path,
