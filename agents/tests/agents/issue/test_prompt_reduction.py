@@ -100,7 +100,8 @@ def test_initial_verification_prompt_omits_narratives_section() -> None:
     )[0]
     assert "```json" not in mitigation_section
     assert "Mitigation overview" in mitigation_section
-    assert "- a.py" in mitigation_section
+    assert "a.py" in mitigation_section
+    assert "deleted" in mitigation_section
     assert "Analyzer-Reported Narratives" not in prompt
     assert "Narrative Count" not in prompt
     assert "Should not appear" not in prompt
