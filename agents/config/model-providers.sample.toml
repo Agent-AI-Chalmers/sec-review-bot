@@ -6,6 +6,9 @@ model = "openai/gpt-4.1-mini"
 max_input_tokens = 1047576
 api_key = "your_openai_key"
 api_base = "https://your-openai-endpoint/v1"
+# Optional OpenAI-compatible API selection: true = Responses, false = Chat
+# Completions. Omit to preserve LangChain's automatic selection by model/tools.
+# use_responses_api = true
 # Optional OpenAI-compatible reasoning controls. Support varies by provider.
 # thinking_mode accepts "enabled" or "disabled" and is sent as
 # extra_body.thinking.type.

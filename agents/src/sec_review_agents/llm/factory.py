@@ -71,6 +71,8 @@ def _build_openai_chat_model(
         }
     if deployment.reasoning_effort:
         kwargs["reasoning_effort"] = deployment.reasoning_effort
+    if deployment.use_responses_api is not None:
+        kwargs["use_responses_api"] = deployment.use_responses_api
     return ChatOpenAI(**kwargs)
 
 
