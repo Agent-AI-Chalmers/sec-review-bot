@@ -1,8 +1,11 @@
 from pathlib import Path
-from typing import Any
 
 from sec_review_agents.agents.verification.external_tools import (
     VERIFICATION_AGENT_EXTERNAL_TOOLS,
+)
+from sec_review_agents.agents.verification.patch_context import (
+    mitigation_summary,
+    render_patch_context,
 )
 from sec_review_agents.agents.verification.skills import VERIFICATION_AGENT_SKILLS
 from sec_review_agents.external_tools import (
@@ -33,7 +36,6 @@ from sec_review_agents.runtime.runtime_config import (
     runtime_workspace_path,
 )
 from sec_review_agents.runtime.skills import materialize_agent_skills_view
-from sec_review_agents.utils.markdown import code_block
 from sec_review_agents.utils.structured_renderer import (
     render_structured_markdown_section,
 )
@@ -42,7 +44,6 @@ from sec_review_agents.workflows.review_intent import (
     TestChangesPolicy,
     test_changes_boundary_prompt_path,
 )
-from sec_review_agents.workspace.file_changes import file_change_paths
 
 REPOSITORY_VERIFICATION_INITIAL_INTRO = "\n".join(
     [
@@ -204,19 +205,6 @@ def build_repository_verification_user_prompt(
     )
 
 
-def _mitigation_summary(
-    mitigation_result: MitigationStageResult | None,
-) -> dict[str, Any]:
-    return {
-        "overview": (
-            mitigation_result.overview if mitigation_result is not None else None
-        ),
-        "changed_files": file_change_paths(
-            mitigation_result.file_changes if mitigation_result is not None else None
-        ),
-    }
-
-
 def _build_initial_repository_verification_user_prompt(
     *,
     review_input: str,
@@ -244,15 +232,13 @@ def _build_initial_repository_verification_user_prompt(
             "",
             render_structured_markdown_section(
                 "Mitigation Summary",
-                _mitigation_summary(mitigation_result),
+                mitigation_summary(mitigation_result),
                 profile="prompt",
             ),
         ]
     )
     if workspace_patch:
-        sections.extend(
-            ["", "# Workspace Patch", "", code_block("diff", workspace_patch)]
-        )
+        sections.extend(["", render_patch_context(workspace_patch)])
     return "\n".join(sections)
 
 
@@ -277,15 +263,13 @@ def _build_retry_repository_verification_user_prompt(
             "",
             render_structured_markdown_section(
                 "New Mitigation Summary",
-                _mitigation_summary(mitigation_result),
+                mitigation_summary(mitigation_result),
                 profile="prompt",
             ),
         ]
     )
     if workspace_patch:
-        sections.extend(
-            ["", "# Workspace Patch", "", code_block("diff", workspace_patch)]
-        )
+        sections.extend(["", render_patch_context(workspace_patch)])
     latest_verifier_summary = latest_verifier
     if latest_verifier_summary is not None:
         sections.extend(
