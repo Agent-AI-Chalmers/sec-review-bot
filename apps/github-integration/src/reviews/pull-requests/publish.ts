@@ -29,7 +29,7 @@ import { assertWorkflowResult } from '../../execution/execution-api-schema.js'
 import type { PublicationStepStore } from '../../review-runs/client.js'
 
 interface SuggestionReviewResult {
-  review_id: number
+  review_id: number | string
   html_url: string
   state: string
   count: number
@@ -42,7 +42,7 @@ interface SuggestionReviewResult {
 }
 
 interface PublishedReviewRef {
-  id: number
+  id: number | string
   url: string
 }
 

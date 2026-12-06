@@ -313,3 +313,46 @@ test('review publication safely previews oversized Markdown and inline suggestio
   }
   expect(payload.body.endsWith(marker)).toBe(true)
 })
+
+test.each(['comment', 'review'] as const)(
+  '%s publication preserves oversized GitHub IDs in JSON for creation and reconciliation',
+  async (kind) => {
+    // Send the ID as a JSON number so the real SDK exercises its bigint parser.
+    const id = '9007199254740993'
+    const marker = '<!-- sec-review-bot:large-id -->'
+    let exists = false
+    const { octokit } = fakeGitHub(({ method }) => {
+      const record = `{"id":${id},"html_url":"https://example.test/${kind}/${id}","state":"COMMENTED","body":"${marker}","user":{"id":${id},"login":"sec-review-bot[bot]","type":"Bot"}}`
+      return new Response(method === 'GET' ? (exists ? `[${record}]` : '[]') : record, {
+        status: 200,
+        headers: { 'content-type': 'application/json' }
+      })
+    })
+    const publish = async () => {
+      const common = {
+        owner_login: 'octo',
+        repo_name: 'example',
+        body: marker,
+        marker,
+        assert_publication_claim: assertPublicationClaim
+      }
+      return kind === 'comment'
+        ? await createIssueCommentUnlessMarkerExists(octokit, { ...common, issue_number: 1 })
+        : await createPullRequestReviewUnlessMarkerExists(octokit, {
+            ...common,
+            pr_number: 1,
+            commit_id: 'abc',
+            comments: []
+          })
+    }
+    const created = await publish()
+    expect(created.id).toBe(id)
+    expect(created.reused).toBe(false)
+    expect(JSON.parse(JSON.stringify(created))).toMatchObject({ id })
+    exists = true
+    const reconciled = await publish()
+    expect(reconciled.id).toBe(id)
+    expect(reconciled.reused).toBe(true)
+    expect(JSON.parse(JSON.stringify(reconciled))).toMatchObject({ id })
+  }
+)

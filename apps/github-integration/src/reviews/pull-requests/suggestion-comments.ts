@@ -34,7 +34,7 @@ export async function publishPullRequestSuggestionReview(
     assert_publication_claim
   }: PublishSuggestionReviewArgs
 ): Promise<{
-  review_id: number
+  review_id: number | string
   html_url: string
   state: string
   count: number
