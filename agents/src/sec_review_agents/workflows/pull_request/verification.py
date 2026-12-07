@@ -32,7 +32,6 @@ async def verify_pull_request(
     pr: Mapping[str, Any],
     workspace_snapshot_tar_path: Path,
     history_path: Path,
-    incremental_window_path: Path,
     verifier_artifacts_path: Path,
     published_trajectory_path: Path | None = None,
     analysis_result: AnalysisStageResult,
@@ -69,7 +68,6 @@ async def verify_pull_request(
         build_backend_config=lambda workspace_root_path: build_pr_verification_backend_config(
             workspace_root_path=workspace_root_path,
             history_path=history_path,
-            incremental_window_path=incremental_window_path,
             runtime_context=runtime_context,
         ),
         system_prompt=build_pr_verification_system_prompt(

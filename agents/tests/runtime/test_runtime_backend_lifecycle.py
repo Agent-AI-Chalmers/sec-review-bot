@@ -385,10 +385,8 @@ def test_runtime_workspace_image_reaches_pr_and_repository_docker_backends(
 ) -> None:
     local_root = tmp_path / "local"
     workspace = local_root / "workspace"
-    incremental_window = local_root / "incremental-window"
     history = local_root / "history"
     workspace.mkdir(parents=True)
-    incremental_window.mkdir(parents=True)
     history.mkdir(parents=True)
     image = "custom-workspace:latest"
     runtime_context: RuntimeContext = {
@@ -408,7 +406,6 @@ def test_runtime_workspace_image_reaches_pr_and_repository_docker_backends(
             **build_pr_analyzer_backend_config(
                 workspace_root_path=workspace,
                 history_path=history,
-                incremental_window_path=incremental_window,
                 runtime_context=runtime_context,
             )
         )

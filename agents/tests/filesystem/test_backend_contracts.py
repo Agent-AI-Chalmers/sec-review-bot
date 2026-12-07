@@ -6,6 +6,9 @@ from unittest.mock import patch
 import pytest
 from deepagents.middleware.skills import SkillsMiddleware
 
+from sec_review_agents.agents.analysis.pull_request import (
+    build_pr_analyzer_backend_config,
+)
 from sec_review_agents.agents.analysis.repository import (
     build_repository_analyzer_backend_config,
 )
@@ -16,6 +19,9 @@ from sec_review_agents.agents.delivery_planning.backend import (
 from sec_review_agents.agents.discovery.backend import (
     create_repository_discovery_backend,
 )
+from sec_review_agents.agents.mitigation.pull_request import (
+    build_pr_mitigation_backend_config,
+)
 from sec_review_agents.agents.mitigation.repository import (
     build_repository_mitigation_backend_config,
 )
@@ -24,6 +30,9 @@ from sec_review_agents.agents.patch_synthesis.backend import (
 )
 from sec_review_agents.agents.triage.backend import (
     create_repository_triage_backend,
+)
+from sec_review_agents.agents.verification.pull_request import (
+    build_pr_verification_backend_config,
 )
 from sec_review_agents.agents.verification.repository import (
     build_repository_verification_backend_config,
@@ -501,3 +510,43 @@ def test_repository_verifier_rejects_missing_patched_workspace(tmp_path: Path) -
             input_data,
             workspace_root_path=root / "missing-patched-workspace",
         )
+
+
+def test_pull_request_backends_mount_history_without_incremental_window(
+    tmp_path: Path,
+) -> None:
+    """PR prompts read the review window through git and /history, not the window artifacts.
+
+    The window artifacts stay in the input bundle as the run's record; mounting them would
+    expose a path no PR prompt describes.
+    """
+    workspace = tmp_path / "workspace"
+    history = tmp_path / "history"
+    workspace.mkdir()
+    history.mkdir()
+    with patch(
+        "sec_review_agents.filesystem.backend_selection.selected_sandbox_backend_kind",
+        return_value="local",
+    ):
+        backends = [
+            create_backend_with_path_views(
+                **build_pr_analyzer_backend_config(
+                    workspace_root_path=workspace, history_path=history
+                )
+            ),
+            create_backend_with_path_views(
+                **build_pr_verification_backend_config(
+                    workspace_root_path=workspace, history_path=history
+                )
+            ),
+            create_backend_with_path_views(
+                **build_pr_mitigation_backend_config(
+                    workspace_root=workspace, history_path=history
+                )
+            ),
+        ]
+
+    for backend in backends:
+        routes = _default_routes_for(backend)
+        assert "/history/" in routes
+        assert "/incremental-window/" not in routes

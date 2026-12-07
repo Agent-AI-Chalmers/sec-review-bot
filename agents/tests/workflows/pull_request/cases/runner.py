@@ -55,28 +55,13 @@ async def run_pull_request_case(
 ) -> dict[str, Any]:
     workspace = run_root / "workspace"
     history = run_root / "history"
-    incremental_window = run_root / "incremental-window"
     analyzer_artifacts = run_root / "artifacts" / "analyzer"
 
     shutil.copytree(case.workspace_source, workspace)
     history.mkdir(parents=True)
-    incremental_window.mkdir(parents=True)
     analyzer_artifacts.mkdir(parents=True)
 
-    (incremental_window / "changed-files.json").write_text(
-        json.dumps(
-            {"files": [entry.model_dump() for entry in case.changed_files]},
-            indent=2,
-        ),
-        encoding="utf-8",
-    )
     base_sha, head_sha = _init_window_repository(workspace)
-    # The patch is a record of the run, not prompt input, so it is exported from the repository
-    # rather than written by hand and left to drift from it.
-    (incremental_window / "incremental.patch").write_text(
-        _git(workspace, "diff", "--no-color", f"{base_sha}...{head_sha}"),
-        encoding="utf-8",
-    )
     (history / "pr-metadata.json").write_text(
         json.dumps(
             {
@@ -108,7 +93,6 @@ async def run_pull_request_case(
             },
             workspace_snapshot_tar_path=snapshot_tar,
             history_path=history,
-            incremental_window_path=incremental_window,
             analyzer_artifacts_path=analyzer_artifacts,
         )
 
