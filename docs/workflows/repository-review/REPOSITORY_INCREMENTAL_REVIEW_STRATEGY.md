@@ -101,7 +101,7 @@ The commit identities for the window travel in `scan_target.commit_shas`, as the
 
 ### Role of `history` as Auxiliary Evidence
 
-`history` is an auxiliary evidence layer for analysis. `/workspace` and `/incremental-window` are the primary evidence surfaces.
+`history` is an auxiliary evidence layer for analysis. `/workspace`, read through git for the window's commit range, is the primary evidence surface. `/incremental-window` holds the window's patch and changed-file list: case prompts point at it as supporting context, such as for deleted file content, and it remains the run's record of the reviewed window.
 
 Constraints:
 
