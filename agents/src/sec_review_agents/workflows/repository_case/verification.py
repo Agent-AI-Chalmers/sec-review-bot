@@ -29,7 +29,6 @@ async def verify_repository_case(
     *,
     workspace_snapshot_tar_path: Path,
     history_path: Path | None,
-    incremental_window_path: Path | None,
     verifier_artifacts_path: Path,
     published_trajectory_path: Path | None = None,
     scan_mode: str,
@@ -70,7 +69,6 @@ async def verify_repository_case(
         build_backend_config=lambda workspace_root_path: build_repository_verification_backend_config(
             workspace_root_path=workspace_root_path,
             history_path=history_path,
-            incremental_window_path=incremental_window_path,
             scan_mode=scan_mode,
             runtime_context=runtime_context,
         ),

@@ -27,7 +27,6 @@ ALLOW_WORKSPACE_IMAGE_OVERRIDE_ENV = "EXECUTION_ALLOW_WORKSPACE_IMAGE_OVERRIDE"
 _RESERVED_WORKSPACE_ROOTS = (
     "/tmp",
     "/history",
-    "/incremental-window",
     "/skills",
     "/memory",
     "/conversation_history",

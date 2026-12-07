@@ -71,7 +71,6 @@ def test_review_backends_mount_materialized_memory_view_when_configured(
             build_repository_mitigation_backend_config(
                 workspace_root=workspace,
                 history_path=None,
-                incremental_window_path=None,
                 scan_mode="full",
             ),
         )

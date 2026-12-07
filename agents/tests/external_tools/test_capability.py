@@ -89,7 +89,6 @@ async def _playwright_backend(case: ExternalToolCase, tmp_path: Path) -> AsyncIt
             **build_repository_verification_backend_config(
                 workspace_root_path=workspace,
                 history_path=None,
-                incremental_window_path=None,
                 scan_mode="full",
             )
         )
@@ -128,7 +127,6 @@ async def test_joern_capability(case: ExternalToolCase, tmp_path: Path) -> None:
             **build_repository_analyzer_backend_config(
                 workspace_root_path=workspace,
                 history_path=None,
-                incremental_window_path=None,
                 scan_mode="full",
             )
         )

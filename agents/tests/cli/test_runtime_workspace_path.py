@@ -46,7 +46,6 @@ def test_workspace_path_requires_worker_opt_in(monkeypatch):
     [
         "/tmp",
         "/history",
-        "/incremental-window",
         "/skills",
         "/memory",
         "/conversation_history",

@@ -32,7 +32,6 @@ def _prepare_case_execution_input(
     return prepare_case_execution_input(
         workspace_snapshot_tar_path=input_data["workspace_snapshot_tar_path"],
         history_path=input_data["history_path"],
-        incremental_window_path=input_data.get("incremental_window_path"),
         scan_mode=input_data["scan_mode"],
         test_changes=(input_data.get("review_intent") or {}).get("test_changes")
         or TEST_CHANGES_ALLOW,
@@ -66,7 +65,6 @@ def test_repository_case_execution_input_tracks_required_and_optional_fields() -
         "workspace_snapshot_tar_path",
         "history_path",
         "scan_mode",
-        "incremental_window_path",
         "test_changes",
     }
     assert {
@@ -101,7 +99,6 @@ def test_repository_case_execution_input_carries_case_id_and_prepared_review_inp
     assert case_execution_input.case_id == "case-1"
     assert "case" not in case_execution_input.model_dump()
     assert "Demo case" in case_execution_input.review_input
-    assert case_execution_input.incremental_window_path is None
     assert case_execution_input.test_changes == TEST_CHANGES_ALLOW
 
 
@@ -169,7 +166,6 @@ def test_repository_case_activity_preserves_published_trajectories_path(
                         ),
                         "history_path": str(tmp_path / "history"),
                         "scan_mode": "full",
-                        "incremental_window_path": None,
                         "test_changes": TEST_CHANGES_ALLOW,
                     }
                 ),
@@ -255,7 +251,6 @@ def test_repository_case_execution_input_rejects_missing_case_id(tmp_path) -> No
         prepare_case_execution_input(
             workspace_snapshot_tar_path=tmp_path / "workspace.snapshot.tar",
             history_path=tmp_path / "history",
-            incremental_window_path=None,
             scan_mode="full",
             test_changes=TEST_CHANGES_ALLOW,
             case=TriageCase.model_validate(
@@ -281,7 +276,6 @@ async def test_prepared_case_survives_temporal_payload_round_trip(tmp_path) -> N
     execution_input = prepare_case_execution_input(
         workspace_snapshot_tar_path=tmp_path / "workspace.tar",
         history_path=tmp_path / "history",
-        incremental_window_path=None,
         scan_mode="full",
         test_changes=TEST_CHANGES_ALLOW,
         case=TriageCase.model_validate(
@@ -340,7 +334,6 @@ def case_review_request(tmp_path) -> RepositoryCaseReviewRequest:
                     "workspace_snapshot_tar_path": str(tmp_path / "workspace.tar"),
                     "history_path": str(tmp_path / "history"),
                     "scan_mode": "full",
-                    "incremental_window_path": None,
                     "test_changes": "allow",
                 }
             ),
@@ -359,13 +352,10 @@ def test_case_input_normalizes_optional_values_without_mutating_source(
     case_review_request: RepositoryCaseReviewRequest, value: str | None
 ) -> None:
     source = case_review_request.case_execution_input.model_dump()
-    source["incremental_window_path"] = value
     source["setup_declaration_content"] = value
     normalized = RepositoryCaseExecutionInput.model_validate(source)
     expected = value if value and value.strip() else None
-    assert normalized.incremental_window_path == expected
     assert normalized.setup_declaration_content == expected
-    assert source["incremental_window_path"] == value
     assert source["setup_declaration_content"] == value
 
 
@@ -375,7 +365,6 @@ def test_case_input_normalizes_optional_values_without_mutating_source(
         ("workspace_snapshot_tar_path", " "),
         ("history_path", ""),
         ("history_path", None),
-        ("incremental_window_path", 42),
         ("setup_declaration_content", {}),
         ("test_changes", "unknown"),
         ("scan_mode", "unknown"),
@@ -493,10 +482,10 @@ async def test_triage_cases_round_trip_into_repository_preparation(tmp_path) -> 
             cases_artifacts_path=str(tmp_path / "cases"),
             workspace_snapshot_tar_path=str(tmp_path / "workspace.tar"),
             history_path=str(tmp_path / "history"),
-            incremental_window_path=str(tmp_path / "window"),
             scan_mode="incremental",
             base_sha="base",
             head_sha="head",
+            incremental_window_path=str(tmp_path / "window"),
             scan_scope=RepositoryScanScope.model_validate(
                 {
                     "paths_ignore": [],

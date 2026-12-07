@@ -226,7 +226,6 @@ async def _replay_one_case(
         case_execution_input = prepare_case_execution_input(
             workspace_snapshot_tar_path=bundle_paths["workspace_snapshot_tar_path"],
             history_path=bundle_paths["history_path"],
-            incremental_window_path=bundle_paths.get("incremental_window_path"),
             scan_mode=replay_input["scan_target"]["scan_mode"],
             case=case,
             test_changes=test_changes,

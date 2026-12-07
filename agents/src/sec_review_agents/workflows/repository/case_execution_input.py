@@ -46,7 +46,6 @@ def prepare_case_execution_input(
     *,
     workspace_snapshot_tar_path: Path,
     history_path: Path,
-    incremental_window_path: Path | None,
     scan_mode: Literal["full", "incremental"],
     case: TriageCase | DeletedRepositoryCase,
     test_changes: TestChangesPolicy,
@@ -67,11 +66,6 @@ def prepare_case_execution_input(
         workspace_snapshot_tar_path=str(workspace_snapshot_tar_path),
         history_path=str(history_path),
         scan_mode=scan_mode,
-        incremental_window_path=(
-            str(incremental_window_path)
-            if incremental_window_path is not None
-            else None
-        ),
         test_changes=test_changes,
         setup_declaration_content=setup_declaration_content,
     )
@@ -184,11 +178,9 @@ def _deletion_section(case: DeletedRepositoryCase) -> str:
     base_sha = inline_code(case.base_sha or "?")
     head_sha = inline_code(case.head_sha or "?")
     reading_hint = (
-        f"Window {base_sha}..{head_sha}. Read what these files contained from "
-        + "`/incremental-window/incremental.patch`"
-        + ", or with git in "
+        f"Window {base_sha}..{head_sha}. Read what these files contained with git in "
         + "`/workspace`"
-        + "."
+        + f", for example `git show {case.base_sha}:<path>`."
     )
     return "\n".join(
         [
@@ -262,11 +254,11 @@ def build_review_input(
                 "",
                 "## Incremental Evidence",
                 "",
-                "Use these files only if the case depends on changed-code context:",
-                "",
-                "- Changed files: `/incremental-window/changed-files.json`",
-                "- Incremental patch: `/incremental-window/incremental.patch`",
-                "- Scan window: `/history/scan-window.json`",
+                (
+                    "If the case depends on changed-code context, take the window boundaries "
+                    "from `/history/scan-window.json` and read the change with git in "
+                    "`/workspace`."
+                ),
             ]
         )
     return "\n".join(sections).strip()

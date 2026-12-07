@@ -107,11 +107,6 @@ def _repository_analyzer_backend(
         **build_repository_analyzer_backend_config(
             workspace_root_path=local_root / "workspace",
             history_path=local_root / "history" if scan_mode == "incremental" else None,
-            incremental_window_path=(
-                local_root / "incremental-window"
-                if scan_mode == "incremental"
-                else None
-            ),
             scan_mode=scan_mode,
             runtime_context=runtime_context,
         )
@@ -131,11 +126,6 @@ def _repository_mitigation_backend(input_data: dict, *, workspace_root: Path):
         **build_repository_mitigation_backend_config(
             workspace_root=workspace_root,
             history_path=local_root / "history" if scan_mode == "incremental" else None,
-            incremental_window_path=(
-                local_root / "incremental-window"
-                if scan_mode == "incremental"
-                else None
-            ),
             scan_mode=scan_mode,
         )
     )
@@ -148,11 +138,6 @@ def _repository_verification_backend(input_data: dict, *, workspace_root_path: P
         **build_repository_verification_backend_config(
             workspace_root_path=workspace_root_path,
             history_path=local_root / "history" if scan_mode == "incremental" else None,
-            incremental_window_path=(
-                local_root / "incremental-window"
-                if scan_mode == "incremental"
-                else None
-            ),
             scan_mode=scan_mode,
         )
     )
@@ -377,19 +362,18 @@ def test_repository_cvss_backend_exposes_tmp(tmp_path: Path) -> None:
 
 
 def test_repository_incremental_routes_are_mode_gated(tmp_path: Path) -> None:
+    """Incremental case stages read the window with git, so only `/history` depends on mode."""
     root = tmp_path
     local_root = root / "local"
     workspace = local_root / "workspace"
     run_artifacts = local_root / "artifacts" / "run-1"
     verifier_artifacts = run_artifacts / "verifier"
     triage_artifacts = run_artifacts / "triage"
-    incremental_window = local_root / "incremental-window"
     history = local_root / "history"
 
     workspace.mkdir(parents=True, exist_ok=True)
     verifier_artifacts.mkdir(parents=True, exist_ok=True)
     triage_artifacts.mkdir(parents=True, exist_ok=True)
-    incremental_window.mkdir(parents=True, exist_ok=True)
     history.mkdir(parents=True, exist_ok=True)
 
     artifact_paths = {
@@ -444,7 +428,7 @@ def test_repository_incremental_routes_are_mode_gated(tmp_path: Path) -> None:
 
     assert "/incremental-window/" not in analyzer_full_routes
     assert "/history/" not in analyzer_full_routes
-    assert "/incremental-window/" in analyzer_incr_routes
+    assert "/incremental-window/" not in analyzer_incr_routes
     assert "/history/" in analyzer_incr_routes
 
     assert "/incremental-window/" not in triage_full_routes
@@ -456,12 +440,12 @@ def test_repository_incremental_routes_are_mode_gated(tmp_path: Path) -> None:
 
     assert "/incremental-window/" not in verifier_full_routes
     assert "/history/" not in verifier_full_routes
-    assert "/incremental-window/" in verifier_incr_routes
+    assert "/incremental-window/" not in verifier_incr_routes
     assert "/history/" in verifier_incr_routes
 
     assert "/incremental-window/" not in mitigation_full_routes
     assert "/history/" not in mitigation_full_routes
-    assert "/incremental-window/" in mitigation_incr_routes
+    assert "/incremental-window/" not in mitigation_incr_routes
     assert "/history/" in mitigation_incr_routes
 
 

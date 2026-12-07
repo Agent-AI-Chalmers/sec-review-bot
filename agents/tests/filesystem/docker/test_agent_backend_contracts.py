@@ -51,7 +51,6 @@ async def test_repository_analyzer_docker_tmp_write_and_execute_contract(
             **build_repository_analyzer_backend_config(
                 workspace_root_path=workspace,
                 history_path=None,
-                incremental_window_path=None,
                 scan_mode="full",
             )
         )
@@ -83,7 +82,6 @@ async def test_repository_verifier_docker_tmp_execute_contract(tmp_path: Path) -
             **build_repository_verification_backend_config(
                 workspace_root_path=workspace,
                 history_path=None,
-                incremental_window_path=None,
                 scan_mode="full",
             )
         )

@@ -32,7 +32,6 @@ async def test_cvss_stage_persists_failure_before_reraising(tmp_path: Path) -> N
                     "case_id": "case-1",
                     "history_path": str(tmp_path / "history"),
                     "scan_mode": "full",
-                    "incremental_window_path": None,
                     "test_changes": "allow",
                     "review_input": "Review the reported vulnerability.",
                     "workspace_snapshot_tar_path": str(
@@ -70,7 +69,6 @@ async def test_cvss_stage_does_not_report_cancellation_as_scoring_failure(
                     "case_id": "case-1",
                     "history_path": str(tmp_path / "history"),
                     "scan_mode": "full",
-                    "incremental_window_path": None,
                     "test_changes": "allow",
                     "review_input": "Review the reported vulnerability.",
                     "workspace_snapshot_tar_path": str(
@@ -107,7 +105,6 @@ async def test_direct_case_failure_cancels_and_awaits_cvss(
             case_id="case-1",
             history_path=str(tmp_path / "history"),
             scan_mode="full",
-            incremental_window_path=None,
             test_changes="allow",
             review_input="Review case.",
             workspace_snapshot_tar_path=str(tmp_path / "snapshot.tar"),

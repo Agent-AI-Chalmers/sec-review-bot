@@ -58,8 +58,7 @@ def test_repository_review_input_renders_incremental_evidence_paths() -> None:
     )
 
     assert "## Incremental Evidence" in markdown
-    assert "`/incremental-window/changed-files.json`" in markdown
-    assert "`/incremental-window/incremental.patch`" in markdown
+    assert "/incremental-window" not in markdown
     assert "`/history/scan-window.json`" in markdown
 
 

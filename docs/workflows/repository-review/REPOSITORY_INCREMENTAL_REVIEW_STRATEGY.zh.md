@@ -103,7 +103,7 @@ case 的边界并不完美：`src/`、`config/`、根目录这类宽目录可能
 
 ### `history` 的定位（辅助证据层）
 
-`history` 是可用于分析的辅助证据层。主证据面是 `/workspace`，并通过 git 读取窗口的提交范围。`/incremental-window` 保存窗口的 patch 与变更文件列表：case prompt 把它作为辅助上下文（例如读取被删除文件的内容），它也是本次运行所审查窗口的记录。
+`history` 是可用于分析的辅助证据层。主证据面是 `/workspace`，并通过 git 读取窗口的提交范围。输入材料包中的 `incremental-window` 目录仍保存窗口的 patch 与变更文件列表，作为本次运行所审查窗口的记录，但 case 阶段不再挂载它；被删除文件的内容通过 git 从窗口的 base 提交读取。
 
 约束如下：
 

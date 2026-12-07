@@ -22,7 +22,6 @@ def repository_case_execution_input(case_id: str) -> RepositoryCaseExecutionInpu
             "workspace_snapshot_tar_path": "/tmp/workspace.snapshot.tar",
             "history_path": "/tmp/history",
             "scan_mode": "full",
-            "incremental_window_path": None,
             "test_changes": TEST_CHANGES_ALLOW,
         }
     )

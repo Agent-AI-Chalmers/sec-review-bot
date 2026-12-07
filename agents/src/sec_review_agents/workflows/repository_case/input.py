@@ -21,7 +21,6 @@ class RepositoryCaseExecutionInput(BaseModel):
     workspace_snapshot_tar_path: str
     history_path: str
     scan_mode: Literal["full", "incremental"]
-    incremental_window_path: str | None
     test_changes: TestChangesPolicy
     setup_declaration_content: str | None = None
 
@@ -34,7 +33,7 @@ class RepositoryCaseExecutionInput(BaseModel):
             raise ValueError("case execution input requires nonblank text")
         return value
 
-    @field_validator("incremental_window_path", "setup_declaration_content")
+    @field_validator("setup_declaration_content")
     @classmethod
     def blank_means_absent(cls, value: str | None) -> str | None:
         return value if value is not None and value.strip() else None

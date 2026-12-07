@@ -59,7 +59,6 @@ def build_repository_mitigation_backend_config(
     *,
     workspace_root: Path,
     history_path: Path | None,
-    incremental_window_path: Path | None,
     scan_mode: str,
     runtime_context: RuntimeContext | None = None,
 ) -> BackendConfig:
@@ -75,16 +74,10 @@ def build_repository_mitigation_backend_config(
             skill_view(host_path=materialize_agent_skills_view(MITIGATION_AGENT_SKILLS))
         )
     if scan_mode == "incremental":
-        if incremental_window_path is None:
-            raise KeyError("Missing bundle path: incremental_window_path")
         if history_path is None:
             raise KeyError("Missing bundle path: history_path")
         path_views.extend(
             [
-                read_only_path_view(
-                    agent_path="/incremental-window",
-                    host_path=incremental_window_path,
-                ),
                 read_only_path_view(
                     agent_path="/history",
                     host_path=history_path,

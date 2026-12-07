@@ -277,7 +277,7 @@ def test_repository_incremental_evidence_prompt_is_incremental_only() -> None:
         build_repository_verification_filesystem_system_prompt,
     ],
 )
-@pytest.mark.parametrize("mount_path", ["/history", "/incremental-window"])
+@pytest.mark.parametrize("mount_path", ["/history"])
 def test_repository_full_scan_prompts_omit_unmounted_paths(
     build_prompt, mount_path
 ) -> None:

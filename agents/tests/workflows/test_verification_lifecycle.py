@@ -113,7 +113,6 @@ async def test_repository_verification_does_not_prepare_workspace_when_prompt_bu
         await verify_repository_case(
             workspace_snapshot_tar_path=tmp_path / "workspace.snapshot.tar",
             history_path=None,
-            incremental_window_path=None,
             verifier_artifacts_path=tmp_path / "verifier",
             scan_mode="full",
             review_input="review input",
@@ -149,7 +148,6 @@ async def test_repository_verification_preserves_patch_terminal_newline(
         await verify_repository_case(
             workspace_snapshot_tar_path=tmp_path / "workspace.snapshot.tar",
             history_path=None,
-            incremental_window_path=None,
             verifier_artifacts_path=tmp_path / "verifier",
             scan_mode="full",
             review_input="review input",
@@ -201,7 +199,6 @@ async def test_verification_passes_test_policy_to_stage(
             await verify_repository_case(
                 review_input="Review the scoped claim.",
                 scan_mode="full",
-                incremental_window_path=None,
                 **kwargs,
             )
     prompt = stage.call_args.kwargs["system_prompt"]

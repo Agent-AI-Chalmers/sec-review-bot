@@ -91,7 +91,6 @@ async def test_analysis_verdict_does_not_prevent_stage_execution(
             workspace_snapshot_tar_path=str(tmp_path / "snapshot.tar"),
             history_path=str(tmp_path / "history"),
             scan_mode="full",
-            incremental_window_path=None,
             test_changes="allow",
         )
         prepared = PreparedRepositoryCase(
