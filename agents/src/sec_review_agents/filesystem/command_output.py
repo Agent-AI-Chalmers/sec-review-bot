@@ -6,8 +6,10 @@ STDERR_LINE_PREFIX = "[stderr] "
 def combine_command_output(stdout: str, stderr: str) -> str:
     """Use DeepAgents LocalShellBackend's line formatting for command output.
 
-    Keep an empty result empty so error callers can supply their own diagnostic;
-    execution responses add the upstream ``<no output>`` display placeholder.
+    Keep an empty result empty: DeepAgents' ``BaseSandbox`` parsers read an empty
+    ``execute`` output as "no results", and the execute tool already reports the
+    exit status to the model. The ``<no output>`` placeholder belongs only to
+    ``LocalShellBackend``, whose grep does not go through those parsers.
     """
     parts: list[str] = []
     if stdout:

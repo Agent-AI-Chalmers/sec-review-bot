@@ -183,7 +183,7 @@ class DockerSandboxBackend(BaseSandbox):
             )
             return self._timeout_response(error, timeout_desc)
         output, truncated = truncate_output(
-            combine_command_output(result.stdout, result.stderr) or "<no output>",
+            combine_command_output(result.stdout, result.stderr),
             self.max_output_bytes,
         )
         return ExecuteResponse(
@@ -221,7 +221,7 @@ class DockerSandboxBackend(BaseSandbox):
             )
             return self._timeout_response(error, timeout_desc)
         output, truncated = truncate_output(
-            combine_command_output(result.stdout, result.stderr) or "<no output>",
+            combine_command_output(result.stdout, result.stderr),
             self.max_output_bytes,
         )
         return ExecuteResponse(

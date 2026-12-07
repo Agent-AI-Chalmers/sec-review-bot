@@ -744,7 +744,7 @@ async def test_aexecute_timeout_includes_partial_output() -> None:
         ("ok", "warn\n", "ok\n[stderr] warn"),
         ("ok\n", "warn\nnext\n", "ok\n\n[stderr] warn\n[stderr] next"),
         ("", "  warn\n", "[stderr] warn"),
-        ("", "", "<no output>"),
+        ("", "", ""),
     ],
 )
 def test_execute_formats_output_like_deepagents(
@@ -774,6 +774,39 @@ def test_execute_formats_output_like_deepagents(
     assert result.output == expected
     assert not result.truncated
     assert result.exit_code == 0
+
+
+def test_grep_without_matches_returns_empty_result() -> None:
+    """An empty grep is "no matches", not a path error.
+
+    DeepAgents' ``BaseSandbox`` grep parser reads any non-empty output as match
+    lines, so a display placeholder for empty output turned every miss into
+    ``Path '...': <no output>``.
+    """
+    backend = _backend(
+        routes=[
+            DockerRoute(
+                container_path="/mnt/material/workspace",
+                agent_path="/workspace",
+                writable=False,
+            )
+        ]
+    )
+    result_stub = subprocess.CompletedProcess(
+        args=["command"], returncode=0, stdout="", stderr=""
+    )
+
+    with (
+        patch.object(backend.container, "ensure_started"),
+        patch(
+            "sec_review_agents.filesystem.docker_runtime.run_docker_command",
+            return_value=result_stub,
+        ),
+    ):
+        result = backend.grep("needle", path="/workspace")
+
+    assert result.error is None
+    assert result.matches == []
 
 
 def test_upload_rejects_invalid_paths_without_initializing_container() -> None:
