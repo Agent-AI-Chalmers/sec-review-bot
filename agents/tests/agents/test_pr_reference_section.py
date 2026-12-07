@@ -89,3 +89,13 @@ def test_pr_verifier_prompt_renders_the_workspace_patch_section() -> None:
 
     section = prompt.split("# Workspace Patch", 1)[1]
     assert "diff --git a/a.py b/a.py" in section
+
+
+@pytest.mark.parametrize("role", sorted(USER_PROMPT_BUILDERS))
+def test_pr_user_prompt_rejects_a_missing_review_window(
+    role: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An empty section once hid a runner that never passed the window; fail instead."""
+    monkeypatch.delitem(PR, "review_window")
+    with pytest.raises(ValueError, match="review_window"):
+        USER_PROMPT_BUILDERS[role]()

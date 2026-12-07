@@ -254,6 +254,7 @@ def test_retry_pr_verification_prompt_inlines_original_pr_text() -> None:
             "base_sha": "base",
             "head_ref": "branch",
             "head_sha": "head",
+            "review_window": {"kind": "full", "reason": "pull-request-scope"},
             "commit_shas": ["head"],
         },
         retry_context=feedback_retry_context(
@@ -292,6 +293,7 @@ def test_initial_pr_verification_prompt_omits_narratives_section() -> None:
             "base_sha": "base",
             "head_ref": "branch",
             "head_sha": "head",
+            "review_window": {"kind": "full", "reason": "pull-request-scope"},
             "commit_shas": ["head"],
         },
         retry_context=None,

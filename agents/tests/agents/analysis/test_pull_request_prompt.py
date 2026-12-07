@@ -13,6 +13,7 @@ def build_prompt(**pr_overrides: Any) -> str:
         "base_sha": "base111",
         "head_ref": "feature",
         "head_sha": "head222",
+        "review_window": {"kind": "full", "reason": "pull-request-scope"},
         "commit_shas": ["head222"],
         **pr_overrides,
     }

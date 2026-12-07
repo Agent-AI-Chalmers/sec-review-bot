@@ -32,6 +32,9 @@ from sec_review_agents.runtime.skills import materialize_agent_skills_view
 from sec_review_agents.utils.structured_renderer import (
     render_structured_markdown_section,
 )
+from sec_review_agents.workflows.pull_request.review_window import (
+    render_review_window_section,
+)
 from sec_review_agents.workflows.review_intent import (
     TEST_CHANGES_ALLOW,
     TestChangesPolicy,
@@ -185,11 +188,7 @@ def build_pr_mitigation_user_prompt(
             profile="prompt",
         ),
         "",
-        render_structured_markdown_section(
-            "Review Window",
-            pr.get("review_window") or {},
-            profile="prompt",
-        ),
+        render_review_window_section(pr),
     ]
     retry_revision_context = render_retry_revision_context_section(feedback_retry)
     if retry_revision_context:

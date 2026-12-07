@@ -80,6 +80,7 @@ async def test_pr_verification_resets_artifacts_before_workspace_prepare_failure
                 "base_sha": "base",
                 "head_ref": "branch",
                 "head_sha": "head",
+                "review_window": {"kind": "full", "reason": "pull-request-scope"},
                 "commit_shas": ["head"],
             },
             workspace_snapshot_tar_path=tmp_path / "workspace.snapshot.tar",
@@ -192,7 +193,9 @@ async def test_verification_passes_test_policy_to_stage(
             await verify_issue(issue={}, history_path=tmp_path / "history", **kwargs)
         elif scope == "pull_request":
             await verify_pull_request(
-                pr={}, history_path=tmp_path / "history", **kwargs
+                pr={"review_window": {"kind": "full", "reason": "pull-request-scope"}},
+                history_path=tmp_path / "history",
+                **kwargs,
             )
         else:
             await verify_repository_case(

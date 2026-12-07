@@ -273,7 +273,7 @@ def build_review_input(
                 "",
                 (
                     "If the case depends on changed-code context, read the change with git in "
-                    f"`/workspace`, for example `git diff {base}..{head} -- <path>`."
+                    f"`/workspace`, for example `git diff {base}...{head} -- <path>`."
                 ),
             ]
         )
