@@ -119,7 +119,6 @@ def build_issue_mitigation_filesystem_system_prompt(
         [
             "mitigator/filesystem-system-core.md",
             *external_tool_prompt_paths_for(MITIGATION_AGENT_EXTERNAL_TOOLS),
-            "scopes/issue/mitigator/filesystem-system-delta.md",
         ],
         workspace_root=workspace_root,
     )
@@ -203,7 +202,6 @@ def build_issue_self_check_mitigation_filesystem_system_prompt(
         [
             "mitigator/filesystem-system-core.md",
             *external_tool_prompt_paths_for(MITIGATION_AGENT_EXTERNAL_TOOLS),
-            "scopes/issue/mitigator/filesystem-system-delta.md",
         ],
         workspace_root=workspace_root,
     )

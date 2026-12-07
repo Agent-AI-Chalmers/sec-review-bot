@@ -90,7 +90,6 @@ def build_issue_analyzer_filesystem_system_prompt(
         [
             "analyzer/filesystem-system-core.md",
             *external_tool_prompt_paths_for(ANALYSIS_AGENT_EXTERNAL_TOOLS),
-            "scopes/issue/analyzer/filesystem-system-delta.md",
         ],
         workspace_root=workspace_root,
     )

@@ -102,7 +102,6 @@ def build_issue_single_agent_filesystem_system_prompt(
         [
             "single-agent/filesystem-system-core.md",
             *external_tool_prompt_paths_for(SINGLE_AGENT_EXTERNAL_TOOLS),
-            "scopes/issue/single-agent/filesystem-system-delta.md",
         ],
         workspace_root=workspace_root,
     )

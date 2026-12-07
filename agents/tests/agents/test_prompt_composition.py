@@ -196,12 +196,10 @@ def test_filesystem_prompts_bound_git_exploration() -> None:
         (
             build_issue_analyzer_filesystem_system_prompt(),
             "analyzer/filesystem-system-core.md",
-            "scopes/issue/analyzer/filesystem-system-delta.md",
         ),
         (
             build_issue_single_agent_filesystem_system_prompt(),
             "single-agent/filesystem-system-core.md",
-            "scopes/issue/single-agent/filesystem-system-delta.md",
         ),
         (
             build_issue_verification_filesystem_system_prompt(),
