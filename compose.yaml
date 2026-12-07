@@ -1,6 +1,6 @@
 services:
   rustfs:
-    image: rustfs/rustfs:1.0.1
+    image: rustfs/rustfs:1.0.7
     # Bounded: a service that cannot start must not restart forever. Five attempts covers a
     # transient dependency blip; past that the stack needs a human, and the stopped container
     # stays visible in `docker compose ps --all` instead of hiding behind a restart loop.

@@ -74,7 +74,15 @@ Actions are pinned by major tag in `.github/workflows/` and updated by Dependabo
 
 <!-- doc-default: node-runtime; source=package.json -->
 
-Current declarations: every TypeScript package pins `engines.node` to `>=26.13.0 <27`, CI installs Node from `package.json` via `node-version-file`, and Dependabot ignores semver-major for `typescript` and `@types/node`. The agents package declares `requires-python = "==3.14.*"` with the exact patch in `agents/.python-version`, and CI installs Python via `python-version-file`.
+TypeScript packages declare their supported Node range in `engines.node`; CI selects Node from the package’s `package.json` via `node-version-file`. Consult the manifests for current version requirements.
+
+<!-- doc-default: python-runtime; source=agents/pyproject.toml -->
+
+The agents package declares its supported Python minor series in `requires-python` and records the exact patch in `agents/.python-version`. CI installs that interpreter via `python-version-file`.
+
+<!-- doc-default: dependabot-runtime-types; source=.github/dependabot.yml -->
+
+Dependabot ignores semver-major updates for `typescript` and `@types/node`; review those upgrades separately.
 
 <!-- doc-default: typescript-compiler; source=contracts/codegen/package.json -->
 
