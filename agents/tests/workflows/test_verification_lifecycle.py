@@ -112,7 +112,6 @@ async def test_repository_verification_does_not_prepare_workspace_when_prompt_bu
     ):
         await verify_repository_case(
             workspace_snapshot_tar_path=tmp_path / "workspace.snapshot.tar",
-            history_path=None,
             verifier_artifacts_path=tmp_path / "verifier",
             scan_mode="full",
             review_input="review input",
@@ -147,7 +146,6 @@ async def test_repository_verification_preserves_patch_terminal_newline(
     ):
         await verify_repository_case(
             workspace_snapshot_tar_path=tmp_path / "workspace.snapshot.tar",
-            history_path=None,
             verifier_artifacts_path=tmp_path / "verifier",
             scan_mode="full",
             review_input="review input",
@@ -181,7 +179,6 @@ async def test_verification_passes_test_policy_to_stage(
     )
     kwargs: dict[str, Any] = {
         "workspace_snapshot_tar_path": tmp_path / "snapshot.tar",
-        "history_path": tmp_path / "history",
         "verifier_artifacts_path": tmp_path / "verifier",
         "analysis_result": analysis,
         "mitigation_result": None,
@@ -192,9 +189,11 @@ async def test_verification_passes_test_policy_to_stage(
         f"sec_review_agents.workflows.{scope}.verification.run_verification_stage"
     ) as stage:
         if scope == "issue":
-            await verify_issue(issue={}, **kwargs)
+            await verify_issue(issue={}, history_path=tmp_path / "history", **kwargs)
         elif scope == "pull_request":
-            await verify_pull_request(pr={}, **kwargs)
+            await verify_pull_request(
+                pr={}, history_path=tmp_path / "history", **kwargs
+            )
         else:
             await verify_repository_case(
                 review_input="Review the scoped claim.",

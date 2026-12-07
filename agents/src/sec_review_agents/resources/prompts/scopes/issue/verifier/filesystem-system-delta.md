@@ -1,3 +1,3 @@
 # Issue Scope Delta
 
-- Treat `/history` as read-only verification context, and start by reading `/history/issue-metadata.json` and `/history/linked-context.json`.
+- Treat `/history/linked-context.json` as read-only context about pull requests linked to the issue.

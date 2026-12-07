@@ -49,7 +49,6 @@ async def run_mcp_case(
     ):
         result = await verify_repository_case(
             workspace_snapshot_tar_path=snapshot,
-            history_path=None,
             verifier_artifacts_path=artifacts,
             scan_mode="full",
             review_input=agent_case.review_input,

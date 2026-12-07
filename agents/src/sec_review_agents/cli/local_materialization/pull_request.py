@@ -312,15 +312,6 @@ def build_local_pull_request_bundle(
             "review_window": review_window,
         }
 
-        # The agent reads the window and the commit list only; identity fields stay in the execution
-        # input, matching what the GitHub producer writes here.
-        write_json(
-            history_root / "pr-metadata.json",
-            {
-                "review_window": review_window,
-                "commit_shas": commit_shas,
-            },
-        )
         write_json(history_root / "linked-context.json", linked_issues)
 
         input_bundle = pack_input_bundle(

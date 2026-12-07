@@ -64,7 +64,6 @@ async function materializeHistoryArtifacts({
     body: issue.issue_body
   }
   const linkedPullRequests = await fetchTimelineLinkedPullRequests(octokit, issue)
-  await writeJsonArtifact(path.join(history_path, 'issue-metadata.json'), issueMetadata)
   await writeJsonArtifact(path.join(history_path, 'linked-context.json'), {
     relation_type: 'cross-referenced',
     source: 'timeline',

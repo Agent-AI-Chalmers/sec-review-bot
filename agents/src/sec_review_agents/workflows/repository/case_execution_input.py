@@ -45,10 +45,11 @@ class DeletedRepositoryCase(BaseModel):
 def prepare_case_execution_input(
     *,
     workspace_snapshot_tar_path: Path,
-    history_path: Path,
     scan_mode: Literal["full", "incremental"],
     case: TriageCase | DeletedRepositoryCase,
     test_changes: TestChangesPolicy,
+    base_sha: str | None = None,
+    head_sha: str | None = None,
     setup_declaration_content: str | None = None,
 ) -> RepositoryCaseExecutionInput:
     case_id = case.case_id.strip()
@@ -59,12 +60,13 @@ def prepare_case_execution_input(
     review_input = build_review_input(
         case=case,
         scan_mode=scan_mode,
+        base_sha=base_sha,
+        head_sha=head_sha,
     )
     return RepositoryCaseExecutionInput(
         case_id=case_id,
         review_input=review_input,
         workspace_snapshot_tar_path=str(workspace_snapshot_tar_path),
-        history_path=str(history_path),
         scan_mode=scan_mode,
         test_changes=test_changes,
         setup_declaration_content=setup_declaration_content,
@@ -232,9 +234,16 @@ def _deletion_section(case: DeletedRepositoryCase) -> str:
 
 
 def build_review_input(
-    *, case: TriageCase | DeletedRepositoryCase, scan_mode: str
+    *,
+    case: TriageCase | DeletedRepositoryCase,
+    scan_mode: str,
+    base_sha: str | None = None,
+    head_sha: str | None = None,
 ) -> str:
-    """Compile repository-scope case data into the opaque review-stage input."""
+    """Compile repository-scope case data into the opaque review-stage input.
+
+    Case stages mount no run metadata, so an incremental case carries its window here.
+    """
     if isinstance(case, DeletedRepositoryCase):
         return _deletion_section(case)
     sections = [
@@ -249,15 +258,22 @@ def build_review_input(
         _anchor_locations_section(case.anchor_locations),
     ]
     if scan_mode == "incremental":
+        base = (base_sha or "").strip()
+        head = (head_sha or "").strip()
+        if not base or not head:
+            raise ValueError(
+                "Incremental repository case requires base_sha and head_sha."
+            )
         sections.extend(
             [
                 "",
                 "## Incremental Evidence",
                 "",
+                f"Window: base {inline_code(base)}, head {inline_code(head)}.",
+                "",
                 (
-                    "If the case depends on changed-code context, take the window boundaries "
-                    "from `/history/scan-window.json` and read the change with git in "
-                    "`/workspace`."
+                    "If the case depends on changed-code context, read the change with git in "
+                    f"`/workspace`, for example `git diff {base}..{head} -- <path>`."
                 ),
             ]
         )

@@ -103,7 +103,6 @@ async def test_direct_case_failure_cancels_and_awaits_cvss(
         run_id="cvss-cleanup",
         case_execution_input=RepositoryCaseExecutionInput(
             case_id="case-1",
-            history_path=str(tmp_path / "history"),
             scan_mode="full",
             test_changes="allow",
             review_input="Review case.",

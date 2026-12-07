@@ -89,7 +89,6 @@ async def test_analysis_verdict_does_not_prevent_stage_execution(
             case_id="case-1",
             review_input="Check the reported parser boundary.",
             workspace_snapshot_tar_path=str(tmp_path / "snapshot.tar"),
-            history_path=str(tmp_path / "history"),
             scan_mode="full",
             test_changes="allow",
         )

@@ -6,4 +6,4 @@
 
 ## Repair Inputs
 
-- In issue workflows, do not use broad git-history exploration as a repair-planning shortcut. Prefer the current workspace, `/history`, and the scoped analysis materials.
+- In issue workflows, do not use broad git-history exploration as a repair-planning shortcut. Prefer the current workspace, `/history/linked-context.json`, and the scoped analysis materials.

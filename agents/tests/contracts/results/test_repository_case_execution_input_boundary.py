@@ -31,7 +31,6 @@ def _prepare_case_execution_input(
 ) -> RepositoryCaseExecutionInput:
     return prepare_case_execution_input(
         workspace_snapshot_tar_path=input_data["workspace_snapshot_tar_path"],
-        history_path=input_data["history_path"],
         scan_mode=input_data["scan_mode"],
         test_changes=(input_data.get("review_intent") or {}).get("test_changes")
         or TEST_CHANGES_ALLOW,
@@ -63,7 +62,6 @@ def test_repository_case_execution_input_tracks_required_and_optional_fields() -
         "case_id",
         "review_input",
         "workspace_snapshot_tar_path",
-        "history_path",
         "scan_mode",
         "test_changes",
     }
@@ -79,7 +77,6 @@ def test_repository_case_execution_input_carries_case_id_and_prepared_review_inp
 ) -> None:
     input_data = {
         "workspace_snapshot_tar_path": str(tmp_path / "workspace.snapshot.tar"),
-        "history_path": str(tmp_path / "history"),
         "scan_mode": "full",
         "artifact_paths": {"cases": str(tmp_path / "cases")},
     }
@@ -129,7 +126,6 @@ def test_repository_case_execution_input_does_not_carry_stage_artifact_paths(
 ) -> None:
     input_data = {
         "workspace_snapshot_tar_path": str(tmp_path / "workspace.snapshot.tar"),
-        "history_path": str(tmp_path / "history"),
         "scan_mode": "full",
         "artifact_paths": {"cases": str(tmp_path / "cases")},
     }
@@ -164,7 +160,6 @@ def test_repository_case_activity_preserves_published_trajectories_path(
                         "workspace_snapshot_tar_path": str(
                             tmp_path / "workspace.snapshot.tar"
                         ),
-                        "history_path": str(tmp_path / "history"),
                         "scan_mode": "full",
                         "test_changes": TEST_CHANGES_ALLOW,
                     }
@@ -225,7 +220,6 @@ def test_repository_case_execution_input_flattens_test_changes_when_set(
 ) -> None:
     input_data = {
         "workspace_snapshot_tar_path": str(tmp_path / "workspace.snapshot.tar"),
-        "history_path": str(tmp_path / "history"),
         "scan_mode": "full",
         "review_intent": {"test_changes": "deny"},
         "artifact_paths": {"cases": str(tmp_path / "cases")},
@@ -250,7 +244,6 @@ def test_repository_case_execution_input_rejects_missing_case_id(tmp_path) -> No
     with pytest.raises(ValueError, match="Repository case is missing case_id."):
         prepare_case_execution_input(
             workspace_snapshot_tar_path=tmp_path / "workspace.snapshot.tar",
-            history_path=tmp_path / "history",
             scan_mode="full",
             test_changes=TEST_CHANGES_ALLOW,
             case=TriageCase.model_validate(
@@ -275,7 +268,6 @@ async def test_prepared_case_survives_temporal_payload_round_trip(tmp_path) -> N
 
     execution_input = prepare_case_execution_input(
         workspace_snapshot_tar_path=tmp_path / "workspace.tar",
-        history_path=tmp_path / "history",
         scan_mode="full",
         test_changes=TEST_CHANGES_ALLOW,
         case=TriageCase.model_validate(
@@ -332,7 +324,6 @@ def case_review_request(tmp_path) -> RepositoryCaseReviewRequest:
                     "case_id": "case-1",
                     "review_input": "Review authorization.",
                     "workspace_snapshot_tar_path": str(tmp_path / "workspace.tar"),
-                    "history_path": str(tmp_path / "history"),
                     "scan_mode": "full",
                     "test_changes": "allow",
                 }
@@ -363,8 +354,6 @@ def test_case_input_normalizes_optional_values_without_mutating_source(
     ("field", "value"),
     [
         ("workspace_snapshot_tar_path", " "),
-        ("history_path", ""),
-        ("history_path", None),
         ("setup_declaration_content", {}),
         ("test_changes", "unknown"),
         ("scan_mode", "unknown"),
@@ -388,12 +377,10 @@ def test_case_input_validation_preserves_nonblank_prompt_and_paths(
     source.update(
         review_input="  # Review brief\n\nKeep this formatting.\n",
         workspace_snapshot_tar_path=" /tmp/workspace.tar ",
-        history_path=" /tmp/history ",
     )
     result = RepositoryCaseExecutionInput.model_validate(source)
     assert result.review_input == source["review_input"]
     assert result.workspace_snapshot_tar_path == source["workspace_snapshot_tar_path"]
-    assert result.history_path == source["history_path"]
 
 
 @pytest.mark.parametrize("timeout", [True, False, 0, -1, 1.5, "30", None])

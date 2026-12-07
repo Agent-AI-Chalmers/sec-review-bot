@@ -73,8 +73,6 @@ async def test_llm_uses_codegraph_mcp_to_find_symbol_and_caller(
         backend = create_backend_with_path_views(
             **build_repository_analyzer_backend_config(
                 workspace_root_path=workspace,
-                history_path=None,
-                scan_mode="full",
             )
         )
 

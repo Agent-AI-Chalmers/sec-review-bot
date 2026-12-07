@@ -192,7 +192,6 @@ export async function prepareRepositoryReviewInput({
       incrementalResult = await materializeIncrementalArtifacts({
         workspace_path,
         incremental_window_path,
-        history_path,
         base_sha: resolvedBaseSha,
         head_sha: resolvedHeadSha
       })
@@ -236,19 +235,6 @@ export async function prepareRepositoryReviewInput({
     input_bundle_root,
     workspace_path,
     include_incremental_window: resolvedScanMode === 'incremental'
-  })
-
-  // One writer for the run's window. The incremental scan contributes the only field a full scan
-  // cannot report: how many files the window touched.
-  await writeJsonArtifact(path.join(history_path, 'scan-window.json'), {
-    run_id,
-    event_type,
-    scan_mode: resolvedScanMode,
-    base_sha: resolvedBaseSha,
-    head_sha: resolvedHeadSha,
-    ...(changedFilesForScanScope === null
-      ? {}
-      : { changed_file_count: changedFilesForScanScope.length })
   })
 
   // The claim-owning command registers and publishes this input bundle after preparation.

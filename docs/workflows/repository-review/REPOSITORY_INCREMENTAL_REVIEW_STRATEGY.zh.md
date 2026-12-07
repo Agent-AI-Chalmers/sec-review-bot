@@ -81,7 +81,6 @@ case 的边界并不完美：`src/`、`config/`、根目录这类宽目录可能
 
 - `incremental-window/incremental.patch`：`base_sha..head_sha` 的 unified diff
 - `incremental-window/changed-files.json`：结构化变更文件列表（状态、重命名、大小等）
-- `history/scan-window.json`：增量窗口元信息（base/head、触发来源、时间）
 
 `changed-files.json` 最小结构：
 
@@ -101,15 +100,11 @@ case 的边界并不完美：`src/`、`config/`、根目录这类宽目录可能
 
 窗口内的 commit 标识随 `scan_target.commit_shas` 传递，与 pull request run 一致。commit message 与作者信息不再物化：补丁已经说明了改了什么，而 message 属于作者提供的文本，不提供安全审查可以据以判断的信息。
 
-### `history` 的定位（辅助证据层）
+### case 阶段如何读取窗口
 
-`history` 是可用于分析的辅助证据层。主证据面是 `/workspace`，并通过 git 读取窗口的提交范围。输入材料包中的 `incremental-window` 目录仍保存窗口的 patch 与变更文件列表，作为本次运行所审查窗口的记录，但 case 阶段不再挂载它；被删除文件的内容通过 git 从窗口的 base 提交读取。
+每个增量 case 的审查输入都写明窗口的 `base_sha` 与 `head_sha`。case 阶段只挂载 `/workspace`，通过 git 读取该范围内的改动，被删除文件的内容也从窗口的 base 提交读取。case 阶段既不挂载 `history`，也不挂载 `incremental-window`。
 
-约束如下：
-
-- `history` 可增强结论，但不能单独决定漏洞成立；
-- `incremental` 模式下，`history` 与 `diffs` 均属于必需产物，缺失即失败；
-- 报告若引用 `history`，应标注为“辅助上下文来源”。
+输入材料包中的 `incremental-window` 目录仍保存窗口的 patch 与变更文件列表，作为本次运行所审查窗口的记录。`incremental` 模式下它是必需产物，缺失即失败。
 
 ## Discovery 策略
 
@@ -127,7 +122,7 @@ Discovery 不做任何窗口判断。它拿到的是整文件，报的是文件�
 
 仍遵守仓库配置 `paths_ignore`，对 Discovery 的文件选择和 deletion case 都生效。匹配 `paths_ignore` 的删除路径不产生 case，因此删除整棵被忽略的目录不会进入审查。
 
-增量窗口的 `changed_file_count` 写入 `history/scan-window.json`。实际进入 Discovery 的文件数仍通过 Discovery summary 的 `scannable_file_count`、`scanned_file_count`、`skipped_file_count` 和 `candidate_count` 表达，用于解释“为何本次增量几乎无发现”。
+窗口改动的文件数即 `scan_scope.incremental_changed_files` 的长度。实际进入 Discovery 的文件数通过 Discovery summary 的 `scannable_file_count`、`scanned_file_count`、`skipped_file_count` 和 `candidate_count` 表达，用于解释“为何本次增量几乎无发现”。
 
 ## 调度建议
 

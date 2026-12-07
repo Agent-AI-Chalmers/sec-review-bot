@@ -23,13 +23,11 @@ export type ChangedFileRecord = RepositoryScanScope['incremental_changed_files']
 export async function materializeIncrementalArtifacts({
   workspace_path,
   incremental_window_path,
-  history_path,
   base_sha,
   head_sha
 }: {
   workspace_path: string
   incremental_window_path: string
-  history_path: string
   base_sha: string
   head_sha: string
 }): Promise<{
@@ -37,7 +35,6 @@ export async function materializeIncrementalArtifacts({
   commit_shas: string[]
 }> {
   await fs.mkdir(incremental_window_path, { recursive: true })
-  await fs.mkdir(history_path, { recursive: true })
 
   // The workspace already holds both commits, so the patch and the file list come from the same
   // local comparison. The API cannot serve them: `GET /compare` caps its file list at 300 and its

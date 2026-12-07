@@ -23,6 +23,12 @@ PR: dict[str, Any] = {
     "head_ref": "feature",
     "head_sha": "prhead0002",
     "commit_shas": ["prhead0002"],
+    "review_window": {
+        "kind": "push",
+        "base_sha": "winbase0003",
+        "head_sha": "prhead0002",
+        "reason": "synchronize",
+    },
 }
 
 
@@ -49,16 +55,22 @@ USER_PROMPT_BUILDERS: dict[str, Callable[[], str]] = {
 
 @pytest.mark.parametrize("role", sorted(USER_PROMPT_BUILDERS))
 def test_pr_user_prompt_carries_pull_request_base_and_head(role: str) -> None:
-    """The PR filesystem deltas send agents to this section for the PR-wide SHAs.
-
-    `/history/pr-metadata.json` holds only the review window and commit list, so
-    if this section stopped rendering the SHAs the agents would have no source.
-    """
+    """The PR filesystem deltas send agents to this section for the PR-wide SHAs."""
     prompt = USER_PROMPT_BUILDERS[role]()
 
     section = prompt.split("# Pull Request Reference", 1)[1].split("\n# ", 1)[0]
     assert "prbase0001" in section
     assert "prhead0002" in section
+
+
+@pytest.mark.parametrize("role", sorted(USER_PROMPT_BUILDERS))
+def test_pr_user_prompt_carries_the_review_window(role: str) -> None:
+    """The window is the run's boundary and no mounted file carries it any more."""
+    prompt = USER_PROMPT_BUILDERS[role]()
+
+    section = prompt.split("# Review Window", 1)[1].split("\n# ", 1)[0]
+    assert "winbase0003" in section
+    assert "push" in section
 
 
 def test_pr_verifier_prompt_renders_the_workspace_patch_section() -> None:

@@ -28,7 +28,6 @@ from sec_review_agents.workflows.review_intent import (
 async def verify_repository_case(
     *,
     workspace_snapshot_tar_path: Path,
-    history_path: Path | None,
     verifier_artifacts_path: Path,
     published_trajectory_path: Path | None = None,
     scan_mode: str,
@@ -68,8 +67,6 @@ async def verify_repository_case(
         setup_declaration_content=setup_declaration_content,
         build_backend_config=lambda workspace_root_path: build_repository_verification_backend_config(
             workspace_root_path=workspace_root_path,
-            history_path=history_path,
-            scan_mode=scan_mode,
             runtime_context=runtime_context,
         ),
         system_prompt=build_repository_verification_system_prompt(

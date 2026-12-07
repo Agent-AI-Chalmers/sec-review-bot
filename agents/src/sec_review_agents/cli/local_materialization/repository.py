@@ -96,13 +96,10 @@ def _materialize_incremental_artifacts(
     *,
     repo_path: Path,
     input_root: Path,
-    run_id: str,
-    event_type: str,
     base_ref: str,
     head_ref: str,
 ) -> tuple[list[dict], list[str]]:
     incremental_window_root = input_root / "incremental-window"
-    history_root = input_root / "history"
     patch_text = subprocess.run(
         ["git", "diff", "--binary", f"{base_ref}..{head_ref}"],
         cwd=repo_path,
@@ -111,7 +108,6 @@ def _materialize_incremental_artifacts(
         text=True,
     ).stdout
     incremental_window_root.mkdir(parents=True, exist_ok=True)
-    history_root.mkdir(parents=True, exist_ok=True)
     (incremental_window_root / "incremental.patch").write_text(
         patch_text, encoding="utf-8"
     )
@@ -142,18 +138,6 @@ def _materialize_incremental_artifacts(
     # Only the commit identities travel with the run, matching the GitHub producer, which also
     # carries `commit_shas` and nothing else.
     commit_shas = [line.strip() for line in commits_output.splitlines() if line.strip()]
-
-    write_json(
-        history_root / "scan-window.json",
-        {
-            "run_id": run_id,
-            "event_type": event_type,
-            "scan_mode": "incremental",
-            "base_sha": base_ref,
-            "head_sha": head_ref,
-            "changed_file_count": len(changed_files),
-        },
-    )
     return changed_files, commit_shas
 
 
@@ -222,8 +206,6 @@ def build_local_repository_security_bundle(
                         _materialize_incremental_artifacts(
                             repo_path=repo_path,
                             input_root=input_root,
-                            run_id=run_id,
-                            event_type=event_type,
                             base_ref=base_ref,
                             head_ref=resolved_ref,
                         )
@@ -251,18 +233,6 @@ def build_local_repository_security_bundle(
             input_root,
             include_incremental_window=(resolved_scan_mode == "incremental"),
         )
-
-        if resolved_scan_mode == "full":
-            write_json(
-                input_root / "history" / "scan-window.json",
-                {
-                    "run_id": run_id,
-                    "event_type": event_type,
-                    "scan_mode": "full",
-                    "base_sha": base_ref,
-                    "head_sha": resolved_ref,
-                },
-            )
 
         scan_scope = {
             "paths_ignore": resolved_paths_ignore,

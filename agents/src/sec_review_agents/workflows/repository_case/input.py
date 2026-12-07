@@ -19,14 +19,11 @@ class RepositoryCaseExecutionInput(BaseModel):
     case_id: str
     review_input: str
     workspace_snapshot_tar_path: str
-    history_path: str
     scan_mode: Literal["full", "incremental"]
     test_changes: TestChangesPolicy
     setup_declaration_content: str | None = None
 
-    @field_validator(
-        "case_id", "review_input", "workspace_snapshot_tar_path", "history_path"
-    )
+    @field_validator("case_id", "review_input", "workspace_snapshot_tar_path")
     @classmethod
     def require_content(cls, value: str) -> str:
         if not value.strip():

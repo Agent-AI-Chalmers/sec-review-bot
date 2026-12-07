@@ -190,16 +190,17 @@ def _case_review_request(
     run_id: str,
     bundle_paths: dict[str, Path],
     cases_artifacts_path: str,
-    scan_mode: str,
+    replay_input: PreparedRepositoryInput,
     test_changes: Any,
     case: TriageCase,
 ) -> RepositoryCaseReviewRequest:
     case_execution_input = prepare_case_execution_input(
         workspace_snapshot_tar_path=bundle_paths["workspace_snapshot_tar_path"],
-        history_path=bundle_paths["history_path"],
-        scan_mode=scan_mode,
+        scan_mode=replay_input.scan_mode,
         case=case,
         test_changes=test_changes,
+        base_sha=replay_input.base_sha,
+        head_sha=replay_input.head_sha,
     )
     return RepositoryCaseReviewRequest(
         run_id=run_id,
@@ -221,7 +222,7 @@ async def _run_case_review(
     run_id: str,
     bundle_paths: dict[str, Path],
     cases_artifacts_path: str,
-    scan_mode: str,
+    replay_input: PreparedRepositoryInput,
     test_changes: Any,
     case: TriageCase,
 ) -> RepositoryCaseResult:
@@ -230,7 +231,7 @@ async def _run_case_review(
             _case_review_request(
                 run_id=run_id,
                 cases_artifacts_path=cases_artifacts_path,
-                scan_mode=scan_mode,
+                replay_input=replay_input,
                 test_changes=test_changes,
                 bundle_paths=bundle_paths,
                 case=case,
@@ -325,7 +326,7 @@ async def main() -> None:
                 semaphore=semaphore,
                 run_id=run_artifacts.name,
                 cases_artifacts_path=replay_input.cases_artifacts_path,
-                scan_mode=replay_input.scan_mode,
+                replay_input=replay_input,
                 test_changes=test_changes,
                 bundle_paths=bundle_paths,
                 case=case,

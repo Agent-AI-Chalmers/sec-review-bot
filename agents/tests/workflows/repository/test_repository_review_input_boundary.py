@@ -1,3 +1,5 @@
+import pytest
+
 from sec_review_agents.scan_stages.triage.result import TriageCase
 from sec_review_agents.workflows.repository.case_execution_input import (
     build_review_input,
@@ -42,24 +44,45 @@ def test_repository_review_input_renders_summary_evidence_and_anchors() -> None:
     assert "member_candidate_ids" not in markdown
 
 
-def test_repository_review_input_renders_incremental_evidence_paths() -> None:
+_INCREMENTAL_CASE = TriageCase.model_validate(
+    {
+        "case_id": "case-1",
+        "category": "business-logic",
+        "summary": "Incremental case",
+        "evidence": [],
+        "anchor_locations": [],
+        "member_candidate_ids": ["cand-1"],
+    }
+)
+
+
+def test_repository_review_input_carries_the_incremental_window() -> None:
+    """Case stages mount no run metadata, so the review input is their only copy of the window."""
     markdown = build_review_input(
-        case=TriageCase.model_validate(
-            {
-                "case_id": "case-1",
-                "category": "business-logic",
-                "summary": "Incremental case",
-                "evidence": [],
-                "anchor_locations": [],
-                "member_candidate_ids": ["cand-1"],
-            }
-        ),
+        case=_INCREMENTAL_CASE,
         scan_mode="incremental",
+        base_sha="base0001",
+        head_sha="head0002",
     )
 
-    assert "## Incremental Evidence" in markdown
+    section = markdown.split("## Incremental Evidence", 1)[1]
+    assert "base0001" in section
+    assert "head0002" in section
+    assert "/history" not in markdown
     assert "/incremental-window" not in markdown
-    assert "`/history/scan-window.json`" in markdown
+
+
+@pytest.mark.parametrize(("base_sha", "head_sha"), [(None, "head"), ("base", " ")])
+def test_incremental_review_input_requires_the_window(
+    base_sha: str | None, head_sha: str | None
+) -> None:
+    with pytest.raises(ValueError, match="base_sha and head_sha"):
+        build_review_input(
+            case=_INCREMENTAL_CASE,
+            scan_mode="incremental",
+            base_sha=base_sha,
+            head_sha=head_sha,
+        )
 
 
 def test_repository_fix_prompts_consume_prepared_review_input() -> None:

@@ -154,5 +154,11 @@ def build_pr_analyzer_user_prompt(
                 },
                 profile="prompt",
             ),
+            "",
+            render_structured_markdown_section(
+                "Review Window",
+                pr.get("review_window") or {},
+                profile="prompt",
+            ),
         ]
     )

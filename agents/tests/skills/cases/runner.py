@@ -109,8 +109,6 @@ async def _create_case_agent(
         backend = create_backend_with_path_views(
             **build_repository_analyzer_backend_config(
                 workspace_root_path=workspace,
-                history_path=None,
-                scan_mode="full",
             )
         )
 

@@ -9,7 +9,7 @@
 
 - Use the issue text and the inspected repository code as your primary evidence sources.
 - In this workflow, broad git-history exploration is not a substitute for repository-grounded review of the prepared workspace.
-- Start by reading `/history/issue-metadata.json` and `/history/linked-context.json`, then form the narrowest current claim before widening repository reads.
+- Start from the issue text, read `/history/linked-context.json` when linked pull requests could matter, then form the narrowest current claim before widening repository reads.
 - If the issue framing is broad or historically loaded, use the working state and, when needed, a short todo checklist to keep the review bounded to one concrete claim at a time.
 
 ## Decision Standard

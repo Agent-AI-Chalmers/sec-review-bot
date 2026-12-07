@@ -14,7 +14,6 @@ from sec_review_agents.external_tools import (
 from sec_review_agents.features import agent_skills_enabled
 from sec_review_agents.filesystem.backend_factory import BackendConfig
 from sec_review_agents.filesystem.path_views import (
-    read_only_path_view,
     skill_view,
     workspace_view,
 )
@@ -65,8 +64,6 @@ REPOSITORY_VERIFICATION_RETRY_INTRO = "\n".join(
 def build_repository_verification_backend_config(
     *,
     workspace_root_path: Path,
-    history_path: Path | None,
-    scan_mode: str,
     runtime_context: RuntimeContext | None = None,
 ) -> BackendConfig:
     workspace_image = runtime_workspace_image(runtime_context)
@@ -87,17 +84,6 @@ def build_repository_verification_backend_config(
             skill_view(
                 host_path=materialize_agent_skills_view(VERIFICATION_AGENT_SKILLS)
             )
-        )
-    if scan_mode == "incremental":
-        if history_path is None:
-            raise KeyError("Missing bundle path: history_path")
-        path_views.extend(
-            [
-                read_only_path_view(
-                    agent_path="/history",
-                    host_path=history_path,
-                ),
-            ]
         )
 
     return BackendConfig(

@@ -237,6 +237,12 @@ def _build_initial_pr_verification_user_prompt(
         ),
         "",
         render_structured_markdown_section(
+            "Review Window",
+            pr.get("review_window") or {},
+            profile="prompt",
+        ),
+        "",
+        render_structured_markdown_section(
             "Analysis Summary",
             {
                 "overview": analysis_result.overview.strip() or "(missing)",
@@ -316,6 +322,12 @@ def _build_retry_pr_verification_user_prompt(
                 ),
                 "commit_shas": pr.get("commit_shas") or [],
             },
+            profile="prompt",
+        ),
+        "",
+        render_structured_markdown_section(
+            "Review Window",
+            pr.get("review_window") or {},
             profile="prompt",
         ),
         "",

@@ -184,6 +184,12 @@ def build_pr_mitigation_user_prompt(
             },
             profile="prompt",
         ),
+        "",
+        render_structured_markdown_section(
+            "Review Window",
+            pr.get("review_window") or {},
+            profile="prompt",
+        ),
     ]
     retry_revision_context = render_retry_revision_context_section(feedback_retry)
     if retry_revision_context:

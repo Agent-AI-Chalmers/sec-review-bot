@@ -41,7 +41,6 @@ def repository_case_execution_input(case_id: str) -> RepositoryCaseExecutionInpu
             "case_id": case_id,
             "review_input": f"Prepared {case_id} review input.",
             "workspace_snapshot_tar_path": "/tmp/workspace.snapshot.tar",
-            "history_path": "/tmp/history",
             "scan_mode": "full",
             "test_changes": TEST_CHANGES_ALLOW,
         }
@@ -86,7 +85,6 @@ async def _mitigation_error_stage_result(tmp_path: Path) -> MitigationStageResul
 
     case_input = repository_case_execution_input("case-mitigation-error")
     case_input.workspace_snapshot_tar_path = str(snapshot_tar)
-    case_input.history_path = str(tmp_path / "history")
 
     with (
         patch(
@@ -130,7 +128,6 @@ async def test_repository_case_verifier_exception_is_raised_for_activity_retry(
 
     case_input = repository_case_execution_input("case-verification-error")
     case_input.workspace_snapshot_tar_path = str(snapshot_tar)
-    case_input.history_path = str(tmp_path / "history")
 
     case_input.test_changes = "deny"
 

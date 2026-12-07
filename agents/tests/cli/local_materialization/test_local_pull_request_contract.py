@@ -67,11 +67,10 @@ def test_local_pull_request_bundle_passes_the_contract_input_schema(
     assert review_window["head_sha"] == input_data["pr"]["head_sha"]
 
 
-def test_local_pull_request_metadata_is_the_agent_facing_subset(
+def test_local_pull_request_history_holds_only_linked_context(
     git_repo: Path, tmp_path: Path
 ) -> None:
-    # The agent file and the execution input are different objects: the file carries only the
-    # window and the commit list, matching what the GitHub producer writes to this path.
+    """Agents read the review window from their prompt, matching the GitHub producer."""
     bundle = build_local_pull_request_bundle(
         repo_path=git_repo,
         title="Local change",
@@ -83,12 +82,8 @@ def test_local_pull_request_metadata_is_the_agent_facing_subset(
     )
 
     build_local_workflow_request(bundle, timeout_seconds=60)
-    metadata = json.loads(
-        (bundle.local_root_path / "input" / "history" / "pr-metadata.json").read_text(
-            encoding="utf-8"
-        )
-    )
-    assert sorted(metadata) == ["commit_shas", "review_window"]
+    history = bundle.local_root_path / "input" / "history"
+    assert sorted(path.name for path in history.iterdir()) == ["linked-context.json"]
 
 
 def test_local_pull_request_materializes_the_incremental_window_files(

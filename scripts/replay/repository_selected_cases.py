@@ -225,10 +225,11 @@ async def _replay_one_case(
         cases_artifacts_path = replay_input["artifact_paths"]["cases"]
         case_execution_input = prepare_case_execution_input(
             workspace_snapshot_tar_path=bundle_paths["workspace_snapshot_tar_path"],
-            history_path=bundle_paths["history_path"],
             scan_mode=replay_input["scan_target"]["scan_mode"],
             case=case,
             test_changes=test_changes,
+            base_sha=replay_input["scan_target"].get("base_sha"),
+            head_sha=replay_input["scan_target"].get("head_sha"),
         )
         request: RepositoryCaseReviewRequest = RepositoryCaseReviewRequest(
             run_id=run_id,

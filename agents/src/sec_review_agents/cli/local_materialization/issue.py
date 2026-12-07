@@ -113,7 +113,6 @@ def build_local_issue_bundle(
             "title": title,
             "body": body,
         }
-        write_json(history_root / "issue-metadata.json", issue_metadata)
         write_json(
             history_root / "linked-context.json",
             {

@@ -23,7 +23,6 @@ from sec_review_agents.workflows.review_intent import (
 async def mitigate_repository_case(
     *,
     workspace_snapshot_tar_path: Path,
-    history_path: Path | None,
     mitigator_artifacts_path: Path,
     published_trajectory_path: Path | None = None,
     scan_mode: str,
@@ -43,8 +42,6 @@ async def mitigate_repository_case(
         setup_declaration_content=setup_declaration_content,
         build_backend_config=lambda workspace_root: build_repository_mitigation_backend_config(
             workspace_root=workspace_root,
-            history_path=history_path,
-            scan_mode=scan_mode,
             runtime_context=runtime_context,
         ),
         system_prompt=build_repository_mitigation_system_prompt(

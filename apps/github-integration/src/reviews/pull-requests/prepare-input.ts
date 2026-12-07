@@ -255,23 +255,6 @@ async function materializeHistoryArtifacts({
   const linkedIssues = await fetchTimelineLinkedIssues(octokit, pr)
 
   await fs.writeFile(
-    path.join(history_path, 'pr-metadata.json'),
-    // The agent gets the window and the commit list only. Identity fields stay
-    // in the execution input: an agent reading a full identity record spends
-    // context on values it cannot act on, and every extra range-shaped field is
-    // another candidate for what the review boundary is.
-    JSON.stringify(
-      {
-        review_window: pr_metadata.review_window,
-        commit_shas: pr_metadata.commit_shas
-      },
-      null,
-      2
-    ),
-    'utf8'
-  )
-
-  await fs.writeFile(
     path.join(history_path, 'linked-context.json'),
     JSON.stringify(
       {

@@ -440,18 +440,10 @@ test(
       expect(prepared.input.pr.repo_full_name).toBe('octo/demo')
       expect('pullRequest' in prepared.input).toBe(false)
       expect('repository' in prepared.input).toBe(false)
-      // The file handed to the agent carries only what a review can act on.
-      // Identity fields stay in the execution input; putting them in this file
-      // spends agent context and offers extra ranges that can be mistaken for
-      // the review boundary.
-      const agent_metadata = JSON.parse(
-        await fs.readFile(
-          path.join(prepared.input_bundle_root, 'history', 'pr-metadata.json'),
-          'utf8'
-        )
-      ) as Record<string, unknown>
-      expect(Object.keys(agent_metadata).sort()).toStrictEqual(['commit_shas', 'review_window'])
-      expect((agent_metadata['review_window'] as Record<string, unknown>)['kind']).toBe('full')
+      // Agents read the review window from their prompt; /history holds only linked context.
+      expect(await fs.readdir(path.join(prepared.input_bundle_root, 'history'))).toStrictEqual([
+        'linked-context.json'
+      ])
 
       // The execution input carries the review subject, not the raw webhook
       // payload: no endpoint URLs, commit counts, or sender identity.
@@ -611,18 +603,10 @@ test(
       ) as Record<string, unknown>
       expect('incremental_window' in incrementalManifest).toBe(true)
 
-      // One writer produces the window record for both modes, so a field cannot exist in one
-      // and be missing from the other.
-      const scan_window = JSON.parse(
-        await fs.readFile(
-          path.join(incremental.input_bundle_root, 'history', 'scan-window.json'),
-          'utf8'
-        )
-      ) as Record<string, unknown>
-      expect(scan_window['scan_mode']).toBe('incremental')
-      expect(scan_window['base_sha']).toBe(refs.base_sha)
-      expect(scan_window['head_sha']).toBe(refs.head_sha)
-      expect(typeof scan_window['changed_file_count']).toBe('number')
+      // Case stages read the window from their review input, so nothing is written to /history.
+      expect(await fs.readdir(path.join(incremental.input_bundle_root, 'history'))).toStrictEqual(
+        []
+      )
     } finally {
       if (previousServer === undefined) {
         delete process.env['GITHUB_SERVER_URL']
