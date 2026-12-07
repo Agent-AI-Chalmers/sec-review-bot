@@ -76,10 +76,6 @@ async def analyze_pull_request_activity(
                 prepared_input.history_path,
                 label="history_path",
             ),
-            incremental_window_path=required_path(
-                prepared_input.incremental_window_path,
-                label="incremental_window_path",
-            ),
             analyzer_artifacts_path=Path(prepared_input.analyzer_artifacts_path),
             published_trajectory_path=review_trajectory_path(
                 review_trajectories_root(run_artifacts_root),
@@ -144,10 +140,6 @@ async def mitigate_pull_request_activity(
             history_path=required_path(
                 prepared_input.history_path,
                 label="history_path",
-            ),
-            incremental_window_path=required_path(
-                prepared_input.incremental_window_path,
-                label="incremental_window_path",
             ),
             mitigator_artifacts_path=mitigator_artifacts_path,
             published_trajectory_path=review_trajectory_path(
@@ -217,10 +209,6 @@ async def verify_pull_request_activity(
             history_path=required_path(
                 prepared_input.history_path,
                 label="history_path",
-            ),
-            incremental_window_path=required_path(
-                prepared_input.incremental_window_path,
-                label="incremental_window_path",
             ),
             verifier_artifacts_path=verifier_artifacts_path,
             published_trajectory_path=review_trajectory_path(

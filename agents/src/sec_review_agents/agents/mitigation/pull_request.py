@@ -58,7 +58,6 @@ def build_pr_mitigation_backend_config(
     *,
     workspace_root: Path,
     history_path: Path,
-    incremental_window_path: Path,
     runtime_context: RuntimeContext | None = None,
 ) -> BackendConfig:
     workspace_image = runtime_workspace_image(runtime_context)
@@ -66,10 +65,6 @@ def build_pr_mitigation_backend_config(
     path_views = [
         workspace_view(
             host_path=workspace_root, agent_path=workspace_directory, writable=True
-        ),
-        read_only_path_view(
-            agent_path="/incremental-window",
-            host_path=incremental_window_path,
         ),
         read_only_path_view(agent_path="/history", host_path=history_path),
     ]

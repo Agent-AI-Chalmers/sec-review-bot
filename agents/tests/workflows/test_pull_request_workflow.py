@@ -70,7 +70,6 @@ async def test_mitigation_activity_run_accepts_serialized_artifact_root(
     assert result.overview == "Test mitigation"
     assert captured["workspace_snapshot_tar_path"] == artifact_root / "workspace.tar"
     assert captured["history_path"] == artifact_root / "history"
-    assert captured["incremental_window_path"] == artifact_root / "incremental.json"
     assert captured["mitigator_artifacts_path"] == artifact_root / "mitigator"
     assert captured["published_trajectory_path"] == (
         artifact_root / "trajectories" / "0002-mitigator-initial.jsonl"

@@ -84,7 +84,6 @@ async def test_pr_verification_resets_artifacts_before_workspace_prepare_failure
             },
             workspace_snapshot_tar_path=tmp_path / "workspace.snapshot.tar",
             history_path=tmp_path / "history.json",
-            incremental_window_path=tmp_path / "incremental-window",
             verifier_artifacts_path=verifier_artifacts,
             analysis_result=analysis_fixture(
                 overview="analysis", verdict=None, narratives=[]
@@ -197,9 +196,7 @@ async def test_verification_passes_test_policy_to_stage(
         if scope == "issue":
             await verify_issue(issue={}, **kwargs)
         elif scope == "pull_request":
-            await verify_pull_request(
-                pr={}, incremental_window_path=tmp_path / "window", **kwargs
-            )
+            await verify_pull_request(pr={}, **kwargs)
         else:
             await verify_repository_case(
                 review_input="Review the scoped claim.",
