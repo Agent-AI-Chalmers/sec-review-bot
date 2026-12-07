@@ -16,7 +16,6 @@ from sec_review_agents.external_tools import (
 from sec_review_agents.features import agent_skills_enabled
 from sec_review_agents.filesystem.backend_factory import BackendConfig
 from sec_review_agents.filesystem.path_views import (
-    read_only_path_view,
     skill_view,
     workspace_view,
 )
@@ -67,7 +66,6 @@ PR_VERIFICATION_RETRY_INTRO = "\n".join(
 def build_pr_verification_backend_config(
     *,
     workspace_root_path: Path,
-    history_path: Path,
     runtime_context: RuntimeContext | None = None,
 ) -> BackendConfig:
     if not workspace_root_path.is_dir():
@@ -82,7 +80,6 @@ def build_pr_verification_backend_config(
             agent_path=workspace_directory,
             writable=True,
         ),
-        read_only_path_view(agent_path="/history", host_path=history_path),
     ]
     if agent_skills_enabled():
         path_views.append(

@@ -77,9 +77,7 @@ def build_local_pull_request_bundle(
         preparation_root = Path(temporary_directory)
         input_root = preparation_root / "input"
         preparation_workspace = preparation_root / "workspace"
-        history_root = input_root / "history"
-
-        (input_root / "history").mkdir(parents=True, exist_ok=True)
+        input_root.mkdir(parents=True, exist_ok=True)
         materialize_workspace_with_limited_commit_history(
             source_repo_path=repo_path,
             workspace_path=preparation_workspace,
@@ -90,14 +88,6 @@ def build_local_pull_request_bundle(
             tar_path=input_root / WORKSPACE_SNAPSHOT_TAR_NAME,
         )
         write_input_bundle_manifest(input_root)
-
-        linked_issues = {
-            "relation_type": "cross-referenced",
-            "source": "timeline",
-            "sources_checked": ["timeline"],
-            "issues": [],
-            "prs": [],
-        }
 
         commit_shas_output = subprocess.run(
             ["git", "rev-list", f"{base_sha}..{head_sha}"],
@@ -136,8 +126,6 @@ def build_local_pull_request_bundle(
             "commit_shas": commit_shas,
             "review_window": review_window,
         }
-
-        write_json(history_root / "linked-context.json", linked_issues)
 
         input_bundle = pack_input_bundle(bundle, input_root=input_root)
     input_data = {

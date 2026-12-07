@@ -419,41 +419,27 @@ def test_repository_verifier_rejects_missing_patched_workspace(tmp_path: Path) -
         )
 
 
-def test_pull_request_backends_mount_history_without_incremental_window(
-    tmp_path: Path,
-) -> None:
-    """PR prompts read the review window through git and /history, not the window artifacts.
-
-    The window artifacts stay in the input bundle as the run's record; mounting them would
-    expose a path no PR prompt describes.
-    """
+def test_review_backends_mount_no_history(tmp_path: Path) -> None:
+    """No stage receives run metadata as files: PR and issue context travels in the prompt."""
     workspace = tmp_path / "workspace"
-    history = tmp_path / "history"
     workspace.mkdir()
-    history.mkdir()
     with patch(
         "sec_review_agents.filesystem.backend_selection.selected_sandbox_backend_kind",
         return_value="local",
     ):
         backends = [
             create_backend_with_path_views(
-                **build_pr_analyzer_backend_config(
-                    workspace_root_path=workspace, history_path=history
-                )
+                **build_pr_analyzer_backend_config(workspace_root_path=workspace)
             ),
             create_backend_with_path_views(
-                **build_pr_verification_backend_config(
-                    workspace_root_path=workspace, history_path=history
-                )
+                **build_pr_verification_backend_config(workspace_root_path=workspace)
             ),
             create_backend_with_path_views(
-                **build_pr_mitigation_backend_config(
-                    workspace_root=workspace, history_path=history
-                )
+                **build_pr_mitigation_backend_config(workspace_root=workspace)
             ),
         ]
 
     for backend in backends:
         routes = _default_routes_for(backend)
-        assert "/history/" in routes
+        assert "/history/" not in routes
         assert "/incremental-window/" not in routes

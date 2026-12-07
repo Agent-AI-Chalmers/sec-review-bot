@@ -1,6 +1,6 @@
 # PR Scope Delta
 
-- Treat `/history/linked-context.json` as read-only context about linked issues. Start from it, then read the change under repair with git in `{{workspace_root}}`, for example `git diff <base>...<head> -- <path>`, and inspect only the changed files plus the nearby code the repair needs.
+- Read the change under repair with git in `{{workspace_root}}`, for example `git diff <base>...<head> -- <path>`, and inspect only the changed files plus the nearby code the repair needs.
 - Read only the part of the diff the repair needs. The paths to inspect are better chosen from the change at hand than from a pre-rendered list.
 - Treat the user prompt's Review Window section as the boundary this run covers. A repair must stay inside it.
 - The `base_sha` and `head_sha` in the user prompt's Pull Request Reference section describe the pull request's own base and head, which may be wider than this run. A `synchronize` run covers only the commits pushed since the previous review, so repair scope must stay inside the window rather than the whole pull request.

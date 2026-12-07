@@ -3,32 +3,32 @@
     {
       "file": "valid-minimal.tar.zst",
       "expected": "valid",
-      "sha256": "d092fb0884f31cc628d3de34cbbfc3cd3c063ef0a24448ac31b9877a9cee4d30",
-      "size": 248
+      "sha256": "cf634dbf89058b995e57b403e4be0d97367aa264b916b0783ad112dd06688138",
+      "size": 158
     },
     {
       "file": "invalid-order.tar.zst",
       "expected": "invalid",
-      "sha256": "3ceab6302db180ebb794de5fb4ba38bf157bcb79a1cd7d5f7368ba44ff79c48a",
-      "size": 204
+      "sha256": "3f568187eb4612687ad1d3c0f1908ef1c89acd845aa2061751ce48e3b3917d7e",
+      "size": 153
     },
     {
-      "file": "invalid-missing-history.tar.zst",
+      "file": "invalid-missing-snapshot.tar.zst",
       "expected": "invalid",
-      "sha256": "babd3a49f4d4b9bdaf49a1690ae95851e7e0d77738e4887c56073e4ab4a6bdf2",
-      "size": 172
+      "sha256": "40caed7c21d0f9fde2f046e43d146e9b49cadce9837e2d3d39388c29aa81ea07",
+      "size": 130
     },
     {
       "file": "invalid-unexpected-path.tar.zst",
       "expected": "invalid",
-      "sha256": "d872f6cfaf64f7f7599ef8c33443ba01be2fdc63938f41fd88a30e178d5a04b1",
-      "size": 281
+      "sha256": "6cf11cfa3037ea575f635d9652c9ba4d61cf5c00d939afde4fb0a19afc5f5dde",
+      "size": 198
     },
     {
       "file": "invalid-symlink.tar.zst",
       "expected": "invalid",
-      "sha256": "4f0cb0ca6d7efd894e09fec848b93c64a9829a58c109478b90fbd2da32ededca",
-      "size": 266
+      "sha256": "3c25669040dd5c6e1a8e7954611b1068dc41b3b331071eb3026ad82fd319dfd1",
+      "size": 158
     }
   ]
 }

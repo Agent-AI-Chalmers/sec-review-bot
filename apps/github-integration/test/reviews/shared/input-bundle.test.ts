@@ -336,17 +336,14 @@ test('archiveInputBundle reproduces bytes for the same logical tree', async () =
   const archivePaths: string[] = []
   try {
     for (const [index, root] of roots.entries()) {
-      await fs.mkdir(path.join(root, 'history'), { recursive: true })
       await fs.writeFile(
         path.join(root, 'manifest.json'),
-        '{"api_version":"v1","workspace":{"snapshot":"workspace.snapshot.tar"},"history":{"path":"history"}}\n',
+        '{"api_version":"v1","workspace":{"snapshot":"workspace.snapshot.tar"}}\n',
         'utf8'
       )
-      await fs.writeFile(path.join(root, 'history', 'review.json'), '{"kind":"review"}\n', 'utf8')
       await fs.writeFile(path.join(root, 'workspace.snapshot.tar'), 'snapshot', 'utf8')
       const timestamp = new Date(Date.now() - index * 60_000)
       await fs.utimes(path.join(root, 'manifest.json'), timestamp, timestamp)
-      await fs.utimes(path.join(root, 'history'), timestamp, timestamp)
     }
 
     const first = await archiveInputBundle({
@@ -372,7 +369,6 @@ test('archiveInputBundle reproduces bytes for the same logical tree', async () =
 test('archiveInputBundleAndBuildInput returns a local intent for the claim owner', async () => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'bundle-intent-'))
   try {
-    await fs.mkdir(path.join(root, 'history'))
     await fs.writeFile(path.join(root, 'manifest.json'), '{}')
     await fs.writeFile(path.join(root, 'workspace.snapshot.tar'), 'snapshot')
     const result = await archiveInputBundleAndBuildInput({

@@ -66,29 +66,10 @@ def test_local_pull_request_bundle_passes_the_contract_input_schema(
     assert review_window["head_sha"] == input_data["pr"]["head_sha"]
 
 
-def test_local_pull_request_history_holds_only_linked_context(
-    git_repo: Path, tmp_path: Path
-) -> None:
-    """Agents read the review window from their prompt, matching the GitHub producer."""
-    bundle = build_local_pull_request_bundle(
-        repo_path=git_repo,
-        title="Local change",
-        body="body",
-        pr_number=1,
-        repo_full_name_value="octo/demo",
-        output_dir=tmp_path / "out",
-        base_ref="HEAD~1",
-    )
-
-    build_local_workflow_request(bundle, timeout_seconds=60)
-    history = bundle.local_root_path / "input" / "history"
-    assert sorted(path.name for path in history.iterdir()) == ["linked-context.json"]
-
-
 def test_local_pull_request_bundle_carries_no_window_files(
     git_repo: Path, tmp_path: Path
 ) -> None:
-    """The window travels in the execution input; the bundle holds only code and history."""
+    """The window travels in the execution input; the bundle holds only code."""
     bundle = build_local_pull_request_bundle(
         repo_path=git_repo,
         title="Local change",
@@ -102,7 +83,6 @@ def test_local_pull_request_bundle_carries_no_window_files(
     build_local_workflow_request(bundle, timeout_seconds=60)
     input_root = bundle.local_root_path / "input"
     assert sorted(path.name for path in input_root.iterdir()) == [
-        "history",
         "manifest.json",
         "workspace.snapshot.tar",
     ]

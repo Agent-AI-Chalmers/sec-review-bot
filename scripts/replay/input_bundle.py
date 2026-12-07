@@ -46,30 +46,22 @@ def default_replay_artifact_root(
     return input_bundle_root.parent / "artifacts"
 
 
-def _manifest_path(input_bundle_root: Path, key: str) -> Path:
+def read_replay_workspace_snapshot_path(input_bundle_root: Path) -> Path:
     manifest_path = input_bundle_root / INPUT_BUNDLE_MANIFEST_NAME
     manifest = read_json(manifest_path)
     if not isinstance(manifest, dict):
         raise TypeError(f"Input bundle manifest must be an object: {manifest_path}")
 
-    section = manifest.get(key)
+    section = manifest.get("workspace")
     if not isinstance(section, dict):
-        raise TypeError(f"Input bundle manifest missing section: {key}")
-    value = section.get("snapshot" if key == "workspace" else "path")
+        raise TypeError("Input bundle manifest missing section: workspace")
+    value = section.get("snapshot")
     if not isinstance(value, str) or not value.strip():
-        raise ValueError(f"Input bundle manifest missing path: {key}")
+        raise ValueError("Input bundle manifest missing path: workspace")
     path = Path(value.strip())
     if path.is_absolute() or ".." in path.parts:
         raise ValueError(f"Input bundle manifest path must be bundle-relative: {value}")
     return input_bundle_root / path
-
-
-def read_replay_bundle_paths(input_bundle_root: Path) -> dict[str, Path]:
-    paths = {
-        "workspace_snapshot_tar_path": _manifest_path(input_bundle_root, "workspace"),
-        "history_path": _manifest_path(input_bundle_root, "history"),
-    }
-    return paths
 
 
 def restore_replay_workspace(
@@ -78,6 +70,6 @@ def restore_replay_workspace(
     artifact_root: Path,
 ) -> Path:
     return restore_workspace_from_snapshot_tar(
-        tar_path=_manifest_path(input_bundle_root, "workspace"),
+        tar_path=read_replay_workspace_snapshot_path(input_bundle_root),
         destination_path=artifact_root / ARTIFACT_WORKSPACE_DIR_NAME,
     )

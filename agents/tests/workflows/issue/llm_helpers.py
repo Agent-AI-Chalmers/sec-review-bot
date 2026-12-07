@@ -73,10 +73,8 @@ async def analyze_issue_case(
     with tempfile.TemporaryDirectory() as tempdir:
         root = Path(tempdir)
         workspace = root / "workspace"
-        history = root / "history"
         analyzer_artifacts = root / "artifacts" / "analyzer"
 
-        history.mkdir(parents=True)
         analyzer_artifacts.mkdir(parents=True)
         for relative_path, contents in workspace_files.items():
             file_path = workspace / relative_path
@@ -95,7 +93,6 @@ async def analyze_issue_case(
             result = await analyze_issue(
                 issue=issue,
                 workspace_snapshot_tar_path=snapshot_tar,
-                history_path=history,
                 analyzer_artifacts_path=analyzer_artifacts,
                 review_objective="audit",
             )

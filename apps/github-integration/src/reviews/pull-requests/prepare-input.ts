@@ -3,7 +3,6 @@ import fs from 'fs/promises'
 import path from 'path'
 
 import {
-  fetchTimelineLinkedIssues,
   resolveTrustedRepositoryIdentity,
   type PullRequestContext
 } from '../../github/pull-request-service.js'
@@ -187,51 +186,6 @@ async function materializeWorkspaceHistory({
   })
 }
 
-async function materializeHistoryArtifacts({
-  octokit,
-  pr,
-  window,
-  commit_shas,
-  history_path
-}: {
-  octokit: Octokit
-  pr: PullRequestContext
-  window: ReviewWindow
-  commit_shas: string[]
-  history_path: string
-}): Promise<{
-  pr_metadata: PullRequestReviewSubject
-  linkedIssues: Awaited<ReturnType<typeof fetchTimelineLinkedIssues>>
-}> {
-  const pr_metadata = buildPrMetadata(pr, window, commit_shas)
-  const linkedIssues = await fetchTimelineLinkedIssues(octokit, pr)
-
-  await fs.writeFile(
-    path.join(history_path, 'linked-context.json'),
-    JSON.stringify(
-      {
-        relation_type: 'cross-referenced',
-        source: 'timeline',
-        sources_checked: ['timeline'],
-        issues: linkedIssues.issues.map((issue) => ({
-          ...issue,
-          relation_type: 'cross-referenced',
-          source: 'timeline'
-        })),
-        prs: []
-      },
-      null,
-      2
-    ),
-    'utf8'
-  )
-
-  return {
-    pr_metadata,
-    linkedIssues
-  }
-}
-
 export async function preparePullRequestReviewInput({
   run_id,
   octokit,
@@ -254,10 +208,8 @@ export async function preparePullRequestReviewInput({
     run_id
   )
   const workspace_path = path.join(input_bundle_root, 'workspace')
-  const history_path = path.join(input_bundle_root, 'history')
 
   await ensureCleanDirectory(input_bundle_root)
-  await fs.mkdir(history_path, { recursive: true })
   const commit_shas = await listCommitChainRefsForPullRequest({
     octokit,
     pr
@@ -306,14 +258,7 @@ export async function preparePullRequestReviewInput({
     workspace_path
   })
 
-  const historyArtifacts = await materializeHistoryArtifacts({
-    octokit,
-    pr,
-    window,
-    commit_shas,
-    history_path
-  })
-  const pullRequestMetadata = historyArtifacts.pr_metadata
+  const pullRequestMetadata = buildPrMetadata(pr, window, commit_shas)
   // The claim-owning command registers and publishes this input bundle after preparation.
   const { input } = await archiveInputBundleAndBuildInput<PullRequestReviewInput>({
     input_bundle_root,

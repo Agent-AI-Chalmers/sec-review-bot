@@ -164,7 +164,7 @@ function octokitWithSetupDeclaration(
         private: true
       })
     }
-    // issues timeline and pull file listings
+    // pull file listings
     return githubJson([])
   })
   return { octokit, contentRequests }

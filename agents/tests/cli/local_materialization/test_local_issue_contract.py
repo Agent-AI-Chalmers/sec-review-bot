@@ -63,10 +63,8 @@ def test_local_issue_bundle_passes_the_contract_input_schema(
     ]
 
 
-def test_local_issue_history_holds_only_linked_context(
-    git_repo: Path, tmp_path: Path
-) -> None:
-    """The issue text reaches agents through the prompt, so /history must not duplicate it."""
+def test_local_issue_bundle_holds_only_code(git_repo: Path, tmp_path: Path) -> None:
+    """The issue text reaches agents through the prompt, so the bundle carries only code."""
     bundle = build_local_issue_bundle(
         repo_path=git_repo,
         title="Local issue",
@@ -77,5 +75,8 @@ def test_local_issue_history_holds_only_linked_context(
     )
 
     build_local_workflow_request(bundle, timeout_seconds=60)
-    history = bundle.local_root_path / "input" / "history"
-    assert sorted(path.name for path in history.iterdir()) == ["linked-context.json"]
+    input_root = bundle.local_root_path / "input"
+    assert sorted(path.name for path in input_root.iterdir()) == [
+        "manifest.json",
+        "workspace.snapshot.tar",
+    ]

@@ -272,9 +272,6 @@ test(
         if (pathname.includes('/branches/')) {
           return githubJson({ commit: { sha: head_sha } })
         }
-        if (pathname.includes('/timeline')) {
-          return githubJson([])
-        }
         return githubJson({ default_branch: 'main' })
       }).octokit
 
@@ -319,8 +316,7 @@ test(
       ) as Record<string, unknown>
       expect(manifest).toStrictEqual({
         api_version: EXECUTION_API_VERSION,
-        workspace: { snapshot: WORKSPACE_SNAPSHOT_TAR_NAME },
-        history: { path: 'history' }
+        workspace: { snapshot: WORKSPACE_SNAPSHOT_TAR_NAME }
       })
       const extractedSnapshot = path.join(tempRoot, 'snapshot')
       await fs.mkdir(extractedSnapshot, { recursive: true })
@@ -413,9 +409,6 @@ test(
         if (pathname.includes('/branches/')) {
           return githubJson({ commit: { sha: refs.head_sha } })
         }
-        if (pathname.includes('/timeline')) {
-          return githubJson([])
-        }
         return githubJson({ default_branch: 'main' })
       }).octokit
       const prepared = await preparePullRequestReviewInput({
@@ -440,10 +433,6 @@ test(
       expect(prepared.input.pr.repo_full_name).toBe('octo/demo')
       expect('pullRequest' in prepared.input).toBe(false)
       expect('repository' in prepared.input).toBe(false)
-      // Agents read the review window from their prompt; /history holds only linked context.
-      expect(await fs.readdir(path.join(prepared.input_bundle_root, 'history'))).toStrictEqual([
-        'linked-context.json'
-      ])
 
       // The execution input carries the review subject, not the raw webhook
       // payload: no endpoint URLs, commit counts, or sender identity.
@@ -578,11 +567,6 @@ test(
         await fs.readFile(path.join(incremental.input_bundle_root, 'manifest.json'), 'utf8')
       ) as Record<string, unknown>
       expect('incremental_window' in incrementalManifest).toBe(false)
-
-      // Case stages read the window from their review input, so nothing is written to /history.
-      expect(await fs.readdir(path.join(incremental.input_bundle_root, 'history'))).toStrictEqual(
-        []
-      )
     } finally {
       if (previousServer === undefined) {
         delete process.env['GITHUB_SERVER_URL']
@@ -664,9 +648,6 @@ test(
         }
         if (pathname.includes('/branches/')) {
           return githubJson({ commit: { sha: refs.head_sha } })
-        }
-        if (pathname.includes('/timeline')) {
-          return githubJson([])
         }
         return githubJson({ default_branch: 'main' })
       }).octokit

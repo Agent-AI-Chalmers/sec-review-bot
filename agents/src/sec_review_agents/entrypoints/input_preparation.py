@@ -86,7 +86,6 @@ def prepare_workflow_input(
         "input_bundle_root_path": str(bundle_root),
         "artifact_root_path": str(artifact_root),
         "workspace_snapshot_tar_path": bundle_paths["workspace_snapshot_tar_path"],
-        "history_path": bundle_paths["history_path"],
         "review_intent": require_review_intent(input_data.get("review_intent")),
         "setup_declaration": input_data.get("setup_declaration"),
     }
@@ -253,12 +252,6 @@ def _read_bundle_paths(local_root: Path) -> dict[str, str]:
                 _read_required_manifest_path(
                     manifest.get("workspace"), "workspace.snapshot"
                 ),
-            )
-        ),
-        "history_path": str(
-            _resolve_bundle_path(
-                local_root,
-                _read_required_manifest_path(manifest.get("history"), "history.path"),
             )
         ),
     }

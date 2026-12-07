@@ -28,11 +28,9 @@ def _write_bundle_manifest(local_root: str) -> dict[str, object]:
     manifest = {
         "api_version": EXECUTION_API_VERSION,
         "workspace": {"snapshot": "workspace.snapshot.tar"},
-        "history": {"path": "history"},
     }
     (root / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
     (root / "workspace.snapshot.tar").touch()
-    (root / "history").mkdir(exist_ok=True)
     archive_path = root.with_suffix(".tar.zst")
     with tarfile.open(archive_path, mode="w:zst", format=tarfile.PAX_FORMAT) as archive:
         archive.add(
@@ -40,7 +38,6 @@ def _write_bundle_manifest(local_root: str) -> dict[str, object]:
             arcname="manifest.json",
             filter=canonical_tar_info,
         )
-        archive.add(root / "history", arcname="history", filter=canonical_tar_info)
         archive.add(
             root / "workspace.snapshot.tar",
             arcname="workspace.snapshot.tar",
@@ -102,7 +99,6 @@ def test_prepare_run_input_derives_bundle_and_artifact_paths(tmp_path: Path) -> 
     assert prepared.workspace_snapshot_tar_path == str(
         run_input_root / "workspace.snapshot.tar"
     )
-    assert prepared.history_path == str(run_input_root / "history")
 
 
 def test_prepare_run_input_keeps_inline_setup_declaration(tmp_path: Path) -> None:
@@ -282,7 +278,6 @@ def test_issue_workflow_input_preparation_derives_stage_artifacts() -> None:
     assert prepared.analyzer_artifacts_path == "/tmp/local-issue/artifacts/analyzer"
     assert prepared.mitigator_artifacts_path == "/tmp/local-issue/artifacts/mitigator"
     assert prepared.verifier_artifacts_path == "/tmp/local-issue/artifacts/verifier"
-    assert prepared.history_path == "/tmp/local-issue/artifacts/input-bundle/history"
     assert (
         prepared.workspace_snapshot_tar_path
         == "/tmp/local-issue/artifacts/input-bundle/workspace.snapshot.tar"

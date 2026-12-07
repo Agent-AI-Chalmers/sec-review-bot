@@ -30,7 +30,6 @@ async def test_cvss_stage_persists_failure_before_reraising(tmp_path: Path) -> N
             RepositoryCaseExecutionInput.model_validate(
                 {
                     "case_id": "case-1",
-                    "history_path": str(tmp_path / "history"),
                     "scan_mode": "full",
                     "test_changes": "allow",
                     "review_input": "Review the reported vulnerability.",
@@ -67,7 +66,6 @@ async def test_cvss_stage_does_not_report_cancellation_as_scoring_failure(
             RepositoryCaseExecutionInput.model_validate(
                 {
                     "case_id": "case-1",
-                    "history_path": str(tmp_path / "history"),
                     "scan_mode": "full",
                     "test_changes": "allow",
                     "review_input": "Review the reported vulnerability.",

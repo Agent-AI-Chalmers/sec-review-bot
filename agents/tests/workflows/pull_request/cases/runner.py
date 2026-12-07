@@ -54,11 +54,9 @@ async def run_pull_request_case(
     case: PullRequestCase, *, run_root: Path
 ) -> dict[str, Any]:
     workspace = run_root / "workspace"
-    history = run_root / "history"
     analyzer_artifacts = run_root / "artifacts" / "analyzer"
 
     shutil.copytree(case.workspace_source, workspace)
-    history.mkdir(parents=True)
     analyzer_artifacts.mkdir(parents=True)
 
     base_sha, head_sha = _init_window_repository(workspace)
@@ -83,7 +81,6 @@ async def run_pull_request_case(
                 },
             },
             workspace_snapshot_tar_path=snapshot_tar,
-            history_path=history,
             analyzer_artifacts_path=analyzer_artifacts,
         )
 

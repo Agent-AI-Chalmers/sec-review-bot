@@ -152,7 +152,6 @@ def test_local_input_layout_survives_validated_execution_preparation(
     archive.write_bytes(packed_bytes)
     build_local_workflow_request(bundle, timeout_seconds=60)
     before = (root / "input" / "workspace.snapshot.tar").read_bytes()
-    history = (root / "input" / "history" / "linked-context.json").read_bytes()
     archive = Path(unquote(urlsplit(bundle.input["input_bundle"]["uri"]).path))
     assert archive == root / "input.tar.zst"
     for _ in range(2):
@@ -160,9 +159,6 @@ def test_local_input_layout_survives_validated_execution_preparation(
         prepared = request.prepared_input
         assert Path(prepared.input_bundle_root_path) == root / "input"
         assert Path(prepared.workspace_snapshot_tar_path).read_bytes() == before
-        assert (
-            Path(prepared.history_path, "linked-context.json").read_bytes() == history
-        )
         assert list(root.rglob("workspace.snapshot.tar")) == [
             root / "input" / "workspace.snapshot.tar"
         ]

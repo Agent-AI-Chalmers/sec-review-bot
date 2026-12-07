@@ -38,7 +38,6 @@ async def run_issue_single_agent(
     *,
     issue: Mapping[str, Any],
     workspace_snapshot_tar_path: Path,
-    history_path: Path,
     single_agent_artifacts_path: Path,
     review_objective: ReviewObjective,
     test_changes: TestChangesPolicy,
@@ -69,7 +68,6 @@ async def run_issue_single_agent(
         setup_declaration_content=setup_declaration_content,
         build_backend_config=lambda workspace_root: build_issue_single_agent_backend_config(
             workspace_root=workspace_root,
-            history_path=history_path,
             runtime_context=runtime_context,
         ),
         system_prompt=build_issue_single_agent_system_prompt(
@@ -111,10 +109,6 @@ async def run_issue_single_agent_activity(
         prepared_input.workspace_snapshot_tar_path,
         label="workspace_snapshot_tar_path",
     )
-    history_path = required_path(
-        prepared_input.history_path,
-        label="history_path",
-    )
     with bind_trace_context(
         **activity_trace_labels(
             workflow_name=request.workflow,
@@ -125,7 +119,6 @@ async def run_issue_single_agent_activity(
         return await run_issue_single_agent(
             issue=prepared_input.issue,
             workspace_snapshot_tar_path=workspace_snapshot_tar_path,
-            history_path=history_path,
             single_agent_artifacts_path=run_artifacts_root / "single-agent",
             review_objective=review_intent.objective,
             test_changes=review_intent.test_changes,
@@ -248,7 +241,6 @@ async def execute_issue_single_agent(
     *,
     issue: Mapping[str, Any],
     workspace_snapshot_tar_path: Path,
-    history_path: Path,
     single_agent_artifacts_path: Path,
     review_objective: ReviewObjective,
     test_changes: TestChangesPolicy,
@@ -259,7 +251,6 @@ async def execute_issue_single_agent(
     single_agent_result = await run_issue_single_agent(
         issue=issue,
         workspace_snapshot_tar_path=workspace_snapshot_tar_path,
-        history_path=history_path,
         single_agent_artifacts_path=single_agent_artifacts_path,
         review_objective=review_objective,
         test_changes=test_changes,

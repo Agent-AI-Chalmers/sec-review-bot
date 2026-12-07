@@ -155,7 +155,7 @@ def build_local_repository_security_bundle(
     with TemporaryDirectory(prefix="sec-review-preparation-") as temporary_directory:
         preparation_root = Path(temporary_directory)
         input_root = preparation_root / "input"
-        (input_root / "history").mkdir(parents=True, exist_ok=True)
+        input_root.mkdir(parents=True, exist_ok=True)
 
         resolved_scan_mode = _normalize_scan_mode(scan_mode)
         base_ref: str | None = None

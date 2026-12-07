@@ -18,7 +18,6 @@ from unittest.mock import patch
 import pytest
 
 from sec_review_agents.utils.files import write_json
-from sec_review_agents.utils.time import utc_now_iso
 from sec_review_agents.workflows.issue.analysis import analyze_issue
 from sec_review_agents.workspace.snapshots import create_workspace_snapshot_tar
 from tests.llm_probe import ProbeRequirement, llm_probe
@@ -103,22 +102,18 @@ async def test_cve_2024_1724_snapd_analyzer_codegraph_comparison() -> None:
     case = _SNAPD_HOME_INTERFACE_CASE
     root = _create_run_root(case)
     workspace = root / "workspace"
-    history = root / "history"
     artifacts = root / "artifacts"
     _checkout_vulnerable_commit(case, workspace)
-    _write_issue_history(case, history)
 
     filesystem_only = await _run_analyzer_probe(
         case=case,
         workspace=workspace,
-        history=history,
         artifacts=artifacts / "filesystem-only",
         codegraph_enabled=False,
     )
     with_codegraph = await _run_analyzer_probe(
         case=case,
         workspace=workspace,
-        history=history,
         artifacts=artifacts / "with-codegraph",
         codegraph_enabled=True,
     )
@@ -134,7 +129,6 @@ async def test_cve_2024_1724_snapd_analyzer_codegraph_comparison() -> None:
         "run_root": str(root),
         "summaryPath": str(summary_path),
         "workspace": str(workspace),
-        "history": str(history),
         "artifacts": str(artifacts),
         "cveId": case.cve_id,
         "repo": case.repo_url,
@@ -177,21 +171,6 @@ def _checkout_vulnerable_commit(
     _run(["git", "checkout", case.vulnerable_commit], cwd=workspace)
 
 
-def _write_issue_history(case: VulnerableCheckoutCase, history: Path) -> None:
-    history.mkdir(parents=True, exist_ok=True)
-    write_json(
-        history / "linked-context.json",
-        {
-            "generated_at": utc_now_iso(),
-            "relation_type": "cross-referenced",
-            "source": "real-checkout-codegraph-test",
-            "sources_checked": [],
-            "issues": [],
-            "prs": [],
-        },
-    )
-
-
 def _issue_metadata(case: VulnerableCheckoutCase) -> dict[str, Any]:
     return {
         "action": "opened",
@@ -212,7 +191,6 @@ async def _run_analyzer_probe(
     *,
     case: VulnerableCheckoutCase,
     workspace: Path,
-    history: Path,
     artifacts: Path,
     codegraph_enabled: bool,
 ) -> dict[str, Any]:
@@ -241,7 +219,6 @@ async def _run_analyzer_probe(
         result = await analyze_issue(
             issue=issue,
             workspace_snapshot_tar_path=snapshot_tar,
-            history_path=history,
             analyzer_artifacts_path=artifacts / "analyzer",
             review_objective="repair",
             runtime_context={"workspace_image": _WORKSPACE_IMAGE},

@@ -76,7 +76,7 @@ class ReviewBundle:
 
     Paths relative to ``local_root_path``:
 
-    - ``input/``: extracted execution inputs (manifest, workspace snapshot, history).
+    - ``input/``: extracted execution inputs (manifest, workspace snapshot).
     - ``input.tar.zst``: transport archive.
     - ``artifacts/``: stage results and trajectories.
 
@@ -112,9 +112,6 @@ def write_input_bundle_manifest(input_root: Path) -> None:
         "workspace": {
             "snapshot": "workspace.snapshot.tar",
         },
-        "history": {
-            "path": "history",
-        },
     }
     from sec_review_agents.utils.files import write_json
 
@@ -128,14 +125,13 @@ def pack_input_bundle(
 ) -> dict[str, object]:
     """Pack prepared execution inputs into the transport archive.
 
-    Read the manifest, workspace snapshot, and history from ``input_root``; write
+    Read the manifest and workspace snapshot from ``input_root``; write
     ``bundle.archive_path`` and return its artifact reference (URI, size, and
     checksum). Preparation workspace cleanup belongs to the caller.
     """
     archive_path = bundle.archive_path
     entries = [
         BUNDLE_MANIFEST_NAME,
-        "history",
         "workspace.snapshot.tar",
     ]
     archive_path.unlink(missing_ok=True)

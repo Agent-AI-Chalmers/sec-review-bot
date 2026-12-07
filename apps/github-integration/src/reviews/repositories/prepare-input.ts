@@ -122,12 +122,10 @@ export async function prepareRepositoryReviewInput({
     run_id
   )
   const workspace_path = path.join(input_bundle_root, 'workspace')
-  const history_path = path.join(input_bundle_root, 'history')
 
   // A supplied run ID is reused after uncertain submission failures. Remove
   // partial files from the previous preparation before rebuilding the bundle.
   await ensureCleanDirectory(input_bundle_root)
-  await fs.mkdir(history_path, { recursive: true })
 
   const resolvedScanMode = normalizeScanMode(scan_mode)
   const requestedBaseSha =

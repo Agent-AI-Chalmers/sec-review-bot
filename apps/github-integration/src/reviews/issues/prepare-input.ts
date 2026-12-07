@@ -2,7 +2,7 @@ import { EXECUTION_API_VERSION } from '../../execution/execution-api-version.js'
 import fs from 'fs/promises'
 import path from 'path'
 
-import { fetchTimelineLinkedPullRequests, type IssueContext } from '../../github/issue-service.js'
+import { type IssueContext } from '../../github/issue-service.js'
 import { type TrustedDefaultBranch } from '../../github/default-branch-service.js'
 import { getInstallationAccessToken } from '../../github/installation-auth.js'
 import type { Octokit } from 'octokit'
@@ -40,22 +40,12 @@ async function writeJsonArtifact(artifact_path: string, value: unknown): Promise
   await fs.writeFile(artifact_path, JSON.stringify(value, null, 2), 'utf8')
 }
 
-async function materializeHistoryArtifacts({
-  octokit,
-  issue,
-  history_path
-}: {
-  octokit: Octokit
-  issue: IssueContext
-  history_path: string
-}): Promise<{
-  issueMetadata: IssueReviewInput['issue']
-}> {
-  // The Execution Worker validates this against the v1 issue schema, which forbids additional
-  // properties. Identity fields plus what the prompts render; `default_branch` and
-  // `workspace_ref` are already consumed when the bundle is built, so recording them here
-  // would add fields no consumer reads.
-  const issueMetadata = {
+// The Execution Worker validates this against the v1 issue schema, which forbids additional
+// properties. Identity fields plus what the prompts render; `default_branch` and `workspace_ref`
+// are already consumed when the bundle is built, so recording them here would add fields no
+// consumer reads.
+function buildIssueMetadata(issue: IssueContext): IssueReviewInput['issue'] {
+  return {
     owner: issue.owner_login,
     repo: issue.repo_name,
     repo_full_name: issue.repo_full_name,
@@ -63,20 +53,6 @@ async function materializeHistoryArtifacts({
     title: issue.issue_title,
     body: issue.issue_body
   }
-  const linkedPullRequests = await fetchTimelineLinkedPullRequests(octokit, issue)
-  await writeJsonArtifact(path.join(history_path, 'linked-context.json'), {
-    relation_type: 'cross-referenced',
-    source: 'timeline',
-    sources_checked: ['timeline'],
-    issues: [],
-    prs: linkedPullRequests.pull_requests.map((pr) => ({
-      ...pr,
-      relation_type: 'cross-referenced',
-      source: 'timeline'
-    }))
-  })
-
-  return { issueMetadata }
 }
 
 export async function prepareIssueReviewInput({
@@ -108,10 +84,8 @@ export async function prepareIssueReviewInput({
     run_id
   )
   const workspace_path = path.join(input_bundle_root, 'workspace')
-  const history_path = path.join(input_bundle_root, 'history')
 
   await ensureCleanDirectory(input_bundle_root)
-  await fs.mkdir(history_path, { recursive: true })
 
   await materializeWorkspace(octokit, issue, workspace_path, workspace_ref)
   // The setup declaration is read from the exact default-branch commit through
@@ -126,11 +100,6 @@ export async function prepareIssueReviewInput({
     input_bundle_root,
     workspace_path
   })
-  const historyArtifacts = await materializeHistoryArtifacts({
-    octokit,
-    issue,
-    history_path
-  })
   // The claim-owning command registers and publishes this input bundle after preparation.
   const { input } = await archiveInputBundleAndBuildInput<IssueReviewInput>({
     input_bundle_root,
@@ -141,7 +110,7 @@ export async function prepareIssueReviewInput({
         objective: review_objective,
         ...(test_changes ? { test_changes } : {})
       },
-      issue: historyArtifacts.issueMetadata,
+      issue: buildIssueMetadata(issue),
       input_bundle: reference,
       ...(setup_declaration ? { setup_declaration } : {})
     })

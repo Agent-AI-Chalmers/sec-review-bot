@@ -10,7 +10,7 @@
         "contracts/tar-zstd-artifact/profiles/input-bundle/v1/corpus/manifest.json",
         "contracts/tar-zstd-artifact/profiles/input-bundle/v1/corpus/valid-minimal.tar.zst",
         "contracts/tar-zstd-artifact/profiles/input-bundle/v1/corpus/invalid-order.tar.zst",
-        "contracts/tar-zstd-artifact/profiles/input-bundle/v1/corpus/invalid-missing-history.tar.zst",
+        "contracts/tar-zstd-artifact/profiles/input-bundle/v1/corpus/invalid-missing-snapshot.tar.zst",
         "contracts/tar-zstd-artifact/profiles/input-bundle/v1/corpus/invalid-unexpected-path.tar.zst",
         "contracts/tar-zstd-artifact/profiles/input-bundle/v1/corpus/invalid-symlink.tar.zst"
       ]

@@ -26,7 +26,6 @@ ALLOW_WORKSPACE_IMAGE_OVERRIDE_ENV = "EXECUTION_ALLOW_WORKSPACE_IMAGE_OVERRIDE"
 # backend scratch/artifact routes, even when a particular run omits those views.
 _RESERVED_WORKSPACE_ROOTS = (
     "/tmp",
-    "/history",
     "/skills",
     "/memory",
     "/conversation_history",

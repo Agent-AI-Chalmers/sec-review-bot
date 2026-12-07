@@ -16,9 +16,6 @@ export async function writeInputBundleManifest({
     api_version: EXECUTION_API_VERSION,
     workspace: {
       snapshot: WORKSPACE_SNAPSHOT_TAR_NAME
-    },
-    history: {
-      path: 'history'
     }
   }
   assertInputBundleManifest(manifest)

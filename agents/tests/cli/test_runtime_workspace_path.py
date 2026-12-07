@@ -15,7 +15,6 @@ def test_workspace_path_reaches_mount_and_working_directory(tmp_path, monkeypatc
     context = runtime_context_from_config({"workspace_path": "/workspace/project"})
     config = build_issue_analyzer_backend_config(
         workspace_root_path=tmp_path,
-        history_path=tmp_path,
         runtime_context=context,
     )
     assert config.get("working_directory") == "/workspace/project"
@@ -45,7 +44,6 @@ def test_workspace_path_requires_worker_opt_in(monkeypatch):
     "root",
     [
         "/tmp",
-        "/history",
         "/skills",
         "/memory",
         "/conversation_history",

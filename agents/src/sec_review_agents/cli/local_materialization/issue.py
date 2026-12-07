@@ -88,9 +88,8 @@ def build_local_issue_bundle(
     with TemporaryDirectory(prefix="sec-review-preparation-") as temporary_directory:
         preparation_root = Path(temporary_directory)
         input_root = preparation_root / "input"
-        (input_root / "history").mkdir(parents=True, exist_ok=True)
+        input_root.mkdir(parents=True, exist_ok=True)
         preparation_workspace = preparation_root / "workspace"
-        history_root = input_root / "history"
 
         materialize_workspace_with_limited_commit_history(
             source_repo_path=repo_path,
@@ -113,16 +112,6 @@ def build_local_issue_bundle(
             "title": title,
             "body": body,
         }
-        write_json(
-            history_root / "linked-context.json",
-            {
-                "relation_type": "cross-referenced",
-                "source": "timeline",
-                "sources_checked": ["timeline"],
-                "issues": [],
-                "prs": [],
-            },
-        )
         input_bundle = pack_input_bundle(bundle, input_root=input_root)
     input_data = {
         "api_version": EXECUTION_API_VERSION,

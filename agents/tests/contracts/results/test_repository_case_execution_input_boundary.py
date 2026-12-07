@@ -188,7 +188,6 @@ def test_repository_case_trajectories_are_published_under_the_case_root(
             artifact_root_path=str(tmp_path / "artifacts" / "run-1"),
             cases_artifacts_path=str(cases_root),
             workspace_snapshot_tar_path=str(tmp_path / "workspace.tar"),
-            history_path=str(tmp_path / "history"),
             scan_mode="full",
             review_intent=ReviewIntent(
                 objective="audit", test_changes=TEST_CHANGES_ALLOW
@@ -468,7 +467,6 @@ async def test_triage_cases_round_trip_into_repository_preparation(tmp_path) -> 
         prepared_input=prepared_repository_input(
             cases_artifacts_path=str(tmp_path / "cases"),
             workspace_snapshot_tar_path=str(tmp_path / "workspace.tar"),
-            history_path=str(tmp_path / "history"),
             scan_mode="incremental",
             base_sha="base",
             head_sha="head",

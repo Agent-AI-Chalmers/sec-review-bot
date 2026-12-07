@@ -1,6 +1,5 @@
 # PR Scope Delta
 
-- Treat `/history/linked-context.json` as read-only context about linked issues.
 - The review window is the commit range this run covers. Take its boundaries from the user prompt's Review Window section, and read what changed inside it with git in `{{workspace_root}}`, for example `git diff <base>...<head> -- <path>`.
 - Read only the part of the diff a question needs. A large pull request does not have to be read end to end, and the paths to inspect are better chosen from the change at hand than from a pre-rendered list.
 - The `base_sha` and `head_sha` in the user prompt's Pull Request Reference section describe the pull request's own base and head, which may be wider than this run. A `synchronize` run covers only the commits pushed since the previous review, so do not widen the review to the whole pull request because of those fields.

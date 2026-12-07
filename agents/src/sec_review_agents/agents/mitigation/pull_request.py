@@ -12,7 +12,6 @@ from sec_review_agents.external_tools import (
 from sec_review_agents.features import agent_skills_enabled
 from sec_review_agents.filesystem.backend_factory import BackendConfig
 from sec_review_agents.filesystem.path_views import (
-    read_only_path_view,
     skill_view,
     workspace_view,
 )
@@ -60,7 +59,6 @@ PR_MITIGATION_RETRY_INTRO = "\n".join(
 def build_pr_mitigation_backend_config(
     *,
     workspace_root: Path,
-    history_path: Path,
     runtime_context: RuntimeContext | None = None,
 ) -> BackendConfig:
     workspace_image = runtime_workspace_image(runtime_context)
@@ -69,7 +67,6 @@ def build_pr_mitigation_backend_config(
         workspace_view(
             host_path=workspace_root, agent_path=workspace_directory, writable=True
         ),
-        read_only_path_view(agent_path="/history", host_path=history_path),
     ]
     if agent_skills_enabled():
         path_views.append(

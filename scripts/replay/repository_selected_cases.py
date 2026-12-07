@@ -36,7 +36,7 @@ from sec_review_agents.workspace.file_changes import file_change_paths
 
 from scripts.replay.input_bundle import (
     read_json,
-    read_replay_bundle_paths,
+    read_replay_workspace_snapshot_path,
 )
 
 
@@ -216,7 +216,7 @@ async def _replay_one_case(
     semaphore: asyncio.Semaphore,
     replay_input: dict[str, Any],
     run_id: str,
-    bundle_paths: dict[str, Path],
+    workspace_snapshot_tar_path: Path,
     case_index: int,
     case: TriageCase,
     test_changes: Any,
@@ -224,7 +224,7 @@ async def _replay_one_case(
     async with semaphore:
         cases_artifacts_path = replay_input["artifact_paths"]["cases"]
         case_execution_input = prepare_case_execution_input(
-            workspace_snapshot_tar_path=bundle_paths["workspace_snapshot_tar_path"],
+            workspace_snapshot_tar_path=workspace_snapshot_tar_path,
             scan_mode=replay_input["scan_target"]["scan_mode"],
             case=case,
             test_changes=test_changes,
@@ -253,7 +253,7 @@ async def _replay_case_outcome(
     semaphore: asyncio.Semaphore,
     replay_input: dict[str, Any],
     run_id: str,
-    bundle_paths: dict[str, Path],
+    workspace_snapshot_tar_path: Path,
     case_index: int,
     case: TriageCase,
     test_changes: Any,
@@ -263,7 +263,7 @@ async def _replay_case_outcome(
             semaphore=semaphore,
             replay_input=replay_input,
             run_id=run_id,
-            bundle_paths=bundle_paths,
+            workspace_snapshot_tar_path=workspace_snapshot_tar_path,
             case_index=case_index,
             case=case,
             test_changes=test_changes,
@@ -355,7 +355,9 @@ async def main() -> None:
 
     replay_input = _prepare_replay_input(read_json(input_path), run_root, run_artifacts)
     test_changes = require_review_intent(replay_input.get("review_intent")).test_changes
-    bundle_paths = read_replay_bundle_paths(run_root / "input")
+    workspace_snapshot_tar_path = read_replay_workspace_snapshot_path(
+        run_root / "input"
+    )
     result = read_json(result_paths[0])
     triage_result = TriageResult.model_validate(read_json(triage_path))
     case_results = result.get("case_results") or []
@@ -432,7 +434,7 @@ async def main() -> None:
                 semaphore=semaphore,
                 replay_input=replay_input,
                 run_id=run_artifacts.name,
-                bundle_paths=bundle_paths,
+                workspace_snapshot_tar_path=workspace_snapshot_tar_path,
                 case_index=case_index,
                 case=case,
                 test_changes=test_changes,

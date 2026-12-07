@@ -6,8 +6,7 @@
   "additionalProperties": false,
   "required": [
     "api_version",
-    "workspace",
-    "history"
+    "workspace"
   ],
   "properties": {
     "api_version": {
@@ -21,18 +20,6 @@
       ],
       "properties": {
         "snapshot": {
-          "$ref": "common.schema.json#/$defs/bundleRelativePath"
-        }
-      }
-    },
-    "history": {
-      "type": "object",
-      "additionalProperties": false,
-      "required": [
-        "path"
-      ],
-      "properties": {
-        "path": {
           "$ref": "common.schema.json#/$defs/bundleRelativePath"
         }
       }

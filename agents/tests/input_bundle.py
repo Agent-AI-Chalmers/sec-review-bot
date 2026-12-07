@@ -17,16 +17,14 @@ def write_test_input_bundle(
                 {
                     "api_version": EXECUTION_API_VERSION,
                     "workspace": {"snapshot": "workspace.snapshot.tar"},
-                    "history": {"path": "history"},
                 }
             ),
             encoding="utf-8",
         )
     (root / "workspace.snapshot.tar").touch()
-    (root / "history").mkdir(exist_ok=True)
     archive_path = Path(f"{root}.tar.zst")
     with tarfile.open(archive_path, mode="w:zst", format=tarfile.PAX_FORMAT) as archive:
-        for name in ["manifest.json", "history", "workspace.snapshot.tar"]:
+        for name in ["manifest.json", "workspace.snapshot.tar"]:
             entry = root / name
             if entry.exists():
                 archive.add(entry, arcname=name, filter=canonical_tar_info)

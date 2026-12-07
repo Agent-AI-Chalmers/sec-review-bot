@@ -37,7 +37,6 @@ async def test_issue_verification_resets_artifacts_before_workspace_prepare_fail
         await verify_issue(
             issue={"title": "issue", "body": "body"},
             workspace_snapshot_tar_path=tmp_path / "workspace.snapshot.tar",
-            history_path=tmp_path / "history.json",
             verifier_artifacts_path=verifier_artifacts,
             analysis_result=analysis_fixture(
                 overview="analysis", verdict=None, narratives=[]
@@ -84,7 +83,6 @@ async def test_pr_verification_resets_artifacts_before_workspace_prepare_failure
                 "commit_shas": ["head"],
             },
             workspace_snapshot_tar_path=tmp_path / "workspace.snapshot.tar",
-            history_path=tmp_path / "history.json",
             verifier_artifacts_path=verifier_artifacts,
             analysis_result=analysis_fixture(
                 overview="analysis", verdict=None, narratives=[]
@@ -190,11 +188,10 @@ async def test_verification_passes_test_policy_to_stage(
         f"sec_review_agents.workflows.{scope}.verification.run_verification_stage"
     ) as stage:
         if scope == "issue":
-            await verify_issue(issue={}, history_path=tmp_path / "history", **kwargs)
+            await verify_issue(issue={}, **kwargs)
         elif scope == "pull_request":
             await verify_pull_request(
                 pr={"review_window": {"kind": "full", "reason": "pull-request-scope"}},
-                history_path=tmp_path / "history",
                 **kwargs,
             )
         else:

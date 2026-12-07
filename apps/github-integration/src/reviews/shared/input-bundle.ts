@@ -238,7 +238,7 @@ export async function archiveInputBundle({
 }): Promise<InputBundleArtifactRef> {
   const tarPath = `${input_bundle_root}.tar`
   const archivePath = `${tarPath}.zst`
-  const entries = ['manifest.json', 'history', WORKSPACE_SNAPSHOT_TAR_NAME]
+  const entries = ['manifest.json', WORKSPACE_SNAPSHOT_TAR_NAME]
   await fs.rm(tarPath, { force: true })
   await fs.rm(archivePath, { force: true })
   // Keep the workspace snapshot as an inner, uncompressed tar: Execution Worker stages
