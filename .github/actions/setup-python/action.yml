@@ -7,7 +7,7 @@ runs:
       with:
         python-version-file: agents/.python-version
     # setup-uv publishes immutable releases rather than floating major tags.
-    - uses: astral-sh/setup-uv@v10.3.3
+    - uses: astral-sh/setup-uv@v10.4.2
       with:
         enable-cache: true
         cache-dependency-glob: agents/uv.lock

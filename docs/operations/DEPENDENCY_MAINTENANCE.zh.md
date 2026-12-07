@@ -76,7 +76,15 @@ action 以 major tag 固定在 `.github/workflows/`，由 Dependabot 的 `github
 
 <!-- doc-default: node-runtime; source=package.json -->
 
-当前声明：每个 TypeScript 包把 `engines.node` 钉在 `>=26.13.0 <27`，CI 通过 `node-version-file` 从 `package.json` 安装 Node，Dependabot 忽略 `typescript` 与 `@types/node` 的 semver-major。agents 包声明 `requires-python = "==3.14.*"`，精确补丁版本记在 `agents/.python-version`，CI 通过 `python-version-file` 安装 Python。
+TypeScript 包通过 `engines.node` 声明支持的 Node 版本范围；CI 通过 `node-version-file` 从对应包的 `package.json` 选择 Node。当前版本要求以配置文件为准。
+
+<!-- doc-default: python-runtime; source=agents/pyproject.toml -->
+
+agents 包通过 `requires-python` 声明支持的 Python 次版本系列，在 `agents/.python-version` 记录精确补丁版本。CI 通过 `python-version-file` 安装该解释器。
+
+<!-- doc-default: dependabot-runtime-types; source=.github/dependabot.yml -->
+
+Dependabot 忽略 `typescript` 与 `@types/node` 的 semver-major 更新；这些升级应单独审查。
 
 <!-- doc-default: typescript-compiler; source=contracts/codegen/package.json -->
 
