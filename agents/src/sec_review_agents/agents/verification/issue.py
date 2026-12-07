@@ -149,7 +149,6 @@ def build_issue_verification_filesystem_system_prompt(
         [
             "verifier/filesystem-system-core.md",
             *external_tool_prompt_paths_for(VERIFICATION_AGENT_EXTERNAL_TOOLS),
-            "scopes/issue/verifier/filesystem-system-delta.md",
         ],
         workspace_root=workspace_root,
     )

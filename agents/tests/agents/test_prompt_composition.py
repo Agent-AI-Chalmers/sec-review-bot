@@ -206,7 +206,6 @@ def test_filesystem_prompts_bound_git_exploration() -> None:
         (
             build_issue_verification_filesystem_system_prompt(),
             "verifier/filesystem-system-core.md",
-            "scopes/issue/verifier/filesystem-system-delta.md",
         ),
     ]
 
@@ -277,15 +276,13 @@ def test_repository_incremental_evidence_prompt_is_incremental_only() -> None:
         build_repository_verification_filesystem_system_prompt,
     ],
 )
-@pytest.mark.parametrize("mount_path", ["/history"])
-def test_repository_full_scan_prompts_omit_unmounted_paths(
-    build_prompt, mount_path
-) -> None:
-    """Full repository scans mount neither path, so naming one sends agents to a missing directory.
+@pytest.mark.parametrize("scan_mode", ["full", "incremental"])
+def test_repository_prompts_omit_unmounted_history(build_prompt, scan_mode) -> None:
+    """No scan mode mounts /history, so naming it sends agents to a missing directory.
 
     Mount paths are the contract between prompt and runtime, so a substring check is the oracle here.
     """
-    assert mount_path not in build_prompt("full")
+    assert "/history" not in build_prompt(scan_mode)
 
 
 @pytest.mark.parametrize("is_retry", [False, True])
