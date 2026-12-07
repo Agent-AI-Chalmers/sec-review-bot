@@ -1,5 +1,6 @@
 # PR Scope Delta
 
+- Treat `/history` as read-only reference.
 - Start from `/history/linked-context.json`, then read the change under repair with git in `{{workspace_root}}`, for example `git diff <base>...<head> -- <path>`, and inspect only the changed files plus the nearby code the repair needs.
 - Read only the part of the diff the repair needs. The paths to inspect are better chosen from the change at hand than from a pre-rendered list.
 - Treat `/history/pr-metadata.json` field `review_window` as the boundary this run covers. A repair must stay inside it.
