@@ -86,10 +86,10 @@ The Execution API provider and Execution Worker both validate input at their pro
 
 The `scan_mode` selects the window shape:
 
-| Mode          | Required / shape                                                                                                                                                                                                                                                                                 |
-| ------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `full`        | `scan_scope.incremental_changed_files: []`; `base_sha: null`; `commit_shas: []`                                                                                                                                                                                                                  |
-| `incremental` | input bundle manifest includes `incremental_window.path`; `base_sha` is a non-empty string distinct from `head_sha`; `commit_shas` is non-empty; `scan_scope.incremental_changed_files` declares the changed-file scope and may be empty when the explicit window has no scannable changed files |
+| Mode          | Required / shape                                                                                                                                                                                                                       |
+| ------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `full`        | `scan_scope.incremental_changed_files: []`; `base_sha: null`; `commit_shas: []`                                                                                                                                                        |
+| `incremental` | `base_sha` is a non-empty string distinct from `head_sha`; `commit_shas` is non-empty; `scan_scope.incremental_changed_files` declares the changed-file scope and may be empty when the explicit window has no scannable changed files |
 
 Repository scan scope controls cost and coverage. The Execution Worker must not guess it:
 

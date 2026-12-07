@@ -88,10 +88,10 @@ Execution API 服务和 Execution Worker 都会在各自的进程边界校验输
 
 `scan_mode` 决定窗口形状：
 
-| 模式          | 要求 / 结构                                                                                                                                                                                                         |
-| ------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `full`        | `scan_scope.incremental_changed_files: []`; `base_sha: null`; `commit_shas: []`                                                                                                                                     |
-| `incremental` | 输入材料包清单包含 `incremental_window.path`；`base_sha` 是非空字符串且不同于 `head_sha`；`commit_shas` 非空；`scan_scope.incremental_changed_files` 声明变更文件范围，当明确窗口内没有可扫描改动文件时可以为空列表 |
+| 模式          | 要求 / 结构                                                                                                                                                           |
+| ------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `full`        | `scan_scope.incremental_changed_files: []`; `base_sha: null`; `commit_shas: []`                                                                                       |
+| `incremental` | `base_sha` 是非空字符串且不同于 `head_sha`；`commit_shas` 非空；`scan_scope.incremental_changed_files` 声明变更文件范围，当明确窗口内没有可扫描改动文件时可以为空列表 |
 
 仓库扫描范围用来控制成本和覆盖面，不能由 Execution Worker 猜测：
 

@@ -179,8 +179,6 @@ def _checkout_vulnerable_commit(
 
 def _write_issue_history(case: VulnerableCheckoutCase, history: Path) -> None:
     history.mkdir(parents=True, exist_ok=True)
-    issue = _issue_metadata(case)
-    write_json(history / "issue-metadata.json", issue)
     write_json(
         history / "linked-context.json",
         {

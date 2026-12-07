@@ -7,12 +7,6 @@
       "size": 248
     },
     {
-      "file": "valid-incremental.tar.zst",
-      "expected": "valid",
-      "sha256": "e144e0c8fa78047fc15afddf232c2e39768e293320429bf681130eb7c0e69e6b",
-      "size": 346
-    },
-    {
       "file": "invalid-order.tar.zst",
       "expected": "invalid",
       "sha256": "3ceab6302db180ebb794de5fb4ba38bf157bcb79a1cd7d5f7368ba44ff79c48a",

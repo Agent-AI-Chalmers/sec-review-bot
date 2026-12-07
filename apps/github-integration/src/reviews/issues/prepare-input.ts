@@ -124,8 +124,7 @@ export async function prepareIssueReviewInput({
   })
   await finalizeInputBundleWorkspace({
     input_bundle_root,
-    workspace_path,
-    include_incremental_window: false
+    workspace_path
   })
   const historyArtifacts = await materializeHistoryArtifacts({
     octokit,
@@ -135,7 +134,6 @@ export async function prepareIssueReviewInput({
   // The claim-owning command registers and publishes this input bundle after preparation.
   const { input } = await archiveInputBundleAndBuildInput<IssueReviewInput>({
     input_bundle_root,
-    include_incremental_window: false,
     workflow: 'issue review',
     build_input: (reference: InputBundleArtifactRef): IssueReviewInput => ({
       api_version: EXECUTION_API_VERSION,

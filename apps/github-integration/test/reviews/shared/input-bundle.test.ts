@@ -350,12 +350,10 @@ test('archiveInputBundle reproduces bytes for the same logical tree', async () =
     }
 
     const first = await archiveInputBundle({
-      input_bundle_root: roots[0],
-      include_incremental_window: false
+      input_bundle_root: roots[0]
     })
     const second = await archiveInputBundle({
-      input_bundle_root: roots[1],
-      include_incremental_window: false
+      input_bundle_root: roots[1]
     })
     archivePaths.push(new URL(first.uri).pathname, new URL(second.uri).pathname)
 
@@ -379,7 +377,6 @@ test('archiveInputBundleAndBuildInput returns a local intent for the claim owner
     await fs.writeFile(path.join(root, 'workspace.snapshot.tar'), 'snapshot')
     const result = await archiveInputBundleAndBuildInput({
       input_bundle_root: root,
-      include_incremental_window: false,
       workflow: 'test',
       build_input: (reference) => ({ input_bundle: reference })
     })
@@ -388,7 +385,6 @@ test('archiveInputBundleAndBuildInput returns a local intent for the claim owner
     await expect(
       archiveInputBundleAndBuildInput({
         input_bundle_root: root,
-        include_incremental_window: false,
         workflow: 'test',
         build_input: () => 'x'.repeat(MAX_WORKFLOW_INPUT_BYTES + 1)
       })

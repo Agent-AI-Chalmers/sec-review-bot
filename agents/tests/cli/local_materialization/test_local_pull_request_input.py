@@ -2,12 +2,9 @@ import subprocess
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
 
-import pytest
-
 from sec_review_agents.artifacts.reference import ArtifactReference
 from sec_review_agents.cli.local_execution import build_local_workflow_request
 from sec_review_agents.cli.local_materialization.pull_request import (
-    _parse_name_status_records,
     build_local_pull_request_bundle,
 )
 
@@ -21,30 +18,6 @@ def _run_git(repo_path: Path, *args: str) -> str:
         text=True,
     )
     return result.stdout.strip()
-
-
-def test_parse_name_status_records_handles_regular_and_rename_entries() -> None:
-    entries = _parse_name_status_records("M\0app.py\0R100\0old.py\0new.py\0")
-
-    assert entries == [
-        {
-            "raw_status": "M",
-            "status": "modified",
-            "path": "app.py",
-            "previous_path": None,
-        },
-        {
-            "raw_status": "R100",
-            "status": "renamed",
-            "path": "new.py",
-            "previous_path": "old.py",
-        },
-    ]
-
-
-def test_parse_name_status_records_rejects_truncated_entries() -> None:
-    with pytest.raises(ValueError):
-        _parse_name_status_records("R100\0old.py\0")
 
 
 def test_build_local_pull_request_bundle_creates_limited_history_workspace(

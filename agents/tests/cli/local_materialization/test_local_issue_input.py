@@ -182,18 +182,14 @@ def test_preparation_materials_are_temporary(tmp_path, monkeypatch, fail_packing
     pack = issue.pack_input_bundle
     preparation_inputs = []
 
-    def capture_pack(bundle, *, input_root, include_incremental_window):
+    def capture_pack(bundle, *, input_root):
         preparation_inputs.append(input_root)
         assert (input_root.parent / "workspace" / ".git").is_dir()
         assert (input_root / "workspace.snapshot.tar").is_file()
         assert not bundle.input_root_path.exists()
         if fail_packing:
             raise RuntimeError("packing failed")
-        return pack(
-            bundle,
-            input_root=input_root,
-            include_incremental_window=include_incremental_window,
-        )
+        return pack(bundle, input_root=input_root)
 
     monkeypatch.setattr(issue, "pack_input_bundle", capture_pack)
 

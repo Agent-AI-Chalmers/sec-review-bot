@@ -77,34 +77,17 @@ case 的边界并不完美：`src/`、`config/`、根目录这类宽目录可能
 
 ### 目录与产物
 
-相较于全量扫描，多出以下产物：
+增量扫描不额外物化文件，窗口随执行输入传递：
 
-- `incremental-window/incremental.patch`：`base_sha..head_sha` 的 unified diff
-- `incremental-window/changed-files.json`：结构化变更文件列表（状态、重命名、大小等）
+- `scan_target.base_sha` 与 `scan_target.head_sha` 界定窗口；
+- `scan_target.commit_shas` 列出窗口内的提交，与 pull request run 一致；
+- `scan_scope.incremental_changed_files` 列出变更文件及其状态和原路径。
 
-`changed-files.json` 最小结构：
-
-```json
-{
-  "base_sha": "abc123",
-  "head_sha": "def456",
-  "files": [
-    {
-      "path": "src/app.ts",
-      "status": "modified",
-      "previous_path": null
-    }
-  ]
-}
-```
-
-窗口内的 commit 标识随 `scan_target.commit_shas` 传递，与 pull request run 一致。commit message 与作者信息不再物化：补丁已经说明了改了什么，而 message 属于作者提供的文本，不提供安全审查可以据以判断的信息。
+工作区快照持有窗口的两端，因此可以用 git 从输入材料包重建 diff。commit message 与作者信息不再物化：git 已经说明了改了什么，而 message 属于作者提供的文本，不提供安全审查可以据以判断的信息。
 
 ### case 阶段如何读取窗口
 
-每个增量 case 的审查输入都写明窗口的 `base_sha` 与 `head_sha`。case 阶段只挂载 `/workspace`，通过 git 读取该范围内的改动，被删除文件的内容也从窗口的 base 提交读取。case 阶段既不挂载 `history`，也不挂载 `incremental-window`。
-
-输入材料包中的 `incremental-window` 目录仍保存窗口的 patch 与变更文件列表，作为本次运行所审查窗口的记录。`incremental` 模式下它是必需产物，缺失即失败。
+每个增量 case 的审查输入都写明窗口的 `base_sha` 与 `head_sha`。case 阶段只挂载 `/workspace`，通过 git 读取该范围内的改动，被删除文件的内容也从窗口的 base 提交读取。case 阶段不挂载 `history`。
 
 ## Discovery 策略
 
@@ -112,7 +95,7 @@ case 的边界并不完美：`src/`、`config/`、根目录这类宽目录可能
 
 当 `scan_mode=incremental` 时，Discovery 默认仅扫描：
 
-- `changed-files.json` 中的新增、修改、重命名、复制和类型变更文件；
+- `scan_scope.incremental_changed_files` 中的新增、修改、重命名、复制和类型变更文件；
 - 删除文件不扫描：已经没有当前文件可读。删除由 deletion case 单独处理，见上文“设计思想”中的“删除”一节；
 - 重命名文件按新路径扫描，并保留旧路径映射。
 

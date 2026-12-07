@@ -28,7 +28,6 @@ from tests.prepared_input_fixtures import (
             scan_mode="incremental",
             base_sha="base",
             head_sha="head",
-            incremental_window_path="/tmp/window.json",
         ),
     ],
 )
@@ -53,7 +52,7 @@ async def test_temporal_request_restores_prepared_variant(prepared):
     "factory,missing",
     [
         (prepared_issue_input, "issue"),
-        (prepared_pull_request_input, "incremental_window_path"),
+        (prepared_pull_request_input, "pr"),
         (prepared_repository_input, "scan_mode"),
     ],
 )
@@ -73,13 +72,12 @@ async def test_temporal_request_rejects_missing_variant_fields(factory, missing)
         )
 
 
-@pytest.mark.parametrize("field", ["base_sha", "head_sha", "incremental_window_path"])
+@pytest.mark.parametrize("field", ["base_sha", "head_sha"])
 def test_incremental_input_rejects_blank_required_control(field):
     fields = {
         "scan_mode": "incremental",
         "base_sha": "base",
         "head_sha": "head",
-        "incremental_window_path": "/tmp/window.json",
     }
     fields[field] = "  "
     with pytest.raises(ValidationError):
@@ -90,7 +88,7 @@ def test_incremental_input_rejects_blank_required_control(field):
     "factory,field",
     [
         (prepared_issue_input, "analyzer_artifacts_path"),
-        (prepared_pull_request_input, "incremental_window_path"),
+        (prepared_pull_request_input, "verifier_artifacts_path"),
         (prepared_repository_input, "cases_artifacts_path"),
     ],
 )

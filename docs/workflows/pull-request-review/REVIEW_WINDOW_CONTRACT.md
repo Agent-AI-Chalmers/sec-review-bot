@@ -4,23 +4,22 @@ Language: English | [中文](REVIEW_WINDOW_CONTRACT.zh.md)
 
 ## Problem
 
-A pull request review run materializes these artifacts to describe the same change:
+A pull request review run carries two descriptions of the same change:
 
-- `changed-files.json`, the file list for the window;
-- `incremental.patch`, the diff of that window;
-- the input's `files` collection, the separate export that anchors inline suggestions and mitigation patches.
+- the execution input's `pr.review_window`, the range agents review;
+- the input's `files` collection, the export that anchors inline suggestions and mitigation patches.
 
-If these artifacts describe different change windows, the run is internally inconsistent.
+If these describe different change windows, the run is internally inconsistent: agents report findings in files that suggestion anchoring silently drops.
 
 ### How an agent learns the window
 
-An agent reads the window through git in the workspace, using the run's own range boundaries, and keeps only findings tied to what changed there. Git holds both ends of the window, so it answers the same question the patch does, while letting an agent read the part of a change it needs rather than a whole rendered diff: a small change takes one command, and a large change cannot be read end to end.
+An agent receives the window in its prompt and reads the change through git in the workspace, keeping only findings tied to what changed there. Git holds both ends of the window, so it answers the same question the patch does, while letting an agent read the part of a change it needs rather than a whole rendered diff: a small change takes one command, and a large change cannot be read end to end.
 
-### Why the artifacts stay
+### How a run records its window
 
-`changed-files.json` and `incremental.patch` are a stable record of what a run reviewed, readable without reconstructing the window from repository state. The record belongs to the run itself, so it holds regardless of what an agent is told to read.
+The execution input records the window and the pull request's commits. The input bundle's workspace snapshot holds both ends of the window, so the exact diff a run reviewed can be rebuilt from the bundle with git. The bundle therefore carries no separate patch or file list.
 
-Suggestion anchoring is a separate concern and uses the input's `files` collection, which input preparation exports alongside the patch.
+Suggestion anchoring is a separate concern and uses the input's `files` collection, which input preparation exports from the workspace over the same range.
 
 This document records the window semantics, the measured behavior of the GitHub APIs involved, what the review tooling ecosystem does, and the contract this project adopts.
 
@@ -114,13 +113,13 @@ The structural lesson is the one this document argues for: PR-Agent derives the 
 
 The audit that motivated this document framed the choice as the contracts below. They are not symmetric in this project.
 
-|                                | Full revision on `synchronize`      | Incremental revision on `synchronize`             |
-| ------------------------------ | ----------------------------------- | ------------------------------------------------- |
-| Window                         | all artifacts on `base...head`      | all artifacts on `previous..head`                 |
-| Cost                           | repeats full analysis on every push | scales with push size                             |
-| Repeated findings              | likely, across runs                 | unlikely                                          |
-| Cross-file causality           | preserved                           | **can be missed** when a push changes shared code |
-| `changed-files.json` semantics | matches the patch                   | matches the patch                                 |
+|                      | Full revision on `synchronize`      | Incremental revision on `synchronize`             |
+| -------------------- | ----------------------------------- | ------------------------------------------------- |
+| Window               | all artifacts on `base...head`      | all artifacts on `previous..head`                 |
+| Cost                 | repeats full analysis on every push | scales with push size                             |
+| Repeated findings    | likely, across runs                 | unlikely                                          |
+| Cross-file causality | preserved                           | **can be missed** when a push changes shared code |
+| Suggestion file set  | matches the window                  | matches the window                                |
 
 **Whichever window is chosen, all the artifacts must share it.** That requirement decides the contract more than the choice of window does.
 
@@ -133,12 +132,12 @@ The audit that motivated this document framed the choice as the contracts below.
 - full re-review on every push scales linearly with pull request size, which interacts badly with the large-pull-request cost measured in this repository (a real 340-file pull request is a 7.6 MB diff);
 - the analyzer can still read `/workspace` for cross-file context; only the **reported scope** is narrowed.
 
-The window is resolved **once** and threaded through, so no artifact decides it independently. A single function decides the window and produces the file list, the patch range, and the suggestion file set together.
+The window is resolved **once** and threaded through, so no artifact decides it independently. A single function decides the window, and both the prompt's review window and the suggestion file set come from it.
 
 The implementation also provides these guards:
 
 1. **Fall back to the full window** when the push window cannot be established: `previous_head_sha` missing, the compare call returning an empty change set, or the compare call failing with `404`. Only compare `404` triggers this error fallback; other errors still fail preparation.
-2. **Never mix windows.** A run whose file list comes from one window and whose patch comes from another is rejected rather than published, because the resulting analyzer instructions contradict each other and the suggestion anchoring silently drops changes.
+2. **Never mix windows.** A run whose suggestion file set comes from a different window than its review window is rejected rather than published, because the suggestion anchoring would silently drop changes the agents reviewed.
 
 3. **Fall back to the full window when the push window is not a fast-forward.** The compare response reports commits on both sides (`behind_by`) when the previous head is not an ancestor of the current head, which is what a force-push leaves behind. Such a window no longer describes an incremental change, and the workspace cannot even contain the discarded head, so the run covers the whole pull request instead.
 

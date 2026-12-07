@@ -27,11 +27,9 @@ manifest.json
 workspace.snapshot.tar
 history/
 history/**                    （可选）
-incremental-window/          （整体可选）
-incremental-window/**        （可选）
 ```
 
-`manifest.json` 必须是第一个条目，内容为符合 Execution API v1 `input-bundle-manifest.schema.json` 的 UTF-8 JSON。清单使用相对于材料包根目录的路径，指向 `workspace.snapshot.tar`、`history`，以及存在时的 `incremental-window`。
+`manifest.json` 必须是第一个条目，内容为符合 Execution API v1 `input-bundle-manifest.schema.json` 的 UTF-8 JSON。清单使用相对于材料包根目录的路径，指向 `workspace.snapshot.tar` 与 `history`。
 
 工作区快照以未压缩 tar 文件嵌套在外层传输归档中，执行阶段用它创建隔离工作区。本格式不解析快照内部内容；阶段还原工作区时，再按工作区快照的规则校验。
 

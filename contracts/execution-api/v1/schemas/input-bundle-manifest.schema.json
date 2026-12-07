@@ -36,18 +36,6 @@
           "$ref": "common.schema.json#/$defs/bundleRelativePath"
         }
       }
-    },
-    "incremental_window": {
-      "type": "object",
-      "additionalProperties": false,
-      "required": [
-        "path"
-      ],
-      "properties": {
-        "path": {
-          "$ref": "common.schema.json#/$defs/bundleRelativePath"
-        }
-      }
     }
   }
 }

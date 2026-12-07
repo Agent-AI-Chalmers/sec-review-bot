@@ -75,34 +75,17 @@ When `scan_mode=incremental`:
 
 ### Directories And Artifacts
 
-Compared with full scan, incremental scan adds these artifacts:
+An incremental scan materializes no extra files. The window travels in the execution input:
 
-- `incremental-window/incremental.patch`: unified diff for `base_sha..head_sha`
-- `incremental-window/changed-files.json`: structured changed-file list, including status, rename, size, and similar metadata
+- `scan_target.base_sha` and `scan_target.head_sha` bound the window;
+- `scan_target.commit_shas` lists the window's commits, as it does for pull request runs;
+- `scan_scope.incremental_changed_files` lists the changed files with their status and previous path.
 
-Minimum `changed-files.json` shape:
-
-```json
-{
-  "base_sha": "abc123",
-  "head_sha": "def456",
-  "files": [
-    {
-      "path": "src/app.ts",
-      "status": "modified",
-      "previous_path": null
-    }
-  ]
-}
-```
-
-The commit identities for the window travel in `scan_target.commit_shas`, as they do for pull request runs. Commit messages and authorship are not materialized: the patch already shows what changed, and a message is author-supplied text that adds nothing a security review can act on.
+The workspace snapshot holds both ends of the window, so the diff can be rebuilt from the input bundle with git. Commit messages and authorship are not materialized: git shows what changed, and a message is author-supplied text that adds nothing a security review can act on.
 
 ### How Case Stages Read the Window
 
-Each incremental case's review input names the window's `base_sha` and `head_sha`. Case stages mount only `/workspace` and read the change through git for that range, including deleted file content from the window's base commit. They mount neither `history` nor `incremental-window`.
-
-The input bundle's `incremental-window` directory still holds the window's patch and changed-file list as the run's record of the reviewed window. In `incremental` mode it is a required artifact; a missing directory fails the run.
+Each incremental case's review input names the window's `base_sha` and `head_sha`. Case stages mount only `/workspace` and read the change through git for that range, including deleted file content from the window's base commit. They do not mount `history`.
 
 ## Discovery Strategy Adjustment
 
@@ -110,7 +93,7 @@ The input bundle's `incremental-window` directory still holds the window's patch
 
 When `scan_mode=incremental`, discovery scans only:
 
-- added, modified, renamed, copied, and type-changed files in `changed-files.json`;
+- added, modified, renamed, copied, and type-changed files in `scan_scope.incremental_changed_files`;
 - deleted files are not scanned: there is no current file to read. They are handled by deletion cases instead, described under Deletion above;
 - renamed files are scanned at the new path, while preserving old-path mapping.
 

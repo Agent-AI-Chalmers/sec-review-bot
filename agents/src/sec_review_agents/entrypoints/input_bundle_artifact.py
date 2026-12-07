@@ -16,7 +16,7 @@ INPUT_BUNDLE_WORKSPACE_SNAPSHOT = "workspace.snapshot.tar"
 def _allowed_path(entry: TarEnvelopeEntry) -> bool:
     if entry.path in {INPUT_BUNDLE_MANIFEST_NAME, INPUT_BUNDLE_WORKSPACE_SNAPSHOT}:
         return entry.type_flag == b"0"
-    for root in ("history/", "incremental-window/"):
+    for root in ("history/",):
         if entry.path == root:
             return entry.type_flag == b"5"
         if entry.path.startswith(root):

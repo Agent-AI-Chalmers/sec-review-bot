@@ -427,16 +427,16 @@ export async function materializeWorkspaceWithCommitHistory({
  * The GitHub "list pull request files" API omits `patch` for part of a large
  * pull request even though the files themselves are returned: renames without
  * content changes, some additions, and individual files whose diff exceeds the
- * API's internal size budget. Callers that build the review's incremental patch
- * from that field therefore drop those changes silently. The workspace already
+ * API's internal size budget. Callers that anchor suggestions on that field
+ * therefore drop those changes silently. The workspace already
  * fetches base and every head commit, so the diff can be regenerated locally and
  * does not depend on which patches the API chose to return.
  */
 /**
  * The `git diff` selectors every workspace export uses.
  *
- * The patch and the changed-file list must describe the same change set. Sharing these flags is
- * what guarantees that: a file the diff renders is a file the list reports, and vice versa.
+ * The per-file patches and the changed-file list must describe the same change set. Sharing these
+ * flags is what guarantees that: a file the diff renders is a file the list reports, and vice versa.
  *
  * Three dots are required. GitHub's `pull_request.base.sha` is the base branch tip, not the point
  * where the pull request branched off, and it keeps moving as the base branch advances, so a
@@ -474,8 +474,8 @@ function requireComparableRefs(base_sha: string, head_sha: string, caller: strin
  *
  * The API's file list is not usable for this: `GET /compare` caps its response at 300 files
  * (measured: a 340-file pull request returns exactly 300) and the pull request files endpoint
- * caps at 3000, while the diff has neither limit. Building `changed-files.json` from the API
- * therefore drops files the patch still contains, which is the window divergence this module
+ * caps at 3000, while the diff has neither limit. Building the changed-file list from the API
+ * therefore drops files the diff still contains, which is the window divergence this module
  * exists to prevent.
  */
 /** The scan scope's change vocabulary, as the contract schema defines it. */
@@ -697,7 +697,6 @@ export async function exportWorkspaceWindow({
   base_sha: string
   head_sha: string
 }): Promise<{
-  patch: string
   files: {
     filename: string
     status: ChangedFileStatus
@@ -743,7 +742,6 @@ export async function exportWorkspaceWindow({
   })
 
   return {
-    patch,
     commit_shas,
     files: entries.map((entry) => {
       const file_patch = patch_by_path.get(entry.path)

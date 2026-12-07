@@ -76,8 +76,7 @@ class ReviewBundle:
 
     Paths relative to ``local_root_path``:
 
-    - ``input/``: extracted execution inputs (manifest, workspace snapshot, history,
-      and incremental-window context when applicable).
+    - ``input/``: extracted execution inputs (manifest, workspace snapshot, history).
     - ``input.tar.zst``: transport archive.
     - ``artifacts/``: stage results and trajectories.
 
@@ -107,11 +106,7 @@ class ReviewBundle:
         return self.local_root_path / "input.tar.zst"
 
 
-def write_input_bundle_manifest(
-    input_root: Path,
-    *,
-    include_incremental_window: bool,
-) -> None:
+def write_input_bundle_manifest(input_root: Path) -> None:
     manifest: dict[str, Any] = {
         "api_version": EXECUTION_API_VERSION,
         "workspace": {
@@ -121,10 +116,6 @@ def write_input_bundle_manifest(
             "path": "history",
         },
     }
-    if include_incremental_window:
-        manifest["incremental_window"] = {
-            "path": "incremental-window",
-        }
     from sec_review_agents.utils.files import write_json
 
     write_json(input_root / BUNDLE_MANIFEST_NAME, manifest)
@@ -134,12 +125,10 @@ def pack_input_bundle(
     bundle: ReviewBundle,
     *,
     input_root: Path,
-    include_incremental_window: bool,
 ) -> dict[str, object]:
     """Pack prepared execution inputs into the transport archive.
 
-    Read the manifest, workspace snapshot, history, and optional incremental
-    context from ``input_root``; write ``bundle.archive_path`` and
+    Read the manifest, workspace snapshot, and history from ``input_root``; write ``bundle.archive_path`` and
     return its artifact reference (URI, size, and checksum). Preparation workspace
     cleanup belongs to the caller.
     """
@@ -147,7 +136,6 @@ def pack_input_bundle(
     entries = [
         BUNDLE_MANIFEST_NAME,
         "history",
-        *(["incremental-window"] if include_incremental_window else []),
         "workspace.snapshot.tar",
     ]
     archive_path.unlink(missing_ok=True)

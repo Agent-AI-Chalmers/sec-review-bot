@@ -31,29 +31,6 @@ class PullRequestSubject(BaseModel):
     head_ref: str = Field(min_length=1)
 
 
-class DeclaredChangedFile(BaseModel):
-    """One entry of the materialized changed-files.json.
-
-    The loader checks each path exists in the case workspace, so a fixture cannot claim a file the
-    tree does not contain. Counts are what a producer reports for the window and are not derived
-    here: a fixture whose counts disagree with the tree would describe a different change.
-    """
-
-    model_config = ConfigDict(extra="forbid")
-
-    path: str = Field(min_length=1)
-    status: str = Field(min_length=1)
-    additions: int = Field(ge=0)
-    deletions: int = Field(ge=0)
-
-    @field_validator("path")
-    @classmethod
-    def validate_path(cls, value: str) -> str:
-        if value.startswith("/") or ".." in Path(value).parts:
-            raise ValueError(f"changed file path must be workspace-relative: {value!r}")
-        return value
-
-
 class NarrativeRequirement(BaseModel):
     """Text an accepted narrative must match, written as case data rather than runner code.
 
@@ -140,7 +117,6 @@ class PullRequestCase(BaseModel):
     # What the case guards, in one line, so a fixture explains itself without reading the test.
     description: str | None = None
     pull_request: PullRequestSubject
-    changed_files: list[DeclaredChangedFile] = Field(min_length=1)
     oracle: PullRequestCaseOracle
 
     _directory: Path | None = PrivateAttr(default=None)

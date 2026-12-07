@@ -101,7 +101,7 @@ def build_local_issue_bundle(
             workspace_path=preparation_workspace,
             tar_path=input_root / WORKSPACE_SNAPSHOT_TAR_NAME,
         )
-        write_input_bundle_manifest(input_root, include_incremental_window=False)
+        write_input_bundle_manifest(input_root)
 
         # Input preparation validates this against the v1 issue schema, which forbids additional
         # properties, so it carries identity plus what the prompts render and nothing else.
@@ -123,9 +123,7 @@ def build_local_issue_bundle(
                 "prs": [],
             },
         )
-        input_bundle = pack_input_bundle(
-            bundle, input_root=input_root, include_incremental_window=False
-        )
+        input_bundle = pack_input_bundle(bundle, input_root=input_root)
     input_data = {
         "api_version": EXECUTION_API_VERSION,
         "review_intent": {

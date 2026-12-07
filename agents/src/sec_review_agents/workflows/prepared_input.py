@@ -36,11 +36,10 @@ class PreparedIssueInput(PreparedReviewInput):
 
 
 class PreparedPullRequestInput(PreparedReviewInput):
-    """PR metadata and its required incremental window, with stage artifact destinations."""
+    """PR metadata with stage artifact destinations."""
 
     workflow: Literal["pull-request-review"] = "pull-request-review"
     pr: dict[str, Any]
-    incremental_window_path: Annotated[str, Field(pattern=r"\S")]
     analyzer_artifacts_path: Annotated[str, Field(pattern=r"\S")]
     mitigator_artifacts_path: Annotated[str, Field(pattern=r"\S")]
     verifier_artifacts_path: Annotated[str, Field(pattern=r"\S")]
@@ -58,7 +57,6 @@ class PreparedRepositoryInput(PreparedReviewInput):
     base_sha: str | None = None
     head_sha: str | None = None
     scan_scope: RepositoryScanScope
-    incremental_window_path: str | None = None
     discovery_artifacts_path: Annotated[str, Field(pattern=r"\S")]
     triage_artifacts_path: Annotated[str, Field(pattern=r"\S")]
     cases_artifacts_path: Annotated[str, Field(pattern=r"\S")]
@@ -71,12 +69,8 @@ class PreparedRepositoryInput(PreparedReviewInput):
                 or not self.base_sha.strip()
                 or not self.head_sha
                 or not self.head_sha.strip()
-                or not self.incremental_window_path
-                or not self.incremental_window_path.strip()
             ):
-                raise ValueError(
-                    "incremental review requires base/head SHA and window path"
-                )
+                raise ValueError("incremental review requires base/head SHA")
             if self.base_sha.strip() == self.head_sha.strip():
                 raise ValueError("incremental base SHA must differ from head SHA")
         return self

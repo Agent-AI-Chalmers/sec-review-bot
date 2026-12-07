@@ -467,15 +467,8 @@ test(
       const manifest = JSON.parse(
         await fs.readFile(path.join(prepared.input_bundle_root, 'manifest.json'), 'utf8')
       ) as Record<string, unknown>
-      expect('incremental_window' in manifest).toBe(true)
-      expect(
-        await fs
-          .readFile(
-            path.join(prepared.input_bundle_root, 'incremental-window', 'changed-files.json'),
-            'utf8'
-          )
-          .then(Boolean)
-      ).toBe(true)
+      expect('incremental_window' in manifest).toBe(false)
+      expect(await fs.readdir(prepared.input_bundle_root)).not.toContain('incremental-window')
     } finally {
       if (previousServer === undefined) {
         delete process.env['GITHUB_SERVER_URL']
@@ -573,35 +566,18 @@ test(
         changed_paths,
         'the scan scope was read from the compare response instead of the workspace'
       ).not.toContain('from-api.ts')
-      const incremental_patch = await fs.readFile(
-        path.join(incremental.input_bundle_root, 'incremental-window', 'incremental.patch'),
-        'utf8'
-      )
-      expect(incremental_patch).toMatch(/src\/app\.ts/)
-      expect(incremental_patch).not.toMatch(/from-api\.ts/)
-
-      // The bundle is what the agent reads, so the file has to be there. The manifest and the
-      // prompts both name this path; asserting only that they mention it let the file itself
-      // stop being written.
-      const incremental_changed_files = JSON.parse(
-        await fs.readFile(
-          path.join(incremental.input_bundle_root, 'incremental-window', 'changed-files.json'),
-          'utf8'
-        )
-      ) as {
-        base_sha: string
-        head_sha: string
-        files: { path: string; status: string; previous_path: string | null }[]
-      }
-      expect(incremental_changed_files.base_sha).toBe(refs.base_sha)
-      expect(incremental_changed_files.head_sha).toBe(refs.head_sha)
       expect(
-        incremental_changed_files.files.map((file) => [file.path, file.status, file.previous_path])
+        incremental.input.scan_scope.incremental_changed_files.map((file) => [
+          file.path,
+          file.status,
+          file.previous_path
+        ])
       ).toStrictEqual([['src/app.ts', 'modified', null]])
+      // The window travels in the execution input; the bundle carries no copy of it.
       const incrementalManifest = JSON.parse(
         await fs.readFile(path.join(incremental.input_bundle_root, 'manifest.json'), 'utf8')
       ) as Record<string, unknown>
-      expect('incremental_window' in incrementalManifest).toBe(true)
+      expect('incremental_window' in incrementalManifest).toBe(false)
 
       // Case stages read the window from their review input, so nothing is written to /history.
       expect(await fs.readdir(path.join(incremental.input_bundle_root, 'history'))).toStrictEqual(
@@ -619,15 +595,12 @@ test(
 )
 
 test(
-  'a push window keeps the patch and changed files on the same range',
+  'a push window narrows the suggestion file set to the pushed commits',
   { concurrent: false },
   async () => {
-    // The regression this prevents: `changed-files.json` describing only the
-    // pushed commits while `incremental.patch` covered the whole pull request.
-    // The analyzer is told to derive causality from both, so a mismatch makes it
-    // suppress real changes or produce findings that cannot be anchored. Here the
-    // window is deliberately narrowed to the last commit, and the patch must
-    // shrink with it.
+    // The regression this prevents: suggestions anchoring against the whole pull request
+    // while the run reviewed only the pushed commits. Here the window is deliberately
+    // narrowed to the last commit, and the per-file patch must shrink with it.
     const tempRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'pr-push-'))
     const previousServer = process.env['GITHUB_SERVER_URL']
     process.env['GITHUB_SERVER_URL'] = `file://${tempRoot}`
@@ -717,34 +690,16 @@ test(
         }
       })
 
-      const changed_files = JSON.parse(
-        await fs.readFile(
-          path.join(prepared.input_bundle_root, 'incremental-window', 'changed-files.json'),
-          'utf8'
-        )
-      ) as { files: Array<{ path: string }> }
-      const patch = await fs.readFile(
-        path.join(prepared.input_bundle_root, 'incremental-window', 'incremental.patch'),
-        'utf8'
-      )
-
-      expect(changed_files.files.map((item) => item.path)).toStrictEqual(['src/app.ts'])
-      // The patch must be exactly the push window, not the whole pull request.
-      // The fixture is base=1, mid=2, head=3, so a push window over mid..head
-      // shows 2 -> 3 and a full-window patch would show 1 -> 3 instead.
+      expect(prepared.files.map((item: { filename: string }) => item.filename)).toStrictEqual([
+        'src/app.ts'
+      ])
+      // The fixture is base=1, mid=2, head=3, so a push window over mid..head shows 2 -> 3 and a
+      // full-window patch would show 1 -> 3 instead.
+      const patch = prepared.files[0]?.patch ?? ''
       expect(patch).toMatch(/^-export const value = 2$/m)
       expect(patch).toMatch(/^\+export const value = 3$/m)
       expect(patch).not.toMatch(/value = 1/)
-      const hunk_count = (patch.match(/^@@/gm) ?? []).length
-      expect(hunk_count).toBe(1)
-
-      // The third artifact -- the file set suggestion anchoring uses -- must agree with the
-      // other two. When it came from the API's per-file list, a large run could anchor against a
-      // narrower set than the patch covered, and the three would describe different changes.
-      expect(prepared.files.map((item: { filename: string }) => item.filename)).toStrictEqual(
-        changed_files.files.map((item) => item.path)
-      )
-      expect(prepared.files[0]?.patch ?? '').toMatch(/^\+export const value = 3$/m)
+      expect((patch.match(/^@@/gm) ?? []).length).toBe(1)
     } finally {
       if (previousServer === undefined) {
         delete process.env['GITHUB_SERVER_URL']

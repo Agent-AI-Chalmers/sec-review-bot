@@ -34,7 +34,6 @@ def prepared_pull_request_input(**fields: Any) -> PreparedPullRequestInput:
             "artifact_root_path": "/tmp/artifacts",
             "workspace_snapshot_tar_path": "/tmp/input-bundle/workspace.snapshot.tar",
             "history_path": "/tmp/input-bundle/history",
-            "incremental_window_path": "/tmp/input-bundle/incremental-window.json",
             "review_intent": ReviewIntent(objective="audit", test_changes="allow"),
             "pr": {},
             "analyzer_artifacts_path": "/tmp/artifacts/analyzer",

@@ -4,12 +4,10 @@ import { asErrorWithResponse } from '../../utils/error-utils.js'
 /**
  * The change window a review run is scoped to.
  *
- * Every artifact of a run -- `changed-files.json`, `incremental.patch`, and the
- * suggestion anchoring file set -- must share one window. Two artifacts on
- * different windows make the analyzer instructions self-contradictory: the
- * prompt asks for causality derived from the patch and the changed-file list
- * together, and the suggestion anchoring silently drops any file outside the
- * file set. See docs/workflows/pull-request-review/REVIEW_WINDOW_CONTRACT.md.
+ * Agents read this window from their prompt and review it with git, and the suggestion
+ * anchoring file set is exported over the same range. If the two disagreed, anchoring would
+ * silently drop findings in files outside the file set. See
+ * docs/workflows/pull-request-review/REVIEW_WINDOW_CONTRACT.md.
  */
 export interface ReviewWindow {
   /** Only the kind and range are used to build artifacts. */

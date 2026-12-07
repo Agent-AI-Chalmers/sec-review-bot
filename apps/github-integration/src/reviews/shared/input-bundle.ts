@@ -74,21 +74,16 @@ export function createInputBundleRoot(...segments: string[]): string {
 
 export async function finalizeInputBundleWorkspace({
   input_bundle_root,
-  workspace_path,
-  include_incremental_window
+  workspace_path
 }: {
   input_bundle_root: string
   workspace_path: string
-  include_incremental_window: boolean
 }): Promise<void> {
   await createWorkspaceSnapshotTar({
     workspace_path,
     tar_path: path.join(input_bundle_root, WORKSPACE_SNAPSHOT_TAR_NAME)
   })
-  await writeInputBundleManifest({
-    input_bundle_root,
-    include_incremental_window
-  })
+  await writeInputBundleManifest({ input_bundle_root })
 }
 
 export const SETUP_DECLARATION_FILE_NAME = 'setup.yml'
@@ -237,20 +232,13 @@ async function readRepositoryFileAtSha({
 }
 
 export async function archiveInputBundle({
-  input_bundle_root,
-  include_incremental_window
+  input_bundle_root
 }: {
   input_bundle_root: string
-  include_incremental_window: boolean
 }): Promise<InputBundleArtifactRef> {
   const tarPath = `${input_bundle_root}.tar`
   const archivePath = `${tarPath}.zst`
-  const entries = [
-    'manifest.json',
-    'history',
-    ...(include_incremental_window ? ['incremental-window'] : []),
-    WORKSPACE_SNAPSHOT_TAR_NAME
-  ]
+  const entries = ['manifest.json', 'history', WORKSPACE_SNAPSHOT_TAR_NAME]
   await fs.rm(tarPath, { force: true })
   await fs.rm(archivePath, { force: true })
   // Keep the workspace snapshot as an inner, uncompressed tar: Execution Worker stages
@@ -294,19 +282,14 @@ export async function archiveInputBundle({
 /** Build and size-check an input bundle; the claim-owning command registers and publishes it. */
 export async function archiveInputBundleAndBuildInput<T>({
   input_bundle_root,
-  include_incremental_window,
   build_input,
   workflow
 }: {
   input_bundle_root: string
-  include_incremental_window: boolean
   build_input: (reference: InputBundleArtifactRef) => T
   workflow: string
 }): Promise<{ input: T; input_bundle: InputBundleArtifactRef }> {
-  const reference = await archiveInputBundle({
-    input_bundle_root,
-    include_incremental_window
-  })
+  const reference = await archiveInputBundle({ input_bundle_root })
   const input = build_input(reference)
   assertWorkflowInputFits(input, workflow)
   return { input, input_bundle: reference }

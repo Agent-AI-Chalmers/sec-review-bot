@@ -24,7 +24,6 @@ def _prepared_input(artifact_root: Path) -> PreparedPullRequestInput:
         mitigator_artifacts_path=str(artifact_root / "mitigator"),
         workspace_snapshot_tar_path=str(artifact_root / "workspace.tar"),
         history_path=str(artifact_root / "history"),
-        incremental_window_path=str(artifact_root / "incremental.json"),
     )
 
 

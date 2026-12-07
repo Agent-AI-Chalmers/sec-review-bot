@@ -64,37 +64,11 @@ def _manifest_path(input_bundle_root: Path, key: str) -> Path:
     return input_bundle_root / path
 
 
-def _optional_manifest_path(input_bundle_root: Path, key: str) -> Path | None:
-    manifest_path = input_bundle_root / INPUT_BUNDLE_MANIFEST_NAME
-    manifest = read_json(manifest_path)
-    if not isinstance(manifest, dict):
-        raise TypeError(f"Input bundle manifest must be an object: {manifest_path}")
-
-    section = manifest.get(key)
-    if section is None:
-        return None
-    if not isinstance(section, dict):
-        raise TypeError(f"Input bundle manifest section must be an object: {key}")
-    value = section.get("snapshot" if key == "workspace" else "path")
-    if not isinstance(value, str) or not value.strip():
-        raise ValueError(f"Input bundle manifest missing path: {key}")
-    path = Path(value.strip())
-    if path.is_absolute() or ".." in path.parts:
-        raise ValueError(f"Input bundle manifest path must be bundle-relative: {value}")
-    return input_bundle_root / path
-
-
 def read_replay_bundle_paths(input_bundle_root: Path) -> dict[str, Path]:
     paths = {
         "workspace_snapshot_tar_path": _manifest_path(input_bundle_root, "workspace"),
         "history_path": _manifest_path(input_bundle_root, "history"),
     }
-    incremental_window_path = _optional_manifest_path(
-        input_bundle_root,
-        "incremental_window",
-    )
-    if incremental_window_path is not None:
-        paths["incremental_window_path"] = incremental_window_path
     return paths
 
 

@@ -472,7 +472,6 @@ async def test_triage_cases_round_trip_into_repository_preparation(tmp_path) -> 
             scan_mode="incremental",
             base_sha="base",
             head_sha="head",
-            incremental_window_path=str(tmp_path / "window"),
             scan_scope=RepositoryScanScope.model_validate(
                 {
                     "paths_ignore": [],

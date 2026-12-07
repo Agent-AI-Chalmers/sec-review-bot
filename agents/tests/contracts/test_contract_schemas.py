@@ -84,6 +84,17 @@ def test_execution_worker_rejects_extra_input_bundle_manifest_property() -> None
         )
 
 
+def test_execution_worker_rejects_retired_incremental_window_manifest() -> None:
+    """Bundles from producers that predate the window's removal must fail, not run half-read."""
+    manifest = contract_fixture("input-bundle-manifest.json")
+    manifest["incremental_window"] = {"path": "incremental-window"}
+    with pytest.raises(
+        ValueError,
+        match="Execution input bundle manifest does not match API v1",
+    ):
+        validate_execution_api_input_bundle_manifest(manifest)
+
+
 @pytest.mark.parametrize(
     ("workflow", "fixture_name"),
     [

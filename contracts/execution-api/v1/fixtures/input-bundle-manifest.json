@@ -5,8 +5,5 @@
   },
   "history": {
     "path": "history"
-  },
-  "incremental_window": {
-    "path": "incremental-window"
   }
 }

@@ -81,8 +81,7 @@ function buildPrMetadata(
     head_ref: pr.head_ref,
     head_sha: pr.head_sha,
     commit_shas,
-    // The window this run covers. It labels the materialized `changed-files.json`
-    // and `incremental.patch`; on `synchronize` it is narrower than
+    // The window this run covers. On `synchronize` it is narrower than
     // base_sha..head_sha, which stays as pull request identity.
     review_window: {
       kind: window.kind,
@@ -188,53 +187,6 @@ async function materializeWorkspaceHistory({
   })
 }
 
-async function materializeIncrementalWindowArtifacts({
-  workspace_path,
-  window,
-  incremental_window_path
-}: {
-  workspace_path: string
-  window: ReviewWindow
-  incremental_window_path: string
-}): Promise<Awaited<ReturnType<typeof exportWorkspaceWindow>>['files']> {
-  // One workspace comparison produces the patch and the file list together, so they cannot
-  // describe different change sets. The API cannot serve this role: its compare response caps at
-  // 300 files and the pull request files endpoint at 3000, while the diff has no cap, so a large
-  // run would list fewer files than its patch contains.
-  const { patch: incremental_patch, files: changed_files } = await exportWorkspaceWindow({
-    workspace_path,
-    base_sha: window.base_sha,
-    head_sha: window.head_sha
-  })
-
-  await Promise.all([
-    fs.writeFile(
-      path.join(incremental_window_path, 'incremental.patch'),
-      incremental_patch,
-      'utf8'
-    ),
-    fs.writeFile(
-      path.join(incremental_window_path, 'changed-files.json'),
-      JSON.stringify(
-        {
-          // `changed-files.json` keeps the `path` field the agent-facing schema describes; the
-          // suggestion set uses `filename`. Both come from one export.
-          files: changed_files.map((file) => ({
-            path: file.filename,
-            status: file.status,
-            additions: file.additions,
-            deletions: file.deletions
-          }))
-        },
-        null,
-        2
-      ),
-      'utf8'
-    )
-  ])
-  return changed_files
-}
-
 async function materializeHistoryArtifacts({
   octokit,
   pr,
@@ -302,14 +254,10 @@ export async function preparePullRequestReviewInput({
     run_id
   )
   const workspace_path = path.join(input_bundle_root, 'workspace')
-  const incremental_window_path = path.join(input_bundle_root, 'incremental-window')
   const history_path = path.join(input_bundle_root, 'history')
 
   await ensureCleanDirectory(input_bundle_root)
-  await Promise.all([
-    fs.mkdir(incremental_window_path, { recursive: true }),
-    fs.mkdir(history_path, { recursive: true })
-  ])
+  await fs.mkdir(history_path, { recursive: true })
   const commit_shas = await listCommitChainRefsForPullRequest({
     octokit,
     pr
@@ -345,15 +293,17 @@ export async function preparePullRequestReviewInput({
     owner_login: repository_identity.owner_login,
     repo_name: repository_identity.repo_name
   })
+  // One workspace comparison produces the file list and its per-file patches. The API cannot
+  // serve this role: its compare response caps at 300 files and the pull request files endpoint
+  // at 3000, while the diff has no cap, so a large run would anchor fewer files than it changed.
+  const { files } = await exportWorkspaceWindow({
+    workspace_path,
+    base_sha: window.base_sha,
+    head_sha: window.head_sha
+  })
   await finalizeInputBundleWorkspace({
     input_bundle_root,
-    workspace_path,
-    include_incremental_window: true
-  })
-  const files = await materializeIncrementalWindowArtifacts({
-    workspace_path,
-    window,
-    incremental_window_path
+    workspace_path
   })
 
   const historyArtifacts = await materializeHistoryArtifacts({
@@ -367,7 +317,6 @@ export async function preparePullRequestReviewInput({
   // The claim-owning command registers and publishes this input bundle after preparation.
   const { input } = await archiveInputBundleAndBuildInput<PullRequestReviewInput>({
     input_bundle_root,
-    include_incremental_window: true,
     workflow: 'pull request review',
     build_input: (reference: InputBundleArtifactRef): PullRequestReviewInput => ({
       api_version: EXECUTION_API_VERSION,
