@@ -62,21 +62,6 @@ async def run_pull_request_case(
     analyzer_artifacts.mkdir(parents=True)
 
     base_sha, head_sha = _init_window_repository(workspace)
-    (history / "pr-metadata.json").write_text(
-        json.dumps(
-            {
-                "review_window": {
-                    "kind": "full",
-                    "base_sha": base_sha,
-                    "head_sha": head_sha,
-                    "reason": "pull-request-scope",
-                },
-                "commit_shas": [head_sha],
-            },
-            indent=2,
-        ),
-        encoding="utf-8",
-    )
 
     snapshot_tar = run_root / "workspace.snapshot.tar"
     with patch(
@@ -90,6 +75,12 @@ async def run_pull_request_case(
                 "base_sha": base_sha,
                 "head_sha": head_sha,
                 "commit_shas": [head_sha],
+                "review_window": {
+                    "kind": "full",
+                    "base_sha": base_sha,
+                    "head_sha": head_sha,
+                    "reason": "pull-request-scope",
+                },
             },
             workspace_snapshot_tar_path=snapshot_tar,
             history_path=history,

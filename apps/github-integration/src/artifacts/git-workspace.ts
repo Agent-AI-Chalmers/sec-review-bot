@@ -428,9 +428,9 @@ export async function materializeWorkspaceWithCommitHistory({
  * pull request even though the files themselves are returned: renames without
  * content changes, some additions, and individual files whose diff exceeds the
  * API's internal size budget. Callers that anchor suggestions on that field
- * therefore drop those changes silently. The workspace already
- * fetches base and every head commit, so the diff can be regenerated locally and
- * does not depend on which patches the API chose to return.
+ * therefore drop those changes silently. The workspace already fetches base and
+ * every head commit, so the diff can be regenerated locally and does not depend
+ * on which patches the API chose to return.
  */
 /**
  * The `git diff` selectors every workspace export uses.

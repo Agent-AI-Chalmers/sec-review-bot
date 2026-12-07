@@ -128,9 +128,9 @@ def pack_input_bundle(
 ) -> dict[str, object]:
     """Pack prepared execution inputs into the transport archive.
 
-    Read the manifest, workspace snapshot, and history from ``input_root``; write ``bundle.archive_path`` and
-    return its artifact reference (URI, size, and checksum). Preparation workspace
-    cleanup belongs to the caller.
+    Read the manifest, workspace snapshot, and history from ``input_root``; write
+    ``bundle.archive_path`` and return its artifact reference (URI, size, and
+    checksum). Preparation workspace cleanup belongs to the caller.
     """
     archive_path = bundle.archive_path
     entries = [
