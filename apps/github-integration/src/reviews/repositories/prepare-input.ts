@@ -18,9 +18,9 @@ import { getInstallationAccessToken } from '../../github/installation-auth.js'
 import { materializeWorkspaceWithCommitHistory } from '../../artifacts/git-workspace.js'
 import {
   isAncestorCommit,
-  materializeIncrementalArtifacts,
+  readIncrementalWindow,
   type ChangedFileRecord
-} from './incremental-artifacts.js'
+} from './incremental-window.js'
 import {
   archiveInputBundleAndBuildInput,
   buildGitRemoteUrl,
@@ -122,16 +122,10 @@ export async function prepareRepositoryReviewInput({
     run_id
   )
   const workspace_path = path.join(input_bundle_root, 'workspace')
-  const incremental_window_path = path.join(input_bundle_root, 'incremental-window')
-  const history_path = path.join(input_bundle_root, 'history')
 
   // A supplied run ID is reused after uncertain submission failures. Remove
   // partial files from the previous preparation before rebuilding the bundle.
   await ensureCleanDirectory(input_bundle_root)
-  await Promise.all([
-    fs.mkdir(incremental_window_path, { recursive: true }),
-    fs.mkdir(history_path, { recursive: true })
-  ])
 
   const resolvedScanMode = normalizeScanMode(scan_mode)
   const requestedBaseSha =
@@ -189,16 +183,14 @@ export async function prepareRepositoryReviewInput({
       commit_shas: string[]
     }
     try {
-      incrementalResult = await materializeIncrementalArtifacts({
+      incrementalResult = await readIncrementalWindow({
         workspace_path,
-        incremental_window_path,
-        history_path,
         base_sha: resolvedBaseSha,
         head_sha: resolvedHeadSha
       })
     } catch (error) {
       throw new Error(
-        `incremental artifacts generation failed: ${error instanceof Error ? error.message : String(error)}`,
+        `incremental window could not be read: ${error instanceof Error ? error.message : String(error)}`,
         { cause: error }
       )
     }
@@ -234,27 +226,12 @@ export async function prepareRepositoryReviewInput({
   })
   await finalizeInputBundleWorkspace({
     input_bundle_root,
-    workspace_path,
-    include_incremental_window: resolvedScanMode === 'incremental'
-  })
-
-  // One writer for the run's window. The incremental scan contributes the only field a full scan
-  // cannot report: how many files the window touched.
-  await writeJsonArtifact(path.join(history_path, 'scan-window.json'), {
-    run_id,
-    event_type,
-    scan_mode: resolvedScanMode,
-    base_sha: resolvedBaseSha,
-    head_sha: resolvedHeadSha,
-    ...(changedFilesForScanScope === null
-      ? {}
-      : { changed_file_count: changedFilesForScanScope.length })
+    workspace_path
   })
 
   // The claim-owning command registers and publishes this input bundle after preparation.
   const { input } = await archiveInputBundleAndBuildInput<RepositoryReviewInput>({
     input_bundle_root,
-    include_incremental_window: resolvedScanMode === 'incremental',
     workflow: 'repository review',
     build_input: (reference: InputBundleArtifactRef): RepositoryReviewInput => ({
       api_version: EXECUTION_API_VERSION,

@@ -42,9 +42,8 @@ def test_review_backends_mount_materialized_memory_view_when_configured(
     tmp_path: Path,
 ) -> None:
     workspace = tmp_path / "local" / "workspace"
-    history = tmp_path / "local" / "history"
     memory_materialized = tmp_path / "memory-materialized"
-    for path in (workspace, history, memory_materialized / "topics"):
+    for path in (workspace, memory_materialized / "topics"):
         path.mkdir(parents=True, exist_ok=True)
     (memory_materialized / "MEMORY.md").write_text(
         "# Memory\n\n- Mounted memory lesson.\n",
@@ -61,18 +60,12 @@ def test_review_backends_mount_materialized_memory_view_when_configured(
     ):
         mounted_memory = memory_view(host_path=memory_materialized)
         configs = (
-            build_issue_analyzer_backend_config(
-                workspace_root_path=workspace, history_path=history
-            ),
+            build_issue_analyzer_backend_config(workspace_root_path=workspace),
             build_pr_verification_backend_config(
                 workspace_root_path=workspace,
-                history_path=history,
             ),
             build_repository_mitigation_backend_config(
                 workspace_root=workspace,
-                history_path=None,
-                incremental_window_path=None,
-                scan_mode="full",
             ),
         )
         backends = []

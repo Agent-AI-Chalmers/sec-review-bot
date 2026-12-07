@@ -137,7 +137,10 @@ def test_all_verifier_prompt_paths_use_projection(scope: str, retry: bool) -> No
         )
     else:
         prompt = build_pr_verification_user_prompt(
-            pr={"title": "pr"},
+            pr={
+                "title": "pr",
+                "review_window": {"kind": "full", "reason": "pull-request-scope"},
+            },
             analysis_result=analysis,
             mitigation_result=result,
             workspace_patch=result.patch_diff,

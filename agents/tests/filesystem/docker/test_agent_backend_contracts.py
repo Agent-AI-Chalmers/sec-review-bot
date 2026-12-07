@@ -50,9 +50,6 @@ async def test_repository_analyzer_docker_tmp_write_and_execute_contract(
         backend = create_backend_with_path_views(
             **build_repository_analyzer_backend_config(
                 workspace_root_path=workspace,
-                history_path=None,
-                incremental_window_path=None,
-                scan_mode="full",
             )
         )
     assert isinstance(backend, DockerSandboxBackend)
@@ -82,9 +79,6 @@ async def test_repository_verifier_docker_tmp_execute_contract(tmp_path: Path) -
         backend = create_backend_with_path_views(
             **build_repository_verification_backend_config(
                 workspace_root_path=workspace,
-                history_path=None,
-                incremental_window_path=None,
-                scan_mode="full",
             )
         )
     assert isinstance(backend, DockerSandboxBackend)

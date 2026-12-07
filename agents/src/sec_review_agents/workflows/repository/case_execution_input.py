@@ -45,11 +45,11 @@ class DeletedRepositoryCase(BaseModel):
 def prepare_case_execution_input(
     *,
     workspace_snapshot_tar_path: Path,
-    history_path: Path,
-    incremental_window_path: Path | None,
     scan_mode: Literal["full", "incremental"],
     case: TriageCase | DeletedRepositoryCase,
     test_changes: TestChangesPolicy,
+    base_sha: str | None = None,
+    head_sha: str | None = None,
     setup_declaration_content: str | None = None,
 ) -> RepositoryCaseExecutionInput:
     case_id = case.case_id.strip()
@@ -60,18 +60,14 @@ def prepare_case_execution_input(
     review_input = build_review_input(
         case=case,
         scan_mode=scan_mode,
+        base_sha=base_sha,
+        head_sha=head_sha,
     )
     return RepositoryCaseExecutionInput(
         case_id=case_id,
         review_input=review_input,
         workspace_snapshot_tar_path=str(workspace_snapshot_tar_path),
-        history_path=str(history_path),
         scan_mode=scan_mode,
-        incremental_window_path=(
-            str(incremental_window_path)
-            if incremental_window_path is not None
-            else None
-        ),
         test_changes=test_changes,
         setup_declaration_content=setup_declaration_content,
     )
@@ -184,11 +180,9 @@ def _deletion_section(case: DeletedRepositoryCase) -> str:
     base_sha = inline_code(case.base_sha or "?")
     head_sha = inline_code(case.head_sha or "?")
     reading_hint = (
-        f"Window {base_sha}..{head_sha}. Read what these files contained from "
-        + "`/incremental-window/incremental.patch`"
-        + ", or with git in "
+        f"Window {base_sha}..{head_sha}. Read what these files contained with git in "
         + "`/workspace`"
-        + "."
+        + f", for example `git show {case.base_sha}:<path>`."
     )
     return "\n".join(
         [
@@ -240,9 +234,16 @@ def _deletion_section(case: DeletedRepositoryCase) -> str:
 
 
 def build_review_input(
-    *, case: TriageCase | DeletedRepositoryCase, scan_mode: str
+    *,
+    case: TriageCase | DeletedRepositoryCase,
+    scan_mode: str,
+    base_sha: str | None = None,
+    head_sha: str | None = None,
 ) -> str:
-    """Compile repository-scope case data into the opaque review-stage input."""
+    """Compile repository-scope case data into the opaque review-stage input.
+
+    Case stages mount no run metadata, so an incremental case carries its window here.
+    """
     if isinstance(case, DeletedRepositoryCase):
         return _deletion_section(case)
     sections = [
@@ -257,16 +258,23 @@ def build_review_input(
         _anchor_locations_section(case.anchor_locations),
     ]
     if scan_mode == "incremental":
+        base = (base_sha or "").strip()
+        head = (head_sha or "").strip()
+        if not base or not head:
+            raise ValueError(
+                "Incremental repository case requires base_sha and head_sha."
+            )
         sections.extend(
             [
                 "",
                 "## Incremental Evidence",
                 "",
-                "Use these files only if the case depends on changed-code context:",
+                f"Window: base {inline_code(base)}, head {inline_code(head)}.",
                 "",
-                "- Changed files: `/incremental-window/changed-files.json`",
-                "- Incremental patch: `/incremental-window/incremental.patch`",
-                "- Scan window: `/history/scan-window.json`",
+                (
+                    "If the case depends on changed-code context, read the change with git in "
+                    f"`/workspace`, for example `git diff {base}...{head} -- <path>`."
+                ),
             ]
         )
     return "\n".join(sections).strip()

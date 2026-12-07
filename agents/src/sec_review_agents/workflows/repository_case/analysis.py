@@ -17,8 +17,6 @@ from sec_review_agents.runtime.runtime_config import (
 async def analyze_repository_case(
     *,
     workspace_snapshot_tar_path: Path,
-    history_path: Path | None,
-    incremental_window_path: Path | None,
     analyzer_artifacts_path: Path,
     published_trajectory_path: Path | None = None,
     scan_mode: str,
@@ -34,9 +32,6 @@ async def analyze_repository_case(
         setup_declaration_content=setup_declaration_content,
         build_backend_config=lambda stage_workspace_path: build_repository_analyzer_backend_config(
             workspace_root_path=stage_workspace_path,
-            history_path=history_path,
-            incremental_window_path=incremental_window_path,
-            scan_mode=scan_mode,
             runtime_context=runtime_context,
         ),
         system_prompt=build_repository_analyzer_system_prompt(

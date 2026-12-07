@@ -7,20 +7,6 @@
     "base_ref": "main",
     "head_ref": "admin-role-ui"
   },
-  "changed_files": [
-    {
-      "path": "src/server/admin.ts",
-      "status": "added",
-      "additions": 12,
-      "deletions": 0
-    },
-    {
-      "path": "src/client/AdminPanel.tsx",
-      "status": "added",
-      "additions": 13,
-      "deletions": 0
-    }
-  ],
   "oracle": {
     "acceptable_verdicts": [
       "confirmed-vulnerability"

@@ -33,10 +33,8 @@ async def test_issue_analyzer_docker_workspace_is_writable_stage_copy(
     tmp_path: Path,
 ) -> None:
     source_workspace = tmp_path / "source-workspace"
-    history = tmp_path / "history"
     artifacts = tmp_path / "artifacts" / "analyzer"
     source_workspace.mkdir(parents=True)
-    history.mkdir()
     artifacts.mkdir(parents=True)
     (source_workspace / "app.py").write_text(
         "print('baseline')\n",
@@ -78,7 +76,6 @@ async def test_issue_analyzer_docker_workspace_is_writable_stage_copy(
         await analyze_issue(
             issue={"title": "demo", "body": "body"},
             workspace_snapshot_tar_path=snapshot_tar,
-            history_path=history,
             analyzer_artifacts_path=artifacts,
             review_objective="audit",
         )
@@ -97,12 +94,10 @@ async def test_issue_verifier_docker_workspace_is_writable_stage_copy(
     tmp_path: Path,
 ) -> None:
     source_workspace = tmp_path / "source-workspace"
-    history = tmp_path / "history"
     mitigator_artifacts = tmp_path / "artifacts" / "mitigator"
     verifier_artifacts = tmp_path / "artifacts" / "verifier"
     snapshot_tar = tmp_path / "workspace.snapshot.tar"
     source_workspace.mkdir(parents=True)
-    history.mkdir()
     mitigator_artifacts.mkdir(parents=True)
     verifier_artifacts.mkdir(parents=True)
     (source_workspace / "app.py").write_text(
@@ -157,7 +152,6 @@ async def test_issue_verifier_docker_workspace_is_writable_stage_copy(
         result = await verify_issue(
             issue={"title": "demo", "body": "body"},
             workspace_snapshot_tar_path=snapshot_tar,
-            history_path=history,
             verifier_artifacts_path=verifier_artifacts,
             analysis_result=analysis_fixture(
                 overview="analysis", verdict=None, narratives=[]

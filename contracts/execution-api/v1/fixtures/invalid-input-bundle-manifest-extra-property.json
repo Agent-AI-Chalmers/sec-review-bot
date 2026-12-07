@@ -3,8 +3,5 @@
   "unexpected": true,
   "workspace": {
     "snapshot": "workspace.snapshot.tar"
-  },
-  "history": {
-    "path": "history"
   }
 }

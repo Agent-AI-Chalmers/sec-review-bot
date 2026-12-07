@@ -8,24 +8,14 @@ import { assertInputBundleManifest } from './execution-api-schema.js'
 export const INPUT_BUNDLE_MANIFEST_NAME = 'manifest.json'
 
 export async function writeInputBundleManifest({
-  input_bundle_root,
-  include_incremental_window
+  input_bundle_root
 }: {
   input_bundle_root: string
-  include_incremental_window: boolean
 }): Promise<void> {
   const manifest: Record<string, unknown> = {
     api_version: EXECUTION_API_VERSION,
     workspace: {
       snapshot: WORKSPACE_SNAPSHOT_TAR_NAME
-    },
-    history: {
-      path: 'history'
-    }
-  }
-  if (include_incremental_window) {
-    manifest.incremental_window = {
-      path: 'incremental-window'
     }
   }
   assertInputBundleManifest(manifest)

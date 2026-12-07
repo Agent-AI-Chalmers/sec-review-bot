@@ -92,39 +92,14 @@ _GIT_STATUS_TO_CHANGE = {
 }
 
 
-def _materialize_incremental_artifacts(
+def _read_incremental_window(
     *,
     repo_path: Path,
-    input_root: Path,
-    run_id: str,
-    event_type: str,
     base_ref: str,
     head_ref: str,
 ) -> tuple[list[dict], list[str]]:
-    incremental_window_root = input_root / "incremental-window"
-    history_root = input_root / "history"
-    patch_text = subprocess.run(
-        ["git", "diff", "--binary", f"{base_ref}..{head_ref}"],
-        cwd=repo_path,
-        check=True,
-        capture_output=True,
-        text=True,
-    ).stdout
-    incremental_window_root.mkdir(parents=True, exist_ok=True)
-    history_root.mkdir(parents=True, exist_ok=True)
-    (incremental_window_root / "incremental.patch").write_text(
-        patch_text, encoding="utf-8"
-    )
-
+    """Return the window's changed files and commits for the execution input."""
     changed_files = _build_changed_files(repo_path, base_ref, head_ref)
-    write_json(
-        incremental_window_root / "changed-files.json",
-        {
-            "base_sha": base_ref,
-            "head_sha": head_ref,
-            "files": changed_files,
-        },
-    )
 
     commits_output = subprocess.run(
         [
@@ -142,18 +117,6 @@ def _materialize_incremental_artifacts(
     # Only the commit identities travel with the run, matching the GitHub producer, which also
     # carries `commit_shas` and nothing else.
     commit_shas = [line.strip() for line in commits_output.splitlines() if line.strip()]
-
-    write_json(
-        history_root / "scan-window.json",
-        {
-            "run_id": run_id,
-            "event_type": event_type,
-            "scan_mode": "incremental",
-            "base_sha": base_ref,
-            "head_sha": head_ref,
-            "changed_file_count": len(changed_files),
-        },
-    )
     return changed_files, commit_shas
 
 
@@ -192,7 +155,7 @@ def build_local_repository_security_bundle(
     with TemporaryDirectory(prefix="sec-review-preparation-") as temporary_directory:
         preparation_root = Path(temporary_directory)
         input_root = preparation_root / "input"
-        (input_root / "history").mkdir(parents=True, exist_ok=True)
+        input_root.mkdir(parents=True, exist_ok=True)
 
         resolved_scan_mode = _normalize_scan_mode(scan_mode)
         base_ref: str | None = None
@@ -219,18 +182,15 @@ def build_local_repository_security_bundle(
                     )
                 try:
                     changed_files_for_manifest, commit_shas_for_scan_target = (
-                        _materialize_incremental_artifacts(
+                        _read_incremental_window(
                             repo_path=repo_path,
-                            input_root=input_root,
-                            run_id=run_id,
-                            event_type=event_type,
                             base_ref=base_ref,
                             head_ref=resolved_ref,
                         )
                     )
                 except Exception as error:
                     raise RuntimeError(
-                        "Incremental scan requested but incremental artifacts could not be generated. "
+                        "Incremental scan requested but the incremental window could not be read. "
                         "Refusing to silently downgrade to full scan."
                     ) from error
 
@@ -247,22 +207,7 @@ def build_local_repository_security_bundle(
             workspace_path=preparation_workspace,
             tar_path=input_root / WORKSPACE_SNAPSHOT_TAR_NAME,
         )
-        write_input_bundle_manifest(
-            input_root,
-            include_incremental_window=(resolved_scan_mode == "incremental"),
-        )
-
-        if resolved_scan_mode == "full":
-            write_json(
-                input_root / "history" / "scan-window.json",
-                {
-                    "run_id": run_id,
-                    "event_type": event_type,
-                    "scan_mode": "full",
-                    "base_sha": base_ref,
-                    "head_sha": resolved_ref,
-                },
-            )
+        write_input_bundle_manifest(input_root)
 
         scan_scope = {
             "paths_ignore": resolved_paths_ignore,
@@ -276,11 +221,7 @@ def build_local_repository_security_bundle(
             ],
         }
 
-        input_bundle = pack_input_bundle(
-            bundle,
-            input_root=input_root,
-            include_incremental_window=resolved_scan_mode == "incremental",
-        )
+        input_bundle = pack_input_bundle(bundle, input_root=input_root)
     input_data = {
         "api_version": EXECUTION_API_VERSION,
         "input_bundle": input_bundle,

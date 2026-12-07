@@ -109,7 +109,6 @@ def test_full_repository_bundle_creates_limited_history_workspace(
     prepared = request.prepared_input
     assert Path(prepared.input_bundle_root_path) == bundle.local_root_path / "input"
     assert Path(prepared.workspace_snapshot_tar_path).is_file()
-    assert Path(prepared.history_path).is_dir()
 
 
 def test_incremental_bundle_rejects_non_ancestor_baseline(tmp_path: Path) -> None:

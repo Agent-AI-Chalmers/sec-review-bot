@@ -23,13 +23,9 @@ The archive contains:
 ```text
 manifest.json
 workspace.snapshot.tar
-history/
-history/**                    (optional)
-incremental-window/          (optional as a whole)
-incremental-window/**        (optional)
 ```
 
-`manifest.json` is the first entry and is a UTF-8 JSON document conforming to the Execution API v1 `input-bundle-manifest.schema.json`. It names `workspace.snapshot.tar`, `history`, and, when present, `incremental-window` through bundle-relative paths.
+`manifest.json` is the first entry and is a UTF-8 JSON document conforming to the Execution API v1 `input-bundle-manifest.schema.json`. It names `workspace.snapshot.tar` through a bundle-relative path.
 
 The workspace snapshot is deliberately an uncompressed tar nested inside the transport archive. Execution stages reuse it to create isolated workspaces. This profile treats its bytes as opaque; the workspace snapshot contract is enforced when a stage materializes it.
 

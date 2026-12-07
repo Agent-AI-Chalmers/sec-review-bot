@@ -16,7 +16,6 @@ def test_discovery_replay_uses_materialized_artifact_run_id(
         input_bundle_root_path=str(tmp_path / "bundle"),
         artifact_root_path=str(discovery_path.parent),
         workspace_snapshot_tar_path=str(tmp_path / "workspace.tar"),
-        history_path=str(tmp_path / "history.json"),
         review_intent=ReviewIntent(objective="repair", test_changes="allow"),
         scan_mode="full",
         scan_scope=RepositoryScanScope(paths_ignore=[], incremental_changed_files=[]),

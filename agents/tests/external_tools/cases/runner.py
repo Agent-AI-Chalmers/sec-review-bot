@@ -74,8 +74,6 @@ async def run_external_tool_case(
         if agent_case.workflow == "analysis":
             analysis = await analyze_repository_case(
                 workspace_snapshot_tar_path=snapshot,
-                history_path=None,
-                incremental_window_path=None,
                 analyzer_artifacts_path=artifacts,
                 scan_mode="full",
                 review_input=agent_case.review_input,
@@ -85,8 +83,6 @@ async def run_external_tool_case(
         else:
             verification = await verify_repository_case(
                 workspace_snapshot_tar_path=snapshot,
-                history_path=None,
-                incremental_window_path=None,
                 verifier_artifacts_path=artifacts,
                 scan_mode="full",
                 review_input=agent_case.review_input,

@@ -89,9 +89,7 @@ async def test_analysis_verdict_does_not_prevent_stage_execution(
             case_id="case-1",
             review_input="Check the reported parser boundary.",
             workspace_snapshot_tar_path=str(tmp_path / "snapshot.tar"),
-            history_path=str(tmp_path / "history"),
             scan_mode="full",
-            incremental_window_path=None,
             test_changes="allow",
         )
         prepared = PreparedRepositoryCase(
@@ -143,7 +141,6 @@ async def test_analysis_verdict_does_not_prevent_stage_execution(
             "review_intent": ReviewIntent(objective="audit", test_changes="deny"),
             "artifact_root_path": str(tmp_path),
             "workspace_snapshot_tar_path": str(tmp_path / "snapshot.tar"),
-            "history_path": str(tmp_path / "history"),
             "mitigator_artifacts_path": str(tmp_path / "mitigator"),
             "verifier_artifacts_path": str(tmp_path / "verifier"),
         }

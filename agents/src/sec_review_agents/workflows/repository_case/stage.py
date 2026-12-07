@@ -98,12 +98,6 @@ async def analyze_repository_case_stage(
     scan_mode = case_execution_input.scan_mode
     review_input = case_execution_input.review_input
     workspace_snapshot_tar_path = Path(case_execution_input.workspace_snapshot_tar_path)
-    history_path = Path(case_execution_input.history_path)
-    incremental_window_path = (
-        Path(case_execution_input.incremental_window_path)
-        if case_execution_input.incremental_window_path is not None
-        else None
-    )
     started_at = log_stage_started(
         stage="analyzer",
         case_id=case_id,
@@ -111,8 +105,6 @@ async def analyze_repository_case_stage(
     try:
         result = await analyze_repository_case(
             workspace_snapshot_tar_path=workspace_snapshot_tar_path,
-            history_path=history_path,
-            incremental_window_path=incremental_window_path,
             analyzer_artifacts_path=analyzer_artifacts_path,
             published_trajectory_path=published_trajectory_path,
             scan_mode=scan_mode,
@@ -203,12 +195,6 @@ async def run_repository_case_mitigation_stage(
             workspace_snapshot_tar_path=Path(
                 case_execution_input.workspace_snapshot_tar_path
             ),
-            history_path=Path(case_execution_input.history_path),
-            incremental_window_path=(
-                Path(case_execution_input.incremental_window_path)
-                if case_execution_input.incremental_window_path is not None
-                else None
-            ),
             mitigator_artifacts_path=mitigator_artifacts_path,
             published_trajectory_path=published_trajectory_path,
             scan_mode=case_execution_input.scan_mode,
@@ -258,12 +244,6 @@ async def run_repository_case_verification_stage(
             published_trajectory_path=published_trajectory_path,
             workspace_snapshot_tar_path=Path(
                 case_execution_input.workspace_snapshot_tar_path
-            ),
-            history_path=Path(case_execution_input.history_path),
-            incremental_window_path=(
-                Path(case_execution_input.incremental_window_path)
-                if case_execution_input.incremental_window_path is not None
-                else None
             ),
             scan_mode=case_execution_input.scan_mode,
             review_input=case_execution_input.review_input,

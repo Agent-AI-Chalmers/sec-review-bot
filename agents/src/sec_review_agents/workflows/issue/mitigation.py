@@ -25,7 +25,6 @@ async def mitigate_issue(
     *,
     issue: Mapping[str, Any],
     workspace_snapshot_tar_path: Path,
-    history_path: Path,
     mitigator_artifacts_path: Path,
     published_trajectory_path: Path | None = None,
     test_changes: TestChangesPolicy,
@@ -43,7 +42,6 @@ async def mitigate_issue(
         setup_declaration_content=setup_declaration_content,
         build_backend_config=lambda workspace_root: build_issue_mitigation_backend_config(
             workspace_root=workspace_root,
-            history_path=history_path,
             runtime_context=runtime_context,
         ),
         system_prompt=build_issue_mitigation_system_prompt(

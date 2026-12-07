@@ -88,9 +88,8 @@ def build_local_issue_bundle(
     with TemporaryDirectory(prefix="sec-review-preparation-") as temporary_directory:
         preparation_root = Path(temporary_directory)
         input_root = preparation_root / "input"
-        (input_root / "history").mkdir(parents=True, exist_ok=True)
+        input_root.mkdir(parents=True, exist_ok=True)
         preparation_workspace = preparation_root / "workspace"
-        history_root = input_root / "history"
 
         materialize_workspace_with_limited_commit_history(
             source_repo_path=repo_path,
@@ -101,7 +100,7 @@ def build_local_issue_bundle(
             workspace_path=preparation_workspace,
             tar_path=input_root / WORKSPACE_SNAPSHOT_TAR_NAME,
         )
-        write_input_bundle_manifest(input_root, include_incremental_window=False)
+        write_input_bundle_manifest(input_root)
 
         # Input preparation validates this against the v1 issue schema, which forbids additional
         # properties, so it carries identity plus what the prompts render and nothing else.
@@ -113,20 +112,7 @@ def build_local_issue_bundle(
             "title": title,
             "body": body,
         }
-        write_json(history_root / "issue-metadata.json", issue_metadata)
-        write_json(
-            history_root / "linked-context.json",
-            {
-                "relation_type": "cross-referenced",
-                "source": "timeline",
-                "sources_checked": ["timeline"],
-                "issues": [],
-                "prs": [],
-            },
-        )
-        input_bundle = pack_input_bundle(
-            bundle, input_root=input_root, include_incremental_window=False
-        )
+        input_bundle = pack_input_bundle(bundle, input_root=input_root)
     input_data = {
         "api_version": EXECUTION_API_VERSION,
         "review_intent": {

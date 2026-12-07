@@ -16,11 +16,6 @@ INPUT_BUNDLE_WORKSPACE_SNAPSHOT = "workspace.snapshot.tar"
 def _allowed_path(entry: TarEnvelopeEntry) -> bool:
     if entry.path in {INPUT_BUNDLE_MANIFEST_NAME, INPUT_BUNDLE_WORKSPACE_SNAPSHOT}:
         return entry.type_flag == b"0"
-    for root in ("history/", "incremental-window/"):
-        if entry.path == root:
-            return entry.type_flag == b"5"
-        if entry.path.startswith(root):
-            return entry.type_flag in {b"0", b"5"}
     return False
 
 
@@ -61,7 +56,6 @@ def validate_input_bundle_entries(entries: tuple[TarEnvelopeEntry, ...]) -> None
     required = {
         INPUT_BUNDLE_MANIFEST_NAME,
         INPUT_BUNDLE_WORKSPACE_SNAPSHOT,
-        "history/",
     }
     missing = required - seen
     if missing:

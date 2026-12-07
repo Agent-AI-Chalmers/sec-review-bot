@@ -26,7 +26,6 @@ async def mitigate_pull_request(
     *,
     pr: Mapping[str, Any],
     workspace_snapshot_tar_path: Path,
-    history_path: Path,
     mitigator_artifacts_path: Path,
     published_trajectory_path: Path | None = None,
     analysis_result: AnalysisStageResult,
@@ -44,7 +43,6 @@ async def mitigate_pull_request(
         setup_declaration_content=setup_declaration_content,
         build_backend_config=lambda workspace_root: build_pr_mitigation_backend_config(
             workspace_root=workspace_root,
-            history_path=history_path,
             runtime_context=runtime_context,
         ),
         system_prompt=build_pr_mitigation_system_prompt(

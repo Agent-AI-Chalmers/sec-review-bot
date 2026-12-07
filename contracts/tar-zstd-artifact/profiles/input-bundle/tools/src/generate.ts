@@ -47,11 +47,9 @@ function json(value: unknown): Buffer {
   return Buffer.from(`${JSON.stringify(value)}\n`)
 }
 
-const manifest = (incremental = false) => ({
+const manifest = () => ({
   api_version: 'v1',
-  workspace: { snapshot: 'workspace.snapshot.tar' },
-  history: { path: 'history' },
-  ...(incremental ? { incremental_window: { path: 'incremental-window' } } : {})
+  workspace: { snapshot: 'workspace.snapshot.tar' }
 })
 
 const snapshot = (): EntrySpec => ({
@@ -59,12 +57,7 @@ const snapshot = (): EntrySpec => ({
   body: Buffer.alloc(1024)
 })
 
-const minimal = (): EntrySpec[] => [
-  { name: 'manifest.json', body: json(manifest()) },
-  { name: 'history/', type: '5' },
-  { name: 'history/review.json', body: json({ kind: 'review' }) },
-  snapshot()
-]
+const minimal = (): EntrySpec[] => [{ name: 'manifest.json', body: json(manifest()) }, snapshot()]
 
 function archive(entries: EntrySpec[]): Buffer {
   return zstdCompressSync(Buffer.concat([...entries.map(rawEntry), Buffer.alloc(1024)]))
@@ -77,51 +70,24 @@ const definitions = [
     bytes: archive(minimal())
   },
   {
-    file: 'valid-incremental.tar.zst',
-    expected: 'valid',
-    bytes: archive([
-      { name: 'manifest.json', body: json(manifest(true)) },
-      { name: 'history/', type: '5' },
-      { name: 'history/review.json', body: json({ kind: 'review' }) },
-      { name: 'incremental-window/', type: '5' },
-      {
-        name: 'incremental-window/changed-files.json',
-        body: json({ files: [] })
-      },
-      {
-        name: 'incremental-window/incremental.patch',
-        body: Buffer.from('')
-      },
-      { name: 'workspace.snapshot.tar', body: Buffer.alloc(1024) }
-    ])
-  },
-  {
     file: 'invalid-order.tar.zst',
     expected: 'invalid',
-    bytes: archive([
-      { name: 'manifest.json', body: json(manifest()) },
-      { name: 'workspace.snapshot.tar', body: Buffer.alloc(1024) },
-      { name: 'history/', type: '5' }
-    ])
+    bytes: archive([snapshot(), { name: 'manifest.json', body: json(manifest()) }])
   },
   {
-    file: 'invalid-missing-history.tar.zst',
+    file: 'invalid-missing-snapshot.tar.zst',
     expected: 'invalid',
-    bytes: archive(minimal().filter((entry) => !entry.name.startsWith('history/')))
+    bytes: archive([{ name: 'manifest.json', body: json(manifest()) }])
   },
   {
     file: 'invalid-unexpected-path.tar.zst',
     expected: 'invalid',
-    bytes: archive([
-      ...minimal().slice(0, -1),
-      { name: 'private.json', body: json({ secret: true }) },
-      snapshot()
-    ])
+    bytes: archive([...minimal().slice(0, -1), { name: 'history/', type: '5' }, snapshot()])
   },
   {
     file: 'invalid-symlink.tar.zst',
     expected: 'invalid',
-    bytes: archive([...minimal().slice(0, -1), { name: 'history/link', type: '2' }, snapshot()])
+    bytes: archive([...minimal().slice(0, -1), { name: 'workspace.snapshot.tar', type: '2' }])
   }
 ]
 

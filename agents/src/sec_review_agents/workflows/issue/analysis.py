@@ -21,7 +21,6 @@ async def analyze_issue(
     *,
     issue: Mapping[str, Any],
     workspace_snapshot_tar_path: Path,
-    history_path: Path,
     analyzer_artifacts_path: Path,
     published_trajectory_path: Path | None = None,
     review_objective: ReviewObjective,
@@ -36,7 +35,6 @@ async def analyze_issue(
         setup_declaration_content=setup_declaration_content,
         build_backend_config=lambda stage_workspace_path: build_issue_analyzer_backend_config(
             workspace_root_path=stage_workspace_path,
-            history_path=history_path,
             runtime_context=runtime_context,
         ),
         system_prompt=build_issue_analyzer_system_prompt(

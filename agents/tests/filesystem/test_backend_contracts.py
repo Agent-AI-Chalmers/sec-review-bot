@@ -93,26 +93,13 @@ def _local_root(input_data: dict) -> Path:
     return Path(input_data["input_bundle_root_path"])
 
 
-def _scan_mode(input_data: dict) -> str:
-    return str((input_data.get("scan_target") or {}).get("scan_mode") or "full")
-
-
 def _repository_analyzer_backend(
     input_data: dict,
     runtime_context: RuntimeContext | None = None,
 ):
-    local_root = _local_root(input_data)
-    scan_mode = _scan_mode(input_data)
     return create_backend_with_path_views(
         **build_repository_analyzer_backend_config(
-            workspace_root_path=local_root / "workspace",
-            history_path=local_root / "history" if scan_mode == "incremental" else None,
-            incremental_window_path=(
-                local_root / "incremental-window"
-                if scan_mode == "incremental"
-                else None
-            ),
-            scan_mode=scan_mode,
+            workspace_root_path=_local_root(input_data) / "workspace",
             runtime_context=runtime_context,
         )
     )
@@ -125,35 +112,17 @@ def _repository_cvss_backend(input_data: dict):
 
 
 def _repository_mitigation_backend(input_data: dict, *, workspace_root: Path):
-    local_root = _local_root(input_data)
-    scan_mode = _scan_mode(input_data)
     return create_backend_with_path_views(
         **build_repository_mitigation_backend_config(
             workspace_root=workspace_root,
-            history_path=local_root / "history" if scan_mode == "incremental" else None,
-            incremental_window_path=(
-                local_root / "incremental-window"
-                if scan_mode == "incremental"
-                else None
-            ),
-            scan_mode=scan_mode,
         )
     )
 
 
 def _repository_verification_backend(input_data: dict, *, workspace_root_path: Path):
-    local_root = _local_root(input_data)
-    scan_mode = _scan_mode(input_data)
     return create_backend_with_path_views(
         **build_repository_verification_backend_config(
             workspace_root_path=workspace_root_path,
-            history_path=local_root / "history" if scan_mode == "incremental" else None,
-            incremental_window_path=(
-                local_root / "incremental-window"
-                if scan_mode == "incremental"
-                else None
-            ),
-            scan_mode=scan_mode,
         )
     )
 
@@ -376,93 +345,31 @@ def test_repository_cvss_backend_exposes_tmp(tmp_path: Path) -> None:
     assert "/tmp/" in routes
 
 
-def test_repository_incremental_routes_are_mode_gated(tmp_path: Path) -> None:
-    root = tmp_path
-    local_root = root / "local"
-    workspace = local_root / "workspace"
-    run_artifacts = local_root / "artifacts" / "run-1"
-    verifier_artifacts = run_artifacts / "verifier"
-    triage_artifacts = run_artifacts / "triage"
-    incremental_window = local_root / "incremental-window"
-    history = local_root / "history"
-
-    workspace.mkdir(parents=True, exist_ok=True)
-    verifier_artifacts.mkdir(parents=True, exist_ok=True)
-    triage_artifacts.mkdir(parents=True, exist_ok=True)
-    incremental_window.mkdir(parents=True, exist_ok=True)
-    history.mkdir(parents=True, exist_ok=True)
-
-    artifact_paths = {
-        "verifier": str(verifier_artifacts),
-        "triage": str(triage_artifacts),
-    }
-
-    full_input = {
-        "run_id": "run-1",
-        "case": {"case_id": "case-1"},
-        "scan_target": {"scan_mode": "full"},
-        "input_bundle_root_path": str(local_root),
-        "artifact_paths": artifact_paths,
-    }
-    incr_input = {
-        "run_id": "run-1",
-        "case": {"case_id": "case-1"},
-        "scan_target": {"scan_mode": "incremental"},
-        "input_bundle_root_path": str(local_root),
-        "artifact_paths": artifact_paths,
-    }
+def test_repository_stage_backends_mount_no_run_metadata(tmp_path: Path) -> None:
+    """Repository stages read the window from their input and git, so no mode mounts metadata."""
+    workspace = tmp_path / "local" / "workspace"
+    workspace.mkdir(parents=True)
+    input_data = {"input_bundle_root_path": str(tmp_path / "local")}
     with patch(
         "sec_review_agents.filesystem.backend_selection.selected_sandbox_backend_kind",
         return_value="local",
     ):
-        analyzer_full_routes = _default_routes_for(
-            _repository_analyzer_backend(full_input)
-        )
-        analyzer_incr_routes = _default_routes_for(
-            _repository_analyzer_backend(incr_input)
-        )
-        triage_full_routes = _routes_for(create_repository_triage_backend())
-        triage_incr_routes = _routes_for(create_repository_triage_backend())
-        verifier_full_routes = _default_routes_for(
-            _repository_verification_backend(
-                full_input,
-                workspace_root_path=workspace,
-            )
-        )
-        verifier_incr_routes = _default_routes_for(
-            _repository_verification_backend(
-                incr_input,
-                workspace_root_path=workspace,
-            )
-        )
-        mitigation_full_routes = _routes_for(
-            _repository_mitigation_backend(full_input, workspace_root=workspace)
-        )
-        mitigation_incr_routes = _routes_for(
-            _repository_mitigation_backend(incr_input, workspace_root=workspace)
-        )
+        route_sets = [
+            _default_routes_for(_repository_analyzer_backend(input_data)),
+            _routes_for(create_repository_triage_backend()),
+            _default_routes_for(
+                _repository_verification_backend(
+                    input_data, workspace_root_path=workspace
+                )
+            ),
+            _routes_for(
+                _repository_mitigation_backend(input_data, workspace_root=workspace)
+            ),
+        ]
 
-    assert "/incremental-window/" not in analyzer_full_routes
-    assert "/history/" not in analyzer_full_routes
-    assert "/incremental-window/" in analyzer_incr_routes
-    assert "/history/" in analyzer_incr_routes
-
-    assert "/incremental-window/" not in triage_full_routes
-    assert "/history/" not in triage_full_routes
-    assert "/workspace/" not in triage_full_routes
-    assert "/incremental-window/" not in triage_incr_routes
-    assert "/history/" not in triage_incr_routes
-    assert "/workspace/" not in triage_incr_routes
-
-    assert "/incremental-window/" not in verifier_full_routes
-    assert "/history/" not in verifier_full_routes
-    assert "/incremental-window/" in verifier_incr_routes
-    assert "/history/" in verifier_incr_routes
-
-    assert "/incremental-window/" not in mitigation_full_routes
-    assert "/history/" not in mitigation_full_routes
-    assert "/incremental-window/" in mitigation_incr_routes
-    assert "/history/" in mitigation_incr_routes
+    for routes in route_sets:
+        assert "/history/" not in routes
+        assert "/incremental-window/" not in routes
 
 
 def test_repository_cvss_local_tmp_write_is_host_tmp(tmp_path: Path) -> None:
@@ -512,41 +419,27 @@ def test_repository_verifier_rejects_missing_patched_workspace(tmp_path: Path) -
         )
 
 
-def test_pull_request_backends_mount_history_without_incremental_window(
-    tmp_path: Path,
-) -> None:
-    """PR prompts read the review window through git and /history, not the window artifacts.
-
-    The window artifacts stay in the input bundle as the run's record; mounting them would
-    expose a path no PR prompt describes.
-    """
+def test_review_backends_mount_no_history(tmp_path: Path) -> None:
+    """No stage receives run metadata as files: PR and issue context travels in the prompt."""
     workspace = tmp_path / "workspace"
-    history = tmp_path / "history"
     workspace.mkdir()
-    history.mkdir()
     with patch(
         "sec_review_agents.filesystem.backend_selection.selected_sandbox_backend_kind",
         return_value="local",
     ):
         backends = [
             create_backend_with_path_views(
-                **build_pr_analyzer_backend_config(
-                    workspace_root_path=workspace, history_path=history
-                )
+                **build_pr_analyzer_backend_config(workspace_root_path=workspace)
             ),
             create_backend_with_path_views(
-                **build_pr_verification_backend_config(
-                    workspace_root_path=workspace, history_path=history
-                )
+                **build_pr_verification_backend_config(workspace_root_path=workspace)
             ),
             create_backend_with_path_views(
-                **build_pr_mitigation_backend_config(
-                    workspace_root=workspace, history_path=history
-                )
+                **build_pr_mitigation_backend_config(workspace_root=workspace)
             ),
         ]
 
     for backend in backends:
         routes = _default_routes_for(backend)
-        assert "/history/" in routes
+        assert "/history/" not in routes
         assert "/incremental-window/" not in routes

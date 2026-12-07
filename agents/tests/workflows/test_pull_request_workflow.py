@@ -23,8 +23,6 @@ def _prepared_input(artifact_root: Path) -> PreparedPullRequestInput:
         artifact_root_path=str(artifact_root),
         mitigator_artifacts_path=str(artifact_root / "mitigator"),
         workspace_snapshot_tar_path=str(artifact_root / "workspace.tar"),
-        history_path=str(artifact_root / "history"),
-        incremental_window_path=str(artifact_root / "incremental.json"),
     )
 
 
@@ -69,7 +67,6 @@ async def test_mitigation_activity_run_accepts_serialized_artifact_root(
     assert result.file_changes == []
     assert result.overview == "Test mitigation"
     assert captured["workspace_snapshot_tar_path"] == artifact_root / "workspace.tar"
-    assert captured["history_path"] == artifact_root / "history"
     assert captured["mitigator_artifacts_path"] == artifact_root / "mitigator"
     assert captured["published_trajectory_path"] == (
         artifact_root / "trajectories" / "0002-mitigator-initial.jsonl"

@@ -404,18 +404,6 @@ def prepare_repository_case_review_inputs_activity(
         prepared_input.workspace_snapshot_tar_path,
         label="workspace_snapshot_tar_path",
     )
-    history_path = required_path(
-        prepared_input.history_path,
-        label="history_path",
-    )
-    incremental_window_path = (
-        required_path(
-            prepared_input.incremental_window_path,
-            label="incremental_window_path",
-        )
-        if isinstance(prepared_input.incremental_window_path, str)
-        else None
-    )
     cases_artifacts_path = Path(prepared_input.cases_artifacts_path)
     scan_mode = prepared_input.scan_mode
     review_intent = prepared_input.review_intent
@@ -450,11 +438,11 @@ def prepare_repository_case_review_inputs_activity(
                 run_id=request.run_id,
                 case_execution_input=prepare_case_execution_input(
                     workspace_snapshot_tar_path=workspace_snapshot_tar_path,
-                    history_path=history_path,
-                    incremental_window_path=incremental_window_path,
                     scan_mode=scan_mode,
                     case=case,
                     test_changes=review_intent.test_changes,
+                    base_sha=prepared_input.base_sha,
+                    head_sha=prepared_input.head_sha,
                     setup_declaration_content=prepared_input.setup_declaration,
                 ),
                 cases_artifacts_path=str(cases_artifacts_path),

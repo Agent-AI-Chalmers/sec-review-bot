@@ -16,8 +16,7 @@ test('writes the API v1 manifest without a setup declaration field', async () =>
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'manifest-test-'))
   try {
     await writeInputBundleManifest({
-      input_bundle_root: root,
-      include_incremental_window: false
+      input_bundle_root: root
     })
     const manifest = await readManifest(root)
     expect(manifest.api_version).toBe('v1')

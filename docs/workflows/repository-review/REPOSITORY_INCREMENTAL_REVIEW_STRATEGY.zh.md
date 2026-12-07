@@ -77,39 +77,17 @@ case 的边界并不完美：`src/`、`config/`、根目录这类宽目录可能
 
 ### 目录与产物
 
-相较于全量扫描，多出以下产物：
+增量扫描不额外物化文件，窗口随执行输入传递：
 
-- `incremental-window/incremental.patch`：`base_sha..head_sha` 的 unified diff
-- `incremental-window/changed-files.json`：结构化变更文件列表（状态、重命名、大小等）
-- `history/scan-window.json`：增量窗口元信息（base/head、触发来源、时间）
+- `scan_target.base_sha` 与 `scan_target.head_sha` 界定窗口；
+- `scan_target.commit_shas` 列出窗口内的提交，与 pull request run 一致；
+- `scan_scope.incremental_changed_files` 列出变更文件及其状态和原路径。
 
-`changed-files.json` 最小结构：
+工作区快照持有窗口的两端，因此可以用 git 从输入材料包重建 diff。commit message 与作者信息不再物化：git 已经说明了改了什么，而 message 属于作者提供的文本，不提供安全审查可以据以判断的信息。
 
-```json
-{
-  "base_sha": "abc123",
-  "head_sha": "def456",
-  "files": [
-    {
-      "path": "src/app.ts",
-      "status": "modified",
-      "previous_path": null
-    }
-  ]
-}
-```
+### case 阶段如何读取窗口
 
-窗口内的 commit 标识随 `scan_target.commit_shas` 传递，与 pull request run 一致。commit message 与作者信息不再物化：补丁已经说明了改了什么，而 message 属于作者提供的文本，不提供安全审查可以据以判断的信息。
-
-### `history` 的定位（辅助证据层）
-
-`history` 是可用于分析的辅助证据层。主证据面是 `/workspace`，并通过 git 读取窗口的提交范围。`/incremental-window` 保存窗口的 patch 与变更文件列表：case prompt 把它作为辅助上下文（例如读取被删除文件的内容），它也是本次运行所审查窗口的记录。
-
-约束如下：
-
-- `history` 可增强结论，但不能单独决定漏洞成立；
-- `incremental` 模式下，`history` 与 `diffs` 均属于必需产物，缺失即失败；
-- 报告若引用 `history`，应标注为“辅助上下文来源”。
+每个增量 case 的审查输入都写明窗口的 `base_sha` 与 `head_sha`。case 阶段只挂载 `/workspace`，通过 git 读取该范围内的改动，被删除文件的内容也从窗口的 base 提交读取。case 阶段不挂载 `history`。
 
 ## Discovery 策略
 
@@ -117,7 +95,7 @@ case 的边界并不完美：`src/`、`config/`、根目录这类宽目录可能
 
 当 `scan_mode=incremental` 时，Discovery 默认仅扫描：
 
-- `changed-files.json` 中的新增、修改、重命名、复制和类型变更文件；
+- `scan_scope.incremental_changed_files` 中的新增、修改、重命名、复制和类型变更文件；
 - 删除文件不扫描：已经没有当前文件可读。删除由 deletion case 单独处理，见上文“设计思想”中的“删除”一节；
 - 重命名文件按新路径扫描，并保留旧路径映射。
 
@@ -127,7 +105,7 @@ Discovery 不做任何窗口判断。它拿到的是整文件，报的是文件�
 
 仍遵守仓库配置 `paths_ignore`，对 Discovery 的文件选择和 deletion case 都生效。匹配 `paths_ignore` 的删除路径不产生 case，因此删除整棵被忽略的目录不会进入审查。
 
-增量窗口的 `changed_file_count` 写入 `history/scan-window.json`。实际进入 Discovery 的文件数仍通过 Discovery summary 的 `scannable_file_count`、`scanned_file_count`、`skipped_file_count` 和 `candidate_count` 表达，用于解释“为何本次增量几乎无发现”。
+窗口改动的文件数即 `scan_scope.incremental_changed_files` 的长度。实际进入 Discovery 的文件数通过 Discovery summary 的 `scannable_file_count`、`scanned_file_count`、`skipped_file_count` 和 `candidate_count` 表达，用于解释“为何本次增量几乎无发现”。
 
 ## 调度建议
 

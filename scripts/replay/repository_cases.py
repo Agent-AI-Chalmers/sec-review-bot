@@ -46,7 +46,7 @@ from sec_review_agents.workflows.repository_case.workflow import (
 from scripts.replay.input_bundle import (
     materialize_replay_input,
     read_json,
-    read_replay_bundle_paths,
+    read_replay_workspace_snapshot_path,
 )
 
 ENV_RUN_ARTIFACTS_PATH = "REPOSITORY_CASE_PROCESSING_RUN_ARTIFACTS_PATH"
@@ -188,19 +188,19 @@ def _parse_args() -> argparse.Namespace:
 def _case_review_request(
     *,
     run_id: str,
-    bundle_paths: dict[str, Path],
+    workspace_snapshot_tar_path: Path,
     cases_artifacts_path: str,
-    scan_mode: str,
+    replay_input: PreparedRepositoryInput,
     test_changes: Any,
     case: TriageCase,
 ) -> RepositoryCaseReviewRequest:
     case_execution_input = prepare_case_execution_input(
-        workspace_snapshot_tar_path=bundle_paths["workspace_snapshot_tar_path"],
-        history_path=bundle_paths["history_path"],
-        incremental_window_path=bundle_paths.get("incremental_window_path"),
-        scan_mode=scan_mode,
+        workspace_snapshot_tar_path=workspace_snapshot_tar_path,
+        scan_mode=replay_input.scan_mode,
         case=case,
         test_changes=test_changes,
+        base_sha=replay_input.base_sha,
+        head_sha=replay_input.head_sha,
     )
     return RepositoryCaseReviewRequest(
         run_id=run_id,
@@ -220,9 +220,9 @@ async def _run_case_review(
     *,
     semaphore: asyncio.Semaphore,
     run_id: str,
-    bundle_paths: dict[str, Path],
+    workspace_snapshot_tar_path: Path,
     cases_artifacts_path: str,
-    scan_mode: str,
+    replay_input: PreparedRepositoryInput,
     test_changes: Any,
     case: TriageCase,
 ) -> RepositoryCaseResult:
@@ -231,9 +231,9 @@ async def _run_case_review(
             _case_review_request(
                 run_id=run_id,
                 cases_artifacts_path=cases_artifacts_path,
-                scan_mode=scan_mode,
+                replay_input=replay_input,
                 test_changes=test_changes,
-                bundle_paths=bundle_paths,
+                workspace_snapshot_tar_path=workspace_snapshot_tar_path,
                 case=case,
             )
         )
@@ -280,7 +280,7 @@ async def main() -> None:
     triage_result = TriageResult.model_validate(read_json(triage_path))
 
     local_root = Path(replay_input.input_bundle_root_path)
-    bundle_paths = read_replay_bundle_paths(local_root)
+    workspace_snapshot_tar_path = read_replay_workspace_snapshot_path(local_root)
     test_changes = replay_input.review_intent.test_changes
 
     existing_result = _load_existing_result(run_artifacts) or {}
@@ -326,9 +326,9 @@ async def main() -> None:
                 semaphore=semaphore,
                 run_id=run_artifacts.name,
                 cases_artifacts_path=replay_input.cases_artifacts_path,
-                scan_mode=replay_input.scan_mode,
+                replay_input=replay_input,
                 test_changes=test_changes,
-                bundle_paths=bundle_paths,
+                workspace_snapshot_tar_path=workspace_snapshot_tar_path,
                 case=case,
             )
         )

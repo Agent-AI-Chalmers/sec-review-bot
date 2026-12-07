@@ -152,7 +152,6 @@ def test_local_input_layout_survives_validated_execution_preparation(
     archive.write_bytes(packed_bytes)
     build_local_workflow_request(bundle, timeout_seconds=60)
     before = (root / "input" / "workspace.snapshot.tar").read_bytes()
-    history = (root / "input" / "history" / "issue-metadata.json").read_bytes()
     archive = Path(unquote(urlsplit(bundle.input["input_bundle"]["uri"]).path))
     assert archive == root / "input.tar.zst"
     for _ in range(2):
@@ -160,9 +159,6 @@ def test_local_input_layout_survives_validated_execution_preparation(
         prepared = request.prepared_input
         assert Path(prepared.input_bundle_root_path) == root / "input"
         assert Path(prepared.workspace_snapshot_tar_path).read_bytes() == before
-        assert (
-            Path(prepared.history_path, "issue-metadata.json").read_bytes() == history
-        )
         assert list(root.rglob("workspace.snapshot.tar")) == [
             root / "input" / "workspace.snapshot.tar"
         ]
@@ -182,18 +178,14 @@ def test_preparation_materials_are_temporary(tmp_path, monkeypatch, fail_packing
     pack = issue.pack_input_bundle
     preparation_inputs = []
 
-    def capture_pack(bundle, *, input_root, include_incremental_window):
+    def capture_pack(bundle, *, input_root):
         preparation_inputs.append(input_root)
         assert (input_root.parent / "workspace" / ".git").is_dir()
         assert (input_root / "workspace.snapshot.tar").is_file()
         assert not bundle.input_root_path.exists()
         if fail_packing:
             raise RuntimeError("packing failed")
-        return pack(
-            bundle,
-            input_root=input_root,
-            include_incremental_window=include_incremental_window,
-        )
+        return pack(bundle, input_root=input_root)
 
     monkeypatch.setattr(issue, "pack_input_bundle", capture_pack)
 

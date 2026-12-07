@@ -12,7 +12,6 @@ from sec_review_agents.external_tools import (
 from sec_review_agents.features import agent_skills_enabled
 from sec_review_agents.filesystem.backend_factory import BackendConfig
 from sec_review_agents.filesystem.path_views import (
-    read_only_path_view,
     skill_view,
     workspace_view,
 )
@@ -25,6 +24,9 @@ from sec_review_agents.runtime.runtime_config import (
 from sec_review_agents.runtime.skills import materialize_agent_skills_view
 from sec_review_agents.utils.structured_renderer import (
     render_structured_markdown_section,
+)
+from sec_review_agents.workflows.pull_request.review_window import (
+    render_review_window_section,
 )
 
 PR_ANALYZER_INTRO = "\n".join(
@@ -39,7 +41,6 @@ PR_ANALYZER_INTRO = "\n".join(
 def build_pr_analyzer_backend_config(
     *,
     workspace_root_path: Path,
-    history_path: Path,
     runtime_context: RuntimeContext | None = None,
 ) -> BackendConfig:
     workspace_image = runtime_workspace_image(runtime_context)
@@ -50,7 +51,6 @@ def build_pr_analyzer_backend_config(
             agent_path=workspace_directory,
             writable=True,
         ),
-        read_only_path_view(agent_path="/history", host_path=history_path),
     ]
     if agent_skills_enabled():
         path_views.append(
@@ -154,5 +154,7 @@ def build_pr_analyzer_user_prompt(
                 },
                 profile="prompt",
             ),
+            "",
+            render_review_window_section(pr),
         ]
     )

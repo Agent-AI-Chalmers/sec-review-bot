@@ -37,15 +37,6 @@ def load_pull_request_cases() -> tuple[PullRequestCase, ...]:
             raise AssertionError(f"duplicate pull request case id: {case.id}")
         if not case.workspace_source.is_dir():
             raise AssertionError(f"missing workspace directory for {case.id}")
-        missing = [
-            entry.path
-            for entry in case.changed_files
-            if not (case.workspace_source / entry.path).is_file()
-        ]
-        if missing:
-            raise AssertionError(
-                f"changed files declared for {case.id} are missing from its workspace: {missing}"
-            )
         expectations_path = case_path.parent / "expectations.json"
         if not expectations_path.is_file():
             raise AssertionError(f"missing expectations.json for {case.id}")

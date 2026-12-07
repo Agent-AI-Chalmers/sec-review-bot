@@ -73,10 +73,6 @@ async def mitigate_issue_self_check_activity(
         return await mitigate_issue_with_self_check(
             issue=prepared_input.issue,
             workspace_snapshot_tar_path=workspace_snapshot_tar_path,
-            history_path=required_path(
-                prepared_input.history_path,
-                label="history_path",
-            ),
             mitigator_artifacts_path=mitigator_artifacts_path,
             published_trajectory_path=review_trajectory_path(
                 review_trajectories_root(run_artifacts_root),
@@ -160,7 +156,6 @@ async def execute_issue_two_stage(
     *,
     issue: Mapping[str, Any],
     workspace_snapshot_tar_path: Path,
-    history_path: Path,
     analyzer_artifacts_path: Path,
     mitigator_artifacts_path: Path,
     review_objective: ReviewObjective,
@@ -177,7 +172,6 @@ async def execute_issue_two_stage(
     analysis_result = await analyze_issue(
         issue=issue,
         workspace_snapshot_tar_path=workspace_snapshot_tar_path,
-        history_path=history_path,
         analyzer_artifacts_path=analyzer_artifacts_path,
         review_objective=review_objective,
         runtime_context=runtime_context,
@@ -187,7 +181,6 @@ async def execute_issue_two_stage(
     mitigation_result = await mitigate_issue_with_self_check(
         issue=issue,
         workspace_snapshot_tar_path=workspace_snapshot_tar_path,
-        history_path=history_path,
         mitigator_artifacts_path=mitigator_artifacts_path,
         analysis_result=analysis_result,
         test_changes=test_changes,

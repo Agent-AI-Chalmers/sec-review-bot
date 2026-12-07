@@ -2,7 +2,7 @@
 // from its head. Getting this wrong would either rescan the whole history or trust a stale base.
 import { expect, test } from 'vitest'
 
-import { isAncestorCommit } from '../../../src/reviews/repositories/incremental-artifacts.js'
+import { isAncestorCommit } from '../../../src/reviews/repositories/incremental-window.js'
 import { fakeGitHub, githubJson } from '../../github-client.js'
 
 const repo = {

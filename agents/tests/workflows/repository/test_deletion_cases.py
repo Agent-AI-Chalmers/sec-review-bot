@@ -158,11 +158,11 @@ def test_a_window_under_the_limit_still_produces_cases() -> None:
     assert len(cases) == 1
 
 
-def test_deletion_review_input_sends_the_analyzer_to_both_sources() -> None:
+def test_deletion_review_input_sends_the_analyzer_to_git() -> None:
     """The deleted content is not in the workspace, so the case must not pretend to quote it.
 
-    It names the paths and offers the two places that hold the content: the materialized patch,
-    and git in the workspace. No anchor is claimed, because none can be verified.
+    It names the paths and the window, whose base commit in the workspace's git history still
+    holds the content. No anchor is claimed, because none can be verified.
     """
     cases = deleted_repository_cases(
         scan_scope=_scope(("src/guards/auth.py", "deleted")),
@@ -174,7 +174,7 @@ def test_deletion_review_input_sends_the_analyzer_to_both_sources() -> None:
     review_input = build_review_input(case=case, scan_mode="incremental")
 
     assert "src/guards/auth.py" in review_input
-    assert "/incremental-window/incremental.patch" in review_input
+    assert "/incremental-window" not in review_input
     assert "/workspace" in review_input
     assert "abc123" in review_input and "def456" in review_input
     assert "Candidate Anchors" not in review_input

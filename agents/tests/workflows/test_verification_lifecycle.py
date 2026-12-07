@@ -37,7 +37,6 @@ async def test_issue_verification_resets_artifacts_before_workspace_prepare_fail
         await verify_issue(
             issue={"title": "issue", "body": "body"},
             workspace_snapshot_tar_path=tmp_path / "workspace.snapshot.tar",
-            history_path=tmp_path / "history.json",
             verifier_artifacts_path=verifier_artifacts,
             analysis_result=analysis_fixture(
                 overview="analysis", verdict=None, narratives=[]
@@ -80,10 +79,10 @@ async def test_pr_verification_resets_artifacts_before_workspace_prepare_failure
                 "base_sha": "base",
                 "head_ref": "branch",
                 "head_sha": "head",
+                "review_window": {"kind": "full", "reason": "pull-request-scope"},
                 "commit_shas": ["head"],
             },
             workspace_snapshot_tar_path=tmp_path / "workspace.snapshot.tar",
-            history_path=tmp_path / "history.json",
             verifier_artifacts_path=verifier_artifacts,
             analysis_result=analysis_fixture(
                 overview="analysis", verdict=None, narratives=[]
@@ -112,8 +111,6 @@ async def test_repository_verification_does_not_prepare_workspace_when_prompt_bu
     ):
         await verify_repository_case(
             workspace_snapshot_tar_path=tmp_path / "workspace.snapshot.tar",
-            history_path=None,
-            incremental_window_path=None,
             verifier_artifacts_path=tmp_path / "verifier",
             scan_mode="full",
             review_input="review input",
@@ -148,8 +145,6 @@ async def test_repository_verification_preserves_patch_terminal_newline(
     ):
         await verify_repository_case(
             workspace_snapshot_tar_path=tmp_path / "workspace.snapshot.tar",
-            history_path=None,
-            incremental_window_path=None,
             verifier_artifacts_path=tmp_path / "verifier",
             scan_mode="full",
             review_input="review input",
@@ -183,7 +178,6 @@ async def test_verification_passes_test_policy_to_stage(
     )
     kwargs: dict[str, Any] = {
         "workspace_snapshot_tar_path": tmp_path / "snapshot.tar",
-        "history_path": tmp_path / "history",
         "verifier_artifacts_path": tmp_path / "verifier",
         "analysis_result": analysis,
         "mitigation_result": None,
@@ -196,12 +190,14 @@ async def test_verification_passes_test_policy_to_stage(
         if scope == "issue":
             await verify_issue(issue={}, **kwargs)
         elif scope == "pull_request":
-            await verify_pull_request(pr={}, **kwargs)
+            await verify_pull_request(
+                pr={"review_window": {"kind": "full", "reason": "pull-request-scope"}},
+                **kwargs,
+            )
         else:
             await verify_repository_case(
                 review_input="Review the scoped claim.",
                 scan_mode="full",
-                incremental_window_path=None,
                 **kwargs,
             )
     prompt = stage.call_args.kwargs["system_prompt"]

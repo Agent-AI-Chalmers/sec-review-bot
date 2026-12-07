@@ -81,14 +81,11 @@ def prepare_workflow_input(
     scan_target = input_data.get("scan_target") or {}
     if workflow == "repository-review":
         _validate_repository_incremental_range(input_data)
-    bundle_paths = _read_bundle_paths(
-        bundle_root, workflow, scan_target.get("scan_mode")
-    )
+    bundle_paths = _read_bundle_paths(bundle_root)
     common: dict[str, Any] = {
         "input_bundle_root_path": str(bundle_root),
         "artifact_root_path": str(artifact_root),
         "workspace_snapshot_tar_path": bundle_paths["workspace_snapshot_tar_path"],
-        "history_path": bundle_paths["history_path"],
         "review_intent": require_review_intent(input_data.get("review_intent")),
         "setup_declaration": input_data.get("setup_declaration"),
     }
@@ -104,7 +101,6 @@ def prepare_workflow_input(
         return PreparedPullRequestInput(
             **common,
             pr=deepcopy(input_data["pr"]),
-            incremental_window_path=bundle_paths["incremental_window_path"],
             analyzer_artifacts_path=str(artifact_root / "analyzer"),
             mitigator_artifacts_path=str(artifact_root / "mitigator"),
             verifier_artifacts_path=str(artifact_root / "verifier"),
@@ -116,7 +112,6 @@ def prepare_workflow_input(
             base_sha=scan_target.get("base_sha"),
             head_sha=scan_target.get("head_sha"),
             scan_scope=RepositoryScanScope.model_validate(input_data["scan_scope"]),
-            incremental_window_path=bundle_paths.get("incremental_window_path"),
             discovery_artifacts_path=str(artifact_root / "discovery"),
             triage_artifacts_path=str(artifact_root / "triage"),
             cases_artifacts_path=str(artifact_root / "cases"),
@@ -243,11 +238,7 @@ def _resolve_run_input_root(*, run_id: str) -> Path:
     return run_input_root
 
 
-def _read_bundle_paths(
-    local_root: Path,
-    workflow: str,
-    scan_mode: str | None,
-) -> dict[str, str]:
+def _read_bundle_paths(local_root: Path) -> dict[str, str]:
     manifest_path = local_root / INPUT_BUNDLE_MANIFEST_NAME
     if not manifest_path.is_file():
         raise ValueError(f"Input bundle manifest not found: {manifest_path}")
@@ -263,32 +254,7 @@ def _read_bundle_paths(
                 ),
             )
         ),
-        "history_path": str(
-            _resolve_bundle_path(
-                local_root,
-                _read_required_manifest_path(manifest.get("history"), "history.path"),
-            )
-        ),
     }
-
-    incremental_window = manifest.get("incremental_window")
-    if isinstance(incremental_window, dict):
-        bundle_paths["incremental_window_path"] = str(
-            _resolve_bundle_path(
-                local_root,
-                _read_required_manifest_path(
-                    incremental_window, "incremental_window.path"
-                ),
-            )
-        )
-    elif workflow == "pull-request-review":
-        raise ValueError(
-            "Pull request input bundle manifest requires incremental_window.path."
-        )
-    elif workflow == "repository-review" and scan_mode == "incremental":
-        raise ValueError(
-            "Incremental repository input bundle manifest requires incremental_window.path."
-        )
 
     return bundle_paths
 

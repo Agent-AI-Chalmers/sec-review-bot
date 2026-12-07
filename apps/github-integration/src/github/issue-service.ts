@@ -1,4 +1,3 @@
-import type { Octokit } from 'octokit'
 import { isRecord } from '../utils/error-utils.js'
 
 function asRecord(value: unknown): Record<string, unknown> {
@@ -43,18 +42,6 @@ export class IssueContextExtractionError extends Error {
     super(message)
     this.name = 'IssueContextExtractionError'
   }
-}
-
-interface LinkedPullRequest {
-  number: number
-  title: string
-  body: string | null
-  state: string
-  author_login: string | null
-  html_url: string
-  api_url: string
-  base_ref: string | null
-  head_ref: string | null
 }
 
 function requireText(value: string, label: string): void {
@@ -118,92 +105,4 @@ export function extractIssueContext(payload: unknown): IssueContext {
     comments_url: asString(issue.comments_url),
     is_pull_request: Boolean(issue.pull_request)
   })
-}
-
-function isSameRepositoryPullRequestSource(
-  source_issue: Record<string, unknown>,
-  context: {
-    owner_login: string
-    repo_name: string
-  }
-): boolean {
-  const { owner_login, repo_name } = context
-  const repositoryUrl = asString(source_issue.repository_url).trim().toLowerCase()
-  if (!repositoryUrl) {
-    return false
-  }
-  return repositoryUrl.endsWith(`/repos/${owner_login.toLowerCase()}/${repo_name.toLowerCase()}`)
-}
-
-export async function fetchTimelineLinkedPullRequests(
-  octokit: Octokit,
-  issue: IssueContext
-): Promise<{
-  source: 'issue-timeline-cross-references'
-  pull_requests: LinkedPullRequest[]
-}> {
-  const pull_requests: LinkedPullRequest[] = []
-  const seen = new Set<number>()
-
-  let page = 1
-  while (true) {
-    const response = await octokit.rest.issues.listEventsForTimeline({
-      owner: issue.owner_login,
-      repo: issue.repo_name,
-      issue_number: issue.issue_number,
-      per_page: 100,
-      page
-    })
-
-    for (const rawEvent of response.data) {
-      const timelineEvent = asRecord(rawEvent)
-      if (asString(timelineEvent.event) !== 'cross-referenced') {
-        continue
-      }
-
-      const source = asRecord(timelineEvent.source)
-      const source_issue = asRecord(source.issue)
-      const pullRequest = asRecord(source_issue.pull_request)
-      if (!pullRequest || Object.keys(pullRequest).length === 0) {
-        continue
-      }
-      if (
-        !isSameRepositoryPullRequestSource(source_issue, {
-          owner_login: issue.owner_login,
-          repo_name: issue.repo_name
-        })
-      ) {
-        continue
-      }
-
-      const number = asNumber(source_issue.number)
-      if (!Number.isInteger(number) || number <= 0 || seen.has(number)) {
-        continue
-      }
-
-      seen.add(number)
-      pull_requests.push({
-        number,
-        title: asString(source_issue.title),
-        body: asString(source_issue.body, '').trim() || null,
-        state: asString(source_issue.state),
-        author_login: asString(asRecord(source_issue.user).login, '').trim() || null,
-        html_url: asString(source_issue.html_url),
-        api_url: asString(source_issue.url),
-        base_ref: asString(asRecord(pullRequest.base).ref, '').trim() || null,
-        head_ref: asString(asRecord(pullRequest.head).ref, '').trim() || null
-      })
-    }
-
-    if (response.data.length < 100) {
-      break
-    }
-
-    page += 1
-  }
-
-  return {
-    source: 'issue-timeline-cross-references',
-    pull_requests
-  }
 }

@@ -87,7 +87,6 @@ async def test_single_agent_workflow_with_model_access_returns_compact_shape(
             issue=input_data["issue"],
             workspace_snapshot_tar_path=Path(input_data["input_bundle_root_path"])
             / "workspace.snapshot.tar",
-            history_path=Path(input_data["input_bundle_root_path"]) / "history",
             single_agent_artifacts_path=single_agent_artifacts,
             review_objective="audit",
             test_changes=TEST_CHANGES_ALLOW,
@@ -165,7 +164,6 @@ async def test_single_agent_workflow_preserves_confirmed_verdict_with_committed_
             issue=input_data["issue"],
             workspace_snapshot_tar_path=Path(input_data["input_bundle_root_path"])
             / "workspace.snapshot.tar",
-            history_path=Path(input_data["input_bundle_root_path"]) / "history",
             single_agent_artifacts_path=root / "single-agent",
             review_objective="audit",
             test_changes=TEST_CHANGES_ALLOW,

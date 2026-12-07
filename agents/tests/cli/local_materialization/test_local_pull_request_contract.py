@@ -1,4 +1,3 @@
-import json
 import subprocess
 from pathlib import Path
 
@@ -67,11 +66,10 @@ def test_local_pull_request_bundle_passes_the_contract_input_schema(
     assert review_window["head_sha"] == input_data["pr"]["head_sha"]
 
 
-def test_local_pull_request_metadata_is_the_agent_facing_subset(
+def test_local_pull_request_bundle_carries_no_window_files(
     git_repo: Path, tmp_path: Path
 ) -> None:
-    # The agent file and the execution input are different objects: the file carries only the
-    # window and the commit list, matching what the GitHub producer writes to this path.
+    """The window travels in the execution input; the bundle holds only code."""
     bundle = build_local_pull_request_bundle(
         repo_path=git_repo,
         title="Local change",
@@ -83,34 +81,8 @@ def test_local_pull_request_metadata_is_the_agent_facing_subset(
     )
 
     build_local_workflow_request(bundle, timeout_seconds=60)
-    metadata = json.loads(
-        (bundle.local_root_path / "input" / "history" / "pr-metadata.json").read_text(
-            encoding="utf-8"
-        )
-    )
-    assert sorted(metadata) == ["commit_shas", "review_window"]
-
-
-def test_local_pull_request_materializes_the_incremental_window_files(
-    git_repo: Path, tmp_path: Path
-) -> None:
-    """The review window contract keeps both files as the run's record.
-
-    Agents read the window through git, but REVIEW_WINDOW_CONTRACT.md keeps
-    changed-files.json and incremental.patch as the stable record of what a run
-    reviewed, matching what the GitHub producer materializes.
-    """
-    bundle = build_local_pull_request_bundle(
-        repo_path=git_repo,
-        title="Local change",
-        body="body",
-        pr_number=1,
-        repo_full_name_value="octo/demo",
-        output_dir=tmp_path / "out",
-        base_ref="HEAD~1",
-    )
-
-    build_local_workflow_request(bundle, timeout_seconds=60)
-    window = bundle.local_root_path / "input" / "incremental-window"
-    assert json.loads((window / "changed-files.json").read_text(encoding="utf-8"))
-    assert (window / "incremental.patch").read_text(encoding="utf-8").strip()
+    input_root = bundle.local_root_path / "input"
+    assert sorted(path.name for path in input_root.iterdir()) == [
+        "manifest.json",
+        "workspace.snapshot.tar",
+    ]

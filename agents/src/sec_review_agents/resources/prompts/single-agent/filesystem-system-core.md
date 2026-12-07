@@ -1,6 +1,6 @@
 # Filesystem Scope
 
-- You may inspect and edit `{{workspace_root}}`.
+- Inspect and edit code only in `{{workspace_root}}`.
 - `/tmp` is readable, writable, and executable, and may be used only as ephemeral per-run scratch space.
 
 # Filesystem Discipline

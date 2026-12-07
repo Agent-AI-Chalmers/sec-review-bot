@@ -45,7 +45,6 @@ async def test_two_stage_workflow_runs_internal_self_check_mitigation_without_ve
             issue=input_data["issue"],
             workspace_snapshot_tar_path=Path(input_data["input_bundle_root_path"])
             / "workspace.snapshot.tar",
-            history_path=Path(input_data["input_bundle_root_path"]) / "history",
             analyzer_artifacts_path=input_data["artifact_paths"]["analyzer"],
             mitigator_artifacts_path=input_data["artifact_paths"]["mitigator"],
             review_objective="audit",
@@ -96,7 +95,6 @@ async def test_two_stage_workflow_raises_self_check_errors(tmp_path: Path) -> No
             issue=input_data["issue"],
             workspace_snapshot_tar_path=Path(input_data["input_bundle_root_path"])
             / "workspace.snapshot.tar",
-            history_path=Path(input_data["input_bundle_root_path"]) / "history",
             analyzer_artifacts_path=input_data["artifact_paths"]["analyzer"],
             mitigator_artifacts_path=input_data["artifact_paths"]["mitigator"],
             review_objective="audit",
@@ -129,7 +127,6 @@ async def test_two_stage_threads_setup_declaration_to_both_stages(
         await execute_issue_two_stage(
             issue={},
             workspace_snapshot_tar_path=tmp_path / "workspace.snapshot.tar",
-            history_path=tmp_path / "history",
             analyzer_artifacts_path=tmp_path / "analyzer",
             mitigator_artifacts_path=tmp_path / "mitigator",
             review_objective="audit",
@@ -164,7 +161,6 @@ async def test_two_stage_repair_objective_runs_mitigation_without_confirmed_narr
         result = await execute_issue_two_stage(
             issue={},
             workspace_snapshot_tar_path=tmp_path / "workspace.snapshot.tar",
-            history_path=tmp_path / "history",
             analyzer_artifacts_path=tmp_path / "analyzer",
             mitigator_artifacts_path=tmp_path / "mitigator",
             review_objective="repair",

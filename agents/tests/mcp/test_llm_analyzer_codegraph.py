@@ -124,8 +124,6 @@ async def _run_probe(
     with _docker_environment(codegraph_enabled=codegraph_enabled):
         result = await analyze_repository_case(
             workspace_snapshot_tar_path=snapshot_tar,
-            history_path=None,
-            incremental_window_path=None,
             analyzer_artifacts_path=analyzer_artifacts,
             scan_mode="full",
             review_input=(

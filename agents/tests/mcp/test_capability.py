@@ -82,9 +82,6 @@ async def _playwright_tools(case: McpCase, tmp_path: Path) -> AsyncIterator[list
         backend = create_backend_with_path_views(
             **build_repository_verification_backend_config(
                 workspace_root_path=workspace,
-                history_path=None,
-                incremental_window_path=None,
-                scan_mode="full",
             )
         )
         async with amanaged_backend(backend):
@@ -122,9 +119,6 @@ async def test_codegraph_capability(case: McpCase, tmp_path: Path) -> None:
         backend = create_backend_with_path_views(
             **build_repository_analyzer_backend_config(
                 workspace_root_path=workspace,
-                history_path=None,
-                incremental_window_path=None,
-                scan_mode="full",
             )
         )
         async with amanaged_backend(backend):

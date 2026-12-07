@@ -15,10 +15,8 @@ from tests.analysis_fixtures import analysis_fixture, narrative_fixture
 @pytest.mark.asyncio
 async def test_issue_analyzer_uses_stage_owned_workspace_copy(tmp_path: Path) -> None:
     source_workspace = tmp_path / "source-workspace"
-    history = tmp_path / "history"
     artifacts = tmp_path / "artifacts" / "analyzer"
     source_workspace.mkdir(parents=True)
-    history.mkdir()
     (source_workspace / "app.py").write_text("print('source')\n")
     snapshot_tar = tmp_path / "workspace.snapshot.tar"
     create_workspace_snapshot_tar(
@@ -58,7 +56,6 @@ async def test_issue_analyzer_uses_stage_owned_workspace_copy(tmp_path: Path) ->
         await analyze_issue(
             issue={"title": "demo", "body": "body"},
             workspace_snapshot_tar_path=snapshot_tar,
-            history_path=history,
             analyzer_artifacts_path=artifacts,
             review_objective="audit",
         )

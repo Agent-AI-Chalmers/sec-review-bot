@@ -32,7 +32,7 @@ def _write_case(
     (case_dir / "case.json").write_text(json.dumps(payload), encoding="utf-8")
 
 
-def _payload(case_id: str, changed: list[str], any_of: list[str]) -> dict:
+def _payload(case_id: str, any_of: list[str]) -> dict:
     return {
         "id": case_id,
         "pull_request": {
@@ -41,29 +41,8 @@ def _payload(case_id: str, changed: list[str], any_of: list[str]) -> dict:
             "base_ref": "main",
             "head_ref": "feature",
         },
-        "changed_files": [
-            {"path": path, "status": "added", "additions": 1, "deletions": 0}
-            for path in changed
-        ],
         "oracle": {"required": [{"label": "l", "any_of": any_of}]},
     }
-
-
-def test_a_declared_changed_file_must_exist_in_its_workspace(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """A case claiming files its tree does not hold would describe a different change."""
-    _write_case(
-        tmp_path,
-        "drifted",
-        "drifted",
-        files=["src/present.py"],
-        payload=_payload("drifted", changed=["src/missing.py"], any_of=["x"]),
-    )
-    monkeypatch.setattr(loader, "PULL_REQUEST_CASES", tmp_path)
-
-    with pytest.raises(AssertionError, match="missing from its workspace"):
-        loader.load_pull_request_cases()
 
 
 def test_a_case_id_must_match_its_directory(
@@ -74,7 +53,7 @@ def test_a_case_id_must_match_its_directory(
         "different-id",
         "directory-name",
         files=["a.py"],
-        payload=_payload("different-id", changed=["a.py"], any_of=["x"]),
+        payload=_payload("different-id", any_of=["x"]),
     )
     monkeypatch.setattr(loader, "PULL_REQUEST_CASES", tmp_path)
 
@@ -96,7 +75,7 @@ def test_an_invalid_regular_expression_fails_at_load_time(
         "bad-pattern",
         "bad-pattern",
         files=["a.py"],
-        payload=_payload("bad-pattern", changed=["a.py"], any_of=["["]),
+        payload=_payload("bad-pattern", any_of=["["]),
     )
     monkeypatch.setattr(loader, "PULL_REQUEST_CASES", tmp_path)
 
@@ -113,7 +92,7 @@ def test_a_case_without_expectations_is_a_fixture_error(
         "no-examples",
         "no-examples",
         files=["a.py"],
-        payload=_payload("no-examples", changed=["a.py"], any_of=["x"]),
+        payload=_payload("no-examples", any_of=["x"]),
     )
     monkeypatch.setattr(loader, "PULL_REQUEST_CASES", tmp_path)
 

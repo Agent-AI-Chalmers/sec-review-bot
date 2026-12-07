@@ -72,10 +72,6 @@ async def analyze_pull_request_activity(
         return await analyze_pull_request(
             pr=prepared_input.pr,
             workspace_snapshot_tar_path=workspace_snapshot_tar_path,
-            history_path=required_path(
-                prepared_input.history_path,
-                label="history_path",
-            ),
             analyzer_artifacts_path=Path(prepared_input.analyzer_artifacts_path),
             published_trajectory_path=review_trajectory_path(
                 review_trajectories_root(run_artifacts_root),
@@ -136,10 +132,6 @@ async def mitigate_pull_request_activity(
             workspace_snapshot_tar_path=required_path(
                 prepared_input.workspace_snapshot_tar_path,
                 label="workspace_snapshot_tar_path",
-            ),
-            history_path=required_path(
-                prepared_input.history_path,
-                label="history_path",
             ),
             mitigator_artifacts_path=mitigator_artifacts_path,
             published_trajectory_path=review_trajectory_path(
@@ -206,10 +198,6 @@ async def verify_pull_request_activity(
         return await verify_pull_request(
             pr=prepared_input.pr,
             workspace_snapshot_tar_path=workspace_snapshot_tar_path,
-            history_path=required_path(
-                prepared_input.history_path,
-                label="history_path",
-            ),
             verifier_artifacts_path=verifier_artifacts_path,
             published_trajectory_path=review_trajectory_path(
                 review_trajectories_root(run_artifacts_root),

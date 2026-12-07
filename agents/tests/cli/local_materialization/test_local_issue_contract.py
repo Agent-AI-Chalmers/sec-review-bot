@@ -1,4 +1,3 @@
-import json
 import subprocess
 from pathlib import Path
 
@@ -64,11 +63,8 @@ def test_local_issue_bundle_passes_the_contract_input_schema(
     ]
 
 
-def test_local_issue_metadata_matches_the_execution_input(
-    git_repo: Path, tmp_path: Path
-) -> None:
-    # The file on disk and the execution input are the same object for issue runs; only the pull
-    # request path narrows the file for the agent.
+def test_local_issue_bundle_holds_only_code(git_repo: Path, tmp_path: Path) -> None:
+    """The issue text reaches agents through the prompt, so the bundle carries only code."""
     bundle = build_local_issue_bundle(
         repo_path=git_repo,
         title="Local issue",
@@ -79,9 +75,8 @@ def test_local_issue_metadata_matches_the_execution_input(
     )
 
     build_local_workflow_request(bundle, timeout_seconds=60)
-    metadata = json.loads(
-        (
-            bundle.local_root_path / "input" / "history" / "issue-metadata.json"
-        ).read_text(encoding="utf-8")
-    )
-    assert metadata == bundle.input["issue"]
+    input_root = bundle.local_root_path / "input"
+    assert sorted(path.name for path in input_root.iterdir()) == [
+        "manifest.json",
+        "workspace.snapshot.tar",
+    ]

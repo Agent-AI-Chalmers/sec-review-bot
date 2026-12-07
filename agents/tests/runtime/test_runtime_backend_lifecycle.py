@@ -291,9 +291,6 @@ def test_repository_analyzer_backend_creates_docker_backend_without_pooling(
         backend = create_backend_with_path_views(
             **build_repository_analyzer_backend_config(
                 workspace_root_path=local_root / "workspace",
-                history_path=None,
-                incremental_window_path=None,
-                scan_mode="full",
             )
         )
 
@@ -312,9 +309,6 @@ def test_repository_analyzer_backend_uses_container_tmp_under_docker(
         backend = create_backend_with_path_views(
             **build_repository_analyzer_backend_config(
                 workspace_root_path=workspace,
-                history_path=None,
-                incremental_window_path=None,
-                scan_mode="full",
             )
         )
     assert isinstance(backend, DockerSandboxBackend)
@@ -342,9 +336,6 @@ def test_repository_analyzer_backend_omits_skills_when_globally_disabled(
         backend = create_backend_with_path_views(
             **build_repository_analyzer_backend_config(
                 workspace_root_path=workspace,
-                history_path=None,
-                incremental_window_path=None,
-                scan_mode="full",
             )
         )
 
@@ -371,9 +362,6 @@ def test_repository_analyzer_backend_omits_memory_when_globally_disabled(
         backend = create_backend_with_path_views(
             **build_repository_analyzer_backend_config(
                 workspace_root_path=workspace,
-                history_path=None,
-                incremental_window_path=None,
-                scan_mode="full",
             )
         )
 
@@ -385,9 +373,7 @@ def test_runtime_workspace_image_reaches_pr_and_repository_docker_backends(
 ) -> None:
     local_root = tmp_path / "local"
     workspace = local_root / "workspace"
-    history = local_root / "history"
     workspace.mkdir(parents=True)
-    history.mkdir(parents=True)
     image = "custom-workspace:latest"
     runtime_context: RuntimeContext = {
         "workspace_image": image,
@@ -405,16 +391,12 @@ def test_runtime_workspace_image_reaches_pr_and_repository_docker_backends(
         create_backend_with_path_views(
             **build_pr_analyzer_backend_config(
                 workspace_root_path=workspace,
-                history_path=history,
                 runtime_context=runtime_context,
             )
         )
         create_backend_with_path_views(
             **build_repository_analyzer_backend_config(
                 workspace_root_path=workspace,
-                history_path=None,
-                incremental_window_path=None,
-                scan_mode="full",
                 runtime_context=runtime_context,
             )
         )

@@ -22,23 +22,15 @@ from sec_review_agents.workflows.prepared_input import (
 from tests.contract_fixtures import contract_fixture
 
 
-def _write_bundle_manifest(
-    local_root: str, *, incremental: bool = False
-) -> dict[str, object]:
+def _write_bundle_manifest(local_root: str) -> dict[str, object]:
     root = Path(local_root)
     root.mkdir(parents=True, exist_ok=True)
     manifest = {
         "api_version": EXECUTION_API_VERSION,
         "workspace": {"snapshot": "workspace.snapshot.tar"},
-        "history": {"path": "history"},
     }
-    if incremental:
-        manifest["incremental_window"] = {"path": "incremental-window"}
     (root / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
     (root / "workspace.snapshot.tar").touch()
-    (root / "history").mkdir(exist_ok=True)
-    if incremental:
-        (root / "incremental-window").mkdir(exist_ok=True)
     archive_path = root.with_suffix(".tar.zst")
     with tarfile.open(archive_path, mode="w:zst", format=tarfile.PAX_FORMAT) as archive:
         archive.add(
@@ -46,13 +38,6 @@ def _write_bundle_manifest(
             arcname="manifest.json",
             filter=canonical_tar_info,
         )
-        archive.add(root / "history", arcname="history", filter=canonical_tar_info)
-        if incremental:
-            archive.add(
-                root / "incremental-window",
-                arcname="incremental-window",
-                filter=canonical_tar_info,
-            )
         archive.add(
             root / "workspace.snapshot.tar",
             arcname="workspace.snapshot.tar",
@@ -114,7 +99,6 @@ def test_prepare_run_input_derives_bundle_and_artifact_paths(tmp_path: Path) -> 
     assert prepared.workspace_snapshot_tar_path == str(
         run_input_root / "workspace.snapshot.tar"
     )
-    assert prepared.history_path == str(run_input_root / "history")
 
 
 def test_prepare_run_input_keeps_inline_setup_declaration(tmp_path: Path) -> None:
@@ -245,7 +229,7 @@ def _issue_input(local_root: str = "/tmp/local-issue") -> dict:
 def _pull_request_input(local_root: str = "/tmp/local-pr") -> dict:
     return {
         "api_version": EXECUTION_API_VERSION,
-        "input_bundle": _write_bundle_manifest(local_root, incremental=True),
+        "input_bundle": _write_bundle_manifest(local_root),
         "review_intent": {"objective": "audit"},
         "pr": {
             "owner": "owner",
@@ -294,7 +278,6 @@ def test_issue_workflow_input_preparation_derives_stage_artifacts() -> None:
     assert prepared.analyzer_artifacts_path == "/tmp/local-issue/artifacts/analyzer"
     assert prepared.mitigator_artifacts_path == "/tmp/local-issue/artifacts/mitigator"
     assert prepared.verifier_artifacts_path == "/tmp/local-issue/artifacts/verifier"
-    assert prepared.history_path == "/tmp/local-issue/artifacts/input-bundle/history"
     assert (
         prepared.workspace_snapshot_tar_path
         == "/tmp/local-issue/artifacts/input-bundle/workspace.snapshot.tar"
@@ -321,7 +304,7 @@ def test_shared_issue_input_fixture_prepares() -> None:
 def test_shared_pull_request_input_fixture_prepares() -> None:
     payload = contract_fixture("pull-request-review-input.json")
     payload["input_bundle"] = _write_bundle_manifest(
-        "/tmp/sec-review-fixtures/pull-request-review", incremental=True
+        "/tmp/sec-review-fixtures/pull-request-review"
     )
 
     prepared = prepare_workflow_input(
@@ -349,7 +332,7 @@ def test_shared_repository_input_fixtures_prepare() -> None:
 
     incremental_payload = contract_fixture("repository-review-input-incremental.json")
     incremental_payload["input_bundle"] = _write_bundle_manifest(
-        "/tmp/sec-review-fixtures/repository-review-incremental", incremental=True
+        "/tmp/sec-review-fixtures/repository-review-incremental"
     )
     incremental_prepared = prepare_workflow_input(
         incremental_payload,
@@ -577,7 +560,7 @@ def test_workflow_input_preparation_rejects_extracted_size_limit(
 
 
 def test_pull_request_workflow_input_preparation_derives_stage_artifacts() -> None:
-    _write_bundle_manifest("/tmp/local-pr", incremental=True)
+    _write_bundle_manifest("/tmp/local-pr")
     prepared = prepare_workflow_input(
         _pull_request_input(),
         "pull-request-review",
@@ -588,14 +571,10 @@ def test_pull_request_workflow_input_preparation_derives_stage_artifacts() -> No
     assert prepared.analyzer_artifacts_path == "/tmp/local-pr/artifacts/analyzer"
     assert prepared.mitigator_artifacts_path == "/tmp/local-pr/artifacts/mitigator"
     assert prepared.verifier_artifacts_path == "/tmp/local-pr/artifacts/verifier"
-    assert (
-        prepared.incremental_window_path
-        == "/tmp/local-pr/artifacts/input-bundle/incremental-window"
-    )
 
 
 @pytest.mark.parametrize(
-    ("payload", "workflow", "manifest_incremental"),
+    ("payload", "workflow"),
     [
         (
             _issue_input("/tmp/local-issue-test-changes")
@@ -606,7 +585,6 @@ def test_pull_request_workflow_input_preparation_derives_stage_artifacts() -> No
                 }
             },
             "issue-review",
-            False,
         ),
         (
             _pull_request_input("/tmp/local-pr-test-changes")
@@ -617,7 +595,6 @@ def test_pull_request_workflow_input_preparation_derives_stage_artifacts() -> No
                 }
             },
             "pull-request-review",
-            True,
         ),
         (
             _repository_input("/tmp/local-repository-test-changes")
@@ -628,14 +605,12 @@ def test_pull_request_workflow_input_preparation_derives_stage_artifacts() -> No
                 }
             },
             "repository-review",
-            False,
         ),
     ],
 )
 def test_workflow_input_preparation_accepts_common_test_changes(
     payload: dict,
     workflow: str,
-    manifest_incremental: bool,
 ) -> None:
     prepared = prepare_workflow_input(
         payload,
@@ -764,35 +739,6 @@ def test_workflow_input_preparation_rejects_bad_workspace_fields(
         )
 
 
-def test_repository_incremental_input_uses_bundle_manifest_for_incremental_window() -> (
-    None
-):
-    _write_bundle_manifest("/tmp/local-repository-incremental", incremental=True)
-    payload = _repository_input("/tmp/local-repository-incremental")
-    payload["input_bundle"] = _write_bundle_manifest(
-        "/tmp/local-repository-incremental", incremental=True
-    )
-    payload["scan_target"] = _repository_scan_target(
-        {
-            "scan_mode": "incremental",
-            "base_sha": "base123",
-            "commit_shas": ["base123", "abc123"],
-        }
-    )
-
-    prepared = prepare_workflow_input(
-        payload,
-        "repository-review",
-        artifact_root_path="/tmp/local-repository-incremental/artifacts",
-    )
-    assert isinstance(prepared, PreparedRepositoryInput)
-
-    assert (
-        prepared.incremental_window_path
-        == "/tmp/local-repository-incremental/artifacts/input-bundle/incremental-window"
-    )
-
-
 @pytest.mark.parametrize(
     ("scan_target_patch", "message"),
     [
@@ -805,7 +751,7 @@ def test_repository_incremental_input_rejects_missing_window_fields(
     scan_target_patch: dict[str, Any],
     message: str,
 ) -> None:
-    _write_bundle_manifest("/tmp/local-repository-incremental", incremental=True)
+    _write_bundle_manifest("/tmp/local-repository-incremental")
     payload = _repository_input("/tmp/local-repository-incremental")
     payload["scan_target"] = _repository_scan_target(
         {

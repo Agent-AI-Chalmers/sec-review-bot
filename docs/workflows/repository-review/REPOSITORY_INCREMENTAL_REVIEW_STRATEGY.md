@@ -75,39 +75,17 @@ When `scan_mode=incremental`:
 
 ### Directories And Artifacts
 
-Compared with full scan, incremental scan adds these artifacts:
+An incremental scan materializes no extra files. The window travels in the execution input:
 
-- `incremental-window/incremental.patch`: unified diff for `base_sha..head_sha`
-- `incremental-window/changed-files.json`: structured changed-file list, including status, rename, size, and similar metadata
-- `history/scan-window.json`: incremental window metadata, including base/head, trigger source, and time
+- `scan_target.base_sha` and `scan_target.head_sha` bound the window;
+- `scan_target.commit_shas` lists the window's commits, as it does for pull request runs;
+- `scan_scope.incremental_changed_files` lists the changed files with their status and previous path.
 
-Minimum `changed-files.json` shape:
+The workspace snapshot holds both ends of the window, so the diff can be rebuilt from the input bundle with git. Commit messages and authorship are not materialized: git shows what changed, and a message is author-supplied text that adds nothing a security review can act on.
 
-```json
-{
-  "base_sha": "abc123",
-  "head_sha": "def456",
-  "files": [
-    {
-      "path": "src/app.ts",
-      "status": "modified",
-      "previous_path": null
-    }
-  ]
-}
-```
+### How Case Stages Read the Window
 
-The commit identities for the window travel in `scan_target.commit_shas`, as they do for pull request runs. Commit messages and authorship are not materialized: the patch already shows what changed, and a message is author-supplied text that adds nothing a security review can act on.
-
-### Role of `history` as Auxiliary Evidence
-
-`history` is an auxiliary evidence layer for analysis. `/workspace`, read through git for the window's commit range, is the primary evidence surface. `/incremental-window` holds the window's patch and changed-file list: case prompts point at it as supporting context, such as for deleted file content, and it remains the run's record of the reviewed window.
-
-Constraints:
-
-- `history` can strengthen conclusions, but cannot establish a vulnerability by itself.
-- In `incremental` mode, both `history` and `diffs` are required artifacts; missing artifacts fail the run.
-- Reports that cite `history` should mark it as an auxiliary context source.
+Each incremental case's review input names the window's `base_sha` and `head_sha`. Case stages mount only `/workspace` and read the change through git for that range, including deleted file content from the window's base commit. They do not mount `history`.
 
 ## Discovery Strategy Adjustment
 
@@ -115,7 +93,7 @@ Constraints:
 
 When `scan_mode=incremental`, discovery scans only:
 
-- added, modified, renamed, copied, and type-changed files in `changed-files.json`;
+- added, modified, renamed, copied, and type-changed files in `scan_scope.incremental_changed_files`;
 - deleted files are not scanned: there is no current file to read. They are handled by deletion cases instead, described under Deletion above;
 - renamed files are scanned at the new path, while preserving old-path mapping.
 
@@ -125,7 +103,7 @@ Discovery makes no window judgement. It receives whole files and reports what it
 
 Repository `paths_ignore` configuration is still honored, for both discovery's file selection and deletion cases. A deleted path matching `paths_ignore` produces no case, so deleting an ignored tree keeps it out of review entirely.
 
-The incremental window's `changed_file_count` is written to `history/scan-window.json`. The actual number of files entering discovery is still expressed through discovery summary fields `scannable_file_count`, `scanned_file_count`, `skipped_file_count`, and `candidate_count`, which explain why an incremental run produced almost no findings.
+The number of files the window touched is the length of `scan_scope.incremental_changed_files`. The number of files entering discovery is expressed through discovery summary fields `scannable_file_count`, `scanned_file_count`, `skipped_file_count`, and `candidate_count`, which explain why an incremental run produced almost no findings.
 
 ## Scheduling Recommendation
 

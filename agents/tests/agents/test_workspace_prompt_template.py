@@ -27,7 +27,6 @@ def test_prompt_builder_renders_selected_resources(monkeypatch):
     ) == loader.join_prompt_sections(
         [
             "analyzer/filesystem-system-core.md",
-            "scopes/issue/analyzer/filesystem-system-delta.md",
         ],
         workspace_root=root,
     )
