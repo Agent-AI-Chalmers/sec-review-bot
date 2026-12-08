@@ -15,8 +15,8 @@ from sec_review_agents.llm.config import (
 
 # Keep this explicit: ChatAnthropic replaces None with a model profile value,
 # or falls back to 4096 for provider-routed model ids such as anthropic/glm-5.1.
-# Anthropic-compatible endpoints reject values above 131072.
-DEFAULT_ANTHROPIC_MAX_TOKENS = 131_072
+# Cap output at 128000 tokens to stay within the relay's accepted limit.
+DEFAULT_ANTHROPIC_MAX_TOKENS = 128_000
 
 
 def resolve_chat_deployment(
