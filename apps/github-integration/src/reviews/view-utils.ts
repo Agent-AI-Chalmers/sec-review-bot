@@ -268,7 +268,7 @@ function analysisNarrativeBodyLines(item: AnyRecord): string[] {
     ...renderStringListSection('Proof gaps', support_review.proof_gaps),
     ...renderControlReview(item.control_review),
     ...renderScopeAnalysis(scope_review),
-    ...renderRelatedPaths(item.related_paths)
+    ...renderRelatedPaths(scope_review.related_paths)
   )
 
   const cwe_rationale = nonEmptyText(cwe_mapping.cwe_rationale)

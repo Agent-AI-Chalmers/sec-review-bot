@@ -193,11 +193,39 @@ class ScopeReview(BaseModel):
             "is local or shared, and, when the scope is still unresolved, what evidence would settle it."
         ),
     )
+    related_paths: list[RelatedPath] = Field(
+        default_factory=list,
+        max_length=5,
+        description=(
+            "Small checked set of code sites that materially informed this scope judgment; use it only for the "
+            "entries that changed, constrained, or clarified that judgment, not as a catch-all list of every "
+            "related vector. When the narrative names a mechanism rather than a cited location, check the boundary "
+            "that implements the mechanism before concluding `local-defect`."
+        ),
+    )
     # Whether a control point must be named is validated on Narrative: it depends on
     # the narrative verdict, which this nested model cannot see.
     model_config = {
         "extra": "forbid",
     }
+
+    # A `same-semantics` path says another entry reaches the same failure class through
+    # the same boundary, which is what a shared scope means. Claiming a local defect
+    # while listing one contradicts the label the mitigator reads.
+    # The reverse is deliberately not enforced: a shared boundary can be argued from
+    # sibling throws in the same file without listing a same-semantics path.
+    @model_validator(mode="after")
+    def validate_scope_review(self) -> ScopeReview:
+        if self.scope_shape == "local-defect" and any(
+            path.relationship == "same-semantics" for path in self.related_paths
+        ):
+            raise ValueError(
+                "scope_shape=local-defect contradicts a same-semantics entry in related_paths: another entry "
+                "reaches the same failure class through the same boundary, so claim shared-enforcement-point or "
+                "drop the entry."
+            )
+
+        return self
 
 
 class CweMapping(BaseModel):
@@ -252,7 +280,8 @@ class Narrative(BaseModel):
     parser rule, crypto check, or boundary materially affects the verdict; state reachable assets, verified
     controls, and concrete control limits separately.
     Use `scope_review` to record whether repair-relevant scope is local, shared, or unresolved and which control
-    point decides the outcome; list the related code sites that informed that judgment in `related_paths`.
+    point decides the outcome; list the related code sites that informed that judgment in
+    `scope_review.related_paths`.
     Use `cwe_mapping` only when a CWE mapping is justified; if `cwe_mapping.cwe_id` is present, also provide the
     matching `cwe_mapping.cwe_name` and a brief `cwe_mapping.cwe_rationale`.
     """
@@ -312,16 +341,6 @@ class Narrative(BaseModel):
     scope_review: ScopeReview = Field(
         description="Repair-relevant scope review for this narrative.",
     )
-    related_paths: list[RelatedPath] = Field(
-        default_factory=list,
-        max_length=5,
-        description=(
-            "Small checked set of code sites that materially informed the scope judgment; use it only for the "
-            "entries that changed, constrained, or clarified that judgment, not as a catch-all list of every "
-            "related vector. When the narrative names a mechanism rather than a cited location, check the boundary "
-            "that implements the mechanism before concluding `local-defect`."
-        ),
-    )
     cwe_mapping: CweMapping = Field(
         default_factory=CweMapping,
         description="Optional CWE mapping for this narrative.",
@@ -376,20 +395,6 @@ class Narrative(BaseModel):
                 "the outcome."
             )
 
-        # A `same-semantics` path says another entry reaches the same failure class through
-        # the same boundary, which is what a shared scope means. Claiming a local defect
-        # while listing one contradicts the label the mitigator reads.
-        # The reverse is deliberately not enforced: a shared boundary can be argued from
-        # sibling throws in the same file without listing a same-semantics path.
-        if self.scope_review.scope_shape == "local-defect" and any(
-            path.relationship == "same-semantics" for path in self.related_paths
-        ):
-            raise ValueError(
-                "scope_review.scope_shape=local-defect contradicts a same-semantics related path: another entry "
-                "reaches the same failure class through the same boundary, so claim shared-enforcement-point or "
-                "drop the entry."
-            )
-
         return self
 
 
@@ -432,6 +437,10 @@ class AnalysisOutput(BaseModel):
         max_length=5,
         description="Evidence-grounded narratives considered by the analyzer, ordered by `priority` where `1` is highest, with at most five total narratives.",
     )
+
+    model_config = {
+        "extra": "forbid",
+    }
 
     @model_validator(mode="after")
     def validate_result(self) -> AnalysisOutput:

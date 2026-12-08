@@ -113,14 +113,14 @@ test('view utils keep narrative scope decisions visible', () => {
       scope_review: {
         scope_shape: 'local-defect',
         outcome_deciding_control_point: 'path.join(EXPORT_ROOT, file)',
-        scope_analysis: 'Only this route builds an export path.'
-      },
-      related_paths: [
-        {
-          label: 'src/server.ts route mounting',
-          relationship: 'different-semantics'
-        }
-      ]
+        scope_analysis: 'Only this route builds an export path.',
+        related_paths: [
+          {
+            label: 'src/server.ts route mounting',
+            relationship: 'different-semantics'
+          }
+        ]
+      }
     }
   ])
   const rendered = lines.join('\n')
