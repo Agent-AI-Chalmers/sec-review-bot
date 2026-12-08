@@ -236,13 +236,13 @@ def test_analysis_narrative_rendering_keeps_scope_decisions_visible() -> None:
                     "scope_shape": "local-defect",
                     "outcome_deciding_control_point": "path.join(EXPORT_ROOT, file)",
                     "scope_analysis": "Only this route builds an export path.",
+                    "related_paths": [
+                        {
+                            "label": "src/server.ts route mounting",
+                            "relationship": "different-semantics",
+                        }
+                    ],
                 },
-                "related_paths": [
-                    {
-                        "label": "src/server.ts route mounting",
-                        "relationship": "different-semantics",
-                    }
-                ],
             }
         ]
     )

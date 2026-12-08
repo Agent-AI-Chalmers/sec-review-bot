@@ -224,7 +224,7 @@ def _narrative_body_lines(item: dict[str, Any]) -> list[str]:
             *_string_list_section("Proof gaps", support_review.get("proof_gaps")),
             *_control_review_section(item.get("control_review")),
             *_scope_analysis_section(scope_review),
-            *_related_paths_section(item.get("related_paths")),
+            *_related_paths_section(scope_review.get("related_paths")),
         ]
     )
 

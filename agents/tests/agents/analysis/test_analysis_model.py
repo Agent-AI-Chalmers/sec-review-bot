@@ -1,6 +1,7 @@
 from typing import Any
 
 import pytest
+from pydantic import ValidationError
 
 from sec_review_agents.agents.analysis.model import (
     AnalysisOutput,
@@ -175,14 +176,18 @@ def test_local_scope_rejects_a_same_semantics_related_path() -> None:
         "locations": [{"file": "a.py", "line": 1}],
     }
 
-    with pytest.raises(ValueError, match="contradicts a same-semantics related path"):
+    with pytest.raises(
+        ValueError, match="contradicts a same-semantics entry in related_paths"
+    ):
         Narrative.model_validate(
             {
                 **base,
-                "scope_review": scope_review(scope_shape="local-defect"),
-                "related_paths": [
-                    {"label": "sibling throw", "relationship": "same-semantics"}
-                ],
+                "scope_review": scope_review(
+                    scope_shape="local-defect",
+                    related_paths=[
+                        {"label": "sibling throw", "relationship": "same-semantics"}
+                    ],
+                ),
             }
         )
 
@@ -219,7 +224,7 @@ def test_narrative_control_review_defaults_and_accepts_aliases() -> None:
     assert default_narrative.flow_review.sink_facts == []
     assert default_narrative.support_review.supported_inferences == []
     assert default_narrative.support_review.proof_gaps == []
-    assert default_narrative.related_paths == []
+    assert default_narrative.scope_review.related_paths == []
     assert default_narrative.cwe_mapping.cwe_id is None
 
     narrative = Narrative.model_validate(
@@ -266,8 +271,10 @@ def test_narrative_nested_reviews_accept_aliases() -> None:
                 "scope_shape": "shared-enforcement-point",
                 "outcome_deciding_control_point": "shared helper",
                 "scope_analysis": "All three handlers reach the helper before dispatch.",
+                "related_paths": [
+                    {"label": "helper", "relationship": "same-semantics"}
+                ],
             },
-            "related_paths": [{"label": "helper", "relationship": "same-semantics"}],
             "cwe_mapping": {
                 "cwe_id": "CWE-918",
                 "cwe_name": "Server-Side Request Forgery",
@@ -384,11 +391,11 @@ def test_local_scope_accepts_related_paths_that_are_not_same_semantics() -> None
                 "scope_shape": "local-defect",
                 "outcome_deciding_control_point": "checkAccess",
                 "scope_analysis": "Only this handler consults the policy.",
+                "related_paths": [
+                    {"label": "other entry", "relationship": "different-semantics"},
+                    {"label": "unclear entry", "relationship": "unresolved"},
+                ],
             },
-            "related_paths": [
-                {"label": "other entry", "relationship": "different-semantics"},
-                {"label": "unclear entry", "relationship": "unresolved"},
-            ],
         }
     )
 
@@ -401,3 +408,15 @@ def test_scope_shape_defaults_to_unresolved() -> None:
 
     assert review.scope_shape == "unresolved"
     assert review.outcome_deciding_control_point is None
+
+
+def test_analysis_output_rejects_unknown_root_fields() -> None:
+    """A misplaced root field such as `cwe_mapping` was once dropped silently while the call passed."""
+    with pytest.raises(ValidationError, match="extra_forbidden"):
+        AnalysisOutput.model_validate(
+            {
+                "overview": "x",
+                "overall_verdict": "no-actionable-finding",
+                "cwe_mapping": {"cwe_id": "CWE-22"},
+            }
+        )
