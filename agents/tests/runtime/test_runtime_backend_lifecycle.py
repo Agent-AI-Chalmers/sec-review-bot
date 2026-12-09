@@ -468,7 +468,7 @@ async def test_managed_backend_cleanup_error_policy(
             await run()
         assert caught.value is body_error
     assert any(
-        record.exc_info is not None and record.exc_info[1] is cleanup_error
+        record.exc_info and record.exc_info[1] is cleanup_error
         for record in caplog.records
     )
     if async_cleanup:

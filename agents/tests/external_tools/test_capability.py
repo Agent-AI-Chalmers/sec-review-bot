@@ -6,7 +6,7 @@ and comparison tests own agent tool-selection and evidence-gathering behavior.
 
 import shlex
 import subprocess
-from collections.abc import AsyncIterator
+from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 from pathlib import Path
 from unittest.mock import patch
@@ -69,7 +69,7 @@ def _tools_image_available() -> bool:
 
 
 @asynccontextmanager
-async def _playwright_backend(case: ExternalToolCase, tmp_path: Path) -> AsyncIterator:
+async def _playwright_backend(case: ExternalToolCase, tmp_path: Path) -> AsyncGenerator:
     workspace = tmp_path / "workspace"
     materialize_external_tool_case_workspace(case, workspace)
     assert case.setup_path is not None

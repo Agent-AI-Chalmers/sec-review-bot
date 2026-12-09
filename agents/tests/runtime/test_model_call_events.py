@@ -88,7 +88,8 @@ class Model(BaseChatModel):
 
 
 async def invoke(node, path):
-    graph = StateGraph(State)
+    # ty cannot match TypedDict metadata to LangGraph's state protocol.
+    graph = StateGraph(State)  # ty: ignore[invalid-argument-type]
     graph.add_node("work", node)
     graph.add_edge(START, "work")
     graph.add_edge("work", END)

@@ -561,7 +561,7 @@ def test_delivery_planning_done_response_requires_complete_workbench_state() -> 
     done_model = _delivery_planning_done_model(workbench_state)
 
     with pytest.raises(ValidationError):
-        done_model(done=True)
+        done_model.model_validate({"done": True})
 
     workbench_state.create_groups(
         groups=[
@@ -573,7 +573,7 @@ def test_delivery_planning_done_response_requires_complete_workbench_state() -> 
         ]
     )
 
-    done_response = done_model(done=True)
+    done_response = done_model.model_validate({"done": True})
     assert done_response.model_dump()["done"] is True
 
 

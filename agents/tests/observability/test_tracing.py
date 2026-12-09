@@ -98,7 +98,7 @@ def test_trace_context_rejects_blank_strings() -> None:
 
 def test_trace_context_rejects_non_strings() -> None:
     with pytest.raises(TypeError, match="must be str or None"):
-        bind_trace_context(run_id=1)  # pyright: ignore[reportArgumentType]
+        bind_trace_context(run_id=1)  # ty: ignore[invalid-argument-type]
 
 
 def test_tracing_excludes_duplicate_anthropic_sdk_spans(monkeypatch) -> None:
