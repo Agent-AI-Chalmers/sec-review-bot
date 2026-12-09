@@ -1,4 +1,5 @@
 import os
+from dataclasses import replace
 from pathlib import Path
 from unittest.mock import patch
 
@@ -70,6 +71,72 @@ def _base_toml() -> str:
         issue-analyzer = "anthropic_strong"
         issue-verifier = "google_gemini"
         """
+
+
+@pytest.mark.parametrize("provider", ["openai", "anthropic"])
+def test_config_rejects_api_version_for_unsupported_providers(
+    tmp_path: Path, provider: str
+) -> None:
+    config_path = _write_toml(
+        tmp_path,
+        f"""
+        [[deployments]]
+        name = "versioned"
+        model = "{provider}/example"
+        max_input_tokens = 1000
+        api_key = "key"
+        api_version = "v1"
+        """,
+    )
+    with (
+        patch.dict(
+            os.environ, {"MODEL_PROVIDERS_CONFIG_TOML": config_path}, clear=True
+        ),
+        pytest.raises(ValueError, match="api_version is only supported for Google"),
+    ):
+        build_chat_deployments()
+
+
+@pytest.mark.parametrize("provider", ["openai", "anthropic"])
+def test_factory_rejects_unsupported_api_version_without_config_loading(
+    tmp_path: Path, provider: str
+) -> None:
+    """Programmatic deployments must not bypass the provider-specific restriction."""
+    config_path = _write_toml(tmp_path, _base_toml())
+    with patch.dict(
+        os.environ, {"MODEL_PROVIDERS_CONFIG_TOML": config_path}, clear=True
+    ):
+        deployment = replace(
+            build_chat_deployments()[0],
+            model_id=f"{provider}/example",
+            api_version="v1",
+        )
+        with pytest.raises(
+            ValueError, match="api_version is only supported for Google"
+        ):
+            create_chat_model_from_deployment(deployment)
+
+
+def test_google_factory_preserves_configured_api_version(tmp_path: Path) -> None:
+    config_path = _write_toml(
+        tmp_path,
+        """
+        [[deployments]]
+        name = "google_versioned"
+        model = "google/gemini-2.5-pro"
+        max_input_tokens = 1000
+        api_key = "key"
+        api_version = "v1"
+        """,
+    )
+    with patch.dict(
+        os.environ, {"MODEL_PROVIDERS_CONFIG_TOML": config_path}, clear=True
+    ):
+        deployment = build_chat_deployments()[0]
+        model = create_chat_model_from_deployment(deployment)
+
+    assert isinstance(model, ChatGoogleGenerativeAI)
+    assert model.api_version == "v1"
 
 
 def test_multi_deployment_and_agent_selection_config(tmp_path: Path) -> None:

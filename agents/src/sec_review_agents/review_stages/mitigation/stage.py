@@ -1,6 +1,5 @@
 """Reusable mitigation stage runtime; workflows own review-specific prompts."""
 
-import tempfile
 from collections.abc import Callable
 from pathlib import Path
 
@@ -21,6 +20,7 @@ from sec_review_agents.review_stages.mitigation.result import (
 )
 from sec_review_agents.review_stages.trajectories import review_trajectory_outputs
 from sec_review_agents.runtime.backend_cleanup import amanaged_backend
+from sec_review_agents.runtime.blocking_io import run_blocking_io, temporary_directory
 from sec_review_agents.runtime.setup_bootstrap import (
     bootstrap_environment,
     record_bootstrap_result,
@@ -62,16 +62,16 @@ async def run_mitigation_stage(
     attempt_label = mitigation_attempt_label(retry_context)
     # The backend mounts both resources, so their lifetimes must cover backend
     # construction, graph construction, and the complete agent invocation.
-    with (
-        tempfile.TemporaryDirectory(prefix="sec-review-mitigation-") as tempdir,
+    async with (
+        temporary_directory(prefix="sec-review-mitigation-") as workspace_path,
         materialized_memory_view() as memory_path_view,
     ):
         reset_mitigation_attempt_artifacts(
             mitigator_artifacts_path=mitigator_artifacts_path,
             attempt_label=attempt_label,
         )
-        workspace_path = Path(tempdir)
-        restore_workspace_from_snapshot_tar(
+        await run_blocking_io(
+            restore_workspace_from_snapshot_tar,
             tar_path=workspace_snapshot_tar_path,
             destination_path=workspace_path,
         )
@@ -82,7 +82,9 @@ async def run_mitigation_stage(
             published_trajectory_path,
         )
         # Setup and the agent may move HEAD; delivery stays anchored to this seed.
-        baseline_commit = resolve_workspace_commit(workspace_path)
+        baseline_commit = await run_blocking_io(
+            resolve_workspace_commit, workspace_path
+        )
         config = build_backend_config(workspace_path)
         workspace_root = config.get("working_directory", "/workspace")
         if memory_path_view is not None:
@@ -112,8 +114,8 @@ async def run_mitigation_stage(
                 trajectory_paths=trajectory_paths,
                 memory_enabled=memory_path_view is not None,
             )
-        patch_artifact = build_committed_patch(
-            workspace_path, baseline_commit=baseline_commit
+        patch_artifact = await run_blocking_io(
+            build_committed_patch, workspace_path, baseline_commit=baseline_commit
         )
         persist_mitigation_patch(
             mitigator_artifacts_path,

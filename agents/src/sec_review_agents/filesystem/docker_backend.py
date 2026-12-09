@@ -148,12 +148,24 @@ class DockerSandboxBackend(BaseSandbox):
             return
         # Failed removal stays retryable; successful removal closes the backend even
         # when ownership normalization failed.
+        primary_error: BaseException | None = None
         try:
             await self._normalize_mount_ownership()
+        except BaseException as error:
+            primary_error = error
+            raise
         finally:
-            await asyncio.to_thread(self.container.close)
-            if self.container.closed:
-                self._closed = True
+            try:
+                await asyncio.to_thread(self.container.close)
+            except BaseException as cleanup_error:
+                if primary_error is None:
+                    raise
+                primary_error.add_note(
+                    f"Docker container cleanup also failed: {cleanup_error!r}"
+                )
+            finally:
+                if self.container.closed:
+                    self._closed = True
 
     @property
     def id(self) -> str:

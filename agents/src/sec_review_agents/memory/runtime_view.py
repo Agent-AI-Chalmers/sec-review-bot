@@ -1,18 +1,17 @@
 """Materialize the active Catalog memory tree for one agent invocation."""
 
-import tempfile
-from collections.abc import Generator
-from contextlib import contextmanager
-from pathlib import Path
+from collections.abc import AsyncGenerator
+from contextlib import asynccontextmanager
 from urllib.parse import urlparse
 
 from sec_review_agents.artifacts.reference import ArtifactReference
 from sec_review_agents.features import memory_consumption_enabled
 from sec_review_agents.filesystem.path_views import PathView, memory_view
+from sec_review_agents.runtime.blocking_io import run_blocking_io, temporary_directory
 
 
-@contextmanager
-def materialized_memory_view() -> Generator[PathView | None]:
+@asynccontextmanager
+async def materialized_memory_view() -> AsyncGenerator[PathView | None]:
     """Yield the active memory tree for one invocation, then remove it.
 
     Unlike bundled skills, memory is version-selected external input. The caller
@@ -32,7 +31,7 @@ def materialized_memory_view() -> Generator[PathView | None]:
     if catalog_client is None:
         yield None
         return
-    active = catalog_client.get_memory_tree()
+    active = await run_blocking_io(catalog_client.get_memory_tree)
     raw_reference = active.get("memory_tree_reference")
     if raw_reference is None:
         yield None
@@ -41,10 +40,11 @@ def materialized_memory_view() -> Generator[PathView | None]:
     if urlparse(reference.uri).scheme != "s3":
         raise ValueError("Catalog active memory must use an S3 artifact reference.")
 
-    with tempfile.TemporaryDirectory(prefix="sec-review-runtime-memory-") as tempdir:
-        content_root = materialize_memory_tree(
+    async with temporary_directory(prefix="sec-review-runtime-memory-") as temp_root:
+        content_root = await run_blocking_io(
+            materialize_memory_tree,
             reference,
-            destination=Path(tempdir) / "memory-tree",
+            destination=temp_root / "memory-tree",
         )
         yield memory_view(host_path=content_root)
 

@@ -20,7 +20,7 @@ export default function createViteConfig(): UserConfig {
               {
                 name: 'ui',
                 test: /node_modules[\\/](?:@mantine|@floating-ui)[\\/]/,
-                maxSize: 400_000,
+                // Size-based splitting of this group causes initialization errors.
                 priority: 10
               }
             ]

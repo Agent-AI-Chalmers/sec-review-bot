@@ -1,14 +1,16 @@
 import hashlib
-import tempfile
 from dataclasses import dataclass
 from datetime import timedelta
-from pathlib import Path
 from typing import Any, Literal
 
 from temporalio import activity, workflow
 
 from sec_review_agents.artifacts.reference import ArtifactReference
-from sec_review_agents.temporal.support import activity_retry_policy
+from sec_review_agents.runtime.blocking_io import run_blocking_io, temporary_directory
+from sec_review_agents.temporal.support import (
+    ACTIVITY_HEARTBEAT_TIMEOUT,
+    activity_retry_policy,
+)
 
 
 @dataclass(frozen=True)
@@ -160,7 +162,10 @@ async def prepare_memory_extraction(
         execution_archive_digest=reference.digest,
         unit_id=request.unit_id,
     )
-    for publication in catalog.list_extraction_publications(extraction_id):
+    publications = await run_blocking_io(
+        catalog.list_extraction_publications, extraction_id
+    )
+    for publication in publications:
         intent = publication["intent"]
         registration = intent["registration"]
         if (
@@ -177,18 +182,19 @@ async def prepare_memory_extraction(
             raise RuntimeError(
                 "Stored extraction publication provenance does not match the request."
             )
-        if s3_artifact_exists(
+        if await run_blocking_io(
+            s3_artifact_exists,
             ArtifactReference.from_mapping(
                 intent["registration"]["trajectory_reference"]
-            )
+            ),
         ):
-            catalog.confirm_extraction_publication(intent)
+            await run_blocking_io(catalog.confirm_extraction_publication, intent)
             return _registration_payload(intent)
         if publication["status"] == "selected":
             raise RuntimeError("Selected extraction publication artifact is missing.")
-    with tempfile.TemporaryDirectory(prefix="sec-review-extraction-input-") as tempdir:
-        temp_root = Path(tempdir)
-        materialized = materialize_archive_trajectory_unit(
+    async with temporary_directory(prefix="sec-review-extraction-input-") as temp_root:
+        materialized = await run_blocking_io(
+            materialize_archive_trajectory_unit,
             reference,
             run_id=request.run_id,
             unit_id=request.unit_id,
@@ -209,7 +215,8 @@ async def prepare_memory_extraction(
         )
         if preview.extractor_trajectory_path is None:
             raise RuntimeError("Memory extraction did not record its trajectory.")
-        local = build_memory_agent_trajectory(
+        local = await run_blocking_io(
+            build_memory_agent_trajectory,
             trajectory_path=preview.extractor_trajectory_path,
             output_dir=temp_root / "published-trajectories",
         )
@@ -235,11 +242,14 @@ async def prepare_memory_extraction(
             },
             "summary": preview.summary,
         }
-        catalog.reserve_extraction_publication(intent)
-        publish_immutable_s3_artifact(
-            local, key=key, description="memory extraction trajectory"
+        await run_blocking_io(catalog.reserve_extraction_publication, intent)
+        await run_blocking_io(
+            publish_immutable_s3_artifact,
+            local,
+            key=key,
+            description="memory extraction trajectory",
         )
-        catalog.confirm_extraction_publication(intent)
+        await run_blocking_io(catalog.confirm_extraction_publication, intent)
         return _registration_payload(intent)
 
 
@@ -332,10 +342,12 @@ def register_memory_extraction_activity(
 class MemoryExtractionWorkflow:
     @workflow.run
     async def run(self, request: MemoryExtractionRequest) -> dict[str, Any]:
+        activity_timeout = timedelta(seconds=request.timeout_seconds)
         prepared = await workflow.execute_activity(
             prepare_memory_extraction_activity,
             request,
-            schedule_to_close_timeout=timedelta(seconds=request.timeout_seconds),
+            schedule_to_close_timeout=activity_timeout,
+            heartbeat_timeout=min(ACTIVITY_HEARTBEAT_TIMEOUT, activity_timeout),
             retry_policy=activity_retry_policy(),
         )
         if prepared.kind == "disabled":
@@ -345,7 +357,7 @@ class MemoryExtractionWorkflow:
         return await workflow.execute_activity(
             register_memory_extraction_activity,
             prepared.registration_payload,
-            schedule_to_close_timeout=timedelta(seconds=request.timeout_seconds),
+            schedule_to_close_timeout=activity_timeout,
             retry_policy=activity_retry_policy(),
         )
 

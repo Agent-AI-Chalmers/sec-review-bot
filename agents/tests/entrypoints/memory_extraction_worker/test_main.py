@@ -4,6 +4,10 @@ from unittest.mock import AsyncMock
 import pytest
 
 from sec_review_agents.entrypoints.memory_extraction_worker import main as worker_module
+from sec_review_agents.temporal.activity_heartbeat import (
+    ACTIVITY_HEARTBEAT_INTERVAL,
+    ActivityHeartbeatInterceptor,
+)
 from sec_review_agents.workflows.memory.extraction import (
     MemoryExtractionWorkflow,
     prepare_memory_extraction_activity,
@@ -37,6 +41,10 @@ async def test_extraction_worker_owns_only_extraction_registration(monkeypatch) 
     monkeypatch.setattr(worker_module, "Worker", FakeWorker)
 
     await worker_module.run_worker()
+
+    assert len(captured["interceptors"]) == 1
+    assert isinstance(captured["interceptors"][0], ActivityHeartbeatInterceptor)
+    assert captured["max_heartbeat_throttle_interval"] == ACTIVITY_HEARTBEAT_INTERVAL
 
     assert captured["task_queue"] == "sec-review-memory-extraction"
     assert captured["workflows"] == [MemoryExtractionWorkflow]

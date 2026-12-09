@@ -1,6 +1,5 @@
 """Synthesize patches for combined deliveries."""
 
-import tempfile
 from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
@@ -20,6 +19,7 @@ from sec_review_agents.delivery_stages.model import (
     DeliveryEntry,
 )
 from sec_review_agents.runtime.backend_cleanup import amanaged_backend
+from sec_review_agents.runtime.blocking_io import run_blocking_io, temporary_directory
 from sec_review_agents.runtime.trajectories import remove_trajectories, trajectory_path
 from sec_review_agents.utils.files import (
     persist_text_artifact,
@@ -174,20 +174,22 @@ async def synthesize_combined_delivery_patch(
     system_prompt = build_patch_synthesis_system_prompt()
     delivery_artifacts_root = patch_synthesis_root / delivery_id
 
-    with tempfile.TemporaryDirectory(
+    async with temporary_directory(
         prefix=f"sec-review-patch-synthesis-{delivery_id}-"
-    ) as tempdir:
+    ) as workspace_path:
         reset_stage_attempt_artifacts(
             delivery_artifacts_root,
             filenames=("workspace.patch",),
         )
         remove_trajectories((trajectory_path(delivery_artifacts_root),))
-        workspace_path = Path(tempdir)
-        restore_workspace_from_snapshot_tar(
+        await run_blocking_io(
+            restore_workspace_from_snapshot_tar,
             tar_path=workspace_snapshot_tar_path,
             destination_path=workspace_path,
         )
-        baseline_commit = resolve_workspace_commit(workspace_path)
+        baseline_commit = await run_blocking_io(
+            resolve_workspace_commit, workspace_path
+        )
         backend = create_patch_synthesis_backend(
             workspace_root_path=workspace_path,
             workspace_writable=True,
@@ -203,8 +205,8 @@ async def synthesize_combined_delivery_patch(
                 trajectory_paths=(trajectory_path(delivery_artifacts_root),),
             )
 
-        patch_artifact = build_committed_patch(
-            workspace_path, baseline_commit=baseline_commit
+        patch_artifact = await run_blocking_io(
+            build_committed_patch, workspace_path, baseline_commit=baseline_commit
         )
         if not patch_artifact.file_changes:
             # The agent commits nothing when the cases' intents contradict; its

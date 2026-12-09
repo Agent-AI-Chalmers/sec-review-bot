@@ -1,4 +1,4 @@
-import { expect, test } from 'vitest'
+import { expect, test, vi } from 'vitest'
 
 import type { Pool } from 'pg'
 
@@ -62,6 +62,7 @@ test('extraction registration atomically stores its optional observation', async
     release: () => undefined
   }
   const pool = {
+    on: vi.fn(),
     connect: () => Promise.resolve(client),
     end: () => Promise.resolve()
   } as unknown as Pool
@@ -125,6 +126,7 @@ test('extraction replay compares the optional observation as part of identity', 
     release: () => undefined
   }
   const pool = {
+    on: vi.fn(),
     connect: () => Promise.resolve(client),
     end: () => Promise.resolve()
   } as unknown as Pool
@@ -174,6 +176,7 @@ test('learning commit records immutable history before moving the active pointer
     release: () => undefined
   }
   const pool = {
+    on: vi.fn(),
     connect: () => Promise.resolve(client),
     end: () => Promise.resolve()
   } as unknown as Pool
@@ -248,6 +251,7 @@ test('reorganization commit records history without consuming observations', asy
     release: () => undefined
   }
   const pool = {
+    on: vi.fn(),
     connect: () => Promise.resolve(client),
     end: () => Promise.resolve()
   } as unknown as Pool
@@ -309,6 +313,7 @@ test('an identical learning operation id replays the created version', async () 
     release: () => undefined
   }
   const pool = {
+    on: vi.fn(),
     connect: () => Promise.resolve(client),
     end: () => Promise.resolve()
   } as unknown as Pool
@@ -352,6 +357,7 @@ test('paused control rejects a new automatic version commit before active CAS', 
     release: () => undefined
   }
   const pool = {
+    on: vi.fn(),
     connect: () => Promise.resolve(client),
     end: () => Promise.resolve()
   } as unknown as Pool
@@ -398,6 +404,7 @@ test('manual edit commits without consuming observations', async () => {
     release: () => undefined
   }
   const pool = {
+    on: vi.fn(),
     connect: () => Promise.resolve(client),
     end: () => Promise.resolve()
   } as unknown as Pool
@@ -450,6 +457,7 @@ test('manual operation id replays identical content and rejects drift', async ()
     release: () => undefined
   }
   const pool = {
+    on: vi.fn(),
     connect: () => Promise.resolve(client),
     end: () => Promise.resolve()
   } as unknown as Pool
@@ -501,6 +509,7 @@ test('restore moves the active pointer without creating a version', async () => 
     release: () => undefined
   }
   const pool = {
+    on: vi.fn(),
     connect: () => Promise.resolve(client),
     end: () => Promise.resolve()
   } as unknown as Pool
@@ -542,6 +551,7 @@ test('control replay is checked under the lock and precedes version checks', asy
   // version its own first attempt advanced.
   const statements: string[] = []
   const pool = {
+    on: vi.fn(),
     connect: () =>
       Promise.resolve({
         query: (sql: string) => {
@@ -598,6 +608,7 @@ test('control replay is checked under the lock and precedes version checks', asy
 test('new control operation locks, checks, updates, and records the transition', async () => {
   const statements: string[] = []
   const pool = {
+    on: vi.fn(),
     connect: () =>
       Promise.resolve({
         query: (sql: string) => {

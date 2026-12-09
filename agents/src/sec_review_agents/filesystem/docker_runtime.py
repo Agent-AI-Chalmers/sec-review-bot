@@ -1,4 +1,5 @@
 import asyncio
+import re
 import shlex
 import shutil
 import subprocess
@@ -93,8 +94,17 @@ class DockerContainerResource:
                     working_directory=self.working_directory,
                     timeout_ms=self.timeout_ms,
                 )
-            except Exception:
-                self._remove_container()
+            except Exception as error:
+                try:
+                    self._remove_container()
+                except (
+                    OSError,
+                    RuntimeError,
+                    subprocess.TimeoutExpired,
+                ) as cleanup_error:
+                    error.add_note(
+                        f"Docker container cleanup also failed: {cleanup_error!r}"
+                    )
                 raise
             self._initialized = True
 
@@ -191,11 +201,32 @@ class DockerContainerResource:
         run_docker_command(args, timeout_ms=self.timeout_ms)
 
     def _remove_container(self) -> None:
-        run_docker_command(
+        result = run_docker_command(
             [default_docker_bin(), "rm", "-f", self.container_name],
             timeout_ms=self.timeout_ms,
             expect_success=False,
         )
+        if result.returncode == 0:
+            return
+        # A failed removal is safe only if Docker confirms the container is gone.
+        remaining = run_docker_command(
+            [
+                default_docker_bin(),
+                "container",
+                "ls",
+                "--all",
+                "--filter",
+                f"name=^/{re.escape(self.container_name)}$",
+                "--format",
+                "{{.Names}}",
+            ],
+            timeout_ms=self.timeout_ms,
+        )
+        if remaining.stdout.strip():
+            output = combine_command_output(result.stdout, result.stderr)
+            raise RuntimeError(
+                output or f"Failed to remove Docker container {self.container_name}."
+            )
 
 
 def create_docker_container_resource(

@@ -16,6 +16,7 @@ from sec_review_agents.review_stages.mitigation.result import MitigationStageRes
 from sec_review_agents.review_stages.record import build_review_record
 from sec_review_agents.runtime.runtime_config import RuntimeContext
 from sec_review_agents.temporal.support import (
+    ACTIVITY_HEARTBEAT_TIMEOUT,
     activity_retry_policy,
 )
 from sec_review_agents.utils.paths import required_path
@@ -102,24 +103,27 @@ def build_issue_two_stage_result_activity(
 class IssueTwoStageWorkflow:
     @workflow.run
     async def run(self, request: ReviewWorkflowRequest) -> dict[str, Any]:
+        activity_timeout = timedelta(seconds=request.timeout_seconds)
         prepared_input = request.prepared_input
         assert isinstance(prepared_input, PreparedIssueInput)
         analysis_result = await workflow.execute_activity(
             analyze_issue_activity,
             request,
-            schedule_to_close_timeout=timedelta(seconds=request.timeout_seconds),
+            schedule_to_close_timeout=activity_timeout,
+            heartbeat_timeout=min(ACTIVITY_HEARTBEAT_TIMEOUT, activity_timeout),
             retry_policy=activity_retry_policy(),
         )
         mitigation_result = await workflow.execute_activity(
             mitigate_issue_self_check_activity,
             args=[request, analysis_result],
-            schedule_to_close_timeout=timedelta(seconds=request.timeout_seconds),
+            schedule_to_close_timeout=activity_timeout,
+            heartbeat_timeout=min(ACTIVITY_HEARTBEAT_TIMEOUT, activity_timeout),
             retry_policy=activity_retry_policy(),
         )
         public_result = await workflow.execute_activity(
             build_issue_two_stage_result_activity,
             args=[analysis_result, mitigation_result],
-            schedule_to_close_timeout=timedelta(seconds=request.timeout_seconds),
+            schedule_to_close_timeout=activity_timeout,
             retry_policy=activity_retry_policy(),
         )
         artifact_root = required_path(
@@ -142,7 +146,7 @@ class IssueTwoStageWorkflow:
                     destination_scheme=request.post_processing.execution_archive_scheme,
                 )
             ],
-            schedule_to_close_timeout=timedelta(seconds=request.timeout_seconds),
+            schedule_to_close_timeout=activity_timeout,
             retry_policy=activity_retry_policy(),
         )
         return {

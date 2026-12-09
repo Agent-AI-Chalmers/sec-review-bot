@@ -41,10 +41,7 @@ test('runtime recordings show natural flat order with subagent and summary label
       await expect(summary.first()).toHaveAttribute('data-trajectory-role', 'human')
       await expect(summary.nth(1)).toHaveAttribute('data-trajectory-role', 'assistant')
       await expect(summary.nth(2)).toHaveAttribute('data-trajectory-role', 'human')
-      await summary
-        .first()
-        .getByRole('button', { name: /Message/ })
-        .click()
+      await summary.first().getByRole('button', { name: 'Message', exact: true }).click()
       await expect(summary.first()).toContainText('Context Extraction Assistant')
       await expect(summary.first()).not.toContainText('<primary_objective>')
       await summary.first().getByText('Source', { exact: true }).click()

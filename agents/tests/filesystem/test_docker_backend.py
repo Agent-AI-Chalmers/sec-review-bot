@@ -272,6 +272,7 @@ def test_start_container_injects_hostname_only_without_network(
     with (
         patch(
             "sec_review_agents.filesystem.docker_runtime.run_docker_command",
+            return_value=subprocess.CompletedProcess([], 0, "", ""),
         ) as run_command,
         patch("sec_review_agents.filesystem.docker_runtime.exec_shell"),
     ):
@@ -308,6 +309,7 @@ def test_start_container_marks_only_read_only_mounts_readonly(monkeypatch) -> No
     with (
         patch(
             "sec_review_agents.filesystem.docker_runtime.run_docker_command",
+            return_value=subprocess.CompletedProcess([], 0, "", ""),
         ) as run_command,
         patch("sec_review_agents.filesystem.docker_runtime.exec_shell"),
     ):
@@ -383,6 +385,7 @@ def test_container_resource_start_is_thread_safe() -> None:
         calls.append(args)
         if len(args) >= 2 and args[1] == "run":
             time.sleep(0.05)
+        return subprocess.CompletedProcess(args, 0, "", "")
 
     with patch(
         "sec_review_agents.filesystem.docker_runtime.run_docker_command",
@@ -1022,3 +1025,126 @@ def test_readonly_nested_route_overrides_writable_parent() -> None:
         backend.upload_files([("/tmp/reference/file", b"change")])[0].error
         == "permission_denied"
     )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("listing", ["test-container\n", None])
+async def test_nonzero_container_removal_keeps_cleanup_retryable(listing) -> None:
+    """A CLI failure, including failed absence checks, must not close either owner."""
+    backend = _backend(container_name="test-container")
+    backend.container._initialized = True
+    removal_failed = subprocess.CompletedProcess([], 1, "", "container removal denied")
+    listed = subprocess.CompletedProcess(
+        [],
+        0 if listing is not None else 1,
+        listing or "",
+        "" if listing is not None else "daemon unavailable",
+    )
+    removed = subprocess.CompletedProcess([], 0, "test-container\n", "")
+    with (
+        patch(
+            "sec_review_agents.filesystem.docker_runtime.subprocess.run",
+            side_effect=[removal_failed, listed, removed],
+        ) as run,
+        patch.object(backend, "_normalize_mount_ownership", new_callable=AsyncMock),
+    ):
+        with pytest.raises(RuntimeError):
+            await backend.aclose()
+        assert not backend._closed
+        assert not backend.container.closed
+        assert backend.container._initialized
+        await backend.aclose()
+    assert backend._closed
+    assert backend.container.closed
+    assert [call.args[0][1] for call in run.call_args_list] == ["rm", "container", "rm"]
+
+
+def test_failed_removal_of_absent_container_is_successful() -> None:
+    backend = _backend(container_name="test-container")
+    backend.container._initialized = True
+    with patch(
+        "sec_review_agents.filesystem.docker_runtime.subprocess.run",
+        side_effect=[
+            subprocess.CompletedProcess([], 1, "", "No such container: test-container"),
+            subprocess.CompletedProcess([], 0, "", ""),
+        ],
+    ) as run:
+        backend.container.close()
+        backend.container.close()
+    assert backend.container.closed
+    assert run.call_count == 2
+    assert run.call_args_list[1].args[0][1:] == [
+        "container",
+        "ls",
+        "--all",
+        "--filter",
+        "name=^/test\\-container$",
+        "--format",
+        "{{.Names}}",
+    ]
+
+
+@pytest.mark.asyncio
+async def test_nonzero_container_removal_reaches_cleanup_warning(caplog) -> None:
+    backend = _backend(container_name="test-container")
+    backend.container._initialized = True
+    with (
+        patch(
+            "sec_review_agents.filesystem.docker_runtime.subprocess.run",
+            side_effect=[
+                subprocess.CompletedProcess([], 1, "", "container removal denied"),
+                subprocess.CompletedProcess([], 0, "test-container\n", ""),
+            ],
+        ),
+        patch.object(backend, "_normalize_mount_ownership", new_callable=AsyncMock),
+    ):
+        await aclose_backend(backend)
+    assert not backend._closed
+    assert not backend.container.closed
+    assert any(
+        record.name == "sec_review_agents.runtime.backend_cleanup"
+        and record.levelname == "WARNING"
+        and record.exc_info is not None
+        and isinstance(record.exc_info[1], RuntimeError)
+        for record in caplog.records
+    )
+
+
+def test_start_failure_is_preserved_when_cleanup_also_fails() -> None:
+    container = _backend().container
+    primary = ValueError("startup failed")
+    cleanup = RuntimeError("removal failed")
+    with (
+        patch.object(container, "_remove_container", side_effect=[None, cleanup]),
+        patch.object(container, "_start_container", side_effect=primary),
+        pytest.raises(ValueError) as caught,
+    ):
+        container.ensure_started()
+    assert caught.value is primary
+    assert any(str(cleanup) in note for note in primary.__notes__)
+    assert not container.closed
+
+
+@pytest.mark.asyncio
+async def test_ownership_failure_is_preserved_when_container_removal_also_fails() -> (
+    None
+):
+    backend = _backend()
+    backend.container._initialized = True
+    primary = ValueError("ownership failed")
+    cleanup = RuntimeError("removal failed")
+    with (
+        patch.object(
+            backend,
+            "_normalize_mount_ownership",
+            new_callable=AsyncMock,
+            side_effect=primary,
+        ),
+        patch.object(backend.container, "_remove_container", side_effect=cleanup),
+        pytest.raises(ValueError) as caught,
+    ):
+        await backend.aclose()
+    assert caught.value is primary
+    assert any(str(cleanup) in note for note in primary.__notes__)
+    assert not backend._closed
+    assert not backend.container.closed

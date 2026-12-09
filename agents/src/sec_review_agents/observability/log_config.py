@@ -42,20 +42,22 @@ def _setup_logger() -> structlog.BoundLogger:
         structlog.processors.add_log_level,
         structlog.processors.TimeStamper(fmt="iso"),
         structlog.processors.StackInfoRenderer(),
-        structlog.processors.format_exc_info,
         structlog.processors.UnicodeDecoder(),
     ]
 
     is_dev = os.environ.get("AGENT_ENVIRONMENT", "dev").lower() == "dev"
     if is_dev:
         processors = shared_processors + [
+            structlog.processors.format_exc_info,
             _human_format_duration,
             # Keep dev logs human-readable but avoid ANSI escape sequences in file logs.
             structlog.dev.ConsoleRenderer(colors=False),
         ]
     else:
         processors = shared_processors + [
-            structlog.processors.dict_tracebacks,
+            structlog.processors.ExceptionRenderer(
+                structlog.tracebacks.ExceptionDictTransformer(show_locals=False)
+            ),
             structlog.processors.JSONRenderer(),
         ]
 

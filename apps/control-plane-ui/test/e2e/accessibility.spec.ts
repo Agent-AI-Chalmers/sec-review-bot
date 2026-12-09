@@ -31,11 +31,16 @@ test.beforeEach(async ({ fixtureRuntime }) => {
   )
 })
 
-test('runs list has no detectable WCAG A/AA violations', async ({ page }) => {
-  await openAuthenticatedRuns(page)
-  await expect(page.locator('tbody tr').first()).toBeVisible()
-  await expectNoAccessibilityViolations(page)
-})
+for (const theme of ['light', 'dark'] as const) {
+  test(`runs list and hovered parked queue meet WCAG A/AA in ${theme} theme`, async ({ page }) => {
+    await page.addInitScript((value) => localStorage.setItem('ui-theme', value), theme)
+    await openAuthenticatedRuns(page)
+    await expect(page.locator('tbody tr').first()).toBeVisible()
+    await expectNoAccessibilityViolations(page)
+    await page.locator('.parked-runs-summary-trigger').hover()
+    await expectNoAccessibilityViolations(page)
+  })
+}
 
 test('run detail has no detectable WCAG A/AA violations', async ({ page }) => {
   await openAuthenticatedRuns(page)

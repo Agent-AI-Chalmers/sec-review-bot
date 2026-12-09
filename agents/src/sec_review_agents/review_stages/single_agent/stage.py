@@ -1,6 +1,5 @@
 """Reusable single-agent repair stage runtime; workflows own review-specific prompts."""
 
-import tempfile
 from collections.abc import Callable
 from pathlib import Path
 
@@ -16,6 +15,7 @@ from sec_review_agents.review_stages.single_agent.result import (
     SingleAgentFixOutcome,
 )
 from sec_review_agents.runtime.backend_cleanup import amanaged_backend
+from sec_review_agents.runtime.blocking_io import run_blocking_io, temporary_directory
 from sec_review_agents.runtime.setup_bootstrap import (
     bootstrap_environment,
     record_bootstrap_result,
@@ -49,8 +49,8 @@ async def run_single_agent_stage(
 ) -> SingleAgentFixOutcome:
     # The backend mounts both resources, so their lifetimes must cover backend
     # construction, graph construction, and the complete agent invocation.
-    with (
-        tempfile.TemporaryDirectory(prefix="sec-review-single-agent-") as tempdir,
+    async with (
+        temporary_directory(prefix="sec-review-single-agent-") as workspace_path,
         materialized_memory_view() as memory_path_view,
     ):
         reset_stage_attempt_artifacts(
@@ -58,14 +58,16 @@ async def run_single_agent_stage(
             filenames=("workspace.patch",),
         )
         remove_trajectories((trajectory_path(single_agent_artifacts_path),))
-        workspace_path = Path(tempdir)
-        restore_workspace_from_snapshot_tar(
+        await run_blocking_io(
+            restore_workspace_from_snapshot_tar,
             tar_path=workspace_snapshot_tar_path,
             destination_path=workspace_path,
         )
         trajectory = trajectory_path(single_agent_artifacts_path)
         # Setup and the agent may move HEAD; delivery stays anchored to this seed.
-        baseline_commit = resolve_workspace_commit(workspace_path)
+        baseline_commit = await run_blocking_io(
+            resolve_workspace_commit, workspace_path
+        )
         config = build_backend_config(workspace_path)
         workspace_root = config.get("working_directory", "/workspace")
         if memory_path_view is not None:
@@ -97,8 +99,8 @@ async def run_single_agent_stage(
                 trajectory_paths=(trajectory,),
                 memory_enabled=memory_path_view is not None,
             )
-        patch_artifact = build_committed_patch(
-            workspace_path, baseline_commit=baseline_commit
+        patch_artifact = await run_blocking_io(
+            build_committed_patch, workspace_path, baseline_commit=baseline_commit
         )
         persist_text_artifact(
             single_agent_artifacts_path,

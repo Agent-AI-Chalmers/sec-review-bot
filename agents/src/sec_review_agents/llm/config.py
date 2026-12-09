@@ -229,6 +229,10 @@ def _build_chat_deployments_from_payload(
             else None
         )
         provider, _provider_model = split_provider_model(model_id)
+        if api_version is not None and provider != "google":
+            raise ValueError(
+                f"deployments[{index}].api_version is only supported for Google deployments"
+            )
         use_responses_api = item.get("use_responses_api")
         if "use_responses_api" in item:
             if not isinstance(use_responses_api, bool):
