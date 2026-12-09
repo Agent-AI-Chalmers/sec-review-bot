@@ -21,9 +21,9 @@ from tests.contract_fixtures import (
 
 
 def test_fixture_corpus_is_present() -> None:
-    assert (
-        contract_setup_declaration_files()
-    ), "expected shared setup-declaration fixtures"
+    assert contract_setup_declaration_files(), (
+        "expected shared setup-declaration fixtures"
+    )
 
 
 def test_manifest_classifies_every_corpus_file() -> None:

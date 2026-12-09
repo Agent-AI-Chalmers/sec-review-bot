@@ -22,9 +22,9 @@ class Exporter(SpanExporter):
         self.returned = output.with_suffix(".returned")
 
     def export(self, spans: Sequence[ReadableSpan]) -> SpanExportResult:
-        assert (
-            self.returned.exists()
-        ), "Export must not be forced before the review returns."
+        assert self.returned.exists(), (
+            "Export must not be forced before the review returns."
+        )
         self.output.write_text(str(len(spans)), encoding="utf-8")
         return SpanExportResult.SUCCESS
 

@@ -119,9 +119,9 @@ def test_shutdown_stops_worker_descendants(leader_exits, ignore_term) -> None:
         if leader_exits:
             process.wait(timeout=5)
         dev_workers._stop_worker_processes([process])
-        assert select.select([read_fd], [], [], 2)[
-            0
-        ], "worker descendant survived shutdown"
+        assert select.select([read_fd], [], [], 2)[0], (
+            "worker descendant survived shutdown"
+        )
         assert os.read(read_fd, 1) == b""
         assert process.poll() is not None
     finally:

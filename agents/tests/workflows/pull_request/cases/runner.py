@@ -150,9 +150,9 @@ def _narratives_accepted_by(
                 narrative, json.dumps(narrative, sort_keys=True), rule
             )
         ]
-        assert (
-            not offenders
-        ), f"a narrative matched forbidden {rule.label!r}: {offenders}"
+        assert not offenders, (
+            f"a narrative matched forbidden {rule.label!r}: {offenders}"
+        )
 
     return [
         narrative

@@ -93,9 +93,9 @@ async def test_repository_analyzer_codegraph_comparison_for_cross_file_ssti(
     assert not filesystem_only["toolUsage"]["usedCodeGraph"]
 
     assert with_codegraph["successfulCodeGraphReplies"] > 0
-    assert not (
-        source_workspace / ".codegraph"
-    ).exists(), "CodeGraph index must stay in the stage-owned workspace copy"
+    assert not (source_workspace / ".codegraph").exists(), (
+        "CodeGraph index must stay in the stage-owned workspace copy"
+    )
     print(
         json.dumps(
             {

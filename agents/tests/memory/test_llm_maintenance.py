@@ -135,9 +135,9 @@ async def test_llm_maintenance_preserves_lessons_and_routes_topics(
     ]
     assert len(lesson_topics) == 1, routed_text
     assert re.search(r"verif", routed_text, re.IGNORECASE), routed_text
-    assert re.search(
-        r"contradict|conflict|disagree", routed_text, re.IGNORECASE
-    ), routed_text
+    assert re.search(r"contradict|conflict|disagree", routed_text, re.IGNORECASE), (
+        routed_text
+    )
     assert re.search(
         r"confidence|certainty|reassess|re.?check", routed_text, re.IGNORECASE
     ), routed_text

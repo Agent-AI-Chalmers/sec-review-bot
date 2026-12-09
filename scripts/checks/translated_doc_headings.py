@@ -69,7 +69,7 @@ def translated_doc_paths(root: Path) -> list[Path]:
             stderr=subprocess.DEVNULL,
             text=True,
         )
-    except (OSError, subprocess.CalledProcessError):
+    except OSError, subprocess.CalledProcessError:
         return sorted(root.rglob("*.zh.md"))
 
     return sorted(

@@ -280,8 +280,7 @@ def _resolve_bundle_path(local_root: Path, value: str) -> Path:
         resolved_candidate.relative_to(resolved_root)
     except ValueError as error:
         raise ValueError(
-            "Input bundle manifest path must resolve within the input bundle: "
-            f"{value}"
+            f"Input bundle manifest path must resolve within the input bundle: {value}"
         ) from error
     return candidate
 

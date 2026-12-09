@@ -200,6 +200,6 @@ def _write_workspace_probe(backend: Any, label: str) -> None:
     )
     assert isinstance(container_path, str)
     execute_result = backend.execute(f"test -f {shlex.quote(container_path)}")
-    assert (
-        execute_result.exit_code == 0
-    ), f"expected Docker workspace probe to exist: {execute_result.output}"
+    assert execute_result.exit_code == 0, (
+        f"expected Docker workspace probe to exist: {execute_result.output}"
+    )

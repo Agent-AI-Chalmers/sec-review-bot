@@ -116,12 +116,12 @@ def test_activity_recovers_after_upload_and_loss_of_local_artifacts(
 
     result = publish_execution_archive_activity(request)
 
-    assert (
-        not root.exists()
-    ), "Recovery must not rebuild or recreate the lost worker directory."
-    assert result.unit_ids == (
-        "case-a",
-    ), "Empty units stay omitted without re-globbing local paths."
+    assert not root.exists(), (
+        "Recovery must not rebuild or recreate the lost worker directory."
+    )
+    assert result.unit_ids == ("case-a",), (
+        "Empty units stay omitted without re-globbing local paths."
+    )
     blob = next(iter(objects.values()))[0]
     reference = result.reference
     assert reference.digest == f"sha256:{hashlib.sha256(blob).hexdigest()}"
@@ -206,7 +206,9 @@ def test_recovery_does_not_rebuild_when_storage_is_uncertain_or_invalid(
     expected_error = (
         ClientError
         if fault in {"listing", "forbidden", "server_error"}
-        else TimeoutError if fault == "download" else ValueError
+        else TimeoutError
+        if fault == "download"
+        else ValueError
     )
     with pytest.raises(expected_error):
         publish_execution_archive_activity(request)

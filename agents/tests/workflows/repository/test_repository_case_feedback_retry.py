@@ -156,8 +156,9 @@ async def test_repository_case_verifier_exception_is_raised_for_activity_retry(
             verifier_artifacts_path=tmp_path / "verifier",
         )
 
-    assert load_prompt_resource("test-changes-policy/deny-boundary.md") in (
-        verifier.call_args.kwargs["system_prompt"]
+    assert (
+        load_prompt_resource("test-changes-policy/deny-boundary.md")
+        in (verifier.call_args.kwargs["system_prompt"])
     )
 
 
@@ -366,19 +367,17 @@ async def _run_case_workflow(state: _CaseWorkflowState) -> RepositoryCaseResult:
                 ],
                 activity_executor=executor,
             ):
-                request: RepositoryCaseReviewRequest = (
-                    RepositoryCaseReviewRequest.model_validate(
-                        {
-                            "run_id": "run-repo-case",
-                            "case_execution_input": repository_case_execution_input(
-                                "case-1"
-                            ),
-                            "cases_artifacts_path": "/tmp/cases",
-                            "published_trajectories_path": "/tmp/cases/case-1/trajectories",
-                            "timeout_seconds": 30,
-                            "runtime_context": {},
-                        }
-                    )
+                request: RepositoryCaseReviewRequest = RepositoryCaseReviewRequest.model_validate(
+                    {
+                        "run_id": "run-repo-case",
+                        "case_execution_input": repository_case_execution_input(
+                            "case-1"
+                        ),
+                        "cases_artifacts_path": "/tmp/cases",
+                        "published_trajectories_path": "/tmp/cases/case-1/trajectories",
+                        "timeout_seconds": 30,
+                        "runtime_context": {},
+                    }
                 )
                 return await env.client.execute_workflow(
                     RepositoryCaseReviewWorkflow.run,

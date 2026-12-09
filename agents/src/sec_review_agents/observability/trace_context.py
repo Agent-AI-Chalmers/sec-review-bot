@@ -28,8 +28,7 @@ def bind_trace_context(**context_labels: str | None) -> Token[dict[str, str] | N
     for key, value in context_labels.items():
         if value is not None and not isinstance(value, str):
             raise TypeError(
-                "Trace context value must be str or None, "
-                f"got {type(value).__name__}."
+                f"Trace context value must be str or None, got {type(value).__name__}."
             )
         normalized = _normalized_context_value(value)
         if normalized is not None:

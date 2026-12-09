@@ -57,7 +57,7 @@ Checks:
 ```bash
 uv sync --group dev
 uv run ruff check .
-uv run black --check .
+uv run ruff format --check .
 uv run ty check . --error-on-warning
 uv run python -m pytest
 ```

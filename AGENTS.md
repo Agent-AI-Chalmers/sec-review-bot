@@ -84,7 +84,7 @@ Run them from `agents/`, and prefer `uv run ...` so the local `.venv` and packag
 
 ```bash
 uv run ruff check .
-uv run black --check .
+uv run ruff format --check .
 uv run ty check . --error-on-warning
 uv run python -m pytest
 ```
@@ -130,7 +130,7 @@ Run the repository script checks from `scripts/`, using the agents project expli
 
 ```bash
 uv --project ../agents run ruff check .
-uv --project ../agents run black --check .
+uv --project ../agents run ruff format --config ../agents/pyproject.toml --check .
 python -m compileall -q .
 ```
 

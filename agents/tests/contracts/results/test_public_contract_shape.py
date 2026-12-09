@@ -80,9 +80,9 @@ def assert_matches_contract_schema(
         key=lambda error: list(error.path),
     )
 
-    assert (
-        errors == []
-    ), f"{schema_name} validation failed:\n{format_schema_errors(errors)}"
+    assert errors == [], (
+        f"{schema_name} validation failed:\n{format_schema_errors(errors)}"
+    )
 
 
 def test_pull_request_result_public_shape() -> None:

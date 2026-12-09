@@ -39,7 +39,6 @@ updates:
       python-tooling:
         patterns:
           - 'ruff'
-          - 'black'
           - 'boto3-stubs'
           - 'botocore-stubs'
           - 'mypy-boto3-*'

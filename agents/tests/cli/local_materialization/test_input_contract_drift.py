@@ -23,6 +23,6 @@ def test_local_input_adapters_only_send_run_level_artifact_roots() -> None:
     for relative_path in LOCAL_INPUT_ADAPTERS:
         source = (AGENTS_ROOT / relative_path).read_text(encoding="utf-8")
         for key in STAGE_ARTIFACT_PATH_KEYS:
-            assert (
-                key not in source
-            ), f"{relative_path} must not materialize agents stage artifact field {key}"
+            assert key not in source, (
+                f"{relative_path} must not materialize agents stage artifact field {key}"
+            )
