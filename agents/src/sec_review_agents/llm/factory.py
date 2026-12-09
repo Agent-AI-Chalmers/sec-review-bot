@@ -63,8 +63,6 @@ def _build_openai_chat_model(
         kwargs["streaming"] = True
     if deployment.api_base:
         kwargs["base_url"] = deployment.api_base
-    if deployment.api_version:
-        kwargs["api_version"] = deployment.api_version
     if timeout_seconds is not None and timeout_seconds > 0:
         kwargs["timeout"] = timeout_seconds
     if deployment.thinking_mode:
@@ -134,6 +132,8 @@ def _build_google_chat_model(
         kwargs["timeout"] = timeout_seconds
     if deployment.api_base:
         kwargs["base_url"] = deployment.api_base
+    if deployment.api_version:
+        kwargs["api_version"] = deployment.api_version
     return ChatGoogleGenerativeAI(**kwargs)
 
 
@@ -144,6 +144,11 @@ def create_chat_model_from_deployment(
     max_retries: int | None = None,
 ):
     provider, provider_model = split_provider_model(deployment.model_id)
+    if deployment.api_version and provider != "google":
+        raise ValueError(
+            f"Deployment '{deployment.deployment_name}' api_version is only supported "
+            "for Google deployments."
+        )
     effective_timeout_seconds = (
         timeout_seconds
         if timeout_seconds is not None
