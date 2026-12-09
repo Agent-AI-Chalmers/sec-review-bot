@@ -12,6 +12,10 @@ from sec_review_agents.entrypoints.memory_maintenance_worker.workflows import (
     ACTIVITIES,
     WORKFLOWS,
 )
+from sec_review_agents.temporal.activity_heartbeat import (
+    ACTIVITY_HEARTBEAT_INTERVAL,
+    ActivityHeartbeatInterceptor,
+)
 from sec_review_agents.temporal.config import DEFAULT_MEMORY_MAINTENANCE_TASK_QUEUE
 from sec_review_agents.temporal.worker_runtime import connect_worker_client
 from sec_review_agents.utils.env import int_env
@@ -37,6 +41,8 @@ async def run_worker() -> None:
             task_queue=DEFAULT_MEMORY_MAINTENANCE_TASK_QUEUE,
             workflows=WORKFLOWS,
             activities=ACTIVITIES,
+            interceptors=[ActivityHeartbeatInterceptor()],
+            max_heartbeat_throttle_interval=ACTIVITY_HEARTBEAT_INTERVAL,
             activity_executor=executor,
             max_concurrent_activities=max_concurrent_activities,
         )

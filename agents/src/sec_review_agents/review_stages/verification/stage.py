@@ -1,6 +1,5 @@
 """Reusable verification stage runtime; workflows own review-specific prompts."""
 
-import tempfile
 from collections.abc import Callable
 from pathlib import Path
 
@@ -22,6 +21,7 @@ from sec_review_agents.review_stages.verification.result import (
     build_verification_stage_result,
 )
 from sec_review_agents.runtime.backend_cleanup import amanaged_backend
+from sec_review_agents.runtime.blocking_io import run_blocking_io, temporary_directory
 from sec_review_agents.runtime.setup_bootstrap import (
     bootstrap_environment,
     record_bootstrap_result,
@@ -56,8 +56,8 @@ async def run_verification_stage(
 ) -> VerificationStageResult:
     # The backend mounts both resources, so their lifetimes must cover backend
     # construction, graph construction, and the complete agent invocation.
-    with (
-        tempfile.TemporaryDirectory(prefix="sec-review-verifier-") as tempdir,
+    async with (
+        temporary_directory(prefix="sec-review-verifier-") as workspace_path,
         materialized_memory_view() as memory_path_view,
     ):
         trajectory_paths = review_trajectory_outputs(
@@ -67,12 +67,12 @@ async def run_verification_stage(
             published_trajectory_path,
         )
 
-        workspace_path = Path(tempdir)
-        restore_workspace_from_snapshot_tar(
+        await run_blocking_io(
+            restore_workspace_from_snapshot_tar,
             tar_path=workspace_snapshot_tar_path,
             destination_path=workspace_path,
         )
-        apply_workspace_patch(workspace_path, workspace_patch)
+        await run_blocking_io(apply_workspace_patch, workspace_path, workspace_patch)
         config = build_backend_config(workspace_path)
         workspace_root = config.get("working_directory", "/workspace")
         if memory_path_view is not None:

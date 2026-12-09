@@ -17,6 +17,7 @@ from sec_review_agents.filesystem.path_views import writable_memory_view
 from sec_review_agents.llm.factory import create_chat_model
 from sec_review_agents.resources.loader import load_prompt_resource
 from sec_review_agents.runtime.backend_cleanup import amanaged_backend
+from sec_review_agents.runtime.blocking_io import run_blocking_io
 
 
 @dataclass(frozen=True)
@@ -88,7 +89,8 @@ async def maintain_memory_tree(
     reorganization: bool = False,
 ) -> MemoryMaintenanceResult:
     """Generate a candidate memory tree from explicit immutable inputs."""
-    prompt_observations = _prepare_worktree(
+    prompt_observations = await run_blocking_io(
+        _prepare_worktree,
         base_memory_tree=base_memory_tree,
         observations=observations,
         worktree_root=worktree_root,

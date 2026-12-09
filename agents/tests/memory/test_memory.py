@@ -503,7 +503,8 @@ def test_writable_memory_view_allows_memory_writes(tmp_path: Path) -> None:
     assert route.writable
 
 
-def test_materialized_memory_view_is_scoped_to_one_invocation(
+@pytest.mark.asyncio
+async def test_materialized_memory_view_is_scoped_to_one_invocation(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -541,16 +542,16 @@ def test_materialized_memory_view_is_scoped_to_one_invocation(
             "sec_review_agents.memory.memory_tree_artifact.materialize_memory_tree",
             side_effect=fake_materialize,
         ),
-        materialized_memory_view() as path_view,
     ):
-        assert path_view is not None
-        assert path_view.host_path is not None
-        materialized_root = path_view.host_path.parent
-        assert path_view.agent_path == "/memory"
-        assert (path_view.host_path / "MEMORY.md").read_text(
-            encoding="utf-8"
-        ) == "# Coordinated\n"
-        assert materialized_root.exists()
+        async with materialized_memory_view() as path_view:
+            assert path_view is not None
+            assert path_view.host_path is not None
+            materialized_root = path_view.host_path.parent
+            assert path_view.agent_path == "/memory"
+            assert (path_view.host_path / "MEMORY.md").read_text(
+                encoding="utf-8"
+            ) == "# Coordinated\n"
+            assert materialized_root.exists()
 
     assert not materialized_root.exists()
     assert len(materialize_calls) == 1
@@ -558,14 +559,15 @@ def test_materialized_memory_view_is_scoped_to_one_invocation(
     assert materialize_calls[0][1].name == "memory-tree"
 
 
-def test_materialized_memory_view_is_absent_without_catalog(
+@pytest.mark.asyncio
+async def test_materialized_memory_view_is_absent_without_catalog(
     monkeypatch,
 ) -> None:
     monkeypatch.setenv(AGENT_MEMORY_CONSUMPTION_ENABLED_ENV, "true")
     monkeypatch.delenv("AGENT_MEMORY_CATALOG_URL", raising=False)
     monkeypatch.delenv("AGENT_MEMORY_CATALOG_TOKEN", raising=False)
 
-    with materialized_memory_view() as path_view:
+    async with materialized_memory_view() as path_view:
         assert path_view is None
 
 

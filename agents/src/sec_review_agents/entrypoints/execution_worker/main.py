@@ -9,6 +9,10 @@ from sec_review_agents.entrypoints.execution_worker.workflows import (
     ACTIVITIES,
     WORKFLOWS,
 )
+from sec_review_agents.temporal.activity_heartbeat import (
+    ACTIVITY_HEARTBEAT_INTERVAL,
+    ActivityHeartbeatInterceptor,
+)
 from sec_review_agents.temporal.config import (
     DEFAULT_EXECUTION_TASK_QUEUE,
 )
@@ -34,6 +38,8 @@ async def run_worker() -> None:
             task_queue=task_queue,
             workflows=WORKFLOWS,
             activities=ACTIVITIES,
+            interceptors=[ActivityHeartbeatInterceptor()],
+            max_heartbeat_throttle_interval=ACTIVITY_HEARTBEAT_INTERVAL,
             activity_executor=executor,
             max_concurrent_activities=max_concurrent_activities,
         )

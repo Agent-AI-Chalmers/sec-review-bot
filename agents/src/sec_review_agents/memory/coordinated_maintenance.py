@@ -33,6 +33,7 @@ from sec_review_agents.memory.trajectory_artifact import (
 from sec_review_agents.memory.version_commit_input import (
     MemoryTreeVersionCommitInput,
 )
+from sec_review_agents.runtime.blocking_io import run_blocking_io
 from sec_review_agents.runtime.trajectories import trajectory_path
 
 MemoryVersionSourceKind = Literal["learning", "reorganization"]
@@ -178,7 +179,8 @@ async def prepare_coordinated_memory_learning(
     deployment: str | None = None,
 ) -> MemoryTreeVersionCommitInput | None:
     """Run learning and publish immutable inputs for a later commit."""
-    recovered = _recover_publication(
+    recovered = await run_blocking_io(
+        _recover_publication,
         catalog_client=catalog_client,
         operation_id=operation_id,
         source_kind="learning",
@@ -186,7 +188,9 @@ async def prepare_coordinated_memory_learning(
     if recovered is not None:
         return recovered
 
-    learning_input = catalog_client.get_learning_input(limit=batch_size)
+    learning_input = await run_blocking_io(
+        catalog_client.get_learning_input, limit=batch_size
+    )
     if learning_input is None:
         return None
 
@@ -228,7 +232,8 @@ async def prepare_coordinated_memory_learning(
                 raise ValueError(
                     "Catalog active memory must use an S3 artifact reference."
                 )
-            base_memory_tree = materialize_memory_tree(
+            base_memory_tree = await run_blocking_io(
+                materialize_memory_tree,
                 active_reference,
                 destination=temp_root / "active-memory-tree",
             )
@@ -268,7 +273,8 @@ async def prepare_coordinated_memory_learning(
             maintainer_trajectory_path=maintainer_trajectory_path,
             deployment=deployment,
         )
-        return _publish_candidate(
+        return await run_blocking_io(
+            _publish_candidate,
             catalog_client=catalog_client,
             operation_id=operation_id,
             expected_active_version=expected_active_version,
@@ -288,7 +294,8 @@ async def prepare_coordinated_memory_reorganization(
     deployment: str | None = None,
 ) -> CoordinatedReorganizationResult:
     """Reorganize the active memory without consuming observations."""
-    recovered = _recover_publication(
+    recovered = await run_blocking_io(
+        _recover_publication,
         catalog_client=catalog_client,
         operation_id=operation_id,
         source_kind="reorganization",
@@ -299,7 +306,7 @@ async def prepare_coordinated_memory_reorganization(
             summary="Recovered prepared reorganization version.",
         )
 
-    active_memory = catalog_client.get_memory_tree()
+    active_memory = await run_blocking_io(catalog_client.get_memory_tree)
     expected_active_version = active_memory.get("version")
     if (
         not isinstance(expected_active_version, int)
@@ -324,7 +331,8 @@ async def prepare_coordinated_memory_reorganization(
         prefix="sec-review-coordinated-memory-reorganization-"
     ) as tempdir:
         temp_root = Path(tempdir)
-        active_memory_tree = materialize_memory_tree(
+        active_memory_tree = await run_blocking_io(
+            materialize_memory_tree,
             active_reference,
             destination=temp_root / "active-memory-tree",
         )
@@ -346,7 +354,8 @@ async def prepare_coordinated_memory_reorganization(
             deployment=deployment,
             reorganization=True,
         )
-        candidate_tree = build_memory_tree_artifact(
+        candidate_tree = await run_blocking_io(
+            build_memory_tree_artifact,
             memory_content_root=result.memory_tree_path,
             output_dir=temp_root / "candidate-check",
         )
@@ -355,7 +364,8 @@ async def prepare_coordinated_memory_reorganization(
                 commit_input=None,
                 summary="Reorganization produced no memory changes.",
             )
-        commit_input = _publish_candidate(
+        commit_input = await run_blocking_io(
+            _publish_candidate,
             catalog_client=catalog_client,
             operation_id=operation_id,
             expected_active_version=expected_active_version,

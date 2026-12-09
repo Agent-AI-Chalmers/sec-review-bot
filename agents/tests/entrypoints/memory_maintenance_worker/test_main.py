@@ -6,6 +6,10 @@ import pytest
 from sec_review_agents.entrypoints.memory_maintenance_worker import (
     main as worker_module,
 )
+from sec_review_agents.temporal.activity_heartbeat import (
+    ACTIVITY_HEARTBEAT_INTERVAL,
+    ActivityHeartbeatInterceptor,
+)
 from sec_review_agents.workflows.memory.maintenance import (
     MemoryMaintenanceWorkflow,
     commit_memory_tree_version_activity,
@@ -49,6 +53,10 @@ async def test_maintenance_worker_owns_maintenance_registration_and_schedule(
     )
 
     await worker_module.run_worker()
+
+    assert len(captured["interceptors"]) == 1
+    assert isinstance(captured["interceptors"][0], ActivityHeartbeatInterceptor)
+    assert captured["max_heartbeat_throttle_interval"] == ACTIVITY_HEARTBEAT_INTERVAL
 
     assert captured["task_queue"] == "sec-review-memory-maintenance"
     assert captured["workflows"] == [MemoryMaintenanceWorkflow]

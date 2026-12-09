@@ -20,6 +20,10 @@ from sec_review_agents.scan_stages.discovery.result import (
     DiscoveryChunkResult,
     DiscoveryResult,
 )
+from sec_review_agents.temporal.activity_heartbeat import (
+    ACTIVITY_HEARTBEAT_INTERVAL,
+    ActivityHeartbeatInterceptor,
+)
 from sec_review_agents.workflows.repository.workflow import RepositoryDiscoveryWorkflow
 from sec_review_agents.workflows.review_request import ReviewWorkflowRequest
 from tests.prepared_input_fixtures import prepared_repository_input
@@ -33,6 +37,7 @@ async def test_workflow_window_cleanup_has_stable_cancel_order_and_replays(
 ) -> None:
     """Cancellation emits durable commands, so cleanup order is part of replay correctness."""
     started = [asyncio.Event() for _ in range(3)]
+    finalized = [asyncio.Event() for _ in range(3)]
     fail = asyncio.Event()
 
     @activity.defn(name="build_repository_discovery_manifest_activity")
@@ -63,12 +68,14 @@ async def test_workflow_window_cleanup_has_stable_cancel_order_and_replays(
     ) -> DiscoveryChunkResult:
         index = int(chunk.chunk_id.split("-")[1])
         started[index].set()
-        if index == 1 and outcome == "failure":
-            await fail.wait()
-            raise ApplicationError("Chunk failed.", non_retryable=True)
-        while True:
-            activity.heartbeat()
-            await asyncio.sleep(0.01)
+        try:
+            if index == 1 and outcome == "failure":
+                await fail.wait()
+                raise ApplicationError("Chunk failed.", non_retryable=True)
+            await asyncio.Event().wait()
+            raise AssertionError("An interrupted scan must not finish normally.")
+        finally:
+            finalized[index].set()
 
     @activity.defn(name="build_repository_discovery_result_activity")
     async def result(
@@ -83,7 +90,8 @@ async def test_workflow_window_cleanup_has_stable_cancel_order_and_replays(
             task_queue="window-cleanup-replay",
             workflows=[RepositoryDiscoveryWorkflow],
             activities=[manifest, scan, result],
-            default_heartbeat_throttle_interval=timedelta(milliseconds=10),
+            interceptors=[ActivityHeartbeatInterceptor()],
+            max_heartbeat_throttle_interval=ACTIVITY_HEARTBEAT_INTERVAL,
         ),
     ):
         handle = await env.client.start_workflow(
@@ -107,6 +115,9 @@ async def test_workflow_window_cleanup_has_stable_cancel_order_and_replays(
         with pytest.raises(WorkflowFailureError):
             await asyncio.wait_for(handle.result(), timeout=10)
         assert not started[2].is_set()
+        await asyncio.wait_for(
+            asyncio.gather(*(event.wait() for event in finalized[:2])), timeout=10
+        )
         history = await handle.fetch_history()
         scheduled_chunks: dict[int, str] = {}
         cancelled: list[str] = []
@@ -117,6 +128,10 @@ async def test_workflow_window_cleanup_has_stable_cancel_order_and_replays(
                     scheduled.activity_type.name
                     == "scan_repository_discovery_chunk_activity"
                 ):
+                    assert scheduled.HasField("heartbeat_timeout")
+                    assert scheduled.heartbeat_timeout.ToTimedelta() <= timedelta(
+                        seconds=30
+                    )
                     decoded = await env.client.data_converter.decode(
                         [scheduled.input.payloads[2]], [DiscoveryChunk]
                     )

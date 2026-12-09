@@ -4,6 +4,7 @@ from temporalio import activity
 from temporalio.common import RetryPolicy
 
 ACTIVITY_RETRY_MAXIMUM_ATTEMPTS = 3
+ACTIVITY_HEARTBEAT_TIMEOUT = timedelta(minutes=1)
 
 
 def activity_retry_policy() -> RetryPolicy:

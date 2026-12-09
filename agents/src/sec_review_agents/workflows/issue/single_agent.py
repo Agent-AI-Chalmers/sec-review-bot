@@ -23,6 +23,7 @@ from sec_review_agents.runtime.runtime_config import (
     runtime_workspace_path,
 )
 from sec_review_agents.temporal.support import (
+    ACTIVITY_HEARTBEAT_TIMEOUT,
     activity_retry_policy,
 )
 from sec_review_agents.utils.paths import required_path
@@ -154,16 +155,18 @@ def build_issue_single_agent_result_activity(
 class IssueSingleAgentWorkflow:
     @workflow.run
     async def run(self, request: ReviewWorkflowRequest) -> dict[str, Any]:
+        activity_timeout = timedelta(seconds=request.timeout_seconds)
         result = await workflow.execute_activity(
             run_issue_single_agent_activity,
             args=[request],
-            schedule_to_close_timeout=timedelta(seconds=request.timeout_seconds),
+            schedule_to_close_timeout=activity_timeout,
+            heartbeat_timeout=min(ACTIVITY_HEARTBEAT_TIMEOUT, activity_timeout),
             retry_policy=activity_retry_policy(),
         )
         public_result = await workflow.execute_activity(
             build_issue_single_agent_result_activity,
             args=[request, result],
-            schedule_to_close_timeout=timedelta(seconds=request.timeout_seconds),
+            schedule_to_close_timeout=activity_timeout,
             retry_policy=activity_retry_policy(),
         )
         artifact_root = required_path(
@@ -186,7 +189,7 @@ class IssueSingleAgentWorkflow:
                     destination_scheme=request.post_processing.execution_archive_scheme,
                 )
             ],
-            schedule_to_close_timeout=timedelta(seconds=request.timeout_seconds),
+            schedule_to_close_timeout=activity_timeout,
             retry_policy=activity_retry_policy(),
         )
         return {

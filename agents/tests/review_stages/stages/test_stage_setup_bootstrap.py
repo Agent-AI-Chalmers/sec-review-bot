@@ -147,15 +147,15 @@ async def test_stage_assembles_invocation_mounts(
     tmp_path: Path, with_memory: bool
 ) -> None:
     """Memory reaches backend creation without entering the layout callback."""
-    from contextlib import contextmanager
+    from contextlib import asynccontextmanager
 
     from sec_review_agents.filesystem.path_views import memory_view, workspace_view
 
     memory_root = tmp_path / "memory"
     closed: list[bool] = []
 
-    @contextmanager
-    def materialize():
+    @asynccontextmanager
+    async def materialize():
         memory_root.mkdir()
         try:
             yield memory_view(host_path=memory_root) if with_memory else None

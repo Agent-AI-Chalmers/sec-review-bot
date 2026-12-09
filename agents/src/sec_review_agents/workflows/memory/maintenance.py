@@ -1,3 +1,4 @@
+import asyncio
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any, Literal
@@ -7,7 +8,10 @@ from temporalio import activity, workflow
 from sec_review_agents.memory.version_commit_input import (
     MemoryTreeVersionCommitInput,
 )
-from sec_review_agents.temporal.support import activity_retry_policy
+from sec_review_agents.temporal.support import (
+    ACTIVITY_HEARTBEAT_TIMEOUT,
+    activity_retry_policy,
+)
 
 MEMORY_MAINTENANCE_PENDING_THRESHOLD = 10
 MEMORY_MAINTENANCE_PENDING_MAX_AGE = timedelta(days=1)
@@ -96,8 +100,11 @@ async def prepare_memory_maintenance_activity(
     if catalog_client is None:
         raise ValueError("AGENT_MEMORY_CATALOG_URL is required for memory maintenance.")
     operation_id = f"memory-tree-{activity.info().workflow_run_id}"
-    if catalog_client.get_memory_tree_automation().get("state") == "paused":
-        catalog_client.abandon_version_publications(operation_id, kind=request.mode)
+    automation = await asyncio.to_thread(catalog_client.get_memory_tree_automation)
+    if automation.get("state") == "paused":
+        await asyncio.to_thread(
+            catalog_client.abandon_version_publications, operation_id, kind=request.mode
+        )
         return MemoryMaintenancePreparationResult(
             kind="complete",
             reason="automation_paused",
@@ -279,6 +286,7 @@ def _threshold_reached(summary: dict[str, Any], *, now: datetime) -> bool:
 class MemoryMaintenanceWorkflow:
     @workflow.run
     async def run(self, request: MemoryMaintenanceRequest) -> dict[str, Any]:
+        activity_timeout = timedelta(seconds=request.timeout_seconds)
         if request.batch_size < 1:
             raise ValueError("Memory maintenance batch_size must be positive.")
         if request.mode == "learning":
@@ -297,7 +305,8 @@ class MemoryMaintenanceWorkflow:
         prepared = await workflow.execute_activity(
             prepare_memory_maintenance_activity,
             request,
-            schedule_to_close_timeout=timedelta(seconds=request.timeout_seconds),
+            schedule_to_close_timeout=activity_timeout,
+            heartbeat_timeout=min(ACTIVITY_HEARTBEAT_TIMEOUT, activity_timeout),
             retry_policy=activity_retry_policy(),
         )
         result: dict[str, Any]
@@ -317,7 +326,7 @@ class MemoryMaintenanceWorkflow:
             result = await workflow.execute_activity(
                 commit_memory_tree_version_activity,
                 prepared.commit_input,
-                schedule_to_close_timeout=timedelta(seconds=request.timeout_seconds),
+                schedule_to_close_timeout=activity_timeout,
                 retry_policy=activity_retry_policy(),
             )
         else:

@@ -1,6 +1,5 @@
 """Reusable CVSS scoring stage runtime; workflows own review-specific prompts."""
 
-import tempfile
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -19,6 +18,7 @@ from sec_review_agents.review_stages.cvss.result import (
     build_cvss_v4_stage_result,
 )
 from sec_review_agents.runtime.backend_cleanup import amanaged_backend
+from sec_review_agents.runtime.blocking_io import run_blocking_io, temporary_directory
 from sec_review_agents.runtime.trajectories import remove_trajectories, trajectory_path
 from sec_review_agents.utils.files import persist_json_artifact, remove_json_artifacts
 from sec_review_agents.workspace.snapshots import restore_workspace_from_snapshot_tar
@@ -123,10 +123,10 @@ async def run_cvss_v4_scoring_stage(
     filesystem_system_prompt: str,
     user_prompt: str,
 ) -> CvssStageResult:
-    with tempfile.TemporaryDirectory(prefix="sec-review-cvss-") as tempdir:
+    async with temporary_directory(prefix="sec-review-cvss-") as workspace_path:
         reset_cvss_artifacts(cvss_artifacts_path=cvss_artifacts_path)
-        workspace_path = Path(tempdir)
-        restore_workspace_from_snapshot_tar(
+        await run_blocking_io(
+            restore_workspace_from_snapshot_tar,
             tar_path=workspace_snapshot_tar_path,
             destination_path=workspace_path,
         )

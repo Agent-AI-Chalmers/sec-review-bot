@@ -31,6 +31,7 @@ from sec_review_agents.scan_stages.discovery.result import (
 )
 from sec_review_agents.scan_stages.triage.result import TriageCase, TriageResult
 from sec_review_agents.temporal.support import (
+    ACTIVITY_HEARTBEAT_TIMEOUT,
     activity_retry_policy,
 )
 from sec_review_agents.utils.bounded_map import map_bounded
@@ -141,6 +142,7 @@ class RepositoryReviewWorkflow:
 class RepositoryScanWorkflow:
     @workflow.run
     async def run(self, request: ReviewWorkflowRequest) -> RepositoryScanResult:
+        activity_timeout = timedelta(seconds=request.timeout_seconds)
         discovery_result = await workflow.execute_child_workflow(
             RepositoryDiscoveryWorkflow.run,
             request,
@@ -149,13 +151,14 @@ class RepositoryScanWorkflow:
         triage_result = await workflow.execute_activity(
             triage_repository_activity,
             args=[request, discovery_result],
-            schedule_to_close_timeout=timedelta(seconds=request.timeout_seconds),
+            schedule_to_close_timeout=activity_timeout,
+            heartbeat_timeout=min(ACTIVITY_HEARTBEAT_TIMEOUT, activity_timeout),
             retry_policy=activity_retry_policy(),
         )
         window_deletions = await workflow.execute_activity(
             window_deletion_summary_activity,
             args=[request],
-            schedule_to_close_timeout=timedelta(seconds=request.timeout_seconds),
+            schedule_to_close_timeout=activity_timeout,
             retry_policy=activity_retry_policy(),
         )
         return RepositoryScanResult(
@@ -170,10 +173,11 @@ class RepositoryScanWorkflow:
 class RepositoryDiscoveryWorkflow:
     @workflow.run
     async def run(self, request: ReviewWorkflowRequest) -> DiscoveryResult:
+        activity_timeout = timedelta(seconds=request.timeout_seconds)
         manifest = await workflow.execute_activity(
             build_repository_discovery_manifest_activity,
             args=[request],
-            schedule_to_close_timeout=timedelta(seconds=request.timeout_seconds),
+            schedule_to_close_timeout=activity_timeout,
             retry_policy=activity_retry_policy(),
         )
         max_concurrency = max(1, manifest.max_concurrency)
@@ -183,7 +187,11 @@ class RepositoryDiscoveryWorkflow:
             return await workflow.execute_activity(
                 scan_repository_discovery_chunk_activity,
                 args=[request, manifest, chunk],
-                schedule_to_close_timeout=timedelta(seconds=request.timeout_seconds),
+                schedule_to_close_timeout=activity_timeout,
+                heartbeat_timeout=min(
+                    ACTIVITY_HEARTBEAT_TIMEOUT,
+                    activity_timeout,
+                ),
                 retry_policy=activity_retry_policy(),
             )
 
@@ -200,7 +208,7 @@ class RepositoryDiscoveryWorkflow:
                 manifest,
                 chunk_results,
             ],
-            schedule_to_close_timeout=timedelta(seconds=request.timeout_seconds),
+            schedule_to_close_timeout=activity_timeout,
             retry_policy=activity_retry_policy(),
         )
         return discovery_result
@@ -515,10 +523,12 @@ class RepositoryDeliveryWorkflow:
         request: ReviewWorkflowRequest,
         case_results: Sequence[RepositoryCaseResult],
     ) -> DeliveryResult:
+        activity_timeout = timedelta(seconds=request.timeout_seconds)
         delivery_plan = await workflow.execute_activity(
             plan_repository_delivery_activity,
             args=[request, case_results],
-            schedule_to_close_timeout=timedelta(seconds=request.timeout_seconds),
+            schedule_to_close_timeout=activity_timeout,
+            heartbeat_timeout=min(ACTIVITY_HEARTBEAT_TIMEOUT, activity_timeout),
             retry_policy=activity_retry_policy(),
         )
         deliveries = list(delivery_plan.deliveries)
@@ -526,20 +536,21 @@ class RepositoryDeliveryWorkflow:
             return await workflow.execute_activity(
                 build_skipped_repository_delivery_result_activity,
                 args=[request],
-                schedule_to_close_timeout=timedelta(seconds=request.timeout_seconds),
+                schedule_to_close_timeout=activity_timeout,
                 retry_policy=activity_retry_policy(),
             )
 
         delivery_execution = await workflow.execute_activity(
             prepare_repository_delivery_execution_activity,
             args=[request, case_results, delivery_plan],
-            schedule_to_close_timeout=timedelta(seconds=request.timeout_seconds),
+            schedule_to_close_timeout=activity_timeout,
             retry_policy=activity_retry_policy(),
         )
         single_outcomes = await workflow.execute_activity(
             execute_repository_single_deliveries_activity,
             args=[request, delivery_execution],
-            schedule_to_close_timeout=timedelta(seconds=request.timeout_seconds),
+            schedule_to_close_timeout=activity_timeout,
+            heartbeat_timeout=min(ACTIVITY_HEARTBEAT_TIMEOUT, activity_timeout),
             retry_policy=activity_retry_policy(),
         )
         combined_delivery_execution_items = (
@@ -557,7 +568,11 @@ class RepositoryDeliveryWorkflow:
             return await workflow.execute_activity(
                 execute_repository_combined_delivery_activity,
                 args=[request, delivery_execution, delivery_request],
-                schedule_to_close_timeout=timedelta(seconds=request.timeout_seconds),
+                schedule_to_close_timeout=activity_timeout,
+                heartbeat_timeout=min(
+                    ACTIVITY_HEARTBEAT_TIMEOUT,
+                    activity_timeout,
+                ),
                 retry_policy=activity_retry_policy(),
             )
 
@@ -578,7 +593,7 @@ class RepositoryDeliveryWorkflow:
                 delivery_execution,
                 [outcome for outcome in patch_outcomes if outcome is not None],
             ],
-            schedule_to_close_timeout=timedelta(seconds=request.timeout_seconds),
+            schedule_to_close_timeout=activity_timeout,
             retry_policy=activity_retry_policy(),
         )
 

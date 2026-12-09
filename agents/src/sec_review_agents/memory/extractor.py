@@ -2,7 +2,6 @@
 
 import hashlib
 import shutil
-import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -22,6 +21,7 @@ from sec_review_agents.review_stages.trajectories import (
     review_trajectories_root,
 )
 from sec_review_agents.runtime.backend_cleanup import amanaged_backend
+from sec_review_agents.runtime.blocking_io import run_blocking_io, temporary_directory
 from sec_review_agents.runtime.trajectories import (
     TRAJECTORY_SUFFIX,
     trajectory_path,
@@ -195,9 +195,11 @@ async def _generate_memory_observation(
     run_id: str | None,
     extractor_trajectory_path: Path,
 ) -> MemoryObservationPreviewResult:
-    with tempfile.TemporaryDirectory(prefix="sec-review-memory-extractor-") as tempdir:
-        staged_trajectory_root = Path(tempdir) / "trajectories"
-        staged_trajectories = stage_trajectories(trajectories, staged_trajectory_root)
+    async with temporary_directory(prefix="sec-review-memory-extractor-") as temp_root:
+        staged_trajectory_root = temp_root / "trajectories"
+        staged_trajectories = await run_blocking_io(
+            stage_trajectories, trajectories, staged_trajectory_root
+        )
         backend = create_memory_extractor_backend()
         model = create_chat_model(
             agent_name=MEMORY_EXTRACTOR_AGENT_NAME,

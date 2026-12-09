@@ -20,6 +20,7 @@ from sec_review_agents.review_stages.feedback_loop import (
 from sec_review_agents.review_stages.mitigation.result import MitigationStageResult
 from sec_review_agents.review_stages.verification.result import VerificationStageResult
 from sec_review_agents.temporal.support import (
+    ACTIVITY_HEARTBEAT_TIMEOUT,
     activity_retry_policy,
 )
 from sec_review_agents.utils.paths import required_path
@@ -260,16 +261,19 @@ def build_pull_request_review_result_activity(
 class PullRequestReviewWorkflow:
     @workflow.run
     async def run(self, request: ReviewWorkflowRequest) -> ReviewWorkflowSuccess:
+        activity_timeout = timedelta(seconds=request.timeout_seconds)
         analysis_result = await workflow.execute_activity(
             analyze_pull_request_activity,
             request,
-            schedule_to_close_timeout=timedelta(seconds=request.timeout_seconds),
+            schedule_to_close_timeout=activity_timeout,
+            heartbeat_timeout=min(ACTIVITY_HEARTBEAT_TIMEOUT, activity_timeout),
             retry_policy=activity_retry_policy(),
         )
         mitigation_result = await workflow.execute_activity(
             mitigate_pull_request_activity,
             args=[request, analysis_result, None],
-            schedule_to_close_timeout=timedelta(seconds=request.timeout_seconds),
+            schedule_to_close_timeout=activity_timeout,
+            heartbeat_timeout=min(ACTIVITY_HEARTBEAT_TIMEOUT, activity_timeout),
             retry_policy=activity_retry_policy(),
         )
         verifier_result = await workflow.execute_activity(
@@ -280,7 +284,8 @@ class PullRequestReviewWorkflow:
                 mitigation_result,
                 None,
             ],
-            schedule_to_close_timeout=timedelta(seconds=request.timeout_seconds),
+            schedule_to_close_timeout=activity_timeout,
+            heartbeat_timeout=min(ACTIVITY_HEARTBEAT_TIMEOUT, activity_timeout),
             retry_policy=activity_retry_policy(),
         )
         retry_count = 0
@@ -300,13 +305,17 @@ class PullRequestReviewWorkflow:
             await workflow.execute_activity(
                 archive_pull_request_feedback_attempt_activity,
                 args=[request.prepared_input, retry_context],
-                schedule_to_close_timeout=timedelta(seconds=request.timeout_seconds),
+                schedule_to_close_timeout=activity_timeout,
                 retry_policy=activity_retry_policy(),
             )
             mitigation_result = await workflow.execute_activity(
                 mitigate_pull_request_activity,
                 args=[request, analysis_result, retry_context],
-                schedule_to_close_timeout=timedelta(seconds=request.timeout_seconds),
+                schedule_to_close_timeout=activity_timeout,
+                heartbeat_timeout=min(
+                    ACTIVITY_HEARTBEAT_TIMEOUT,
+                    activity_timeout,
+                ),
                 retry_policy=activity_retry_policy(),
             )
             verifier_result = await workflow.execute_activity(
@@ -317,13 +326,17 @@ class PullRequestReviewWorkflow:
                     mitigation_result,
                     retry_context,
                 ],
-                schedule_to_close_timeout=timedelta(seconds=request.timeout_seconds),
+                schedule_to_close_timeout=activity_timeout,
+                heartbeat_timeout=min(
+                    ACTIVITY_HEARTBEAT_TIMEOUT,
+                    activity_timeout,
+                ),
                 retry_policy=activity_retry_policy(),
             )
         result = await workflow.execute_activity(
             build_pull_request_review_result_activity,
             args=[analysis_result, mitigation_result, verifier_result],
-            schedule_to_close_timeout=timedelta(seconds=request.timeout_seconds),
+            schedule_to_close_timeout=activity_timeout,
             retry_policy=activity_retry_policy(),
         )
         artifact_root = required_path(
@@ -346,7 +359,7 @@ class PullRequestReviewWorkflow:
                     destination_scheme=request.post_processing.execution_archive_scheme,
                 )
             ],
-            schedule_to_close_timeout=timedelta(seconds=request.timeout_seconds),
+            schedule_to_close_timeout=activity_timeout,
             retry_policy=activity_retry_policy(),
         )
         artifact_storage = finalized.to_artifact_storage()

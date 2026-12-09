@@ -21,6 +21,7 @@ from sec_review_agents.review_stages.record import build_review_record
 from sec_review_agents.review_stages.verification.result import VerificationStageResult
 from sec_review_agents.runtime.runtime_config import RuntimeContext
 from sec_review_agents.temporal.support import (
+    ACTIVITY_HEARTBEAT_TIMEOUT,
     activity_retry_policy,
 )
 from sec_review_agents.workflows.repository_case.input import (
@@ -315,6 +316,7 @@ class RepositoryCaseReviewWorkflow:
             analyze_repository_case_activity,
             args=[request, prepared_case],
             schedule_to_close_timeout=activity_timeout,
+            heartbeat_timeout=min(ACTIVITY_HEARTBEAT_TIMEOUT, activity_timeout),
             retry_policy=retry_policy,
         )
         # CVSS only depends on the analyzer result, so it can run while
@@ -324,6 +326,7 @@ class RepositoryCaseReviewWorkflow:
                 score_repository_case_cvss_activity,
                 args=[request, prepared_case, analysis_result],
                 schedule_to_close_timeout=activity_timeout,
+                heartbeat_timeout=min(ACTIVITY_HEARTBEAT_TIMEOUT, activity_timeout),
                 retry_policy=retry_policy,
             )
         )
@@ -332,6 +335,7 @@ class RepositoryCaseReviewWorkflow:
                 mitigate_repository_case_activity,
                 args=[request, prepared_case, analysis_result, None],
                 schedule_to_close_timeout=activity_timeout,
+                heartbeat_timeout=min(ACTIVITY_HEARTBEAT_TIMEOUT, activity_timeout),
                 retry_policy=retry_policy,
             )
             verifier_result = await workflow.execute_activity(
@@ -344,6 +348,7 @@ class RepositoryCaseReviewWorkflow:
                     None,
                 ],
                 schedule_to_close_timeout=activity_timeout,
+                heartbeat_timeout=min(ACTIVITY_HEARTBEAT_TIMEOUT, activity_timeout),
                 retry_policy=retry_policy,
             )
             retry_count = 0
@@ -375,6 +380,7 @@ class RepositoryCaseReviewWorkflow:
                         retry_context,
                     ],
                     schedule_to_close_timeout=activity_timeout,
+                    heartbeat_timeout=min(ACTIVITY_HEARTBEAT_TIMEOUT, activity_timeout),
                     retry_policy=retry_policy,
                 )
                 verifier_result = await workflow.execute_activity(
@@ -387,6 +393,7 @@ class RepositoryCaseReviewWorkflow:
                         retry_context,
                     ],
                     schedule_to_close_timeout=activity_timeout,
+                    heartbeat_timeout=min(ACTIVITY_HEARTBEAT_TIMEOUT, activity_timeout),
                     retry_policy=retry_policy,
                 )
             # CVSS is advisory. Scoring failures observed by the activity are
