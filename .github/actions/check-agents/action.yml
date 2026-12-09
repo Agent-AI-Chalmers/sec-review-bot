@@ -11,10 +11,10 @@ runs:
       working-directory: agents
       run: uv run ruff check .
 
-    - name: Check formatting with Black
+    - name: Check formatting with Ruff
       shell: bash
       working-directory: agents
-      run: uv run black --check .
+      run: uv run ruff format --check .
 
     - name: Type-check with ty
       shell: bash

@@ -65,9 +65,11 @@ async def verify_issue(
         workspace_snapshot_tar_path=workspace_snapshot_tar_path,
         workspace_patch=workspace_patch,
         setup_declaration_content=setup_declaration_content,
-        build_backend_config=lambda workspace_root_path: build_issue_verification_backend_config(
-            workspace_root_path=workspace_root_path,
-            runtime_context=runtime_context,
+        build_backend_config=lambda workspace_root_path: (
+            build_issue_verification_backend_config(
+                workspace_root_path=workspace_root_path,
+                runtime_context=runtime_context,
+            )
         ),
         system_prompt=build_issue_verification_system_prompt(
             is_retry=retry_context is not None,

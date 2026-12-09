@@ -120,9 +120,9 @@ async def test_cve_2024_1724_snapd_analyzer_codegraph_comparison() -> None:
 
     assert not filesystem_only["toolUsage"]["usedCodeGraph"]
     assert with_codegraph["successfulCodeGraphReplies"] > 0
-    assert not (
-        workspace / ".codegraph"
-    ).exists(), "CodeGraph index must stay in analyzer stage-owned workspace copy"
+    assert not (workspace / ".codegraph").exists(), (
+        "CodeGraph index must stay in analyzer stage-owned workspace copy"
+    )
 
     summary_path = root / "codegraph-real-checkout-summary.json"
     summary = {

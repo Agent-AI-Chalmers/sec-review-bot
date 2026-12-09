@@ -387,9 +387,9 @@ jobs:
         working-directory: scripts
         run: uv --project ../agents run ruff check .
 
-      - name: Check script formatting with Black
+      - name: Check script formatting with Ruff
         working-directory: scripts
-        run: uv --project ../agents run black --check .
+        run: uv --project ../agents run ruff format --config ../agents/pyproject.toml --check .
 
       - name: Compile scripts
         working-directory: scripts

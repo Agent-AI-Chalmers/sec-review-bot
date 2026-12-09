@@ -30,7 +30,7 @@ dependencies = [
 
 [dependency-groups]
 test = ["httpx2>=2.18.0", "pytest>=9.2.0", "pytest-asyncio>=1.5.0", "pytest-timeout>=2.4.0"]
-lint = ["black>=26.12.0", "ruff>=0.17.6"]
+lint = ["ruff>=0.17.6"]
 typecheck = [
   "hatchling>=1.33.0",
   "boto3-stubs[s3]>=1.44.19,<1.45",
@@ -66,8 +66,7 @@ markers = [
 
 [tool.ruff]
 target-version = "py314"
-# Explicit wrap width. 88 is Black's (and Ruff's) default; writing it here makes
-# the choice visible and prevents a tool default change from silently moving it.
+# Keep the chosen line width explicit rather than relying on tool defaults.
 line-length = 88
 
 [tool.ruff.lint]
@@ -77,12 +76,9 @@ ignore = [
   "TRY004" # Public validation paths intentionally keep ValueError contracts.
 ]
 
-[tool.black]
-target-version = ["py314"]
-# Downloaded review workspaces are external source, not maintained Python code.
-extend-exclude = '/\.agent-artifacts/'
-# Keep Black and Ruff on the same width (see [tool.ruff] above).
-line-length = 88
+[tool.ruff.format]
+# Markdown belongs to the root formatter; downloaded workspaces are external code.
+exclude = ["*.md", "*.ipynb", ".agent-artifacts"]
 
 [tool.ty.environment]
 python-version = "3.14"

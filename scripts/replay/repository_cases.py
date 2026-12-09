@@ -136,9 +136,7 @@ def _parse_args() -> argparse.Namespace:
     parser.add_argument(
         "--run-artifacts-path",
         default=env_value(ENV_RUN_ARTIFACTS_PATH),
-        help=(
-            "Path to artifacts/run-... directory. Env: " f"{ENV_RUN_ARTIFACTS_PATH}."
-        ),
+        help=(f"Path to artifacts/run-... directory. Env: {ENV_RUN_ARTIFACTS_PATH}."),
     )
     parser.add_argument(
         "--input-path",

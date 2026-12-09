@@ -41,7 +41,7 @@ from tests.external_tools.cases.runner import (
 _TOOLS_IMAGE = "sec-review-bot-workspace:tools"
 _JOERN_QUERIES = {
     "joern-cross-file-call": (
-        'println("CALLS=" + ' 'cpg.method.name("authorize").call.name.l.mkString(","))'
+        'println("CALLS=" + cpg.method.name("authorize").call.name.l.mkString(","))'
     ),
     "joern-source-to-sink": (
         'println("FLOW_COUNT=" + cpg.call.name("system").argument.reachableByFlows('

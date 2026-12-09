@@ -38,6 +38,6 @@ def test_case_expectation(case_id: str, example: CaseExpectation) -> None:
     if example.expected == "accepted":
         assert accepted, f"{case_id}: {example.name} expected an accepted narrative"
     else:
-        assert (
-            not accepted
-        ), f"{case_id}: {example.name} expected no accepted narrative, got {accepted}"
+        assert not accepted, (
+            f"{case_id}: {example.name} expected no accepted narrative, got {accepted}"
+        )

@@ -71,4 +71,4 @@ def test_memory_agent_trajectory_uses_trajectory_namespace() -> None:
     assert memory_agent_trajectory_s3_key(
         agent_name="memory-extractor",
         digest=digest,
-    ) == ("memory/trajectories/memory-extractor/" f"{'a' * 64}/trajectory.v1.jsonl.zst")
+    ) == (f"memory/trajectories/memory-extractor/{'a' * 64}/trajectory.v1.jsonl.zst")

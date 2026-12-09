@@ -41,9 +41,11 @@ async def mitigate_issue_with_self_check(
         published_trajectory_path=published_trajectory_path,
         workspace_snapshot_tar_path=workspace_snapshot_tar_path,
         retry_context=None,
-        build_backend_config=lambda workspace_root: build_issue_mitigation_backend_config(
-            workspace_root=workspace_root,
-            runtime_context=runtime_context,
+        build_backend_config=lambda workspace_root: (
+            build_issue_mitigation_backend_config(
+                workspace_root=workspace_root,
+                runtime_context=runtime_context,
+            )
         ),
         system_prompt=build_issue_self_check_mitigation_system_prompt(
             test_changes=test_changes,

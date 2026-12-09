@@ -86,7 +86,7 @@ async def test_maintenance_worker_rejects_concurrency_above_one_before_connectin
     with pytest.raises(
         ValueError,
         match=(
-            "TEMPORAL_MEMORY_MAINTENANCE_MAX_CONCURRENT_ACTIVITIES " "must be at most 1"
+            "TEMPORAL_MEMORY_MAINTENANCE_MAX_CONCURRENT_ACTIVITIES must be at most 1"
         ),
     ):
         await worker_module.run_worker()

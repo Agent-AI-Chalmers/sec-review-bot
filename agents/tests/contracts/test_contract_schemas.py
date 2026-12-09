@@ -63,9 +63,9 @@ def test_execution_api_v1_contract_fixtures_match_json_schemas() -> None:
             key=lambda error: list(error.path),
         )
 
-        assert (
-            errors == []
-        ), f"{fixture_name} failed {schema_name}:\n{format_schema_errors(errors)}"
+        assert errors == [], (
+            f"{fixture_name} failed {schema_name}:\n{format_schema_errors(errors)}"
+        )
 
 
 def test_execution_worker_accepts_shared_input_bundle_manifest_fixture() -> None:
@@ -135,9 +135,9 @@ def test_execution_api_v1_invalid_contract_fixtures_fail_where_their_name_says()
     """
     error_paths = invalid_fixture_error_paths()
     invalid = invalid_fixture_schemas()
-    assert set(error_paths) == set(
-        invalid
-    ), "every invalid fixture must declare where it is expected to fail"
+    assert set(error_paths) == set(invalid), (
+        "every invalid fixture must declare where it is expected to fail"
+    )
 
     for fixture_name, schema_name in invalid.items():
         validator = contract_validator(schema_name)
@@ -153,9 +153,9 @@ def test_execution_api_v1_invalid_contract_fixtures_fail_where_their_name_says()
             ".".join(str(part) for part in error.absolute_path) or "<root>"
             for error in errors
         }
-        assert failing == {
-            expected
-        }, f"{fixture_name} should fail only at {expected}, but failed at {sorted(failing)}"
+        assert failing == {expected}, (
+            f"{fixture_name} should fail only at {expected}, but failed at {sorted(failing)}"
+        )
 
 
 @pytest.mark.parametrize("value", ["allow", "deny"])

@@ -33,9 +33,11 @@ async def analyze_issue(
         agent_name="issue-analyzer",
         workspace_snapshot_tar_path=workspace_snapshot_tar_path,
         setup_declaration_content=setup_declaration_content,
-        build_backend_config=lambda stage_workspace_path: build_issue_analyzer_backend_config(
-            workspace_root_path=stage_workspace_path,
-            runtime_context=runtime_context,
+        build_backend_config=lambda stage_workspace_path: (
+            build_issue_analyzer_backend_config(
+                workspace_root_path=stage_workspace_path,
+                runtime_context=runtime_context,
+            )
         ),
         system_prompt=build_issue_analyzer_system_prompt(
             review_objective, workspace_root=runtime_workspace_path(runtime_context)

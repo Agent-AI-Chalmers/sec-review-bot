@@ -121,7 +121,9 @@ async def test_trajectory_preserves_messages_replaced_by_summarization(
                 model=model,
                 trigger=("messages", 3),
                 keep=("messages", 1),
-                summarizer=lambda _messages: "Earlier context inspected redirect evidence.",
+                summarizer=lambda _messages: (
+                    "Earlier context inspected redirect evidence."
+                ),
             )
         ],
     )

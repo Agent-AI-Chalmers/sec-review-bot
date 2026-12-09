@@ -54,8 +54,7 @@ def test_review_backends_mount_materialized_memory_view_when_configured(
         # The memory view is what this test checks, so the sandbox is pinned rather
         # than resolved: `local` is not a deployment value, and the real
         # resolution would look for Docker.
-        "sec_review_agents.filesystem.backend_selection."
-        "selected_sandbox_backend_kind",
+        "sec_review_agents.filesystem.backend_selection.selected_sandbox_backend_kind",
         return_value="local",
     ):
         mounted_memory = memory_view(host_path=memory_materialized)

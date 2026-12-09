@@ -34,7 +34,6 @@ def test_build_changed_files_reports_copied_with_its_source() -> None:
             stderr="",
         ),
     ):
-
         entries = _build_changed_files(Path("/repo"), "base", "head")
 
     # `copied` is part of the contract's change vocabulary, so it keeps its own name instead of

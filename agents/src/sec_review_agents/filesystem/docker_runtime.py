@@ -406,7 +406,7 @@ def configure_git_safe_directory(
     # Bind-mounted workspaces can trip Git's ownership protection inside the
     # container, which turns basic status/diff checks into harness noise.
     command = (
-        "git config --global --add safe.directory " f"{shlex.quote(working_directory)}"
+        f"git config --global --add safe.directory {shlex.quote(working_directory)}"
     )
     return exec_shell(
         container_name=container_name,
