@@ -47,17 +47,25 @@ export function HighlightedMarkdown({
   children: string
   query: string
 }): React.JSX.Element {
-  const highlight = ({ children: node }: { children?: React.ReactNode }): React.ReactNode =>
-    highlightNode(node, query)
   return (
     <ReactMarkdown
       remarkPlugins={[remarkGfm]}
       components={{
-        p: ({ children: node }) => <p>{highlight({ children: node })}</p>,
-        li: ({ children: node }) => <li>{highlight({ children: node })}</li>,
-        code: ({ children: node }) => <code>{highlight({ children: node })}</code>,
-        td: ({ children: node }) => <td>{highlight({ children: node })}</td>,
-        th: ({ children: node }) => <th>{highlight({ children: node })}</th>
+        p: ({ node: _node, children, ...props }) => (
+          <p {...props}>{highlightNode(children, query)}</p>
+        ),
+        li: ({ node: _node, children, ...props }) => (
+          <li {...props}>{highlightNode(children, query)}</li>
+        ),
+        code: ({ node: _node, children, ...props }) => (
+          <code {...props}>{highlightNode(children, query)}</code>
+        ),
+        td: ({ node: _node, children, ...props }) => (
+          <td {...props}>{highlightNode(children, query)}</td>
+        ),
+        th: ({ node: _node, children, ...props }) => (
+          <th {...props}>{highlightNode(children, query)}</th>
+        )
       }}
     >
       {children}

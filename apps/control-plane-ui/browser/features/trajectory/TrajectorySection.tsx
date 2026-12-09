@@ -1,31 +1,10 @@
 import React from 'react'
-import { ActionIcon, Button, Collapse, Group, SegmentedControl, Tooltip } from '@mantine/core'
-import { IconCheck, IconChevronDown, IconChevronRight, IconCopy } from '@tabler/icons-react'
+import { Button, Collapse, Group, SegmentedControl } from '@mantine/core'
+import { IconChevronDown, IconChevronRight } from '@tabler/icons-react'
 import { useMessages } from '../../shared/i18n.js'
 import { ICON_SIZE } from '../../shared/design.js'
 import { TrajectoryText } from './TrajectoryText.js'
-
-function CopyButton({ value }: { value: string }): React.JSX.Element {
-  const t = useMessages()
-  const [copied, setCopied] = React.useState(false)
-  const copy = async (): Promise<void> => {
-    await navigator.clipboard.writeText(value)
-    setCopied(true)
-    window.setTimeout(() => setCopied(false), 2000)
-  }
-  return (
-    <Tooltip label={copied ? t('copied') : t('copy')}>
-      <ActionIcon
-        variant="subtle"
-        color="gray"
-        aria-label={copied ? t('copied') : t('copy')}
-        onClick={() => void copy()}
-      >
-        {copied ? <IconCheck size={ICON_SIZE.sm} /> : <IconCopy size={ICON_SIZE.sm} />}
-      </ActionIcon>
-    </Tooltip>
-  )
-}
+import { CopyAction } from '../../shared/CopyAction.js'
 
 export function TrajectorySection({
   kind,
@@ -90,7 +69,12 @@ export function TrajectorySection({
               ]}
             />
           )}
-          <CopyButton value={value} />
+          <CopyAction
+            size="md"
+            value={value}
+            name={t('copySection', { title })}
+            copiedName={t('sectionCopied', { title })}
+          />
         </Group>
       </Group>
       <Collapse expanded={opened}>

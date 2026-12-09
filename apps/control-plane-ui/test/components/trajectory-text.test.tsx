@@ -5,10 +5,28 @@ import { expect, test, vi } from 'vitest'
 
 import { TrajectorySection } from '../../browser/features/trajectory/TrajectorySection.js'
 import { TrajectoryTimeline } from '../../browser/features/trajectory/TrajectoryTimeline.js'
+import { HighlightedMarkdown } from '../../browser/features/trajectory/TrajectoryText.js'
 import { renderComponent } from './render.js'
 
 const source =
   '<role>Reviewer</role>\n\n<instructions>\n## Checks\n\n**Keep evidence.**\n\n`<literal/>`\n\n```xml\n<code>kept</code>\n```\n</instructions>'
+
+test('search highlighting preserves GFM column alignment and code language', () => {
+  const { container } = renderComponent(
+    <HighlightedMarkdown query="right">
+      {'| left | right |\n| :--- | ---: |\n| first | second |\n\n```json\n{"right": true}\n```'}
+    </HighlightedMarkdown>
+  )
+  const headers = screen.getAllByRole('columnheader')
+  const cells = screen.getAllByRole('cell')
+  expect(headers[0]).toHaveStyle({ textAlign: 'left' })
+  expect(headers[1]).toHaveStyle({ textAlign: 'right' })
+  expect(cells[0]).toHaveStyle({ textAlign: 'left' })
+  expect(cells[1]).toHaveStyle({ textAlign: 'right' })
+  expect(headers[1]?.querySelector('mark')).toHaveTextContent('right')
+  expect(container.querySelector('code')).toHaveClass('language-json')
+  expect(container.querySelector('code mark')).toHaveTextContent('right')
+})
 
 test('preview renders the body and code; source retains the original text', async () => {
   const user = userEvent.setup()
@@ -42,12 +60,10 @@ test('copy retains the original text in preview and source modes', async () => {
     renderComponent(
       <TrajectorySection kind="message" title="Content" value={source} force={0} openedInitially />
     )
-    const copyButton = screen.getByRole('button', { name: 'Copy' })
+    const copyButton = screen.getByRole('button', { name: 'Copy Content' })
     await user.click(copyButton)
     expect(copy).toHaveBeenLastCalledWith(source)
     await user.click(page.getByText('Source', { exact: true }))
-    // The confirmation label expires after two seconds; content preservation must
-    // not depend on how quickly the test runner completes the mode switch.
     await user.click(copyButton)
     expect(copy).toHaveBeenCalledTimes(2)
     expect(copy).toHaveBeenLastCalledWith(source)

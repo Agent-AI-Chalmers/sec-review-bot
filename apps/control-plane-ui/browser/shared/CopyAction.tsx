@@ -1,6 +1,7 @@
 import React from 'react'
 import { ActionIcon, Tooltip } from '@mantine/core'
-import { IconCheck, IconCopy } from '@tabler/icons-react'
+import { useClipboard } from '@mantine/hooks'
+import { IconAlertCircle, IconCheck, IconCopy } from '@tabler/icons-react'
 
 import { useMessages } from './i18n.js'
 import { ICON_SIZE } from './design.js'
@@ -9,35 +10,37 @@ import { ICON_SIZE } from './design.js'
 export function CopyAction({
   value,
   name,
-  copiedName
+  copiedName,
+  size = 'sm'
 }: {
   value: string
   name: string
   copiedName: string
+  size?: 'sm' | 'md'
 }): React.JSX.Element {
   const t = useMessages()
-  const [copied, setCopied] = React.useState(false)
-  const copy = async (): Promise<void> => {
-    await navigator.clipboard.writeText(value)
-    setCopied(true)
-    window.setTimeout(() => setCopied(false), 2000)
-  }
-  const text = copied ? copiedName : name
+  const { copy, copied, error } = useClipboard()
   return (
     <>
-      <Tooltip label={copied ? t('copied') : t('copy')}>
+      <Tooltip label={error ? t('copyFailed') : copied ? t('copied') : t('copy')}>
         <ActionIcon
           variant="subtle"
-          color="gray"
-          size="sm"
-          aria-label={text}
-          onClick={() => void copy()}
+          color={error ? 'red' : 'gray'}
+          size={size}
+          aria-label={name}
+          onClick={() => copy(value)}
         >
-          {copied ? <IconCheck size={ICON_SIZE.sm} /> : <IconCopy size={ICON_SIZE.sm} />}
+          {error ? (
+            <IconAlertCircle size={ICON_SIZE.sm} />
+          ) : copied ? (
+            <IconCheck size={ICON_SIZE.sm} />
+          ) : (
+            <IconCopy size={ICON_SIZE.sm} />
+          )}
         </ActionIcon>
       </Tooltip>
-      <span className="visually-hidden" aria-live="polite">
-        {copied ? copiedName : ''}
+      <span className="visually-hidden" role="status">
+        {error ? t('copyFailed') : copied ? copiedName : ''}
       </span>
     </>
   )

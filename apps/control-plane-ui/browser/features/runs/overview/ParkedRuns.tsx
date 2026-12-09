@@ -55,7 +55,7 @@ export function ParkedRuns({ blocked }: { blocked: ParkedRun[] }): React.JSX.Ele
                   </Badge>
                 </Group>
                 {oldestWait !== null && (
-                  <Text size="xs" c="var(--muted)">
+                  <Text size="xs" c="var(--mantine-color-text)">
                     {t('parkedOldest', {
                       duration: formatDuration(oldestWait, t)
                     })}

@@ -13,8 +13,9 @@ export function MarkdownPreview({
     <ReactMarkdown
       remarkPlugins={[remarkGfm]}
       components={{
-        a: ({ href, children }) => (
+        a: ({ node: _node, href, children, ...props }) => (
           <a
+            {...props}
             href={href}
             onClick={(event) => {
               if (href !== undefined && onOpenLink(href)) {
