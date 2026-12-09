@@ -93,7 +93,8 @@ async def test_agent_returns_while_tracing_export_is_blocked(
     """A remote exporter must not hold the event loop or delay a completed review."""
     _client, exporter = tracing_delivery
     exporter.release.clear()
-    graph = StateGraph(ProbeState)
+    # ty cannot match TypedDict metadata to LangGraph's state protocol.
+    graph = StateGraph(ProbeState)  # ty: ignore[invalid-argument-type]
     graph.add_node(
         "model", lambda state: {"structured_response": ProbeOutput(status="ok")}
     )
@@ -124,7 +125,8 @@ async def test_export_failure_does_not_fail_successful_agent(tracing_delivery) -
     exporter.fail = True
     # A manual flush must not run in the invocation's cleanup path, either.
     client.flush = Mock(side_effect=RuntimeError("Manual flush failed."))
-    graph = StateGraph(ProbeState)
+    # ty cannot match TypedDict metadata to LangGraph's state protocol.
+    graph = StateGraph(ProbeState)  # ty: ignore[invalid-argument-type]
     graph.add_node(
         "model", lambda state: {"structured_response": ProbeOutput(status="ok")}
     )
@@ -150,7 +152,8 @@ async def test_tracing_cleanup_preserves_original_agent_error(tracing_delivery) 
     def fail(state):
         raise error
 
-    graph = StateGraph(ProbeState)
+    # ty cannot match TypedDict metadata to LangGraph's state protocol.
+    graph = StateGraph(ProbeState)  # ty: ignore[invalid-argument-type]
     graph.add_node("model", fail)
     graph.add_edge(START, "model")
     graph.add_edge("model", END)
@@ -174,7 +177,8 @@ async def test_tracing_cleanup_preserves_agent_cancellation(tracing_delivery) ->
         started.set()
         await asyncio.Event().wait()
 
-    graph = StateGraph(ProbeState)
+    # ty cannot match TypedDict metadata to LangGraph's state protocol.
+    graph = StateGraph(ProbeState)  # ty: ignore[invalid-argument-type]
     graph.add_node("model", wait)
     graph.add_edge(START, "model")
     graph.add_edge("model", END)

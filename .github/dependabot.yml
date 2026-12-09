@@ -43,7 +43,7 @@ updates:
           - 'boto3-stubs'
           - 'botocore-stubs'
           - 'mypy-boto3-*'
-          - 'pyright'
+          - 'ty'
           - 'pytest'
           - 'pytest-asyncio'
       agents-runtime:

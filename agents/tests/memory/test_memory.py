@@ -773,7 +773,8 @@ def test_trajectory_tools_reject_symlink_escape_and_raw_filesystem_has_no_trajec
         files: dict
         result: str | None
 
-    graph = StateGraph(State)
+    # ty cannot match TypedDict metadata to LangGraph's state protocol.
+    graph = StateGraph(State)  # ty: ignore[invalid-argument-type]
     graph.add_node(
         "read",
         lambda state: {"result": backend.read("/trajectories/outside.jsonl").error},
@@ -855,7 +856,8 @@ def test_memory_scratch_files_use_graph_state_without_writing_to_host(
         assert result.error is None
         return {"result": str(result)}
 
-    graph = StateGraph(State)
+    # ty cannot match TypedDict metadata to LangGraph's state protocol.
+    graph = StateGraph(State)  # ty: ignore[invalid-argument-type]
     graph.add_node("write", write)
     graph.add_node("read", read)
     graph.add_edge(START, "write")

@@ -53,7 +53,7 @@ def test_warning_diagnostics_use_agent_identity() -> None:
     ) as log_mock:
         middleware.after_model(
             {"messages": []},
-            runtime=None,  # pyright: ignore[reportArgumentType]  # Runtime is unused by this diagnostic branch.
+            runtime=None,  # ty: ignore[invalid-argument-type]  # Runtime is unused by this diagnostic branch.
         )
 
     log_mock.assert_called_once_with(

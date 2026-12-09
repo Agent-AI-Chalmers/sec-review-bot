@@ -1,5 +1,5 @@
 import os
-from collections.abc import AsyncIterator
+from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 
 import pytest
@@ -10,7 +10,7 @@ TEMPORAL_TEST_SERVER_EXISTING_PATH_ENV = "TEMPORAL_TEST_SERVER_EXISTING_PATH"
 
 
 @asynccontextmanager
-async def temporal_time_skipping_environment() -> AsyncIterator[WorkflowEnvironment]:
+async def temporal_time_skipping_environment() -> AsyncGenerator[WorkflowEnvironment]:
     """Start Temporal's time-skipping test server, or skip when unavailable locally."""
 
     existing_path = os.environ.get(TEMPORAL_TEST_SERVER_EXISTING_PATH_ENV)

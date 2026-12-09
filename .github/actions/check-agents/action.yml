@@ -16,10 +16,10 @@ runs:
       working-directory: agents
       run: uv run black --check .
 
-    - name: Type-check with Pyright
+    - name: Type-check with ty
       shell: bash
       working-directory: agents
-      run: uv run pyright .
+      run: uv run ty check . --error-on-warning
 
     - name: Test
       # Report every setup/call/teardown phase taking at least 10 ms. This is

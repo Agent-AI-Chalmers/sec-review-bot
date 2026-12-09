@@ -54,7 +54,8 @@ def main() -> None:
         flush_at=512,
         flush_interval=3600,
     )
-    graph = StateGraph(ProbeState)
+    # ty cannot match TypedDict metadata to LangGraph's state protocol.
+    graph = StateGraph(ProbeState)  # ty: ignore[invalid-argument-type]
     graph.add_node("model", lambda state: {"structured_response": Output(status="ok")})
     graph.add_edge(START, "model")
     graph.add_edge("model", END)

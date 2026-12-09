@@ -46,6 +46,7 @@ async def test_docker_execute_bounds_large_init_commit_diff_output(
         capture_output=True,
         text=True,
     )
+    assert isinstance(host_result.stdout, str)
     assert len(host_result.stdout.encode("utf-8")) > 8192
 
     with patch.dict(

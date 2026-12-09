@@ -6,7 +6,7 @@ real backend, MCP server, and tool behavior without involving model decisions.
 
 import shutil
 import subprocess
-from collections.abc import AsyncIterator
+from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
@@ -63,7 +63,7 @@ def _tool(tools: list[BaseTool], name: str) -> BaseTool:
 
 
 @asynccontextmanager
-async def _playwright_tools(case: McpCase, tmp_path: Path) -> AsyncIterator[list[Any]]:
+async def _playwright_tools(case: McpCase, tmp_path: Path) -> AsyncGenerator[list[Any]]:
     workspace = tmp_path / "workspace"
     shutil.copytree(case.workspace_source, workspace)
     assert case.setup_path is not None

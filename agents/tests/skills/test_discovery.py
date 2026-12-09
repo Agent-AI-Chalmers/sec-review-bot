@@ -45,7 +45,7 @@ def test_declared_skills_are_discoverable_with_readable_local_references(
     middleware = SkillsMiddleware(backend=backend, sources=["/skills/"])
     update = middleware.before_agent(
         {"messages": []},
-        None,  # pyright: ignore[reportArgumentType]  # Metadata loading does not use the runtime.
+        None,  # ty: ignore[invalid-argument-type]  # Metadata loading does not use the runtime.
         {},
     )
     assert update is not None

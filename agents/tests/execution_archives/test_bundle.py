@@ -213,7 +213,7 @@ def test_execution_archive_rejects_unknown_destination_scheme(tmp_path: Path) ->
             artifact_root=artifact_root,
             review_units=[],
             result={},
-            destination_scheme="https",  # pyright: ignore[reportArgumentType]
+            destination_scheme="https",  # ty: ignore[invalid-argument-type]
         )
 
     assert not (artifact_root / "published").exists()

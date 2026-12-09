@@ -520,7 +520,8 @@ async def test_real_graph_event_stream_preserves_recursion_budget(
         count = state.get("count", 0) + 1
         return {"count": count, "structured_response": ProbeOutput(status="ok")}
 
-    graph = StateGraph(State)
+    # ty cannot match TypedDict metadata to LangGraph's state protocol.
+    graph = StateGraph(State)  # ty: ignore[invalid-argument-type]
     graph.add_node("step", step)
     graph.add_edge(START, "step")
     graph.add_conditional_edges(

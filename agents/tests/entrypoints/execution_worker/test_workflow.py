@@ -287,6 +287,7 @@ async def test_prepared_request_reaches_child_through_real_temporal(
                     timeout=30,
                 )
     assert result["ok"] is True
+    assert "result" in result
     assert result["result"] == {
         "run_id": "run-1",
         "prepared_input": prepared_issue_input(
