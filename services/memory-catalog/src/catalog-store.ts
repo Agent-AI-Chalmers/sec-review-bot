@@ -99,6 +99,10 @@ export class PostgresMemoryCatalogStore implements MemoryCatalogStore {
 
   constructor(connectionString: string, pool?: Pool) {
     this.#pool = pool ?? new Pool({ connectionString })
+    // Idle client failures have no query promise to reject; keep the service alive and report them.
+    this.#pool.on('error', (error: Error) => {
+      console.error('memory_catalog_pool_idle_client_error', error.message)
+    })
     this.queries = new PostgresMemoryCatalogQueries(this.#pool)
   }
 
