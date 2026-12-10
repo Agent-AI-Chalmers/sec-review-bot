@@ -1,12 +1,12 @@
 import { expect, test as base, type Page } from '@playwright/test'
-import { createServer, type ViteDevServer } from 'vite'
+import { preview, type PreviewServer } from 'vite'
 import createViteConfig from '../../vite.config.js'
 
 export const MOCK_API_NOW = '2026-11-12T12:00:00Z'
 
 interface FixtureRuntime {
   baseURL: string
-  server: ViteDevServer | undefined
+  server: PreviewServer | undefined
 }
 
 interface TestFixtures {
@@ -46,22 +46,24 @@ export const test = base.extend<TestFixtures>({
       const previousNow = process.env.CONTROL_PLANE_UI_MOCK_API_NOW
       process.env.CONTROL_PLANE_UI_MOCK_API = '1'
       process.env.CONTROL_PLANE_UI_MOCK_API_NOW = MOCK_API_NOW
-      let server: ViteDevServer | undefined
+      let server: PreviewServer | undefined
       try {
+        const buildDirectory = process.env.CONTROL_PLANE_UI_E2E_BUILD_DIR
+        if (buildDirectory === undefined) {
+          throw new Error('The Playwright global setup did not prepare the E2E build.')
+        }
         const config = createViteConfig()
-        server = await createServer({
+        server = await preview({
           ...config,
           // Configuration is imported once; each server gets fresh plugins, records, and mutable state.
           configFile: false,
-          server: {
-            ...config.server,
+          build: { outDir: buildDirectory },
+          preview: {
             host: '127.0.0.1',
             port: fixturePort(),
-            strictPort: true,
-            forwardConsole: false
+            strictPort: true
           }
         })
-        await server.listen()
         const resolvedURL = server.resolvedUrls?.local[0]
         if (resolvedURL === undefined) {
           throw new Error('Vite did not report its fixture server URL.')

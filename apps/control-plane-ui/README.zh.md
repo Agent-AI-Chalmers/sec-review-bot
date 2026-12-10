@@ -157,11 +157,13 @@ pnpm run build
 
 组件测试需要 Chrome。可运行 `pnpm exec playwright install --with-deps chrome` 安装，或通过 `CONTROL_PLANE_UI_CHROME_PATH` 指定已有的可执行文件。CI 在包检查前安装 Chrome，并上传 `test-results/components/` 中的组件失败诊断。`pnpm test` 和 `pnpm run test:component` 均包含这些浏览器测试。
 
-基于测试数据的浏览器测试为每个 Playwright 测试启动独立服务，端口随机分配。调试时可通过 `CONTROL_PLANE_UI_E2E_PORT` 指定固定端口。
+<!-- doc-default: control-plane-ui.e2e-build; source=apps/control-plane-ui/test/e2e/global-setup.ts -->
+
+本地浏览器测试先将前端构建到临时目录，每条测试再使用独立的 mock API 状态启动服务，端口随机分配。每次本地运行（包括只选一条测试）都会重新执行生产构建；这些 E2E 测试不覆盖 Vite 开发模式。套件结束后删除临时构建。调试时可通过 `CONTROL_PLANE_UI_E2E_PORT` 指定固定端口。
 
 <!-- doc-default: control-plane-ui.production-browser-smoke; source=apps/control-plane-ui/test/e2e/production-build.spec.ts -->
 
-生产构建测试使用临时构建，通过 Vite preview 检查 Viewer 的启动、样式、Markdown 渲染和 Memory 编辑器初始化，在外部部署模式下跳过。
+生产 smoke 使用共享的生产构建，检查 Viewer 的启动、样式、Markdown 渲染和 Memory 编辑器初始化，在外部部署模式下跳过。
 
 <!-- doc-default: control-plane-ui.playwright-report; source=apps/control-plane-ui/playwright.config.ts -->
 

@@ -1,5 +1,5 @@
 import type { Page } from '@playwright/test'
-import type { ViteDevServer } from 'vite'
+import type { PreviewServer } from 'vite'
 import { setTimeout as delay } from 'node:timers/promises'
 
 import {
@@ -75,7 +75,7 @@ async function runFilesError(page: Page, baseURL: string) {
 
 async function skipEmptyExternalRuns(
   page: Page,
-  fixtureRuntime: { baseURL: string; server: ViteDevServer | undefined }
+  fixtureRuntime: { baseURL: string; server: PreviewServer | undefined }
 ) {
   if (fixtureRuntime.server !== undefined) {
     return

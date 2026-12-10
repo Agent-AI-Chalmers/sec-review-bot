@@ -1,6 +1,6 @@
 # Development mock API
 
-This directory owns the stateful API used to preview the UI without its backend services. Start the application with `pnpm dev:mock` from the UI package. Local Playwright tests use the same implementation with a fresh Vite server for each test.
+This directory owns the stateful API used to preview the UI without its backend services. Start the application with `pnpm dev:mock` from the UI package. Local Playwright tests use the same implementation with a fresh Vite preview server for each test.
 
 <!-- doc-default: control-plane-ui.mock-api-entry; source=apps/control-plane-ui/vite.config.ts -->
 

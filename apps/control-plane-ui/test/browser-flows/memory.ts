@@ -1,5 +1,5 @@
 import type { Page, BrowserContext } from '@playwright/test'
-import type { ViteDevServer } from 'vite'
+import type { PreviewServer } from 'vite'
 import assert from 'node:assert/strict'
 import { setTimeout as delay } from 'node:timers/promises'
 import { expect } from '@playwright/test'
@@ -26,7 +26,7 @@ export async function runMemoryPreflightFlow({
   name: string
   context: BrowserContext
   base: string
-  server: ViteDevServer | undefined
+  server: PreviewServer | undefined
 }) {
   if (name === 'desktop') {
     const aGate = Promise.withResolvers<void>()
