@@ -3,15 +3,14 @@ description: Install the agents Python version, uv, and locked development depen
 runs:
   using: composite
   steps:
-    - uses: actions/setup-python@v7
-      with:
-        python-version-file: agents/.python-version
     # setup-uv publishes immutable releases rather than floating major tags.
     - uses: astral-sh/setup-uv@v10.4.2
       with:
+        working-directory: agents
         enable-cache: true
-        cache-dependency-glob: agents/uv.lock
+        cache-python: true
+        cache-dependency-glob: uv.lock
     - name: Install dependencies
       shell: bash
       working-directory: agents
-      run: uv sync --group dev --frozen
+      run: uv sync --managed-python --group dev --frozen

@@ -393,7 +393,7 @@ jobs:
 
       - name: Compile scripts
         working-directory: scripts
-        run: python -m compileall -q .
+        run: uv --project ../agents run --no-sync python -m compileall -q .
 
       - name: Test repository scripts
         run: uv --project agents run python -m pytest scripts/tests
