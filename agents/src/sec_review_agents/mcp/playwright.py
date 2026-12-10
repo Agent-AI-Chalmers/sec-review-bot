@@ -63,7 +63,6 @@ def playwright_mcp_connections_for_backend(
     )
     return {
         "playwright": {
-            "transport": "stdio",
             "command": docker_runtime.default_docker_bin(),
             "args": [
                 "exec",

@@ -50,7 +50,7 @@ async def test_mcp_connections_resolve_declared_codegraph_tool(monkeypatch) -> N
 
     def fake_codegraph_connections(received_backend):
         calls.append(received_backend)
-        return {"codegraph": {"transport": "stdio"}}
+        return {"codegraph": {"command": "test-server"}}
 
     monkeypatch.setitem(
         _AGENT_MCP_CONNECTIONS,
@@ -60,7 +60,7 @@ async def test_mcp_connections_resolve_declared_codegraph_tool(monkeypatch) -> N
 
     connections = await resolve_agent_mcp_connections(("codegraph",), backend)
 
-    assert connections == {"codegraph": {"transport": "stdio"}}
+    assert connections == {"codegraph": {"command": "test-server"}}
     assert calls == [backend]
 
 
@@ -74,7 +74,7 @@ async def test_mcp_connections_resolve_declared_playwright_tool(
 
     def fake_playwright_connections(received_backend):
         calls.append(received_backend)
-        return {"playwright": {"transport": "stdio"}}
+        return {"playwright": {"command": "test-server"}}
 
     monkeypatch.setitem(
         _AGENT_MCP_CONNECTIONS,
@@ -84,7 +84,7 @@ async def test_mcp_connections_resolve_declared_playwright_tool(
 
     connections = await resolve_agent_mcp_connections(("playwright",), backend)
 
-    assert connections == {"playwright": {"transport": "stdio"}}
+    assert connections == {"playwright": {"command": "test-server"}}
     assert calls == [backend]
 
 
@@ -205,7 +205,7 @@ async def test_preparations_run_concurrently_in_declaration_order(monkeypatch):
     def builder(name):
         def build(backend):
             barrier.wait()
-            return {name: {"transport": "stdio"}}
+            return {name: {"command": "test-server"}}
 
         return build
 

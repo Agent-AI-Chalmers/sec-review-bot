@@ -100,7 +100,8 @@ def test_stages_and_runtime_do_not_manage_agent_mcp_connections() -> None:
     """Agent invocation owns MCP sessions; callers must not assemble its tools."""
     forbidden = (
         "sec_review_agents.mcp",
-        "langchain_mcp_adapters",
+        "langchain.mcp",
+        "fastmcp",
         "mcp",
         "sec_review_agents.agents.analysis.mcp",
         "sec_review_agents.agents.mitigation.mcp",
