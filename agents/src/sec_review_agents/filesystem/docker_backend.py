@@ -412,12 +412,17 @@ class DockerSandboxBackend(BaseSandbox):
         glob: str | None = None,
         *,
         max_count: int | None = None,
+        ignore_case: bool = False,
     ) -> GrepResult:
         path = path or self.working_directory
         if not self._is_allowed_path(path):
             return GrepResult(error=self._path_access_error(path))
         result = super().grep(
-            pattern, self._to_container_path(path), glob, max_count=max_count
+            pattern,
+            self._to_container_path(path),
+            glob,
+            max_count=max_count,
+            ignore_case=ignore_case,
         )
         for item in result.matches or []:
             item["path"] = self._to_agent_path(item["path"])
@@ -430,12 +435,17 @@ class DockerSandboxBackend(BaseSandbox):
         glob: str | None = None,
         *,
         max_count: int | None = None,
+        ignore_case: bool = False,
     ) -> GrepResult:
         path = path or self.working_directory
         if not self._is_allowed_path(path):
             return GrepResult(error=self._path_access_error(path))
         result = await super().agrep(
-            pattern, self._to_container_path(path), glob, max_count=max_count
+            pattern,
+            self._to_container_path(path),
+            glob,
+            max_count=max_count,
+            ignore_case=ignore_case,
         )
         for item in result.matches or []:
             item["path"] = self._to_agent_path(item["path"])

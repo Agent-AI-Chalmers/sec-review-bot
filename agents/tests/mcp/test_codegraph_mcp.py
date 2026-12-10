@@ -137,7 +137,6 @@ def test_prepares_index_and_returns_docker_exec_mcp_connection() -> None:
     assert "codegraph init -i /mnt/material/workspace" in prepare_command
     assert connections == {
         "codegraph": {
-            "transport": "stdio",
             "command": "/usr/bin/docker",
             "args": [
                 "exec",
@@ -238,7 +237,6 @@ def test_prepares_host_index_and_returns_local_mcp_connection(tmp_path: Path) ->
     assert ".codegraph/" in (workspace / ".git" / "info" / "exclude").read_text()
     assert connections == {
         "codegraph": {
-            "transport": "stdio",
             "command": "codegraph",
             "args": [
                 "serve",

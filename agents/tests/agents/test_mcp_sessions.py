@@ -1,7 +1,7 @@
 """Agent calls own MCP capabilities and sessions, including exceptional exits."""
 
 import asyncio
-from contextlib import asynccontextmanager
+from contextlib import AsyncExitStack
 from importlib import import_module
 from pathlib import Path
 from types import SimpleNamespace
@@ -35,7 +35,7 @@ def agent_call(request, monkeypatch, tmp_path: Path):
 
     def connection(name, supplied_backend):
         assert supplied_backend is backend
-        return {name: {"transport": "stdio", "command": name}}
+        return {name: {"command": name}}
 
     monkeypatch.setitem(
         resolver._AGENT_MCP_CONNECTIONS,
@@ -88,32 +88,39 @@ async def test_agent_owns_sessions_through_build_and_invocation(
     sessions = []
     entered_invocation = asyncio.Event()
 
-    class Client:
-        def __init__(self, connections, *, tool_name_prefix):
+    class Adapter:
+        def __init__(self, connections):
+            self.connections = connections
+            self.stack = AsyncExitStack()
             assert list(connections) == agent_call.servers
-            assert tool_name_prefix is True
 
-        @asynccontextmanager
-        async def session(self, server_name):
-            session = SimpleNamespace(name=server_name, active=True, calls=0)
-            sessions.append(session)
-            events.append(f"open:{server_name}")
-            try:
-                yield session
-            finally:
-                session.active = False
-                events.append(f"close:{server_name}")
+        async def __aenter__(self):
+            for server_name in self.connections:
+                session = SimpleNamespace(name=server_name, active=True, calls=0)
+                sessions.append(session)
+                events.append(f"open:{server_name}")
 
-    async def load_tools(session, *, server_name, tool_name_prefix):
-        assert session.active
-        assert server_name == session.name
+                def close(session=session):
+                    session.active = False
+                    events.append(f"close:{session.name}")
 
-        async def call():
-            assert session.active
-            session.calls += 1
-            return session.calls
+                self.stack.callback(close)
+            return self
 
-        return [call]
+        async def __aexit__(self, *args):
+            await self.stack.aclose()
+
+        async def list_tools(self):
+            tools = []
+            for session in sessions:
+
+                async def call(session=session):
+                    assert session.active
+                    session.calls += 1
+                    return session.calls
+
+                tools.append(call)
+            return tools
 
     async def build(**kwargs):
         assert all(session.active for session in sessions)
@@ -137,8 +144,11 @@ async def test_agent_owns_sessions_through_build_and_invocation(
             await asyncio.Event().wait()
         return agent_call.output
 
-    monkeypatch.setattr("langchain_mcp_adapters.client.MultiServerMCPClient", Client)
-    monkeypatch.setattr("langchain_mcp_adapters.tools.load_mcp_tools", load_tools)
+    monkeypatch.setattr("langchain.mcp.MCPAdapter", Adapter)
+    monkeypatch.setattr(
+        "fastmcp.client.group.ClientGroup.from_config",
+        lambda config: config["mcpServers"],
+    )
     monkeypatch.setattr(agent_runtime_graph, "build_agent_runtime_graph", build)
     monkeypatch.setattr(agent_runtime_graph, "invoke_agent_runtime_graph", invoke)
 
@@ -172,7 +182,7 @@ async def test_disabled_mcp_runs_agent_without_connecting(
 ) -> None:
     monkeypatch.setenv("AGENT_MCP_ENABLED", "false")
     client = Mock(side_effect=AssertionError("MCP must stay disabled"))
-    monkeypatch.setattr("langchain_mcp_adapters.client.MultiServerMCPClient", client)
+    monkeypatch.setattr("langchain.mcp.MCPAdapter", client)
 
     async def build(**kwargs):
         assert kwargs["tools"] == []

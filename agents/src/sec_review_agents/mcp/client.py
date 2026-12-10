@@ -1,39 +1,34 @@
 from collections.abc import Mapping
-from contextlib import AsyncExitStack, asynccontextmanager
+from contextlib import asynccontextmanager
 from typing import Any
+
+from sec_review_agents.utils.env import int_env
+
+DEFAULT_MCP_REQUEST_TIMEOUT_SECONDS = 300
 
 
 @asynccontextmanager
-async def managed_mcp_tools_async(
-    connections: Mapping[str, Any] | None,
-    *,
-    tool_name_prefix: bool = True,
-):
-    """Yield tools bound to sessions shared across tool calls.
-
-    Use the tools only inside this context. Exiting closes the sessions,
-    including when tool loading or agent execution fails or is cancelled.
-    """
+async def managed_mcp_tools_async(connections: Mapping[str, Any] | None):
+    """Keep independent MCP connections alive for the complete agent invocation."""
     if not connections:
         yield []
         return
 
-    from langchain_mcp_adapters.client import MultiServerMCPClient
-    from langchain_mcp_adapters.tools import load_mcp_tools
+    from fastmcp.client.group import ClientGroup
+    from langchain.mcp import MCPAdapter
 
-    client = MultiServerMCPClient(
-        dict(connections),
-        tool_name_prefix=tool_name_prefix,
+    timeout_ms = 1000 * int_env(
+        "AGENT_MCP_REQUEST_TIMEOUT_SECONDS",
+        DEFAULT_MCP_REQUEST_TIMEOUT_SECONDS,
+        minimum=1,
     )
-    async with AsyncExitStack() as stack:
-        tools: list[Any] = []
-        for server_name in connections:
-            session = await stack.enter_async_context(client.session(server_name))
-            tools.extend(
-                await load_mcp_tools(
-                    session,
-                    server_name=server_name,
-                    tool_name_prefix=tool_name_prefix,
-                )
-            )
-        yield tools
+    servers = {}
+    for name, connection in connections.items():
+        server = {"timeout": timeout_ms, **connection}
+        if "command" in connection:
+            server["keep_alive"] = False
+        servers[name] = server
+    # The outer adapter holds sessions across calls; stdio children end with that invocation.
+    clients = ClientGroup.from_config({"mcpServers": servers})
+    async with MCPAdapter(clients) as adapter:
+        yield await adapter.list_tools()

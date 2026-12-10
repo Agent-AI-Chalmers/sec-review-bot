@@ -99,6 +99,27 @@ async def test_routed_glob_keeps_hidden_file_boundaries(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("asynchronous", [False, True])
+@pytest.mark.parametrize("ignore_case", [False, True])
+async def test_routed_grep_preserves_case_option(
+    routed_backend, asynchronous: bool, ignore_case: bool
+):
+    """New upstream grep options must survive the route and permission wrapper."""
+    backend, workspace, root, _ = routed_backend
+    (workspace / "match.txt").write_text("Needle\n")
+    if asynchronous:
+        result = await backend.agrep("needle", root, ignore_case=ignore_case)
+    else:
+        result = backend.grep("needle", root, ignore_case=ignore_case)
+    assert result.error is None
+    assert result.matches == (
+        [{"path": root + "/match.txt", "line": 1, "text": "Needle"}]
+        if ignore_case
+        else []
+    )
+
+
+@pytest.mark.asyncio
 async def test_upstream_helpers_preserve_route_mapping(routed_backend):
     backend, workspace, root, _ = routed_backend
     path = root + "/nested/app.py"

@@ -23,7 +23,7 @@
   },
   "dependencies": {
     "@platformatic/fastify-openapi-glue": "^5.2.0",
-    "@temporalio/client": "^1.27.0",
+    "@temporalio/client": "^1.28.0",
     "ajv": "^8.20.0",
     "fastify": "^5.12.8"
   },

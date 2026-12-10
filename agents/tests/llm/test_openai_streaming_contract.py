@@ -1,23 +1,85 @@
 """Exercise provider streaming through the real SDK without a model service."""
 
 import json
+import os
+from pathlib import Path
 from typing import Any
 from unittest.mock import patch
 
 import httpx
+import httpx2
+import openai
 import pytest
 from langchain.agents.middleware import AgentState
+from langchain_core.exceptions import IncompleteStreamError
 from langchain_core.messages import AIMessage, HumanMessage
 from langchain_openai import ChatOpenAI
 from langgraph.runtime import Runtime
 from pydantic import SecretStr
 
+from sec_review_agents.llm.config import build_chat_deployments
+from sec_review_agents.llm.factory import create_chat_model_from_deployment
 from sec_review_agents.runtime.model_turn_diagnostics import (
     ModelTurnDiagnosticsMiddleware,
 )
 from sec_review_agents.runtime.summarization_middleware import (
     create_summarization_middleware,
 )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("finish_reason", [None, "stop", "length"])
+@pytest.mark.parametrize("required", [False, True])
+async def test_deployment_finish_signal_detects_interrupted_stream(
+    tmp_path: Path, required: bool, finish_reason: str | None
+) -> None:
+    """A partial streamed answer must fail only on endpoints that opt into checking."""
+    config = tmp_path / "models.toml"
+    config.write_text(
+        f"""
+        [[deployments]]
+        name = "probe"
+        model = "openai/example"
+        max_input_tokens = 1000
+        api_key = "test"
+        streaming = true
+        require_finish_signal = {str(required).lower()}
+        """,
+    )
+    with patch.dict(os.environ, {"MODEL_PROVIDERS_CONFIG_TOML": str(config)}):
+        model = create_chat_model_from_deployment(build_chat_deployments()[0])
+    chunk = {
+        "id": "chatcmpl-probe",
+        "object": "chat.completion.chunk",
+        "created": 0,
+        "model": "example",
+        "choices": [
+            {
+                "index": 0,
+                "delta": {"content": "Partial answer"},
+                "finish_reason": finish_reason,
+            }
+        ],
+    }
+
+    def handle(request: httpx2.Request) -> httpx2.Response:
+        return httpx2.Response(
+            200,
+            headers={"content-type": "text/event-stream"},
+            content=f"data: {json.dumps(chunk)}\n\ndata: [DONE]\n\n",
+        )
+
+    async with httpx2.AsyncClient(transport=httpx2.MockTransport(handle)) as client:
+        assert isinstance(model, ChatOpenAI)
+        async with openai.AsyncOpenAI(api_key="test", http_client=client) as sdk:
+            model.root_async_client = sdk
+            model.async_client = sdk.chat.completions
+            if required and finish_reason is None:
+                with pytest.raises(IncompleteStreamError):
+                    await model.ainvoke("review")
+            else:
+                result = await model.ainvoke("review")
+                assert result.content == "Partial answer"
 
 
 @pytest.mark.asyncio

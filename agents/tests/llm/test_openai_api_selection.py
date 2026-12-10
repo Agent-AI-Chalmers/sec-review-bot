@@ -96,6 +96,9 @@ def test_deployment_selects_wire_api(
     if expected_api == "responses":
         assert payload["reasoning"] == {"effort": "high"}
         assert "messages" not in payload
+        if with_tools:
+            # Responses otherwise defaults to strict schemas, unlike Chat Completions.
+            assert payload["tools"][0]["strict"] is False
     else:
         assert payload["reasoning_effort"] == "high"
         assert "input" not in payload

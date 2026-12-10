@@ -114,7 +114,6 @@ def codegraph_mcp_connections_for_backend(
             return {}
         return {
             "codegraph": {
-                "transport": "stdio",
                 "command": docker_runtime.default_docker_bin(),
                 "args": [
                     "exec",
@@ -141,7 +140,6 @@ def codegraph_mcp_connections_for_backend(
         return {}
     return {
         "codegraph": {
-            "transport": "stdio",
             "command": "codegraph",
             "args": [
                 "serve",

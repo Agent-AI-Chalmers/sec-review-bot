@@ -56,6 +56,7 @@ def _build_openai_chat_model(
         "model": provider_model,
         "api_key": reveal_secret(deployment.api_key),
         "max_retries": max_retries,
+        "require_finish_signal": deployment.require_finish_signal,
     }
     if deployment.temperature is not None:
         kwargs["temperature"] = deployment.temperature
@@ -91,6 +92,7 @@ def _build_anthropic_chat_model(
         "model": provider_model,
         "anthropic_api_key": reveal_secret(deployment.api_key),
         "max_retries": max_retries,
+        "require_finish_signal": deployment.require_finish_signal,
     }
     if deployment.temperature is not None:
         kwargs["temperature"] = deployment.temperature
@@ -123,6 +125,7 @@ def _build_google_chat_model(
         "model": provider_model,
         "api_key": reveal_secret(deployment.api_key),
         "max_retries": max_retries,
+        "require_finish_signal": deployment.require_finish_signal,
     }
     if deployment.temperature is not None:
         kwargs["temperature"] = deployment.temperature

@@ -26,6 +26,10 @@ api_base = "https://your-openai-endpoint/v1"
 # Set to true for endpoints that accept only streamed responses (stream=true).
 # Every model call then streams, including context summarization.
 # streaming = true
+# Opt in only after verifying this endpoint emits finish reasons on streamed calls.
+# Missing finish signals then fail the call instead of accepting a partial answer.
+# Applies to OpenAI, Anthropic and Google deployments; omitted defaults to false.
+# require_finish_signal = true
 
 [[deployments]]
 name = "anthropic_strong"

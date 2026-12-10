@@ -38,6 +38,7 @@ class ChatDeploymentConfig:
     # Endpoints that accept only streamed responses need every call to stream,
     # including internal calls such as summarization that do not stream by default.
     streaming: bool = False
+    require_finish_signal: bool = False
 
 
 @dataclass(frozen=True)
@@ -276,6 +277,11 @@ def _build_chat_deployments_from_payload(
         streaming = item.get("streaming", False)
         if not isinstance(streaming, bool):
             raise ValueError(f"deployments[{index}].streaming must be a boolean")
+        require_finish_signal = item.get("require_finish_signal", False)
+        if not isinstance(require_finish_signal, bool):
+            raise ValueError(
+                f"deployments[{index}].require_finish_signal must be a boolean"
+            )
 
         if deployment_name in seen_names:
             raise ValueError(
@@ -300,6 +306,7 @@ def _build_chat_deployments_from_payload(
                 use_responses_api=use_responses_api,
                 temperature=temperature,
                 streaming=streaming,
+                require_finish_signal=require_finish_signal,
             )
         )
 
