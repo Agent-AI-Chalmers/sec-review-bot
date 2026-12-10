@@ -2,7 +2,7 @@ import { expect, test as base, type Page } from '@playwright/test'
 import { createServer, type ViteDevServer } from 'vite'
 import createViteConfig from '../../vite.config.js'
 
-const MOCK_API_NOW = '2026-11-12T12:00:00Z'
+export const MOCK_API_NOW = '2026-11-12T12:00:00Z'
 
 interface FixtureRuntime {
   baseURL: string

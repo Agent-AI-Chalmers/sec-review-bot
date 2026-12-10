@@ -5,12 +5,12 @@ import { chooseRunFilter } from './runs-fixture-support.js'
 
 export async function runRunsTimelineFlow({
   name,
-  page,
+  runsPage: page,
   base,
   waitUntil
 }: {
   name: string
-  page: Page
+  runsPage: Page
   base: string
   waitUntil: (
     predicate: () => boolean | Promise<boolean>,
@@ -18,7 +18,7 @@ export async function runRunsTimelineFlow({
     options?: { timeoutMs?: number; intervalMs?: number }
   ) => Promise<void>
 }) {
-  await page.goto(`${base}/runs`, { waitUntil: 'domcontentloaded' })
+  // The caller has already authenticated and loaded the Runs list.
   await chooseRunFilter(page, 'Execution', 'Running')
   await waitUntil(
     async () =>

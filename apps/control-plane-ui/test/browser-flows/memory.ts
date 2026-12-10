@@ -383,7 +383,7 @@ export async function runMemoryOverviewFlow({
     }
   }
   page.on('request', countMemoryRequest)
-  await page.getByRole('link', { name: 'Memory' }).click()
+  await page.goto('/memory', { waitUntil: 'domcontentloaded' })
   await page.getByRole('heading', { name: 'Memory' }).waitFor()
   assert.strictEqual(
     await page.getByLabel('Go to run ID').count(),

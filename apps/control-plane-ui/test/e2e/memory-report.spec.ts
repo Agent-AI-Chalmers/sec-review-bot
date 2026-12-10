@@ -1,5 +1,5 @@
 import { expect, type Page } from '@playwright/test'
-import { test, openAuthenticatedRuns } from './fixtures.js'
+import { test } from './fixtures.js'
 
 test.beforeEach(async ({ fixtureRuntime }) => {
   test.skip(
@@ -18,7 +18,6 @@ async function forceOneRowPages(page: Page, path: string): Promise<void> {
 }
 
 async function openVersionList(page: Page): Promise<void> {
-  await openAuthenticatedRuns(page)
   await page.goto('/memory', { waitUntil: 'domcontentloaded' })
   await page.getByRole('tab', { name: 'Versions' }).click()
   await page.getByText('List', { exact: true }).click()
@@ -51,7 +50,6 @@ test('a report decision reveals its observation in the version-filtered list', a
 
 test('the observation list pages forward and back with the shared pager', async ({ page }) => {
   await forceOneRowPages(page, 'observations')
-  await openAuthenticatedRuns(page)
   await page.goto('/memory', { waitUntil: 'domcontentloaded' })
   await page.getByRole('tab', { name: 'Observations' }).click()
   const rows = page.locator('[data-observation-row]')
@@ -83,7 +81,6 @@ test('version history pages in the list while the graph keeps the newest window'
 })
 
 test('observation navigation centers the graph and can return to latest', async ({ page }) => {
-  await openAuthenticatedRuns(page)
   await page.goto('/memory', { waitUntil: 'domcontentloaded' })
   await page.getByRole('tab', { name: 'Observations' }).click()
   const centered = page.waitForRequest((request) =>
@@ -109,7 +106,6 @@ test('observation navigation centers the graph and can return to latest', async 
 test('the default history centers an older version and returns to the latest window', async ({
   page
 }) => {
-  await openAuthenticatedRuns(page)
   await page.goto('/memory', { waitUntil: 'domcontentloaded' })
   await page.getByRole('tab', { name: 'Versions' }).click()
   await expect(page.locator('.version-graph-node')).toHaveCount(50)
@@ -127,7 +123,6 @@ test('the default history centers an older version and returns to the latest win
 })
 
 test('refreshing a historical graph preserves the reader scroll position', async ({ page }) => {
-  await openAuthenticatedRuns(page)
   await page.goto('/memory', { waitUntil: 'domcontentloaded' })
   const autoRefresh = page.getByRole('switch', {
     name: 'Auto refresh',
