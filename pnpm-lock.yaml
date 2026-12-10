@@ -181,6 +181,30 @@ settings:
   autoInstallPeers: true
   excludeLinksFromLockfile: false
 
+catalogs:
+  default:
+    '@types/node':
+      specifier: ^26.6.11
+      version: 26.6.11
+    oxfmt:
+      specifier: 0.81.0
+      version: 0.81.0
+    oxlint:
+      specifier: 1.96.0
+      version: 1.96.0
+    oxlint-tsgolint:
+      specifier: 7.0.2009
+      version: 7.0.2009
+    tsx:
+      specifier: ^4.23.15
+      version: 4.23.15
+    typescript:
+      specifier: 7.0.2
+      version: 7.0.2
+    vitest:
+      specifier: 5.1.2
+      version: 5.1.2
+
 importers:
 
   .:
@@ -201,7 +225,7 @@ importers:
         specifier: 11.25.0
         version: 11.25.0
       oxfmt:
-        specifier: 0.81.0
+        specifier: 'catalog:'
         version: 0.81.0
 
   apps/control-plane-ui:
@@ -271,7 +295,7 @@ importers:
         specifier: ^4.0.4
         version: 4.0.4
       '@types/node':
-        specifier: ^26.6.11
+        specifier: 'catalog:'
         version: 26.6.11
       '@types/react':
         specifier: 19.3.3
@@ -295,28 +319,28 @@ importers:
         specifier: 0.161.0
         version: 0.161.0
       oxfmt:
-        specifier: 0.81.0
+        specifier: 'catalog:'
         version: 0.81.0
       oxlint:
-        specifier: 1.96.0
+        specifier: 'catalog:'
         version: 1.96.0(oxlint-tsgolint@7.0.2009)
       oxlint-tsgolint:
-        specifier: 7.0.2009
+        specifier: 'catalog:'
         version: 7.0.2009
       postcss:
         specifier: ^8.5.34
         version: 8.5.34
       tsx:
-        specifier: ^4.23.15
+        specifier: 'catalog:'
         version: 4.23.15
       typescript:
-        specifier: 7.0.2
+        specifier: 'catalog:'
         version: 7.0.2
       vite:
         specifier: 8.4.1
         version: 8.4.1(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.9.1)
       vitest:
-        specifier: 5.1.2
+        specifier: 'catalog:'
         version: 5.1.2(@types/node@26.6.11)(@vitest/browser-playwright@5.1.2)(@vitest/ui@5.1.2)(vite@8.4.1(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.9.1))
 
   apps/github-integration:
@@ -344,28 +368,28 @@ importers:
         version: 2.9.1
     devDependencies:
       '@types/node':
-        specifier: ^26.6.11
+        specifier: 'catalog:'
         version: 26.6.11
       aws-sdk-client-mock:
         specifier: ^4.1.0
         version: 4.1.0
       oxfmt:
-        specifier: 0.81.0
+        specifier: 'catalog:'
         version: 0.81.0
       oxlint:
-        specifier: 1.96.0
+        specifier: 'catalog:'
         version: 1.96.0(oxlint-tsgolint@7.0.2009)
       oxlint-tsgolint:
-        specifier: 7.0.2009
+        specifier: 'catalog:'
         version: 7.0.2009
       tsx:
-        specifier: ^4.23.15
+        specifier: 'catalog:'
         version: 4.23.15
       typescript:
-        specifier: 7.0.2
+        specifier: 'catalog:'
         version: 7.0.2
       vitest:
-        specifier: 5.1.2
+        specifier: 'catalog:'
         version: 5.1.2(@types/node@26.6.11)(@vitest/browser-playwright@5.1.2)(@vitest/ui@5.1.2)(vite@8.4.1(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.9.1))
 
   contracts/codegen:
@@ -380,29 +404,29 @@ importers:
         specifier: 5.32.0
         version: 5.32.0(@scalar/openapi-types@0.9.10)(esbuild@0.28.2)(rolldown@1.3.4)(vite@8.4.1(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.9.1))
       oxfmt:
-        specifier: 0.81.0
+        specifier: 'catalog:'
         version: 0.81.0
       yaml:
         specifier: 2.9.1
         version: 2.9.1
     devDependencies:
       '@types/node':
-        specifier: ^26.6.11
+        specifier: 'catalog:'
         version: 26.6.11
       oxlint:
-        specifier: 1.96.0
+        specifier: 'catalog:'
         version: 1.96.0(oxlint-tsgolint@7.0.2009)
       oxlint-tsgolint:
-        specifier: 7.0.2009
+        specifier: 'catalog:'
         version: 7.0.2009
       tsx:
-        specifier: ^4.23.15
+        specifier: 'catalog:'
         version: 4.23.15
       typescript:
-        specifier: 7.0.2
+        specifier: 'catalog:'
         version: 7.0.2
       vitest:
-        specifier: 5.1.2
+        specifier: 'catalog:'
         version: 5.1.2(@types/node@26.6.11)(@vitest/browser-playwright@5.1.2)(@vitest/ui@5.1.2)(vite@8.4.1(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.9.1))
 
   contracts/execution-api/tools:
@@ -421,28 +445,28 @@ importers:
         version: 2.9.1
     devDependencies:
       '@types/node':
-        specifier: ^26.6.11
+        specifier: 'catalog:'
         version: 26.6.11
       oxc-parser:
         specifier: 0.161.0
         version: 0.161.0
       oxfmt:
-        specifier: 0.81.0
+        specifier: 'catalog:'
         version: 0.81.0
       oxlint:
-        specifier: 1.96.0
+        specifier: 'catalog:'
         version: 1.96.0(oxlint-tsgolint@7.0.2009)
       oxlint-tsgolint:
-        specifier: 7.0.2009
+        specifier: 'catalog:'
         version: 7.0.2009
       tsx:
-        specifier: ^4.23.15
+        specifier: 'catalog:'
         version: 4.23.15
       typescript:
-        specifier: 7.0.2
+        specifier: 'catalog:'
         version: 7.0.2
       vitest:
-        specifier: 5.1.2
+        specifier: 'catalog:'
         version: 5.1.2(@types/node@26.6.11)(@vitest/browser-playwright@5.1.2)(@vitest/ui@5.1.2)(vite@8.4.1(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.9.1))
 
   contracts/memory-catalog-api/tools:
@@ -458,25 +482,25 @@ importers:
         version: 2.9.1
     devDependencies:
       '@types/node':
-        specifier: ^26.6.11
+        specifier: 'catalog:'
         version: 26.6.11
       oxfmt:
-        specifier: 0.81.0
+        specifier: 'catalog:'
         version: 0.81.0
       oxlint:
-        specifier: 1.96.0
+        specifier: 'catalog:'
         version: 1.96.0(oxlint-tsgolint@7.0.2009)
       oxlint-tsgolint:
-        specifier: 7.0.2009
+        specifier: 'catalog:'
         version: 7.0.2009
       tsx:
-        specifier: ^4.23.15
+        specifier: 'catalog:'
         version: 4.23.15
       typescript:
-        specifier: 7.0.2
+        specifier: 'catalog:'
         version: 7.0.2
       vitest:
-        specifier: 5.1.2
+        specifier: 'catalog:'
         version: 5.1.2(@types/node@26.6.11)(@vitest/browser-playwright@5.1.2)(@vitest/ui@5.1.2)(vite@8.4.1(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.9.1))
 
   contracts/review-runs-api/tools:
@@ -492,124 +516,124 @@ importers:
         version: 2.9.1
     devDependencies:
       '@types/node':
-        specifier: ^26.6.11
+        specifier: 'catalog:'
         version: 26.6.11
       oxfmt:
-        specifier: 0.81.0
+        specifier: 'catalog:'
         version: 0.81.0
       oxlint:
-        specifier: 1.96.0
+        specifier: 'catalog:'
         version: 1.96.0(oxlint-tsgolint@7.0.2009)
       oxlint-tsgolint:
-        specifier: 7.0.2009
+        specifier: 'catalog:'
         version: 7.0.2009
       tsx:
-        specifier: ^4.23.15
+        specifier: 'catalog:'
         version: 4.23.15
       typescript:
-        specifier: 7.0.2
+        specifier: 'catalog:'
         version: 7.0.2
       vitest:
-        specifier: 5.1.2
+        specifier: 'catalog:'
         version: 5.1.2(@types/node@26.6.11)(@vitest/browser-playwright@5.1.2)(@vitest/ui@5.1.2)(vite@8.4.1(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.9.1))
 
   contracts/tar-zstd-artifact/envelope/tools:
     devDependencies:
       '@types/node':
-        specifier: ^26.6.11
+        specifier: 'catalog:'
         version: 26.6.11
       oxfmt:
-        specifier: 0.81.0
+        specifier: 'catalog:'
         version: 0.81.0
       oxlint:
-        specifier: 1.96.0
+        specifier: 'catalog:'
         version: 1.96.0(oxlint-tsgolint@7.0.2009)
       oxlint-tsgolint:
-        specifier: 7.0.2009
+        specifier: 'catalog:'
         version: 7.0.2009
       tsx:
-        specifier: ^4.23.15
+        specifier: 'catalog:'
         version: 4.23.15
       typescript:
-        specifier: 7.0.2
+        specifier: 'catalog:'
         version: 7.0.2
       vitest:
-        specifier: 5.1.2
+        specifier: 'catalog:'
         version: 5.1.2(@types/node@26.6.11)(@vitest/browser-playwright@5.1.2)(@vitest/ui@5.1.2)(vite@8.4.1(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.9.1))
 
   contracts/tar-zstd-artifact/profiles/execution-archive/tools:
     devDependencies:
       '@types/node':
-        specifier: ^26.6.11
+        specifier: 'catalog:'
         version: 26.6.11
       oxfmt:
-        specifier: 0.81.0
+        specifier: 'catalog:'
         version: 0.81.0
       oxlint:
-        specifier: 1.96.0
+        specifier: 'catalog:'
         version: 1.96.0(oxlint-tsgolint@7.0.2009)
       oxlint-tsgolint:
-        specifier: 7.0.2009
+        specifier: 'catalog:'
         version: 7.0.2009
       tsx:
-        specifier: ^4.23.15
+        specifier: 'catalog:'
         version: 4.23.15
       typescript:
-        specifier: 7.0.2
+        specifier: 'catalog:'
         version: 7.0.2
       vitest:
-        specifier: 5.1.2
+        specifier: 'catalog:'
         version: 5.1.2(@types/node@26.6.11)(@vitest/browser-playwright@5.1.2)(@vitest/ui@5.1.2)(vite@8.4.1(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.9.1))
 
   contracts/tar-zstd-artifact/profiles/input-bundle/tools:
     devDependencies:
       '@types/node':
-        specifier: ^26.6.11
+        specifier: 'catalog:'
         version: 26.6.11
       oxfmt:
-        specifier: 0.81.0
+        specifier: 'catalog:'
         version: 0.81.0
       oxlint:
-        specifier: 1.96.0
+        specifier: 'catalog:'
         version: 1.96.0(oxlint-tsgolint@7.0.2009)
       oxlint-tsgolint:
-        specifier: 7.0.2009
+        specifier: 'catalog:'
         version: 7.0.2009
       tsx:
-        specifier: ^4.23.15
+        specifier: 'catalog:'
         version: 4.23.15
       typescript:
-        specifier: 7.0.2
+        specifier: 'catalog:'
         version: 7.0.2
       vitest:
-        specifier: 5.1.2
+        specifier: 'catalog:'
         version: 5.1.2(@types/node@26.6.11)(@vitest/browser-playwright@5.1.2)(@vitest/ui@5.1.2)(vite@8.4.1(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.9.1))
 
   contracts/tar-zstd-artifact/profiles/memory-tree/tools:
     devDependencies:
       '@types/node':
-        specifier: ^26.6.11
+        specifier: 'catalog:'
         version: 26.6.11
       ajv:
         specifier: ^8.20.0
         version: 8.20.0
       oxfmt:
-        specifier: 0.81.0
+        specifier: 'catalog:'
         version: 0.81.0
       oxlint:
-        specifier: 1.96.0
+        specifier: 'catalog:'
         version: 1.96.0(oxlint-tsgolint@7.0.2009)
       oxlint-tsgolint:
-        specifier: 7.0.2009
+        specifier: 'catalog:'
         version: 7.0.2009
       tsx:
-        specifier: ^4.23.15
+        specifier: 'catalog:'
         version: 4.23.15
       typescript:
-        specifier: 7.0.2
+        specifier: 'catalog:'
         version: 7.0.2
       vitest:
-        specifier: 5.1.2
+        specifier: 'catalog:'
         version: 5.1.2(@types/node@26.6.11)(@vitest/browser-playwright@5.1.2)(@vitest/ui@5.1.2)(vite@8.4.1(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.9.1))
 
   services/execution-gateway:
@@ -628,25 +652,25 @@ importers:
         version: 5.12.8
     devDependencies:
       '@types/node':
-        specifier: ^26.6.11
+        specifier: 'catalog:'
         version: 26.6.11
       oxfmt:
-        specifier: 0.81.0
+        specifier: 'catalog:'
         version: 0.81.0
       oxlint:
-        specifier: 1.96.0
+        specifier: 'catalog:'
         version: 1.96.0(oxlint-tsgolint@7.0.2009)
       oxlint-tsgolint:
-        specifier: 7.0.2009
+        specifier: 'catalog:'
         version: 7.0.2009
       tsx:
-        specifier: ^4.23.15
+        specifier: 'catalog:'
         version: 4.23.15
       typescript:
-        specifier: 7.0.2
+        specifier: 'catalog:'
         version: 7.0.2
       vitest:
-        specifier: 5.1.2
+        specifier: 'catalog:'
         version: 5.1.2(@types/node@26.6.11)(@vitest/browser-playwright@5.1.2)(@vitest/ui@5.1.2)(vite@8.4.1(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.9.1))
       yaml:
         specifier: ^2.9.1
@@ -671,28 +695,28 @@ importers:
         version: 8.23.1
     devDependencies:
       '@types/node':
-        specifier: ^26.6.11
+        specifier: 'catalog:'
         version: 26.6.11
       '@types/pg':
         specifier: ^8.23.1
         version: 8.23.1
       oxfmt:
-        specifier: 0.81.0
+        specifier: 'catalog:'
         version: 0.81.0
       oxlint:
-        specifier: 1.96.0
+        specifier: 'catalog:'
         version: 1.96.0(oxlint-tsgolint@7.0.2009)
       oxlint-tsgolint:
-        specifier: 7.0.2009
+        specifier: 'catalog:'
         version: 7.0.2009
       tsx:
-        specifier: ^4.23.15
+        specifier: 'catalog:'
         version: 4.23.15
       typescript:
-        specifier: 7.0.2
+        specifier: 'catalog:'
         version: 7.0.2
       vitest:
-        specifier: 5.1.2
+        specifier: 'catalog:'
         version: 5.1.2(@types/node@26.6.11)(@vitest/browser-playwright@5.1.2)(@vitest/ui@5.1.2)(vite@8.4.1(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.9.1))
       yaml:
         specifier: ^2.9.1
@@ -711,7 +735,7 @@ importers:
         version: 8.23.1
     devDependencies:
       '@types/node':
-        specifier: ^26.6.11
+        specifier: 'catalog:'
         version: 26.6.11
       '@types/pg':
         specifier: ^8.23.1
@@ -726,22 +750,22 @@ importers:
         specifier: 0.161.0
         version: 0.161.0
       oxfmt:
-        specifier: 0.81.0
+        specifier: 'catalog:'
         version: 0.81.0
       oxlint:
-        specifier: 1.96.0
+        specifier: 'catalog:'
         version: 1.96.0(oxlint-tsgolint@7.0.2009)
       oxlint-tsgolint:
-        specifier: 7.0.2009
+        specifier: 'catalog:'
         version: 7.0.2009
       tsx:
-        specifier: ^4.23.15
+        specifier: 'catalog:'
         version: 4.23.15
       typescript:
-        specifier: 7.0.2
+        specifier: 'catalog:'
         version: 7.0.2
       vitest:
-        specifier: 5.1.2
+        specifier: 'catalog:'
         version: 5.1.2(@types/node@26.6.11)(@vitest/browser-playwright@5.1.2)(@vitest/ui@5.1.2)(vite@8.4.1(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.9.1))
       yaml:
         specifier: ^2.9.1
@@ -754,19 +778,19 @@ importers:
         version: 3.1185.0
     devDependencies:
       '@types/node':
-        specifier: ^26.6.11
+        specifier: 'catalog:'
         version: 26.6.11
       oxfmt:
-        specifier: 0.81.0
+        specifier: 'catalog:'
         version: 0.81.0
       oxlint:
-        specifier: 1.96.0
+        specifier: 'catalog:'
         version: 1.96.0(oxlint-tsgolint@7.0.2009)
       oxlint-tsgolint:
-        specifier: 7.0.2009
+        specifier: 'catalog:'
         version: 7.0.2009
       typescript:
-        specifier: 7.0.2
+        specifier: 'catalog:'
         version: 7.0.2
 
 packages:

@@ -31,6 +31,6 @@
     "markdownlint-cli2": "0.24.2",
     "oxc-parser": "0.161.0",
     "oxc-resolver": "11.25.0",
-    "oxfmt": "0.81.0"
+    "oxfmt": "catalog:"
   }
 }

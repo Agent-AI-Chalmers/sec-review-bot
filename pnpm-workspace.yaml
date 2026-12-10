@@ -7,6 +7,15 @@ packages:
   - 'contracts/tar-zstd-artifact/envelope/tools'
   - 'contracts/tar-zstd-artifact/profiles/*/tools'
 
+catalog:
+  '@types/node': '^26.6.11'
+  oxfmt: '0.81.0'
+  oxlint: '1.96.0'
+  oxlint-tsgolint: '7.0.2009'
+  tsx: '^4.23.15'
+  typescript: '7.0.2'
+  vitest: '5.1.2'
+
 allowBuilds:
   esbuild: true
   # Hooks are installed by the root `prepare` script, not by the package install script.
