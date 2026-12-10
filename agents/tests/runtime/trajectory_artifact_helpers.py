@@ -146,23 +146,6 @@ def looks_like_git_command(command: str) -> bool:
     )
 
 
-def empty_tool_usage(
-    observations: tuple[ToolUsageObservation, ...] = (),
-) -> dict[str, Any]:
-    usage: dict[str, Any] = {
-        "totalToolCalls": 0,
-        "filesystemToolCalls": 0,
-        "executeCalls": 0,
-        "gitCommandCalls": 0,
-        "gitCommands": [],
-        "executeCommands": [],
-        "toolErrors": [],
-        "readPaths": [],
-        "toolNames": [],
-    }
-    return _apply_observations(usage, observations)
-
-
 def tool_usage_from_trajectory(
     trajectory_path: Path,
     observations: tuple[ToolUsageObservation, ...] = (),

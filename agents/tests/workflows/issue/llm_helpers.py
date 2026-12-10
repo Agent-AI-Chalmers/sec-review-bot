@@ -54,17 +54,6 @@ def confirmed_text(result: Mapping[str, Any]) -> str:
     return "\n".join(narrative_text(item) for item in confirmed_narratives(result))
 
 
-def narrative_label_text(narrative: dict[str, Any]) -> str:
-    return json.dumps(
-        {
-            "title": narrative.get("title"),
-            "vulnerability_type": narrative.get("vulnerability_type"),
-            "cwe_mapping": narrative.get("cwe_mapping"),
-        },
-        sort_keys=True,
-    ).lower()
-
-
 async def analyze_issue_case(
     *,
     workspace_files: dict[str, str],
