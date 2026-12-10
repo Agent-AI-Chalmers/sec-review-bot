@@ -769,3 +769,47 @@ def test_deployment_config_rejects_non_boolean_streaming(tmp_path: Path) -> None
         pytest.raises(ValueError, match="streaming must be a boolean"),
     ):
         build_chat_deployments()
+
+
+@pytest.mark.parametrize("provider", ["openai", "anthropic", "google"])
+@pytest.mark.parametrize("value", ["true", "false", None])
+def test_deployment_controls_finish_signal_check(
+    tmp_path: Path, provider: str, value: str | None
+) -> None:
+    option = "" if value is None else f"require_finish_signal = {value}"
+    config_path = _write_toml(
+        tmp_path,
+        f"""
+        [[deployments]]
+        name = "probe"
+        model = "{provider}/example"
+        max_input_tokens = 1000
+        api_key = "test"
+        {option}
+        """,
+    )
+    with patch.dict(os.environ, {"MODEL_PROVIDERS_CONFIG_TOML": config_path}):
+        model = create_chat_model_from_deployment(build_chat_deployments()[0])
+    assert model.require_finish_signal is (value == "true")
+
+
+@pytest.mark.parametrize("value", ['"true"', "1"])
+def test_deployment_rejects_non_boolean_finish_signal_check(
+    tmp_path: Path, value: str
+) -> None:
+    config_path = _write_toml(
+        tmp_path,
+        f"""
+        [[deployments]]
+        name = "probe"
+        model = "openai/example"
+        max_input_tokens = 1000
+        api_key = "test"
+        require_finish_signal = {value}
+        """,
+    )
+    with (
+        patch.dict(os.environ, {"MODEL_PROVIDERS_CONFIG_TOML": config_path}),
+        pytest.raises(ValueError, match="require_finish_signal must be a boolean"),
+    ):
+        build_chat_deployments()
