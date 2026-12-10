@@ -21,10 +21,8 @@ from sec_review_agents.scan_stages.discovery.input import (
     DiscoveryEntry,
     DiscoveryManifest,
 )
-from sec_review_agents.temporal.activity_heartbeat import (
-    ACTIVITY_HEARTBEAT_INTERVAL,
-    ActivityHeartbeatInterceptor,
-)
+from sec_review_agents.temporal import activity_heartbeat as heartbeat_module
+from sec_review_agents.temporal.activity_heartbeat import ActivityHeartbeatInterceptor
 from sec_review_agents.workflows.repository.workflow import (
     RepositoryDiscoveryWorkflow,
     build_repository_discovery_result_activity,
@@ -49,6 +47,11 @@ async def test_workflow_cancellation_reaches_model_and_removes_sandbox(
     monkeypatch, tmp_path
 ):
     """Exercise worker delivery through the real graph and backend cleanup, not just cancel commands."""
+    # Test cancellation delivery without waiting for the production heartbeat cadence.
+    heartbeat_interval = timedelta(milliseconds=100)
+    monkeypatch.setattr(
+        heartbeat_module, "ACTIVITY_HEARTBEAT_INTERVAL", heartbeat_interval
+    )
     started, model_stopped, backend_closed, release = [
         asyncio.Event() for _ in range(4)
     ]
@@ -146,7 +149,7 @@ async def test_workflow_cancellation_reaches_model_and_removes_sandbox(
                     ],
                     activity_executor=executor,
                     interceptors=[ActivityHeartbeatInterceptor()],
-                    max_heartbeat_throttle_interval=ACTIVITY_HEARTBEAT_INTERVAL,
+                    max_heartbeat_throttle_interval=heartbeat_interval,
                     graceful_shutdown_timeout=timedelta(seconds=10),
                 ),
             ):
