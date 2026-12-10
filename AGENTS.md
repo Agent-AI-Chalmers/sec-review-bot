@@ -174,7 +174,7 @@ Repository-level files outside workspace packages (Markdown, YAML, JSON, and roo
 
 For `*.zh.md` changes, run `pnpm run lint:zh` to check spacing between Chinese and Latin text and Chinese punctuation. `pnpm run lint:zh:fix` applies the fixes.
 
-`pnpm install` at the repository root installs a lefthook pre-commit hook (`lefthook.yml`) that runs Oxfmt, markdownlint, and AutoCorrect on staged files. It does not replace the checks above; CI still runs them across the repository.
+`pnpm install` at the repository root installs a lefthook pre-commit hook (`lefthook.yml`) that runs Oxfmt, markdownlint, and AutoCorrect on staged files, plus Ruff lint and format checks for staged Python files under `agents/` and `scripts/`. It does not replace the checks above; CI still runs them across the repository.
 
 For translated contract documents, preserve code identifiers such as field names, interface names, workflow names, enum values, file paths, and directory names. Localize descriptive prose and section titles; project asset terms such as `schemas` and `fixtures` may remain in English when they refer to repository directories or test assets.
 

@@ -3,8 +3,10 @@ import select
 import signal
 import subprocess
 import sys
+import time
 from argparse import Namespace
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import Mock
 
 import pytest
@@ -94,7 +96,9 @@ def test_dev_worker_failure_stops_remaining_workers(monkeypatch) -> None:
     "leader_exits,ignore_term",
     [(False, False), (True, False), (False, True), (True, True)],
 )
-def test_shutdown_stops_worker_descendants(leader_exits, ignore_term) -> None:
+def test_shutdown_stops_worker_descendants(
+    monkeypatch, leader_exits, ignore_term
+) -> None:
     """An inherited pipe stays open until every descendant exits, even after leader exit."""
     read_fd, write_fd = os.pipe()
     child_code = (
@@ -118,6 +122,16 @@ def test_shutdown_stops_worker_descendants(leader_exits, ignore_term) -> None:
         assert os.read(read_fd, 5) == b"ready"
         if leader_exits:
             process.wait(timeout=5)
+        if ignore_term:
+            # Keep real process/signal coverage without waiting ten wall-clock seconds.
+            monkeypatch.setattr(
+                dev_workers,
+                "time",
+                SimpleNamespace(
+                    monotonic=lambda: time.monotonic() * 100,
+                    sleep=time.sleep,
+                ),
+            )
         dev_workers._stop_worker_processes([process])
         assert select.select([read_fd], [], [], 2)[0], (
             "worker descendant survived shutdown"
@@ -131,3 +145,37 @@ def test_shutdown_stops_worker_descendants(leader_exits, ignore_term) -> None:
             pass
         process.wait(timeout=5)
         os.close(read_fd)
+
+
+def test_shutdown_gives_all_worker_groups_ten_seconds_before_kill(monkeypatch) -> None:
+    """A fast clock must not hide premature escalation or per-worker grace periods."""
+    clock = SimpleNamespace(now=0.0)
+    signals: list[tuple[int, int, float]] = []
+
+    def advance(seconds: float) -> None:
+        clock.now += seconds
+
+    def killpg(pgid: int, sig: int) -> None:
+        if sig:
+            signals.append((pgid, sig, clock.now))
+
+    monkeypatch.setattr(
+        dev_workers,
+        "time",
+        SimpleNamespace(monotonic=lambda: clock.now, sleep=advance),
+    )
+    monkeypatch.setattr(dev_workers.os, "killpg", killpg)
+    processes = [Mock(pid=101), Mock(pid=102)]
+
+    dev_workers._stop_worker_processes(processes)
+
+    assert {(pgid, sig) for pgid, sig, _ in signals} == {
+        (101, signal.SIGTERM),
+        (102, signal.SIGTERM),
+        (101, signal.SIGKILL),
+        (102, signal.SIGKILL),
+    }
+    for _pgid, sig, timestamp in signals:
+        assert timestamp == pytest.approx(0 if sig == signal.SIGTERM else 10)
+    for process in processes:
+        process.wait.assert_called_once_with()

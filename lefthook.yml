@@ -12,3 +12,19 @@ pre-commit:
     autocorrect:
       glob: '*.zh.md'
       run: pnpm exec autocorrect --lint {staged_files}
+    agents-python-lint:
+      root: agents/
+      glob: '*.{py,pyi}'
+      run: uv run --no-sync ruff check --force-exclude {staged_files}
+    agents-python-format:
+      root: agents/
+      glob: '*.{py,pyi}'
+      run: uv run --no-sync ruff format --check --force-exclude {staged_files}
+    scripts-python-lint:
+      root: scripts/
+      glob: '*.{py,pyi}'
+      run: uv --project ../agents run --no-sync ruff check --force-exclude {staged_files}
+    scripts-python-format:
+      root: scripts/
+      glob: '*.{py,pyi}'
+      run: uv --project ../agents run --no-sync ruff format --config ../agents/pyproject.toml --check --force-exclude {staged_files}

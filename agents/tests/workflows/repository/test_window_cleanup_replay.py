@@ -20,10 +20,8 @@ from sec_review_agents.scan_stages.discovery.result import (
     DiscoveryChunkResult,
     DiscoveryResult,
 )
-from sec_review_agents.temporal.activity_heartbeat import (
-    ACTIVITY_HEARTBEAT_INTERVAL,
-    ActivityHeartbeatInterceptor,
-)
+from sec_review_agents.temporal import activity_heartbeat as heartbeat_module
+from sec_review_agents.temporal.activity_heartbeat import ActivityHeartbeatInterceptor
 from sec_review_agents.workflows.repository.workflow import RepositoryDiscoveryWorkflow
 from sec_review_agents.workflows.review_request import ReviewWorkflowRequest
 from tests.prepared_input_fixtures import prepared_repository_input
@@ -33,9 +31,14 @@ from tests.temporal_test_utils import temporal_time_skipping_environment
 @pytest.mark.asyncio
 @pytest.mark.parametrize("outcome", ["failure", "cancel"])
 async def test_workflow_window_cleanup_has_stable_cancel_order_and_replays(
-    tmp_path: Path, outcome: str
+    tmp_path: Path, outcome: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Cancellation emits durable commands, so cleanup order is part of replay correctness."""
+    # Test cancellation delivery without waiting for the production heartbeat cadence.
+    heartbeat_interval = timedelta(milliseconds=100)
+    monkeypatch.setattr(
+        heartbeat_module, "ACTIVITY_HEARTBEAT_INTERVAL", heartbeat_interval
+    )
     started = [asyncio.Event() for _ in range(3)]
     finalized = [asyncio.Event() for _ in range(3)]
     fail = asyncio.Event()
@@ -91,7 +94,7 @@ async def test_workflow_window_cleanup_has_stable_cancel_order_and_replays(
             workflows=[RepositoryDiscoveryWorkflow],
             activities=[manifest, scan, result],
             interceptors=[ActivityHeartbeatInterceptor()],
-            max_heartbeat_throttle_interval=ACTIVITY_HEARTBEAT_INTERVAL,
+            max_heartbeat_throttle_interval=heartbeat_interval,
         ),
     ):
         handle = await env.client.start_workflow(

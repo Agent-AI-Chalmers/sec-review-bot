@@ -62,7 +62,7 @@ Applications and services must not depend on or import other repository packages
 
 The Agents job runs directly in the main CI workflow. After checkout, it calls [the Agents check action](../actions/check-agents/action.yml), which owns environment setup, lint, type checks, and tests. This composite action keeps the steps in a separate file without introducing another job layer.
 
-[The Python setup action](../actions/setup-python/action.yml) installs the agents development environment for the Agents and Repository Scripts jobs. Documentation checks install Python directly because they do not need agents dependencies.
+[The Python setup action](../actions/setup-python/action.yml) installs the agents development environment for the Agents and Repository Scripts jobs. uv selects the managed Python version pinned in `agents/.python-version` and installs the frozen agents development dependencies. Script compilation runs through that same environment. Documentation checks install Python directly because they do not need agents dependencies.
 
 ## Service Checks
 
