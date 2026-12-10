@@ -3,7 +3,7 @@ import { Buffer } from 'node:buffer'
 import assert from 'node:assert/strict'
 
 export async function runViewerFlow({ page }: { page: Page }) {
-  await page.getByRole('link', { name: 'Viewer', exact: true }).click()
+  await page.goto('/viewer', { waitUntil: 'domcontentloaded' })
   await page.getByRole('heading', { name: 'Trajectory Viewer' }).waitFor()
   const pastedTrajectory = [
     JSON.stringify({

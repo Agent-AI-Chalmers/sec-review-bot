@@ -50,14 +50,12 @@ test('run detail has no detectable WCAG A/AA violations', async ({ page }) => {
 })
 
 test('memory workspace has no detectable WCAG A/AA violations', async ({ page }) => {
-  await openAuthenticatedRuns(page)
   await page.goto('/memory', { waitUntil: 'domcontentloaded' })
   await page.locator('.memory-overview-metrics').waitFor()
   await expectNoAccessibilityViolations(page)
 })
 
 test('memory graph toolbar and nodes have no detectable WCAG A/AA violations', async ({ page }) => {
-  await openAuthenticatedRuns(page)
   await page.goto('/memory', { waitUntil: 'domcontentloaded' })
   await page.getByRole('tab', { name: 'Versions' }).click()
   await page.locator('.version-graph-node[data-current]').waitFor()
@@ -65,7 +63,6 @@ test('memory graph toolbar and nodes have no detectable WCAG A/AA violations', a
 })
 
 test('memory loading state has no detectable WCAG A/AA violations', async ({ page }) => {
-  await openAuthenticatedRuns(page)
   let release!: () => void
   const ready = new Promise<void>((resolve) => {
     release = resolve
@@ -84,14 +81,12 @@ test('memory loading state has no detectable WCAG A/AA violations', async ({ pag
 })
 
 test('trajectory viewer has no detectable WCAG A/AA violations', async ({ page }) => {
-  await openAuthenticatedRuns(page)
   await page.goto('/viewer', { waitUntil: 'domcontentloaded' })
   await page.locator('main').waitFor()
   await expectNoAccessibilityViolations(page)
 })
 
 test('stable error state has no detectable WCAG A/AA violations', async ({ page }) => {
-  await openAuthenticatedRuns(page)
   await page.goto('/runs/fixture-artifact-load-error/files', {
     waitUntil: 'domcontentloaded'
   })

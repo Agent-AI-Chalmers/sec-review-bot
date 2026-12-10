@@ -1,5 +1,5 @@
 import type { Page } from '@playwright/test'
-import type { ViteDevServer } from 'vite'
+import type { PreviewServer } from 'vite'
 import { setTimeout as delay } from 'node:timers/promises'
 
 import {
@@ -16,7 +16,7 @@ import {
 import { runFixtureRunStatisticsFlow } from '../browser-flows/runs-fixture-statistics.js'
 import { runRunsTimelineFlow } from '../browser-flows/runs-timeline.js'
 import { runRunsFlow } from '../browser-flows/runs.js'
-import { openAuthenticatedRuns, test } from './fixtures.js'
+import { MOCK_API_NOW, openAuthenticatedRuns, test } from './fixtures.js'
 
 const EXPECTED_HEADERS = [
   'Run',
@@ -75,7 +75,7 @@ async function runFilesError(page: Page, baseURL: string) {
 
 async function skipEmptyExternalRuns(
   page: Page,
-  fixtureRuntime: { baseURL: string; server: ViteDevServer | undefined }
+  fixtureRuntime: { baseURL: string; server: PreviewServer | undefined }
 ) {
   if (fixtureRuntime.server !== undefined) {
     return
@@ -154,7 +154,6 @@ test('fixture run detail explains statistics and transitions', async ({
     fixtureRuntime.server === undefined,
     'Fixture-specific list and detail cases are not run against an external deployment.'
   )
-  await openAuthenticatedRuns(page)
   await runFixtureRunStatisticsFlow({
     name: testInfo.project.name,
     viewport: page.viewportSize(),
@@ -172,7 +171,6 @@ test('fixture run detail presents artifacts and delivery', async ({
     fixtureRuntime.server === undefined,
     'Fixture-specific list and detail cases are not run against an external deployment.'
   )
-  await openAuthenticatedRuns(page)
   await runFixtureRunDeliveryFlow({
     name: testInfo.project.name,
     viewport: page.viewportSize(),
@@ -188,8 +186,10 @@ test('runs remain usable with touch input and both themes', async ({
   browser,
   fixtureRuntime
 }, testInfo) => {
-  await openAuthenticatedRuns(page)
-  await skipEmptyExternalRuns(page, fixtureRuntime)
+  if (fixtureRuntime.server === undefined) {
+    await openAuthenticatedRuns(page)
+    await skipEmptyExternalRuns(page, fixtureRuntime)
+  }
   await runRunsInputAndThemeChecks({
     name: testInfo.project.name,
     viewport: page.viewportSize(),
@@ -209,7 +209,7 @@ test('run timeline preserves time and state semantics', async ({
   await skipEmptyExternalRuns(page, fixtureRuntime)
   await runRunsTimelineFlow({
     name: testInfo.project.name,
-    page,
+    runsPage: page,
     base: fixtureRuntime.baseURL,
     waitUntil
   })
@@ -223,7 +223,6 @@ test(
       fixtureRuntime.server === undefined,
       'Fixture admin scenarios are not run against an external deployment.'
     )
-    await openAuthenticatedRuns(page)
     await runFixtureAdminFlow({
       name: testInfo.project.name,
       page,
@@ -240,7 +239,7 @@ test('run errors distinguish session expiry from backend failure', async ({
   await openAuthenticatedRuns(page)
   await runRunsErrorFlow({
     name: testInfo.project.name,
-    page,
+    runsPage: page,
     base: fixtureRuntime.baseURL,
     waitUntil
   })
@@ -250,15 +249,20 @@ test(
   'running duration advances without a refetch',
   { tag: '@desktop-only' },
   async ({ page, browser, fixtureRuntime }, testInfo) => {
-    await openAuthenticatedRuns(page)
-    await skipEmptyExternalRuns(page, fixtureRuntime)
+    if (fixtureRuntime.server === undefined) {
+      await openAuthenticatedRuns(page)
+      await skipEmptyExternalRuns(page, fixtureRuntime)
+    }
     await runRunsClockCheck({
       name: testInfo.project.name,
       viewport: page.viewportSize(),
       browser,
       base: fixtureRuntime.baseURL,
       storageState: await page.context().storageState(),
-      now: await page.evaluate(() => Date.now()),
+      now:
+        fixtureRuntime.server === undefined
+          ? await page.evaluate(() => Date.now())
+          : Date.parse(MOCK_API_NOW),
       waitUntil
     })
   }
@@ -268,8 +272,10 @@ test(
   'Chinese run wording preserves publication and duration semantics',
   { tag: '@desktop-only' },
   async ({ page, browser, fixtureRuntime }, testInfo) => {
-    await openAuthenticatedRuns(page)
-    await skipEmptyExternalRuns(page, fixtureRuntime)
+    if (fixtureRuntime.server === undefined) {
+      await openAuthenticatedRuns(page)
+      await skipEmptyExternalRuns(page, fixtureRuntime)
+    }
     await runRunsChineseCheck({
       name: testInfo.project.name,
       viewport: page.viewportSize(),

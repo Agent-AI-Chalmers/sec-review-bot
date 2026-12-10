@@ -32,7 +32,9 @@ test(
   'memory request races and partial failures',
   { tag: '@desktop-only' },
   async ({ page, context, fixtureRuntime }, testInfo) => {
-    await openAuthenticatedRuns(page)
+    if (fixtureRuntime.server === undefined) {
+      await openAuthenticatedRuns(page)
+    }
     await runMemoryPreflightFlow({
       name: testInfo.project.name,
       context,
@@ -49,7 +51,6 @@ test.describe('local memory fixtures', () => {
       'These checks require isolated local memory fixtures.'
     )
     await page.addInitScript(() => localStorage.setItem('ui-auto-refresh', 'false'))
-    await openAuthenticatedRuns(page)
   })
 
   test('Chinese memory wording and observation layout', async ({

@@ -5,16 +5,20 @@ import { expect } from '@playwright/test'
 import { runViewerFlow } from '../browser-flows/viewer.js'
 import { openAuthenticatedRuns, test } from './fixtures.js'
 
+test.beforeEach(async ({ page, fixtureRuntime }) => {
+  if (fixtureRuntime.server === undefined) {
+    await openAuthenticatedRuns(page)
+  }
+})
+
 test('viewer browser behavior', async ({ page }) => {
-  await openAuthenticatedRuns(page)
   await runViewerFlow({ page })
 })
 
 test('runtime recordings show natural flat order with subagent and summary labels', async ({
   page
 }) => {
-  await openAuthenticatedRuns(page)
-  await page.getByRole('link', { name: 'Viewer', exact: true }).click()
+  await page.goto('/viewer', { waitUntil: 'domcontentloaded' })
   for (const name of ['subagents', 'summarization']) {
     const edit = page.getByRole('button', { name: 'Edit input' })
     if (await edit.isVisible()) {
@@ -64,8 +68,7 @@ test('runtime recordings show natural flat order with subagent and summary label
 test('failed analysis retains readable tool errors and repeated prompt navigation', async ({
   page
 }) => {
-  await openAuthenticatedRuns(page)
-  await page.getByRole('link', { name: 'Viewer', exact: true }).click()
+  await page.goto('/viewer', { waitUntil: 'domcontentloaded' })
   const raw = readFileSync(
     new URL('../fixtures/trajectory-failed-analysis.jsonl', import.meta.url),
     'utf8'
@@ -121,8 +124,7 @@ test('failed analysis retains readable tool errors and repeated prompt navigatio
 })
 
 test('truncated trajectory shows a parse alert outside message cards', async ({ page }) => {
-  await openAuthenticatedRuns(page)
-  await page.getByRole('link', { name: 'Viewer', exact: true }).click()
+  await page.goto('/viewer', { waitUntil: 'domcontentloaded' })
   const raw = trajectoryCorpus('truncated.jsonl')
   await page.getByLabel('Paste trajectory JSONL').fill(raw)
   await page.getByRole('button', { name: 'Render', exact: true }).click()

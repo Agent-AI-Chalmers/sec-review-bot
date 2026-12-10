@@ -1,5 +1,5 @@
 import type { Page } from '@playwright/test'
-import type { ViteDevServer } from 'vite'
+import type { PreviewServer } from 'vite'
 import assert from 'node:assert/strict'
 
 export async function runRunsFlow({
@@ -14,7 +14,7 @@ export async function runRunsFlow({
   name: string
   viewport: { width: number; height: number } | null
   page: Page
-  server: ViteDevServer | undefined
+  server: PreviewServer | undefined
   waitUntil: (
     predicate: () => boolean | Promise<boolean>,
     message: string,

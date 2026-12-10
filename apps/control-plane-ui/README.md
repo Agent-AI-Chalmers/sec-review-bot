@@ -155,11 +155,13 @@ Component tests mount components with application CSS and use native browser int
 
 Component tests require Chrome. Install it with `pnpm exec playwright install --with-deps chrome`, or set `CONTROL_PLANE_UI_CHROME_PATH` to an installed executable. CI installs Chrome before the package checks and uploads component failure diagnostics from `test-results/components/`. `pnpm test` and `pnpm run test:component` both include these browser tests.
 
-Fixture-backed browser tests start an isolated server for each Playwright test on a random port. Set `CONTROL_PLANE_UI_E2E_PORT` to use a fixed port when debugging.
+<!-- doc-default: control-plane-ui.e2e-build; source=apps/control-plane-ui/test/e2e/global-setup.ts -->
+
+Local browser tests build the frontend once into a temporary directory, then serve it with fresh mock API state for each test on a random port. Every local invocation, including a single-test run, performs a fresh production build; these E2E tests do not exercise Vite development mode. The temporary build is removed after the suite. Set `CONTROL_PLANE_UI_E2E_PORT` to use a fixed port when debugging.
 
 <!-- doc-default: control-plane-ui.production-browser-smoke; source=apps/control-plane-ui/test/e2e/production-build.spec.ts -->
 
-The production-build test checks Viewer startup, styles, and Markdown rendering through Vite preview. It uses a temporary build and skips external deployments.
+The production smoke checks Viewer startup, styles, Markdown rendering, and Memory editor initialization against the shared production build. It skips external deployments.
 
 <!-- doc-default: control-plane-ui.playwright-report; source=apps/control-plane-ui/playwright.config.ts -->
 

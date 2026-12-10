@@ -23,6 +23,7 @@ if (executablePath === undefined) {
 
 export default defineConfig({
   testDir: './test/e2e',
+  globalSetup: './test/e2e/global-setup.ts',
   // Playwright clears this directory on startup; keep Vitest artifacts in its sibling.
   outputDir: 'test-results/e2e',
   timeout: 120_000,

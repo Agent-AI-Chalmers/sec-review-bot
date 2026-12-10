@@ -71,6 +71,8 @@ test('memory version graph', async ({ page }) => {
 
 test('trajectory viewer', async ({ page }) => {
   await openFixturePage(page, '/viewer', 'light')
+  await expect(page.getByRole('heading', { name: 'Trajectory Viewer', exact: true })).toBeVisible()
+  await expect(page.getByRole('textbox', { name: 'Paste trajectory JSONL' })).toBeVisible()
   await expectPageSnapshot(page, 'viewer-light.png')
 })
 
