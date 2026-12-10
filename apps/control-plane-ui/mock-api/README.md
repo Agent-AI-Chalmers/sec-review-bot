@@ -4,13 +4,13 @@ This directory owns the stateful API used to preview the UI without its backend 
 
 <!-- doc-default: control-plane-ui.mock-api-entry; source=apps/control-plane-ui/vite.config.ts -->
 
-`vite.config.ts` imports `index.ts` and registers its Vite plugin when `CONTROL_PLANE_UI_MOCK_API=1`. `configureServer` installs the router as development middleware.
+`vite.config.ts` imports `index.ts` and registers its Vite plugin when `CONTROL_PLANE_UI_MOCK_API=1`. `configureServer` and `configurePreviewServer` install a fresh router for each development or preview server.
 
 ## Ownership
 
 | Module                                    | Responsibility                                                                      |
 | ----------------------------------------- | ----------------------------------------------------------------------------------- |
-| `index.ts`                                | Vite development-server integration                                                 |
+| `index.ts`                                | Vite development and preview integration                                            |
 | `router.ts`                               | Request dispatch, session state, and creation of resource handlers                  |
 | `runs/routes.ts` and `memory/routes.ts`   | Stateful HTTP responses and mutations                                               |
 | `runs/generate.ts` and `runs/validate.ts` | Shared scenario projections and reachable-state validation                          |
@@ -38,4 +38,4 @@ Historical runs are spaced relative to a baseline before the snapshot, while act
 
 Local E2E fixes this server clock and the browser's Date to the same reference time. The page fixture replaces only `Date`; browser timers, RAF, and CSS animation scheduling stay native. Tests that deliberately advance timers install Playwright's full clock in a separate browser context. Tests against an external deployment leave its clock and browser Date unchanged. The local fixture restores the previous mock API environment settings after closing its server, including on failure.
 
-The environment switch controls development middleware registration. Configuration dependencies can still evaluate when Vite loads its configuration, including during builds. Browser bundle inclusion depends on the application imports and build graph.
+The environment switch controls mock middleware registration. Configuration dependencies can still evaluate when Vite loads its configuration, including during builds. Browser bundle inclusion depends on the application imports and build graph.

@@ -159,7 +159,7 @@ Fixture-backed browser tests start an isolated server for each Playwright test o
 
 <!-- doc-default: control-plane-ui.production-browser-smoke; source=apps/control-plane-ui/test/e2e/production-build.spec.ts -->
 
-The production-build test checks Viewer startup, styles, and Markdown rendering through Vite preview. It uses a temporary build and skips external deployments.
+The production-build test checks Viewer startup, styles, Markdown rendering, and Memory editor initialization through Vite preview. It uses a temporary build and skips external deployments.
 
 <!-- doc-default: control-plane-ui.playwright-report; source=apps/control-plane-ui/playwright.config.ts -->
 

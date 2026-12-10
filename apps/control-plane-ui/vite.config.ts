@@ -14,7 +14,7 @@ export default function createViteConfig(): UserConfig {
               {
                 name: 'editor',
                 test: /node_modules[\\/](?:@codemirror|codemirror|@lezer|style-mod|w3c-keyname|crelt)[\\/]/,
-                maxSize: 250_000,
+                // Keep editor initialization dependencies together.
                 priority: 20
               },
               {

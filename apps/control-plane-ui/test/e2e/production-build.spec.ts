@@ -4,8 +4,11 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { expect, test } from '@playwright/test'
 import { build, preview, type PreviewServer } from 'vite'
+import { mockApi } from '../../mock-api/index.js'
 
-test('production viewer starts with application styles @desktop-only', async ({ page }) => {
+test('production viewer and memory initialize with application styles @desktop-only', async ({
+  page
+}) => {
   test.skip(
     process.env.CONTROL_PLANE_UI_BASE_URL !== undefined,
     'This regression builds and serves a local production bundle.'
@@ -23,6 +26,7 @@ test('production viewer starts with application styles @desktop-only', async ({ 
     await build({ root, build: { outDir, emptyOutDir: true } })
     server = await preview({
       root,
+      plugins: [mockApi()],
       build: { outDir },
       preview: { host: '127.0.0.1', port: 0, strictPort: true }
     })
@@ -49,6 +53,12 @@ test('production viewer starts with application styles @desktop-only', async ({ 
     )
     await page.getByRole('button', { name: 'Render', exact: true }).click()
     await expect(page.locator('.trajectory-timeline strong')).toHaveText('Production evidence')
+    // Viewer alone does not load the editor dependencies used by Memory.
+    await page.goto(new URL('/memory', baseURL).href, { waitUntil: 'domcontentloaded' })
+    await expect(page.getByRole('heading', { name: 'Memory', exact: true })).toBeVisible()
+    await page.getByRole('button', { name: 'Edit current memory', exact: true }).click()
+    await expect(page.getByRole('dialog', { name: 'Edit memory files' })).toBeVisible()
+    await expect(page.getByRole('textbox', { name: 'Workspace editor' })).toBeVisible()
     expect(errors).toEqual([])
   } finally {
     try {

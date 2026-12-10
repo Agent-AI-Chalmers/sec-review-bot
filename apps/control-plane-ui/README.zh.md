@@ -161,7 +161,7 @@ pnpm run build
 
 <!-- doc-default: control-plane-ui.production-browser-smoke; source=apps/control-plane-ui/test/e2e/production-build.spec.ts -->
 
-生产构建测试使用临时构建，通过 Vite preview 检查 Viewer 的启动、样式和 Markdown 渲染，在外部部署模式下跳过。
+生产构建测试使用临时构建，通过 Vite preview 检查 Viewer 的启动、样式、Markdown 渲染和 Memory 编辑器初始化，在外部部署模式下跳过。
 
 <!-- doc-default: control-plane-ui.playwright-report; source=apps/control-plane-ui/playwright.config.ts -->
 
