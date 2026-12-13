@@ -95,7 +95,7 @@ export class PublicationClaimStore {
         [runId, this.connectorId]
       )
       const row = result.rows[0]
-      if (row === undefined || row.workflow_result === null || row.workflow_result === undefined) {
+      if (row?.workflow_result == null) {
         throw new Error(`Claimed publication work is incomplete: ${runId}`)
       }
       return {
