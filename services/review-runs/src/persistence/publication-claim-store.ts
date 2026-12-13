@@ -8,7 +8,7 @@ import type { Database } from '../database/database.js'
 import { transaction } from '../database/transaction.js'
 import type { PublicationStatus, PublicationWork } from '../shapes.js'
 import { appendEvent } from './review-run-events.js'
-import { RUN_SELECT, rowToRecord, type ReviewRunRow } from './run-record-projection.js'
+import { PUBLICATION_WORK_SELECT, rowToRecord, type ReviewRunRow } from './run-record-projection.js'
 
 const CLAIM_WAIT_INTERVAL_MS = 250
 
@@ -89,18 +89,18 @@ export class PublicationClaimStore {
       if (token === null) {
         throw new Error(`Publication work changed while being claimed: ${runId}`)
       }
-      const result = await client.query<ReviewRunRow>(
-        `${RUN_SELECT}
+      const result = await client.query<ReviewRunRow & Pick<PublicationWork, 'workflow_result'>>(
+        `${PUBLICATION_WORK_SELECT}
          WHERE r.run_id = $1 AND r.connector_id = $2`,
         [runId, this.connectorId]
       )
       const row = result.rows[0]
-      if (row === undefined || row.execution.workflow_result === null) {
+      if (row?.workflow_result == null) {
         throw new Error(`Claimed publication work is incomplete: ${runId}`)
       }
       return {
         ...rowToRecord(row),
-        workflow_result: row.execution.workflow_result,
+        workflow_result: row.workflow_result,
         claim_token: token
       }
     })

@@ -224,93 +224,104 @@ test('statistics settle only after two identical reads and persist relational gr
   }
 })
 
-test('an empty observation set waits for the full window instead of settling as zero usage', async () => {
-  const connectorId = `statistics-empty:${randomUUID()}`
-  const runId = `run-${randomUUID()}`
-  const reviewStore = new ReviewRunStore({
-    connectionString: databaseUrl(),
-    connectorId
-  })
-  await reviewStore.initialize()
-  const observer = new Pool({ connectionString: databaseUrl() })
-  const statistics = new ExecutionStatisticsStore({
-    connectionString: databaseUrl(),
-    connectorId,
-    claimTimeoutMs: 1_000,
-    initialDelayMs: 0,
-    settlementWindowMs: 60_000
-  })
-  const emptySnapshot = {
-    observationSetHash: '0'.repeat(64),
-    rootTraceCount: 0,
-    excludedNonReviewRootCount: 0,
-    observedCallCount: 0,
-    usageReportedCallCount: 0,
-    usageCoverage: 'complete_for_observed_calls' as const,
-    tokenUsage: {
-      input_tokens: null,
-      output_tokens: null,
-      total_tokens: null,
-      cache_read_input_tokens: null,
-      cache_creation_input_tokens: null,
-      reasoning_tokens: null
-    },
-    groups: []
-  }
-  try {
-    await observer.query(
-      `INSERT INTO review_runs
+test.each(['no_observations', 'partial_window'] as const)(
+  'empty reads wait until the deadline and a final read yields %s',
+  async (outcome) => {
+    const connectorId = `statistics-empty:${randomUUID()}`
+    const runId = `run-${randomUUID()}`
+    const reviewStore = new ReviewRunStore({
+      connectionString: databaseUrl(),
+      connectorId
+    })
+    await reviewStore.initialize()
+    const observer = new Pool({ connectionString: databaseUrl() })
+    const statistics = new ExecutionStatisticsStore({
+      connectionString: databaseUrl(),
+      connectorId,
+      claimTimeoutMs: 1_000,
+      initialDelayMs: 0,
+      settlementWindowMs: 60_000
+    })
+    const emptySnapshot = {
+      observationSetHash: '0'.repeat(64),
+      rootTraceCount: 0,
+      excludedNonReviewRootCount: 0,
+      observedCallCount: 0,
+      usageReportedCallCount: 0,
+      usageCoverage: 'complete_for_observed_calls' as const,
+      tokenUsage: {
+        input_tokens: null,
+        output_tokens: null,
+        total_tokens: null,
+        cache_read_input_tokens: null,
+        cache_creation_input_tokens: null,
+        reasoning_tokens: null
+      },
+      groups: []
+    }
+    try {
+      await observer.query(
+        `INSERT INTO review_runs
          (run_id,connector_id,workflow,source_platform)
        VALUES ($1,$2,'issue-review','github')`,
-      [runId, connectorId]
-    )
-    await observer.query(
-      `INSERT INTO executions
+        [runId, connectorId]
+      )
+      await observer.query(
+        `INSERT INTO executions
          (run_id,connector_id,status,started_at,finished_at)
        VALUES ($1,$2,'succeeded',clock_timestamp()-interval '2 minutes',clock_timestamp()-interval '1 minute')`,
-      [runId, connectorId]
-    )
+        [runId, connectorId]
+      )
 
-    await statistics.admitTerminalExecutions()
-    const first = await statistics.claimNext()
-    expect.assert(first)
-    expect(await statistics.recordSnapshot(first, emptySnapshot, 0)).toBe('pending')
-    const second = await statistics.claimNext()
-    expect.assert(second)
-    expect(await statistics.recordSnapshot(second, emptySnapshot, 0)).toBe('pending')
+      await statistics.admitTerminalExecutions()
+      const first = await statistics.claimNext()
+      expect.assert(first)
+      expect(await statistics.recordSnapshot(first, emptySnapshot, 0)).toBe('pending')
+      const second = await statistics.claimNext()
+      expect.assert(second)
+      expect(await statistics.recordSnapshot(second, emptySnapshot, 0)).toBe('pending')
 
-    await observer.query(
-      `UPDATE execution_statistics
+      await observer.query(
+        `UPDATE execution_statistics
        SET reconciliation_deadline_at=clock_timestamp()-interval '1 second'
        WHERE run_id=$1`,
-      [runId]
-    )
-    const final = await statistics.claimNext()
-    expect.assert(final)
-    expect(await statistics.recordSnapshot(final, emptySnapshot, 0)).toBe('no_observations')
+        [runId]
+      )
+      const final = await statistics.claimNext()
+      expect.assert(final)
+      const lastRead =
+        outcome === 'no_observations'
+          ? emptySnapshot
+          : {
+              ...emptySnapshot,
+              rootTraceCount: 1,
+              observationSetHash: '1'.repeat(64)
+            }
+      expect(await statistics.recordSnapshot(final, lastRead, 0)).toBe(outcome)
 
-    const persisted = await observer.query<{
-      status: string
-      ingestion_status: string
-      usage_coverage: string | null
-      total_tokens: string | null
-    }>(
-      `SELECT status,ingestion_status,usage_coverage,total_tokens::text
+      const persisted = await observer.query<{
+        status: string
+        ingestion_status: string
+        usage_coverage: string | null
+        total_tokens: string | null
+      }>(
+        `SELECT status,ingestion_status,usage_coverage,total_tokens::text
        FROM execution_statistics WHERE run_id=$1`,
-      [runId]
-    )
-    expect(persisted.rows[0]).toStrictEqual({
-      status: 'settled',
-      ingestion_status: 'no_observations',
-      usage_coverage: null,
-      total_tokens: null
-    })
-  } finally {
-    await statistics.close()
-    await observer.end()
-    await reviewStore.close()
+        [runId]
+      )
+      expect(persisted.rows[0]).toStrictEqual({
+        status: 'settled',
+        ingestion_status: outcome,
+        usage_coverage: outcome === 'no_observations' ? null : lastRead.usageCoverage,
+        total_tokens: null
+      })
+    } finally {
+      await statistics.close()
+      await observer.end()
+      await reviewStore.close()
+    }
   }
-})
+)
 
 test('rate limiting concludes at the reconciliation deadline without spending failures', async () => {
   const connectorId = `statistics-rate-limit:${randomUUID()}`
@@ -460,7 +471,7 @@ test('task phases and feedback retries survive snapshot persistence and read pro
     ]
     const snapshot = aggregateExecutionStatistics({
       roots: [{ id: 'root', traceId: 'trace', metadata: {} }],
-      excludedNonReviewRootCount: 0,
+      excludedNonReviewRootCount: 3,
       generations: coordinates.map(({ agent, phase, retry }, index) => ({
         id: `generation-${index}`,
         traceId: 'trace',
@@ -471,7 +482,7 @@ test('task phases and feedback retries survive snapshot persistence and read pro
           ...(retry === null ? {} : { sec_review_feedback_retry_index: String(retry) }),
           ls_provider: 'probe'
         },
-        usageDetails: { input: 1, output: 1, total: 2 }
+        ...(index === 0 ? {} : { usageDetails: { input: 1, output: 1, total: 2 } })
       }))
     })
     await statistics.admitTerminalExecutions()
@@ -482,7 +493,14 @@ test('task phases and feedback retries survive snapshot persistence and read pro
     }
     const read = (await reviewStore.queries.getExecutionStatistics([runId])).get(runId)
     expect.assert(read)
-    expect(read.token_usage.total_tokens).toBe(10)
+    expect(read).toMatchObject({
+      root_trace_count: 1,
+      excluded_non_review_root_count: 3,
+      observed_call_count: 5,
+      usage_reported_call_count: 4,
+      usage_coverage: 'partial'
+    })
+    expect(read.token_usage.total_tokens).toBeNull()
     expect(
       read.groups.map((group) => [
         group.agent_phase,

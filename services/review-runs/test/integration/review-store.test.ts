@@ -3,6 +3,7 @@ import { expect, test } from 'vitest'
 import Fastify from 'fastify'
 import { Pool } from 'pg'
 
+import type { RunNoticeWork } from '../../src/shapes.js'
 import { ReviewRunStore } from '../../src/persistence/review-run-store.js'
 
 process.env.NODE_ENV = 'test'
@@ -372,6 +373,66 @@ test('Review Runs readiness route rejects a schema ledger from a newer applicati
   }
 })
 
+test('the connector can claim and reclaim a failure notice through the HTTP API', async () => {
+  const store = new ReviewRunStore({
+    connectionString: databaseUrl(),
+    connectorId: `notice-http:${randomUUID()}`,
+    claimTimeoutMs: 0
+  })
+  const app = Fastify(REVIEW_RUNS_FASTIFY_OPTIONS)
+  try {
+    await store.initialize()
+    await registerReviewRunsRoutes(app, {
+      store,
+      serviceToken: 'service-token',
+      readToken: 'read-token'
+    })
+    const runId = `run-${randomUUID()}`
+    const input = { repository: 'octo/example' }
+    const admission = await store.admissions.create({
+      workflow: 'issue-review',
+      run_id: runId,
+      preparation_input: input,
+      publish_context: {}
+    })
+    expect.assert(admission.preparation_token)
+    await store.preparations.fail(runId, admission.preparation_token, {
+      code: 'REVIEW_START_FAILED',
+      message: 'preparation could not start'
+    })
+
+    const claim = async () => {
+      const response = await app.inject({
+        method: 'POST',
+        url: '/v1/run-notices/claims/next',
+        headers: { authorization: 'Bearer service-token' }
+      })
+      expect(response.statusCode, response.body).toBe(200)
+      return response.json<RunNoticeWork>()
+    }
+    const first = await claim()
+    expect(first.notice_id).toBeTypeOf('string')
+    expect(first.claim_token).toBeTypeOf('string')
+    expect(first).toStrictEqual({
+      notice_id: first.notice_id,
+      run_id: runId,
+      input,
+      kind: 'failure',
+      axis: 'preparation',
+      reason_code: 'REVIEW_START_FAILED',
+      claim_token: first.claim_token
+    })
+    const next = await claim()
+    expect(next).toStrictEqual({ ...first, claim_token: next.claim_token })
+    expect(next.claim_token).not.toBe(first.claim_token)
+    expect(await store.notices.renewClaim(first.notice_id, first.claim_token)).toBe(false)
+    expect(await store.notices.renewClaim(next.notice_id, next.claim_token)).toBe(true)
+  } finally {
+    await app.close()
+    await store.close()
+  }
+})
+
 test('Review Runs store fences reads by connector', async () => {
   const runId = `run-${randomUUID()}`
   const first = new ReviewRunStore({
@@ -540,7 +601,10 @@ test('keyset cursors do not skip rows that share a millisecond', async () => {
       cursor
     })
     expect(secondPage).toHaveLength(1)
-    expect([firstPage[0]?.run_id, secondPage[0]?.run_id].sort()).toStrictEqual([...runIds].sort())
+    expect(firstPage[0]?.run_id).toBe(runIds[1])
+    expect(secondPage[0]?.run_id).toBe(runIds[0])
+    expect(firstPage[0]?.created_at).toBe('2026-01-01T00:00:00.111Z')
+    expect(secondPage[0]?.created_at).toBe(firstPage[0]?.created_at)
   } finally {
     await observer.end()
     await store.close()

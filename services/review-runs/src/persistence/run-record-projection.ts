@@ -3,7 +3,6 @@ import type { Pool, PoolClient } from 'pg'
 import {
   normalizeArtifactStorage,
   type ExecutionStatus,
-  type ObservedRun,
   type PublicationStatus,
   type PreparationStatus,
   type ReviewRunRecord
@@ -34,16 +33,13 @@ export interface ReviewRunRow {
     connector_id: string
     publish_context: JsonObject
     created_at: string
-    created_at_cursor: string
     ingress_kind: 'github_webhook' | 'github_actions_dispatch' | null
     ingress_key: string | null
   }
-  execution: AxisRowColumns<ExecutionStatus> & {
+  execution: AxisRowColumns<ExecutionStatus | null> & {
     missing: boolean
     input: JsonObject | null
-    observed_at: string | null
     artifact_storage: ExecutionArtifactStorage | null
-    workflow_result: unknown
   }
   publication: AxisRowColumns<PublicationStatus>
   preparation: AxisRowColumns<PreparationStatus | null> & {
@@ -51,35 +47,19 @@ export interface ReviewRunRow {
     attempt_count: number | null
     disconnect_reason: string | null
   }
-  /** Written on any axis' terminal failure; `status` is null when no notice exists.
-   *
-   * Taken from the read contract rather than restated, so a state added to the notice machine
-   * (or one renamed, as `skipped` became `failed`) cannot leave this row type behind. */
-  notices: ObservedRun['notices']
+  notices: ReviewRunRecord['notices']
 }
 
-/**
- * The full cross-axis read: one run trunk row joined to its three axis rows.
- *
- * `created_at_cursor` carries the full-precision (microsecond) UTC timestamp for keyset
- * pagination. node-pg maps `created_at` to a millisecond JS Date, so a cursor built from the
- * truncated value would skip every row in the same millisecond; this string keeps the
- * microseconds for an exact `(created_at, run_id) < boundary`.
- *
- * `executions`, `preparations`, and the failure notice are LEFT JOINed so a run that somehow
- * lacks one of those rows is surfaced and reported by the projection, not silently dropped from
- * every read. `publications` is an inner join because publication is never optional.
- */
-export const RUN_SELECT = `
-  SELECT
+// Keep all six fractional digits for the (created_at, run_id) cursor. Only the public
+// run record rounds down to the millisecond precision of a JavaScript Date.
+const RUN_PROJECTION = `
     json_build_object(
       'run_id', r.run_id,
       'workflow', r.workflow,
       'source_platform', r.source_platform,
       'connector_id', r.connector_id,
       'publish_context', p.input,
-      'created_at', r.created_at,
-      'created_at_cursor', to_char(r.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"'),
+      'created_at', to_char(r.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"'),
       'ingress_kind', r.ingress_kind,
       'ingress_key', r.ingress_key
     ) AS trunk,
@@ -92,9 +72,7 @@ export const RUN_SELECT = `
       'failure_message', e.failure_message,
       'missing', (e.run_id IS NULL),
       'input', e.input,
-      'observed_at', e.observed_at,
-      'artifact_storage', e.artifact_storage,
-      'workflow_result', e.workflow_result
+      'artifact_storage', e.artifact_storage
     ) AS execution,
     json_build_object(
       'status', p.status,
@@ -117,7 +95,7 @@ export const RUN_SELECT = `
     ) AS preparation,
     COALESCE((
       SELECT jsonb_agg(jsonb_build_object(
-        'notice_id', n.notice_id,
+        'notice_id', n.notice_id::text,
         'kind', n.kind,
         'axis', n.axis,
         'status', n.status,
@@ -125,14 +103,17 @@ export const RUN_SELECT = `
         'comment_url', n.comment_url
       ) ORDER BY n.created_at, n.notice_id)
       FROM run_notices n
-      WHERE n.run_id=r.run_id AND n.connector_id=r.connector_id
+      WHERE n.run_id = r.run_id AND n.connector_id = r.connector_id
     ), '[]'::jsonb) AS notices
   FROM review_runs r
   JOIN publications p ON p.run_id = r.run_id AND p.connector_id = r.connector_id
   LEFT JOIN executions e ON e.run_id = r.run_id AND e.connector_id = r.connector_id
   LEFT JOIN preparations pr
-    ON pr.run_id = r.run_id AND pr.connector_id = r.connector_id
-`
+    ON pr.run_id = r.run_id AND pr.connector_id = r.connector_id`
+
+export const RUN_SELECT = `SELECT ${RUN_PROJECTION}`
+// Only the publisher needs the full execution result. Keep it out of ordinary run reads.
+export const PUBLICATION_WORK_SELECT = `SELECT e.workflow_result, ${RUN_PROJECTION}`
 
 /** Normalize a timestamp the SELECT produced. `json_build_object` serializes timestamptz as an
  * ISO string, so this only ever narrows the precision (microseconds to milliseconds) - it never
@@ -160,19 +141,16 @@ export function rowToRecord(row: ReviewRunRow): ReviewRunRecord {
     // which is exactly what the contract says null does *not* mean.
     throw new Error(`run ${trunk.run_id} has no preparations row`)
   }
-  // The guard above proves the row exists, but the axis columns are still typed nullable because
-  // the query LEFT JOINs them. Narrowing with real checks (rather than `as`) keeps the type
-  // honest if a future column is added to the summary without a matching NOT NULL in the schema.
+  // A LEFT JOIN can return null for fields the read contract requires.
   if (preparation.status === null || preparation.attempt_count === null) {
     throw new Error(`run ${trunk.run_id} has an incomplete preparations row`)
   }
   if (
-    execution.observed_at === null ||
+    execution.status === null ||
+    execution.updated_at === null ||
     preparation.updated_at === null ||
     publication.updated_at === null
   ) {
-    // These three are NOT NULL in the schema, so a null here can only mean the LEFT JOIN was
-    // somehow satisfied by a partial row. Checking rather than asserting keeps the type honest.
     throw new Error(`run ${trunk.run_id} has an incomplete axis row`)
   }
   // The run-level failure code names the axis that actually stopped the run, in the order the
@@ -209,7 +187,7 @@ export function rowToRecord(row: ReviewRunRow): ReviewRunRecord {
       status: execution.status,
       started_at: isoOrNull(execution.started_at),
       finished_at: isoOrNull(execution.finished_at),
-      updated_at: iso(execution.observed_at)
+      updated_at: iso(execution.updated_at)
     },
     publication: {
       status: publication.status,
@@ -244,9 +222,3 @@ export async function findRunRecord(
   const row = result.rows[0]
   return row === undefined ? null : rowToRecord(row)
 }
-
-/** One run the system stopped working on by itself, and the axis it is parked on.
- *
- * Distinct from `PreparationExpiryBlocked`, which is what one expiry pass could not conclude:
- * that type describes a failure inside coordination, while this one describes a run an operator
- * can act on, which may be parked on any of the three axes. */

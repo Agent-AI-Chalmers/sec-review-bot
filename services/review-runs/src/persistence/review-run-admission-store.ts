@@ -7,12 +7,25 @@ import type { Database } from '../database/database.js'
 import { transaction } from '../database/transaction.js'
 import type { CreateReviewRunArgs, ReviewRunAdmission, ReviewRunRecord } from '../shapes.js'
 import { appendEvent } from './review-run-events.js'
-import { RUN_SELECT, rowToRecord, type ReviewRunRow } from './run-record-projection.js'
+import {
+  RUN_SELECT,
+  findRunRecord,
+  rowToRecord,
+  type ReviewRunRow
+} from './run-record-projection.js'
 
 type IdempotentAdmissionArgs = CreateReviewRunArgs &
   Required<Pick<CreateReviewRunArgs, 'ingress_kind' | 'ingress_key'>>
 
 const INGRESS_IDENTITY_CONSTRAINT = 'review_runs_connector_id_ingress_kind_ingress_key_key'
+
+const SELECT_BY_INGRESS = `${RUN_SELECT}
+  WHERE r.connector_id = $1 AND r.ingress_kind = $2 AND r.ingress_key = $3`
+
+function replayAdmission(row: ReviewRunRow): ReviewRunAdmission {
+  // Only the original admission owns the preparation claim.
+  return { record: rowToRecord(row), created: false, preparation_token: null }
+}
 
 export class ReviewRunAdmissionStore {
   /** The pool, guarded by the database's readiness check. */
@@ -31,34 +44,22 @@ export class ReviewRunAdmissionStore {
   }
 
   async admit(run: IdempotentAdmissionArgs): Promise<ReviewRunAdmission> {
+    const identity = [this.connectorId, run.ingress_kind, run.ingress_key]
     try {
       return await transaction(this.pool, async (client) => {
         const existing = await client.query<ReviewRunRow>(
-          `${RUN_SELECT}
-           WHERE r.connector_id = $1 AND r.ingress_kind = $2 AND r.ingress_key = $3
-           FOR UPDATE OF r`,
-          [this.connectorId, run.ingress_kind, run.ingress_key]
+          `${SELECT_BY_INGRESS} FOR UPDATE OF r`,
+          identity
         )
         const row = existing.rows[0]
-        if (row === undefined) {
-          return await this.insertWith(client, run)
-        }
-        return {
-          record: rowToRecord(row),
-          created: false,
-          preparation_token: null
-        }
+        return row === undefined ? await this.insertWith(client, run) : replayAdmission(row)
       })
     } catch (error: unknown) {
       if (!this.isIngressIdentityConflict(error)) {
         throw error
       }
       // The concurrent winner becomes visible only after the failed transaction rolls back.
-      const existing = await this.pool.query<ReviewRunRow>(
-        `${RUN_SELECT}
-         WHERE r.connector_id = $1 AND r.ingress_kind = $2 AND r.ingress_key = $3`,
-        [this.connectorId, run.ingress_kind, run.ingress_key]
-      )
+      const existing = await this.pool.query<ReviewRunRow>(SELECT_BY_INGRESS, identity)
       const row = existing.rows[0]
       if (row === undefined) {
         throw new Error(
@@ -67,11 +68,7 @@ export class ReviewRunAdmissionStore {
           { cause: error }
         )
       }
-      return {
-        record: rowToRecord(row),
-        created: false,
-        preparation_token: null
-      }
+      return replayAdmission(row)
     }
   }
 
@@ -141,20 +138,11 @@ export class ReviewRunAdmissionStore {
       fromStatus: null,
       toStatus: 'pending'
     })
-    const record = await this.getWith(client, run.run_id)
+    const record = await findRunRecord(client, this.connectorId, run.run_id)
     if (record === null) {
       throw new Error(`Execution run was not persisted: ${run.run_id}`)
     }
     return { record, created: true, preparation_token: preparationToken }
-  }
-
-  private async getWith(client: PoolClient, runId: string): Promise<ReviewRunRecord | null> {
-    const result = await client.query<ReviewRunRow>(
-      `${RUN_SELECT}
-       WHERE r.run_id = $1 AND r.connector_id = $2`,
-      [runId, this.connectorId]
-    )
-    return result.rows[0] === undefined ? null : rowToRecord(result.rows[0])
   }
 
   private isIngressIdentityConflict(error: unknown): boolean {

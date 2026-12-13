@@ -133,6 +133,7 @@ test('extractions are idempotent and learning consumes observations atomically',
 
   const learningInput = await store.getLearningInput(10)
   expect(learningInput?.expected_active_version).toBe(0)
+  expect(learningInput?.active_memory_tree_reference).toBeNull()
   expect(learningInput?.observations).toStrictEqual([
     {
       observation_id: extraction.extraction_id,
@@ -193,6 +194,115 @@ test('extractions are idempotent and learning consumes observations atomically',
   ).rejects.toThrow(MemoryTreeVersionConflictError)
 })
 
+test('a missing learning observation rolls back candidate selection and leaves the others pending', async ({
+  catalog: { store }
+}) => {
+  const publication = { registration: extraction, summary: 'One pending observation.' }
+  await store.reserveExtractionPublication(publication)
+  await store.confirmExtractionPublication(publication)
+  await store.registerExtraction(extraction)
+  const ids = [...versionInput.source.observation_ids, 'missing']
+  const candidate = {
+    ...versionInput,
+    source: {
+      ...versionInput.source,
+      observation_ids: ids,
+      maintenance_report: learningReport(ids)
+    }
+  }
+  await store.reserveVersionPublication(candidate)
+  await store.confirmVersionPublication(candidate)
+
+  await expect(store.createMemoryTreeVersion(candidate)).rejects.toThrow(
+    MemoryTreeVersionConflictError
+  )
+  const [stored] = await store.listVersionPublications('learning', candidate.source.operation_id)
+  expect(stored?.status).toBe('present')
+  expect((await store.getLearningInput(10))?.observations).toStrictEqual(extraction.observations)
+  expect((await store.queries.getMemoryTree()).version).toBe(0)
+  expect((await store.queries.listMemoryTreeVersions(undefined, 10)).versions).toStrictEqual([])
+})
+
+test('a restore records only a valid pointer change and rejects reuse with different intent', async ({
+  catalog: { store, pool }
+}) => {
+  const actor = { kind: 'user' as const, id: 'operator' }
+  await pool.query(
+    `INSERT INTO memory_tree_versions (
+       version, memory_tree_reference, source_kind, operation_id, actor
+     ) VALUES (1, $1, 'manual', 'first', $2), (2, $1, 'manual', 'second', $2)`,
+    [artifact('seed', 'a'), actor]
+  )
+  await pool.query('UPDATE memory_tree_state SET active_version = 2')
+  const restore = {
+    operation_id: 'restore',
+    expected_active_version: 2,
+    restored_version: 1,
+    actor
+  }
+
+  await expect(store.restoreMemoryTree({ ...restore, restored_version: 3 })).rejects.toThrow(
+    MemoryTreeVersionConflictError
+  )
+  await expect(store.restoreMemoryTree({ ...restore, expected_active_version: 1 })).rejects.toThrow(
+    MemoryTreeVersionConflictError
+  )
+  expect((await store.queries.getMemoryTree()).version).toBe(2)
+  expect((await store.restoreMemoryTree(restore)).created).toBe(true)
+
+  for (const change of [
+    { expected_active_version: 1 },
+    { restored_version: 2 },
+    { actor: { ...actor, id: 'other' } }
+  ]) {
+    await expect(store.restoreMemoryTree({ ...restore, ...change })).rejects.toThrow(
+      MemoryTreeVersionConflictError
+    )
+  }
+  expect((await store.queries.getMemoryTree()).version).toBe(1)
+  const audit = await pool.query(
+    `SELECT operation_id, expected_active_version, restored_version, actor
+     FROM memory_tree_restore_operations`
+  )
+  expect(audit.rows).toStrictEqual([
+    { operation_id: 'restore', expected_active_version: '2', restored_version: '1', actor }
+  ])
+})
+
+test('version creation and replay preserve bigint predecessors after a restore', async ({
+  catalog: { store, pool }
+}) => {
+  // Seed a history above the int4 range without creating billions of versions.
+  const restored = 2 ** 31
+  const actor = { kind: 'user' as const, id: 'operator' }
+  await pool.query(
+    `INSERT INTO memory_tree_versions (
+       version, memory_tree_reference, source_kind, operation_id, actor
+     ) VALUES ($1, $3, 'manual', 'restored', $4), ($2, $3, 'manual', 'latest', $4)`,
+    [restored, restored + 1, artifact('seed', 'a'), actor]
+  )
+  await pool.query('UPDATE memory_tree_state SET active_version = $1', [restored + 1])
+  await store.restoreMemoryTree({
+    operation_id: 'restore',
+    expected_active_version: restored + 1,
+    restored_version: restored,
+    actor
+  })
+  const edit = {
+    expected_active_version: restored,
+    memory_tree_reference: artifact('edit', 'b'),
+    source: { kind: 'manual' as const, operation_id: 'after-restore', actor }
+  }
+  await store.reserveVersionPublication(edit)
+  await store.confirmVersionPublication(edit)
+  const created = await store.createMemoryTreeVersion(edit)
+  expect(created.version).toBe(restored + 2)
+  expect((await store.queries.getMemoryTreeVersion(created.version))?.predecessor_version).toBe(
+    restored
+  )
+  expect(await store.createMemoryTreeVersion(edit)).toStrictEqual({ ...created, created: false })
+})
+
 test('version operation identities cannot cross source kinds and reorganization replays safely', async ({
   catalog: { store, pool }
 }) => {
@@ -243,6 +353,71 @@ test('version operation identities cannot cross source kinds and reorganization 
   expect(version?.source).toStrictEqual(reorganizationInput.source)
   const reorganizationHistory = await queries.listMemoryTreeVersions(undefined, 10)
   expect(reorganizationHistory.versions[0]).toStrictEqual(version)
+})
+
+test('version retries detect changed provenance even with an identical publication intent', async ({
+  catalog: { store, pool }
+}) => {
+  const manual = {
+    expected_active_version: 0,
+    memory_tree_reference: artifact('manual', 'c'),
+    source: {
+      kind: 'manual' as const,
+      operation_id: 'manual',
+      actor: { kind: 'user' as const, id: 'author' }
+    }
+  }
+  for (const input of [manual, reorganizationInput]) {
+    await store.reserveVersionPublication(input)
+    await store.confirmVersionPublication(input)
+    await store.createMemoryTreeVersion(input)
+  }
+
+  // Change only the stored version. A changed request would fail the earlier intent check.
+  await pool.query(`UPDATE memory_tree_versions SET actor = $1 WHERE operation_id = $2`, [
+    { ...manual.source.actor, id: 'other' },
+    manual.source.operation_id
+  ])
+  await expect(store.createMemoryTreeVersion(manual)).rejects.toThrow(
+    MemoryTreeVersionConflictError
+  )
+  await pool.query(
+    `UPDATE memory_tree_versions SET maintenance_report = $1 WHERE operation_id = $2`,
+    [
+      { ...reorganizationReport, summary: 'Changed report.' },
+      reorganizationInput.source.operation_id
+    ]
+  )
+  await expect(store.createMemoryTreeVersion(reorganizationInput)).rejects.toThrow(
+    MemoryTreeVersionConflictError
+  )
+  expect((await store.queries.getMemoryTree()).version).toBe(2)
+})
+
+test('an automation change records the same timestamp and actor in the control row and audit log', async ({
+  catalog: { store, pool }
+}) => {
+  const input = {
+    operation_id: 'pause',
+    expected_version: 0,
+    actor: { kind: 'user' as const, id: 'operator' }
+  }
+  const paused = await store.changeMemoryTreeAutomation('paused', input)
+  expect(await store.queries.getMemoryTreeAutomation()).toStrictEqual(paused.automation)
+  // Compare in PostgreSQL because both timestamps lose microseconds in a JavaScript Date.
+  const audit = await pool.query(
+    `SELECT op.changed_at = control.changed_at AS same_instant,
+            op.actor = control.changed_by AS same_actor,
+            op.target_state = control.state AS same_state,
+            op.expected_version + 1 = control.version AS same_version
+     FROM memory_tree_automation_operations op
+     CROSS JOIN memory_tree_automation control
+     WHERE op.operation_id = $1`,
+    [input.operation_id]
+  )
+  expect(audit.rows).toStrictEqual([
+    { same_instant: true, same_actor: true, same_state: true, same_version: true }
+  ])
 })
 
 test('pausing blocks new automatic commits but permits replays, manual edits and restores', async ({
@@ -435,9 +610,11 @@ test('one extraction publishes multiple observations that paginate and consume i
   await store.confirmVersionPublication(version)
   expect((await store.createMemoryTreeVersion(version)).created).toBe(true)
   expect((await store.createMemoryTreeVersion(version)).created).toBe(false)
-  expect(
-    (await store.getLearningInput(10))?.observations.map((item) => item.observation_id)
-  ).toStrictEqual(['lesson-b'])
+  expect(await store.getLearningInput(10)).toStrictEqual({
+    expected_active_version: 1,
+    active_memory_tree_reference: version.memory_tree_reference,
+    observations: [extraction.observations[1]]
+  })
   expect((await store.queries.getObservationBacklog()).pending_count).toBe(1)
   const overview = await store.queries.getCatalogOverview('all')
   expect(overview.totals.completed_extraction_count).toBe(1)
@@ -534,6 +711,33 @@ test('overview counts distinct units in UTC days and months even outside UTC', a
   } finally {
     await client.end()
   }
+})
+
+test('extraction replay checks stored provenance even when the selected intent matches', async ({
+  catalog: { store, pool }
+}) => {
+  const intent = { registration: extraction, summary: 'Provenance check.' }
+  await store.reserveExtractionPublication(intent)
+  await store.confirmExtractionPublication(intent)
+  expect(await store.registerExtraction(extraction)).toBe(true)
+
+  await pool.query(
+    'UPDATE extractions SET source_run_id = source_unit_id, source_unit_id = source_run_id WHERE extraction_id = $1',
+    [extraction.extraction_id]
+  )
+  await expect(store.registerExtraction(extraction)).rejects.toThrow(ExtractionConflictError)
+
+  await pool.query(
+    `UPDATE extractions SET source_run_id = $2, source_unit_id = $3, trajectory_reference = $4
+     WHERE extraction_id = $1`,
+    [
+      extraction.extraction_id,
+      extraction.source_run_id,
+      extraction.source_unit_id,
+      { ...extraction.trajectory_reference, size_bytes: 99 }
+    ]
+  )
+  await expect(store.registerExtraction(extraction)).rejects.toThrow(ExtractionConflictError)
 })
 
 test('identical extraction retries compare complete observations across collations', async ({

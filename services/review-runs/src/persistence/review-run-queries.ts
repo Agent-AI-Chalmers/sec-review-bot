@@ -310,7 +310,7 @@ export class ReviewRunQueries {
     const next_cursor =
       hasMore && last !== undefined
         ? encodeRunListCursor({
-            created_at_cursor: last.trunk.created_at_cursor,
+            created_at_cursor: last.trunk.created_at,
             run_id: last.trunk.run_id
           })
         : null

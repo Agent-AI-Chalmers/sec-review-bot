@@ -18,12 +18,31 @@ interface ClaimedRow {
   execution_finished_at: string
 }
 
-// The summary binds twelve fixed parameters before the token counts.
 const TOKEN_COLUMNS = TOKEN_FIELDS.join(', ')
-const TOKEN_PARAMETERS = TOKEN_FIELDS.map((_, index) => `$${13 + index}`).join(', ')
 
 const GROUP_COLUMNS = `agent_name, case_id, delivery_id, agent_phase, feedback_retry_index,
   batch_index, chunk_id, provider, model, model_call_count, usage_reported_call_count, ${TOKEN_COLUMNS}`
+
+interface SnapshotState {
+  observation_set_hash: string | null
+  deadline_reached: boolean
+}
+
+type SnapshotOutcome = 'pending' | 'settled' | 'partial_window' | 'no_observations'
+
+function snapshotOutcome(
+  snapshot: ExecutionStatisticsSnapshot,
+  current: SnapshotState
+): SnapshotOutcome {
+  // Empty reads may mean the agents are not exporting. Allow the whole window for a trace.
+  if (snapshot.rootTraceCount === 0) {
+    return current.deadline_reached ? 'no_observations' : 'pending'
+  }
+  if (current.observation_set_hash === snapshot.observationSetHash) {
+    return 'settled'
+  }
+  return current.deadline_reached ? 'partial_window' : 'pending'
+}
 
 /** Durable queue and relational snapshot for terminal execution statistics. */
 export class ExecutionStatisticsStore {
@@ -133,12 +152,9 @@ export class ExecutionStatisticsStore {
     work: ExecutionStatisticsWork,
     snapshot: ExecutionStatisticsSnapshot,
     confirmationDelayMs: number
-  ): Promise<'pending' | 'settled' | 'partial_window' | 'no_observations'> {
+  ): Promise<SnapshotOutcome> {
     return await transaction(this.pool, async (client) => {
-      const current = await client.query<{
-        observation_set_hash: string | null
-        deadline_reached: boolean
-      }>(
+      const current = await client.query<SnapshotState>(
         `SELECT observation_set_hash,
                 reconciliation_deadline_at <= clock_timestamp() AS deadline_reached
          FROM execution_statistics
@@ -150,54 +166,31 @@ export class ExecutionStatisticsStore {
       if (row === undefined) {
         throw new Error(`Execution statistics claim was lost for ${work.runId}.`)
       }
-      // An empty Langfuse result cannot prove zero model calls: the agents may not be
-      // exporting. Keep polling for the whole window and report that absence explicitly.
-      const hasReviewRoots = snapshot.rootTraceCount > 0
-      const stable =
-        hasReviewRoots &&
-        row.observation_set_hash !== null &&
-        row.observation_set_hash === snapshot.observationSetHash
-      const terminal = stable || row.deadline_reached
-      const result = stable
-        ? 'settled'
-        : row.deadline_reached
-          ? hasReviewRoots
-            ? 'partial_window'
-            : 'no_observations'
-          : 'pending'
+      const result = snapshotOutcome(snapshot, row)
+      const terminal = result !== 'pending'
+      const values: (string | number | boolean | null)[] = []
+      const bind = (value: string | number | boolean | null) => `$${values.push(value)}`
+      const terminalParam = bind(terminal)
       await client.query(
         `UPDATE execution_statistics
-         SET status = $3,
-             ingestion_status = $4,
-             usage_coverage = $5,
-             observation_set_hash = $6,
-             root_trace_count = $7,
-             excluded_non_review_root_count = $8,
-             observed_call_count = $9,
-             usage_reported_call_count = $10,
-             next_attempt_at = CASE WHEN $11 THEN next_attempt_at
-               ELSE clock_timestamp()+($12::bigint * INTERVAL '1 millisecond') END,
-             (${TOKEN_COLUMNS}) = (${TOKEN_PARAMETERS}),
+         SET status = ${bind(terminal ? 'settled' : 'pending')},
+             ingestion_status = ${bind(terminal ? result : null)},
+             usage_coverage = ${bind(result === 'no_observations' ? null : snapshot.usageCoverage)},
+             observation_set_hash = ${bind(snapshot.observationSetHash)},
+             root_trace_count = ${bind(snapshot.rootTraceCount)},
+             excluded_non_review_root_count = ${bind(snapshot.excludedNonReviewRootCount)},
+             observed_call_count = ${bind(snapshot.observedCallCount)},
+             usage_reported_call_count = ${bind(snapshot.usageReportedCallCount)},
+             next_attempt_at = CASE WHEN ${terminalParam} THEN next_attempt_at
+               ELSE clock_timestamp() + (${bind(confirmationDelayMs)}::bigint * INTERVAL '1 millisecond') END,
+             ${TOKEN_FIELDS.map((field) => `${field} = ${bind(snapshot.tokenUsage[field])}`).join(', ')},
              consecutive_failure_count = 0,
              claim_token = NULL, claimed_at = NULL, failure_code = NULL,
-             settled_at = CASE WHEN $11 THEN clock_timestamp() ELSE NULL END,
+             settled_at = CASE WHEN ${terminalParam} THEN clock_timestamp() ELSE NULL END,
              updated_at = clock_timestamp()
-         WHERE run_id = $1 AND status = 'reconciling' AND claim_token = $2`,
-        [
-          work.runId,
-          work.claimToken,
-          terminal ? 'settled' : 'pending',
-          terminal ? result : null,
-          result === 'no_observations' ? null : snapshot.usageCoverage,
-          snapshot.observationSetHash,
-          snapshot.rootTraceCount,
-          snapshot.excludedNonReviewRootCount,
-          snapshot.observedCallCount,
-          snapshot.usageReportedCallCount,
-          terminal,
-          confirmationDelayMs,
-          ...TOKEN_FIELDS.map((field) => snapshot.tokenUsage[field])
-        ]
+         WHERE run_id = ${bind(work.runId)} AND status = 'reconciling'
+           AND claim_token = ${bind(work.claimToken)}`,
+        values
       )
       await client.query('DELETE FROM execution_statistics_groups WHERE run_id = $1', [work.runId])
       if (snapshot.groups.length > 0) {

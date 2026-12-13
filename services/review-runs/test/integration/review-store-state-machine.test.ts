@@ -560,6 +560,7 @@ test('ReviewRunStore exhausts a preparation whose final claim lease expires', as
     expect(notice.run_id).toBe(runId)
     expect(notice.input).toStrictEqual({})
     expect(notice.reason_code).toBe('PREPARATION_RETRY_EXHAUSTED')
+    expect(run?.notices[0]?.notice_id).toBe(notice.notice_id)
     expect((await store.queries.getRun(runId))?.notices?.[0]?.status).toBe('delivering')
     expect(
       // A stale claim is rejected, not thrown at: the delivery is well-formed, it simply no
@@ -879,8 +880,14 @@ test('ReviewRunStore atomically deduplicates concurrent ingress across connectio
       first.admissions.admit({ ...ingress, run_id: `run-${randomUUID()}` }),
       second.admissions.admit({ ...ingress, run_id: `run-${randomUUID()}` })
     ])
-    expect(admissions.filter((item) => item.created)).toHaveLength(1)
-    expect(new Set(admissions.map((item) => item.record.run_id)).size).toBe(1)
+    const created = admissions.find((item) => item.created)
+    const replay = admissions.find((item) => !item.created)
+    expect.assert(created?.preparation_token)
+    expect(replay).toStrictEqual({
+      record: created.record,
+      created: false,
+      preparation_token: null
+    })
   } finally {
     await Promise.all([first.close(), second.close()])
   }
@@ -4404,10 +4411,7 @@ test('a step claim is refused once another path has concluded the publication', 
 })
 
 test('a step failure records its code and message on the right fields', async () => {
-  // `failPublicationStep` binds five positional values, two of them connector-supplied strings
-  // (`error.code` and `error.message`). A reordering that swapped those two would still pass a
-  // test that only checked the step left `running`, so this pins the actual fields rather than
-  // the write happening at all.
+  // Both fields accept text, so a status assertion alone would miss swapped bindings.
   const store = await createStore()
   try {
     const runId = await createSuccessfulRun(store)
@@ -4777,9 +4781,18 @@ test('a reconciliation failure reported twice against one count spends the budge
         { retry: true }
       )
     }
-    await expect(
-      store.publications.requirePublicationStepClaim(runId, token, step)
-    ).rejects.toSatisfy(() => true)
+    // The connector may lose the first refusal. Repeating it must still request a
+    // lookup, without recording a second transition into uncertainty.
+    for (let attempt = 0; attempt < 2; attempt++) {
+      await expect(
+        store.publications.requirePublicationStepClaim(runId, token, step)
+      ).rejects.toMatchObject({ code: 'PUBLICATION_STEP_RETRY_EXHAUSTED' })
+    }
+    const transitions = (await store.queries.listEvents(runId)).filter(
+      (event) => event.step_key === step && event.to_status === 'uncertain'
+    )
+    expect(transitions).toHaveLength(1)
+    expect(transitions[0]?.from_status).toBe('failed')
     const recoveryCount = async () =>
       (await store.publications.listPublicationSteps(runId))[0]?.unresolved_recovery_count
     const report = async (expected: number) =>

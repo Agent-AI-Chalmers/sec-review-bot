@@ -6,8 +6,6 @@ import type { Database } from '../database/database.js'
 import { transaction } from '../database/transaction.js'
 import type { RunNoticeWork } from '../shapes.js'
 
-type JsonObject = Record<string, unknown>
-
 export async function queueRunNotice(
   client: PoolClient,
   args: {
@@ -69,19 +67,13 @@ export class RunNoticeStore {
    * Every consumer of this queue must hold the provider credentials needed to deliver it. */
   async claimNext(): Promise<RunNoticeWork | null> {
     return await transaction(this.pool, async (client) => {
-      const candidate = await client.query<{
-        notice_id: string
-        run_id: string
-        input: JsonObject
-        kind: 'failure' | 'attention'
-        axis: 'preparation' | 'execution' | 'publication'
-        reason_code: string | null
-        status: 'pending' | 'delivering'
-      }>(
+      const candidate = await client.query<
+        Omit<RunNoticeWork, 'claim_token'> & { status: 'pending' | 'delivering' }
+      >(
         // Preparation owns the connector input for every axis. A missing row must not hide
         // a durable notice, so retain the notice and let the connector handle empty input.
         `SELECT n.notice_id, n.run_id, COALESCE(p.input, '{}'::jsonb) AS input,
-                n.kind, n.axis, n.reason_code, n.status AS status
+                n.kind, n.axis, n.reason_code, n.status
          FROM run_notices n
          LEFT JOIN preparations p
            ON p.run_id = n.run_id AND p.connector_id = n.connector_id
@@ -96,21 +88,27 @@ export class RunNoticeStore {
       }
       const token = crypto.randomUUID()
       // Recheck the claimable state under the row lock before issuing a fresh fencing token.
-      const claimedNotice = await client.query<{
-        status: 'pending' | 'delivering'
-      }>(
+      const claimedNotice = await client.query(
         `UPDATE run_notices
          SET status = 'delivering', claim_token = $2,
              claimed_at = clock_timestamp(), updated_at = clock_timestamp()
          WHERE notice_id = $1 AND connector_id = $3 AND status = $4
-           AND ($4 <> 'delivering' OR claimed_at <= clock_timestamp()-($5*INTERVAL '1 millisecond'))
-         RETURNING status`,
+           AND ($4 <> 'delivering' OR claimed_at <= clock_timestamp()-($5*INTERVAL '1 millisecond'))`,
         [work.notice_id, token, this.connectorId, work.status, this.claimTimeoutMs]
       )
       if (claimedNotice.rowCount !== 1) {
         throw new Error(`Run notice ${work.notice_id} could not be claimed.`)
       }
-      return { ...work, claim_token: token }
+      // Keep the previous delivery status local to the claim check.
+      return {
+        notice_id: work.notice_id,
+        run_id: work.run_id,
+        input: work.input,
+        kind: work.kind,
+        axis: work.axis,
+        reason_code: work.reason_code,
+        claim_token: token
+      }
     })
   }
 
