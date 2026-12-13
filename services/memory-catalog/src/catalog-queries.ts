@@ -65,20 +65,20 @@ type ExtractionRow = Omit<ExtractionRecord, 'created_at'> & { created_at: Date }
 const EXTRACTION_COLUMNS = `extraction.extraction_id, extraction.source_workflow,
   extraction.source_run_id, extraction.source_unit_id,
   extraction.execution_archive_digest, extraction.trajectory_reference,
-  coalesce((select jsonb_agg(jsonb_build_object('observation_id', observation_id,
-    'body_markdown', body_markdown) order by observation_id)
-    from observations where extraction_id=extraction.extraction_id), '[]'::jsonb) as observations,
+  coalesce((SELECT jsonb_agg(jsonb_build_object('observation_id', observation_id,
+    'body_markdown', body_markdown) ORDER BY observation_id)
+    FROM observations WHERE extraction_id = extraction.extraction_id), '[]'::jsonb) AS observations,
   extraction.created_at`
 
-const VERSION_SELECT = `select version.version, version.predecessor_version, version.source_kind,
+const VERSION_SELECT = `SELECT version.version, version.predecessor_version, version.source_kind,
        version.operation_id, version.trajectory_reference,
        version.maintenance_report, version.actor,
-       coalesce(array_agg(observation.observation_id order by observation.observation_id)
-         filter (where observation.observation_id is not null), '{}') as observation_ids,
+       coalesce(array_agg(observation.observation_id ORDER BY observation.observation_id)
+         FILTER (WHERE observation.observation_id IS NOT NULL), '{}') AS observation_ids,
        version.memory_tree_reference, version.created_at
-from memory_tree_versions version
-left join observations observation
-  on observation.consumed_version=version.version`
+FROM memory_tree_versions version
+LEFT JOIN observations observation
+  ON observation.consumed_version = version.version`
 
 interface VersionRow {
   version: string
@@ -131,9 +131,9 @@ export class PostgresMemoryCatalogQueries implements MemoryCatalogQueries {
 
   async getExtraction(extractionId: string): Promise<ExtractionRecord | undefined> {
     const result = await this.pool.query<ExtractionRow>(
-      `select ${EXTRACTION_COLUMNS}
-       from extractions extraction
-       where extraction.extraction_id=$1`,
+      `SELECT ${EXTRACTION_COLUMNS}
+       FROM extractions extraction
+       WHERE extraction.extraction_id = $1`,
       [extractionId]
     )
     const row = result.rows[0]
@@ -147,15 +147,15 @@ export class PostgresMemoryCatalogQueries implements MemoryCatalogQueries {
   ): Promise<ExtractionList> {
     const cursor = decodeCursor(cursorValue)
     const result = await this.pool.query<ExtractionRow & { cursor_created_at: string }>(
-      `select ${EXTRACTION_COLUMNS}, extraction.created_at::text as cursor_created_at
-       from extractions extraction
-       where ($1::timestamptz is null or
+      `SELECT ${EXTRACTION_COLUMNS}, extraction.created_at::text AS cursor_created_at
+       FROM extractions extraction
+       WHERE ($1::timestamptz IS NULL OR
                 (extraction.created_at, extraction.extraction_id) < ($1, $2))
-         and ($3::text is null or extraction.source_workflow=$3)
-         and ($4::text is null or extraction.source_run_id=$4)
-         and ($5::boolean is null or (exists (select 1 from observations where extraction_id=extraction.extraction_id))=$5)
-       order by extraction.created_at desc, extraction.extraction_id desc
-       limit $6`,
+         AND ($3::text IS NULL OR extraction.source_workflow = $3)
+         AND ($4::text IS NULL OR extraction.source_run_id = $4)
+         AND ($5::boolean IS NULL OR (EXISTS (SELECT 1 FROM observations WHERE extraction_id = extraction.extraction_id)) = $5)
+       ORDER BY extraction.created_at DESC, extraction.extraction_id DESC
+       LIMIT $6`,
       [
         cursor?.createdAt ?? null,
         cursor?.rowId ?? null,
@@ -192,21 +192,21 @@ export class PostgresMemoryCatalogQueries implements MemoryCatalogQueries {
       created_at: Date
       cursor_created_at: string
     }>(
-      `select observation.observation_id, observation.extraction_id, extraction.source_run_id,
+      `SELECT observation.observation_id, observation.extraction_id, extraction.source_run_id,
               extraction.source_unit_id,
               observation.body_markdown,
               observation.consumed_version, observation.created_at,
-              observation.created_at::text as cursor_created_at
-       from observations observation
-       join extractions extraction using (extraction_id)
-       where ($1::timestamptz is null or
+              observation.created_at::text AS cursor_created_at
+       FROM observations observation
+       JOIN extractions extraction using (extraction_id)
+       WHERE ($1::timestamptz IS NULL OR
                 (observation.created_at, observation.observation_id) < ($1, $2))
-         and ($3::text is null or
-              ($3='pending' and observation.consumed_version is null) or
-              ($3='consumed' and observation.consumed_version is not null))
-         and ($4::bigint is null or observation.consumed_version=$4)
-       order by observation.created_at desc, observation.observation_id desc
-       limit $5`,
+         AND ($3::text IS NULL OR
+              ($3 = 'pending' AND observation.consumed_version IS NULL) OR
+              ($3 = 'consumed' AND observation.consumed_version IS NOT NULL))
+         AND ($4::bigint IS NULL OR observation.consumed_version = $4)
+       ORDER BY observation.created_at DESC, observation.observation_id DESC
+       LIMIT $5`,
       [
         cursor?.createdAt ?? null,
         cursor?.rowId ?? null,
@@ -238,9 +238,9 @@ export class PostgresMemoryCatalogQueries implements MemoryCatalogQueries {
     const result = await this.pool.query<{
       pending_count: string
       oldest_pending_created_at: Date | null
-    }>(`select count(*) as pending_count,
-               min(created_at) as oldest_pending_created_at
-        from observations where consumed_version is null`)
+    }>(`SELECT count(*) AS pending_count,
+               min(created_at) AS oldest_pending_created_at
+        FROM observations WHERE consumed_version IS NULL`)
     const row = result.rows[0]
     if (row === undefined) {
       throw new Error('Observation backlog query returned no row.')
@@ -252,70 +252,70 @@ export class PostgresMemoryCatalogQueries implements MemoryCatalogQueries {
   }
 
   async getCatalogOverview(range: CatalogOverviewRange): Promise<CatalogOverview> {
-    const boundedTrend = `with bounds as (
-             select (current_timestamp at time zone 'UTC')::date as current_period
-           ), periods as (
-             select generate_series(
-               bounds.current_period - ($1::integer * interval '1 day'),
-               bounds.current_period, interval '1 day'
-             )::date as period
-             from bounds
-           ), unit_outcomes as (
-             select (extraction.created_at at time zone 'UTC')::date as period,
+    const boundedTrend = `WITH bounds AS (
+             SELECT (CURRENT_TIMESTAMP AT TIME ZONE 'UTC')::date AS current_period
+           ), periods AS (
+             SELECT generate_series(
+               bounds.current_period - ($1::integer * INTERVAL '1 day'),
+               bounds.current_period, INTERVAL '1 day'
+             )::date AS period
+             FROM bounds
+           ), unit_outcomes AS (
+             SELECT (extraction.created_at AT TIME ZONE 'UTC')::date AS period,
                     extraction.source_run_id, extraction.source_unit_id,
-                    bool_or(observation.extraction_id is not null) as has_observation
-             from extractions extraction
-             left join observations observation using (extraction_id)
-             cross join bounds
-             where extraction.created_at >=
-                   (bounds.current_period::timestamp at time zone 'UTC') -
-                   ($1::integer * interval '1 day')
-             group by (extraction.created_at at time zone 'UTC')::date,
+                    bool_or(observation.extraction_id IS NOT NULL) AS has_observation
+             FROM extractions extraction
+             LEFT JOIN observations observation using (extraction_id)
+             CROSS JOIN bounds
+             WHERE extraction.created_at >=
+                   (bounds.current_period::timestamp AT TIME ZONE 'UTC') -
+                   ($1::integer * INTERVAL '1 day')
+             GROUP BY (extraction.created_at AT TIME ZONE 'UTC')::date,
                       extraction.source_run_id, extraction.source_unit_id
            )
-           select periods.period::text as period_start,
-                  count(unit_outcomes.source_unit_id) as extracted_unit_count,
+           SELECT periods.period::text AS period_start,
+                  count(unit_outcomes.source_unit_id) AS extracted_unit_count,
                   count(unit_outcomes.source_unit_id)
-                    filter (where unit_outcomes.has_observation)
-                    as units_with_observation_count
-           from periods
-           left join unit_outcomes on unit_outcomes.period=periods.period
-           group by periods.period order by periods.period`
-    const allTimeTrend = `with bounds as (
-             select coalesce(
-                      date_trunc('month', min(created_at) at time zone 'UTC'),
-                      date_trunc('month', current_timestamp at time zone 'UTC')
-                    )::date as first_period,
+                    FILTER (WHERE unit_outcomes.has_observation)
+                    AS units_with_observation_count
+           FROM periods
+           LEFT JOIN unit_outcomes ON unit_outcomes.period = periods.period
+           GROUP BY periods.period ORDER BY periods.period`
+    const allTimeTrend = `WITH bounds AS (
+             SELECT coalesce(
+                      date_trunc('month', min(created_at) AT TIME ZONE 'UTC'),
+                      date_trunc('month', CURRENT_TIMESTAMP AT TIME ZONE 'UTC')
+                    )::date AS first_period,
                     date_trunc(
-                      'month', current_timestamp at time zone 'UTC'
-                    )::date as current_period
-             from extractions
-           ), periods as (
-             select generate_series(
-               bounds.first_period, bounds.current_period, interval '1 month'
-             )::date as period
-             from bounds
-           ), unit_outcomes as (
-             select date_trunc(
-                      'month', extraction.created_at at time zone 'UTC'
-                    )::date as period,
+                      'month', CURRENT_TIMESTAMP AT TIME ZONE 'UTC'
+                    )::date AS current_period
+             FROM extractions
+           ), periods AS (
+             SELECT generate_series(
+               bounds.first_period, bounds.current_period, INTERVAL '1 month'
+             )::date AS period
+             FROM bounds
+           ), unit_outcomes AS (
+             SELECT date_trunc(
+                      'month', extraction.created_at AT TIME ZONE 'UTC'
+                    )::date AS period,
                     extraction.source_run_id, extraction.source_unit_id,
-                    bool_or(observation.extraction_id is not null) as has_observation
-             from extractions extraction
-             left join observations observation using (extraction_id)
-             group by date_trunc(
-                        'month', extraction.created_at at time zone 'UTC'
+                    bool_or(observation.extraction_id IS NOT NULL) AS has_observation
+             FROM extractions extraction
+             LEFT JOIN observations observation using (extraction_id)
+             GROUP BY date_trunc(
+                        'month', extraction.created_at AT TIME ZONE 'UTC'
                       )::date,
                       extraction.source_run_id, extraction.source_unit_id
            )
-           select periods.period::text as period_start,
-                  count(unit_outcomes.source_unit_id) as extracted_unit_count,
+           SELECT periods.period::text AS period_start,
+                  count(unit_outcomes.source_unit_id) AS extracted_unit_count,
                   count(unit_outcomes.source_unit_id)
-                    filter (where unit_outcomes.has_observation)
-                    as units_with_observation_count
-           from periods
-           left join unit_outcomes on unit_outcomes.period=periods.period
-           group by periods.period order by periods.period`
+                    FILTER (WHERE unit_outcomes.has_observation)
+                    AS units_with_observation_count
+           FROM periods
+           LEFT JOIN unit_outcomes ON unit_outcomes.period = periods.period
+           GROUP BY periods.period ORDER BY periods.period`
     const [totalsResult, trendResult, workflowsResult] = await Promise.all([
       this.pool.query<{
         completed_extraction_count: string
@@ -325,23 +325,23 @@ export class PostgresMemoryCatalogQueries implements MemoryCatalogQueries {
         observation_count: string
         pending_observation_count: string
         consumed_observation_count: string
-      }>(`with unit_outcomes as (
-             select extraction.source_run_id, extraction.source_unit_id,
-                    bool_or(observation.extraction_id is not null) as has_observation
-             from extractions extraction
-             left join observations observation using (extraction_id)
-             group by extraction.source_run_id, extraction.source_unit_id
+      }>(`WITH unit_outcomes AS (
+             SELECT extraction.source_run_id, extraction.source_unit_id,
+                    bool_or(observation.extraction_id IS NOT NULL) AS has_observation
+             FROM extractions extraction
+             LEFT JOIN observations observation using (extraction_id)
+             GROUP BY extraction.source_run_id, extraction.source_unit_id
            )
-           select (select count(*) from extractions) as completed_extraction_count,
-                  count(*) as extracted_unit_count,
-                  count(*) filter (where has_observation) as units_with_observation_count,
-                  count(*) filter (where not has_observation) as units_without_observation_count,
-                  (select count(*) from observations) as observation_count,
-                  (select count(*) from observations where consumed_version is null)
-                    as pending_observation_count,
-                  (select count(*) from observations where consumed_version is not null)
-                    as consumed_observation_count
-           from unit_outcomes`),
+           SELECT (SELECT count(*) FROM extractions) AS completed_extraction_count,
+                  count(*) AS extracted_unit_count,
+                  count(*) FILTER (WHERE has_observation) AS units_with_observation_count,
+                  count(*) FILTER (WHERE NOT has_observation) AS units_without_observation_count,
+                  (SELECT count(*) FROM observations) AS observation_count,
+                  (SELECT count(*) FROM observations WHERE consumed_version IS NULL)
+                    AS pending_observation_count,
+                  (SELECT count(*) FROM observations WHERE consumed_version IS NOT NULL)
+                    AS consumed_observation_count
+           FROM unit_outcomes`),
       this.pool.query<{
         period_start: string
         extracted_unit_count: string
@@ -355,23 +355,23 @@ export class PostgresMemoryCatalogQueries implements MemoryCatalogQueries {
         extracted_unit_count: string
         units_with_observation_count: string
         units_without_observation_count: string
-      }>(`with unit_outcomes as (
-             select extraction.source_workflow, extraction.source_run_id,
+      }>(`WITH unit_outcomes AS (
+             SELECT extraction.source_workflow, extraction.source_run_id,
                     extraction.source_unit_id,
-                    bool_or(observation.extraction_id is not null) as has_observation
-             from extractions extraction
-             left join observations observation using (extraction_id)
-             group by extraction.source_workflow, extraction.source_run_id,
+                    bool_or(observation.extraction_id IS NOT NULL) AS has_observation
+             FROM extractions extraction
+             LEFT JOIN observations observation using (extraction_id)
+             GROUP BY extraction.source_workflow, extraction.source_run_id,
                       extraction.source_unit_id
            )
-           select source_workflow,
-                  count(*) as extracted_unit_count,
-                  count(*) filter (where has_observation)
-                    as units_with_observation_count,
-                  count(*) filter (where not has_observation)
-                    as units_without_observation_count
-           from unit_outcomes group by source_workflow
-           order by extracted_unit_count desc, source_workflow`)
+           SELECT source_workflow,
+                  count(*) AS extracted_unit_count,
+                  count(*) FILTER (WHERE has_observation)
+                    AS units_with_observation_count,
+                  count(*) FILTER (WHERE NOT has_observation)
+                    AS units_without_observation_count
+           FROM unit_outcomes GROUP BY source_workflow
+           ORDER BY extracted_unit_count DESC, source_workflow`)
     ])
     const totals = totalsResult.rows[0]
     if (totals === undefined) {
@@ -408,8 +408,8 @@ export class PostgresMemoryCatalogQueries implements MemoryCatalogQueries {
       version: string
       changed_by: Actor
       changed_at: Date
-    }>(`select state, version, changed_by, changed_at
-        from memory_tree_automation where singleton=true`)
+    }>(`SELECT state, version, changed_by, changed_at
+        FROM memory_tree_automation WHERE singleton = TRUE`)
     const row = result.rows[0]
     if (row === undefined) {
       throw new Error('Memory-tree automation row is missing.')
@@ -426,11 +426,11 @@ export class PostgresMemoryCatalogQueries implements MemoryCatalogQueries {
     const result = await this.pool.query<{
       version: string
       memory_tree_reference: ArtifactReference | null
-    }>(`select state.active_version as version, version.memory_tree_reference
-        from memory_tree_state state
-        left join memory_tree_versions version
-          on version.version=state.active_version
-        where state.singleton=true`)
+    }>(`SELECT state.active_version AS version, version.memory_tree_reference
+        FROM memory_tree_state state
+        LEFT JOIN memory_tree_versions version
+          ON version.version = state.active_version
+        WHERE state.singleton = TRUE`)
     const row = result.rows[0]
     if (row === undefined) {
       throw new Error('Memory tree state row is missing.')
@@ -444,8 +444,8 @@ export class PostgresMemoryCatalogQueries implements MemoryCatalogQueries {
   async getMemoryTreeVersion(version: number): Promise<MemoryTreeVersion | undefined> {
     const result = await this.pool.query<VersionRow>(
       `${VERSION_SELECT}
-       where version.version=$1
-       group by version.version`,
+       WHERE version.version = $1
+       GROUP BY version.version`,
       [version]
     )
     const row = result.rows[0]
@@ -458,9 +458,9 @@ export class PostgresMemoryCatalogQueries implements MemoryCatalogQueries {
   ): Promise<MemoryTreeVersionList> {
     const result = await this.pool.query<VersionRow>(
       `${VERSION_SELECT}
-       where ($1::bigint is null or version.version < $1)
-       group by version.version
-       order by version.version desc limit $2`,
+       WHERE ($1::bigint IS NULL OR version.version < $1)
+       GROUP BY version.version
+       ORDER BY version.version DESC LIMIT $2`,
       [beforeVersion ?? null, limit + 1]
     )
     const rows = result.rows.slice(0, limit)

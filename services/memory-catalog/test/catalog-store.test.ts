@@ -10,6 +10,10 @@ import {
 } from '../src/catalog-store.js'
 import { learningReport, reorganizationReport } from './maintenance-report.js'
 
+function normalizeSql(statement: string): string {
+  return statement.toLowerCase().replace(/\s+/g, ' ').trim()
+}
+
 const artifact = {
   uri: 's3://sec-review/memory/trees/memory-tree.v1.tar.zst',
   digest: `sha256:${'a'.repeat(64)}`,
@@ -34,11 +38,12 @@ const extractionTrajectory = {
 test('extraction registration atomically stores its optional observation', async () => {
   const statements: Array<{ sql: string; parameters?: unknown[] }> = []
   const client = {
-    query: (sql: string, parameters?: unknown[]) => {
+    query: (statement: string, parameters?: unknown[]) => {
+      const sql = normalizeSql(statement)
       statements.push({ sql, ...(parameters ? { parameters } : {}) })
       if (
         sql.includes('select 1 from memory_version_publications') &&
-        sql.includes('and tree_digest=$3')
+        sql.includes('and tree_digest = $3')
       ) {
         return Promise.resolve({ rows: [{}], rowCount: 1 })
       }
@@ -50,7 +55,7 @@ test('extraction registration atomically stores its optional observation', async
       }
       if (
         sql.includes('select 1 from memory_version_publications') &&
-        sql.includes('and tree_digest=$3')
+        sql.includes('and tree_digest = $3')
       ) {
         return Promise.resolve({ rows: [{}], rowCount: 1 })
       }
@@ -96,10 +101,11 @@ test('extraction registration atomically stores its optional observation', async
 
 test('extraction replay compares the optional observation as part of identity', async () => {
   const client = {
-    query: (sql: string) => {
+    query: (statement: string) => {
+      const sql = normalizeSql(statement)
       if (
         sql.includes('select 1 from memory_version_publications') &&
-        sql.includes('and tree_digest=$3')
+        sql.includes('and tree_digest = $3')
       ) {
         return Promise.resolve({ rows: [{}], rowCount: 1 })
       }
@@ -111,7 +117,7 @@ test('extraction replay compares the optional observation as part of identity', 
       }
       if (
         sql.includes('select 1 from memory_version_publications') &&
-        sql.includes('and tree_digest=$3')
+        sql.includes('and tree_digest = $3')
       ) {
         return Promise.resolve({ rows: [{}], rowCount: 1 })
       }
@@ -148,11 +154,12 @@ test('extraction replay compares the optional observation as part of identity', 
 test('learning commit records immutable history before moving the active pointer', async () => {
   const statements: Array<{ sql: string; parameters?: unknown[] }> = []
   const client = {
-    query: (sql: string, parameters?: unknown[]) => {
+    query: (statement: string, parameters?: unknown[]) => {
+      const sql = normalizeSql(statement)
       statements.push({ sql, ...(parameters ? { parameters } : {}) })
       if (
         sql.includes('select 1 from memory_version_publications') &&
-        sql.includes('and tree_digest=$3')
+        sql.includes('and tree_digest = $3')
       ) {
         return Promise.resolve({ rows: [{}], rowCount: 1 })
       }
@@ -216,10 +223,10 @@ test('learning commit records immutable history before moving the active pointer
   expect(operations[3] ?? '').toMatch(/observations/)
   expect(operations[4] ?? '').toMatch(/coalesce\(max\(version\)/)
   expect(operations[5] ?? '').toMatch(/insert into memory_tree_versions/)
-  expect(operations[6] ?? '').toMatch(/set consumed_version=/)
+  expect(operations[6] ?? '').toMatch(/set consumed_version =/)
   expect(operations[7] ?? '').toMatch(/update memory_tree_state/)
   expect(
-    statements.find(({ sql }) => sql.includes('set consumed_version='))?.parameters
+    statements.find(({ sql }) => sql.includes('set consumed_version ='))?.parameters
   ).toStrictEqual([4, ['extraction-1']])
   expect(
     statements.find(({ sql }) => sql.includes('update memory_tree_state'))?.parameters
@@ -229,11 +236,12 @@ test('learning commit records immutable history before moving the active pointer
 test('reorganization commit records history without consuming observations', async () => {
   const statements: Array<{ sql: string; parameters?: unknown[] }> = []
   const client = {
-    query: (sql: string, parameters?: unknown[]) => {
+    query: (statement: string, parameters?: unknown[]) => {
+      const sql = normalizeSql(statement)
       statements.push({ sql, ...(parameters ? { parameters } : {}) })
       if (
         sql.includes('select 1 from memory_version_publications') &&
-        sql.includes('and tree_digest=$3')
+        sql.includes('and tree_digest = $3')
       ) {
         return Promise.resolve({ rows: [{}], rowCount: 1 })
       }
@@ -295,14 +303,15 @@ test('reorganization commit records history without consuming observations', asy
 
 test('an identical learning operation id replays the created version', async () => {
   const client = {
-    query: (sql: string) => {
+    query: (statement: string) => {
+      const sql = normalizeSql(statement)
       if (
         sql.includes('select 1 from memory_version_publications') &&
-        sql.includes('and tree_digest=$3')
+        sql.includes('and tree_digest = $3')
       ) {
         return Promise.resolve({ rows: [{}], rowCount: 1 })
       }
-      if (sql.includes('version.operation_id=$1')) {
+      if (sql.includes('version.operation_id = $1')) {
         return Promise.resolve({
           rows: [{ version: '4', identical: true }],
           rowCount: 1
@@ -341,10 +350,11 @@ test('an identical learning operation id replays the created version', async () 
 test('paused control rejects a new automatic version commit before active CAS', async () => {
   const statements: string[] = []
   const client = {
-    query: (sql: string) => {
+    query: (statement: string) => {
+      const sql = normalizeSql(statement)
       if (
         sql.includes('select 1 from memory_version_publications') &&
-        sql.includes('and tree_digest=$3')
+        sql.includes('and tree_digest = $3')
       ) {
         return Promise.resolve({ rows: [{}], rowCount: 1 })
       }
@@ -382,14 +392,15 @@ test('paused control rejects a new automatic version commit before active CAS', 
 test('manual edit commits without consuming observations', async () => {
   const statements: Array<{ sql: string; parameters?: unknown[] }> = []
   const client = {
-    query: (sql: string, parameters?: unknown[]) => {
+    query: (statement: string, parameters?: unknown[]) => {
+      const sql = normalizeSql(statement)
       statements.push({
         sql,
         ...(parameters === undefined ? {} : { parameters })
       })
       if (
         sql.includes('select 1 from memory_version_publications') &&
-        sql.includes('and tree_digest=$3')
+        sql.includes('and tree_digest = $3')
       ) {
         return Promise.resolve({ rows: [{}], rowCount: 1 })
       }
@@ -439,14 +450,15 @@ test('manual edit commits without consuming observations', async () => {
 test('manual operation id replays identical content and rejects drift', async () => {
   let identical = true
   const client = {
-    query: (sql: string) => {
+    query: (statement: string) => {
+      const sql = normalizeSql(statement)
       if (
         sql.includes('select 1 from memory_version_publications') &&
-        sql.includes('and tree_digest=$3')
+        sql.includes('and tree_digest = $3')
       ) {
         return Promise.resolve({ rows: [{}], rowCount: 1 })
       }
-      if (sql.includes('version.operation_id=$1')) {
+      if (sql.includes('version.operation_id = $1')) {
         return Promise.resolve({
           rows: [{ version: '5', identical }],
           rowCount: 1
@@ -484,17 +496,18 @@ test('manual operation id replays identical content and rejects drift', async ()
 test('restore moves the active pointer without creating a version', async () => {
   const statements: string[] = []
   const client = {
-    query: (sql: string) => {
+    query: (statement: string) => {
+      const sql = normalizeSql(statement)
       if (
         sql.includes('select 1 from memory_version_publications') &&
-        sql.includes('and tree_digest=$3')
+        sql.includes('and tree_digest = $3')
       ) {
         return Promise.resolve({ rows: [{}], rowCount: 1 })
       }
       statements.push(sql)
       if (
         sql.includes('select 1 from memory_version_publications') &&
-        sql.includes('and tree_digest=$3')
+        sql.includes('and tree_digest = $3')
       ) {
         return Promise.resolve({ rows: [{}], rowCount: 1 })
       }
@@ -554,10 +567,11 @@ test('control replay is checked under the lock and precedes version checks', asy
     on: vi.fn(),
     connect: () =>
       Promise.resolve({
-        query: (sql: string) => {
+        query: (statement: string) => {
+          const sql = normalizeSql(statement)
           if (
             sql.includes('select 1 from memory_version_publications') &&
-            sql.includes('and tree_digest=$3')
+            sql.includes('and tree_digest = $3')
           ) {
             return Promise.resolve({ rows: [{}], rowCount: 1 })
           }
@@ -600,7 +614,7 @@ test('control replay is checked under the lock and precedes version checks', asy
     }
   })
   assertStatementOrder(statements, [
-    /from memory_tree_automation\s+where singleton=true for update/,
+    /from memory_tree_automation\s+where singleton = true for update/,
     /from memory_tree_automation_operations/
   ])
 })
@@ -611,10 +625,11 @@ test('new control operation locks, checks, updates, and records the transition',
     on: vi.fn(),
     connect: () =>
       Promise.resolve({
-        query: (sql: string) => {
+        query: (statement: string) => {
+          const sql = normalizeSql(statement)
           if (
             sql.includes('select 1 from memory_version_publications') &&
-            sql.includes('and tree_digest=$3')
+            sql.includes('and tree_digest = $3')
           ) {
             return Promise.resolve({ rows: [{}], rowCount: 1 })
           }
@@ -657,7 +672,7 @@ test('new control operation locks, checks, updates, and records the transition',
 
   expect(result.created).toBe(true)
   assertStatementOrder(statements, [
-    /from memory_tree_automation\s+where singleton=true for update/,
+    /from memory_tree_automation\s+where singleton = true for update/,
     /from memory_tree_automation_operations/,
     /update memory_tree_automation\s/,
     /insert into memory_tree_automation_operations/

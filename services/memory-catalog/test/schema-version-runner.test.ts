@@ -13,7 +13,7 @@ function poolWithAppliedVersions(
   const client = {
     query: (sql: string, parameters?: unknown[]) => {
       statements.push({ sql, ...(parameters ? { parameters } : {}) })
-      if (sql.includes('select version,name,checksum')) {
+      if (sql.includes('SELECT version, name, checksum')) {
         return Promise.resolve({ rows, rowCount: rows.length })
       }
       return Promise.resolve({ rows: [], rowCount: 0 })
@@ -36,7 +36,7 @@ test('applies the complete catalog schema as version 1', async () => {
   expect.assert(
     statements.some(({ sql }) => sql.includes('create table memory_tree_automation_operations'))
   )
-  const ledgerInserts = statements.filter(({ sql }) => sql.includes('insert into schema_versions'))
+  const ledgerInserts = statements.filter(({ sql }) => sql.includes('INSERT INTO schema_versions'))
   expect(ledgerInserts.map(({ parameters }) => parameters?.slice(0, 2))).toStrictEqual([
     [1, 'initial_catalog']
   ])

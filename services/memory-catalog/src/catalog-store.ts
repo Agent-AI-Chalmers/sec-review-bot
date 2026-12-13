@@ -37,12 +37,12 @@ async function inTransaction<T>(
 ): Promise<T> {
   const client = await pool.connect()
   try {
-    await client.query('begin')
+    await client.query('BEGIN')
     const result = await operation(client)
-    await client.query('commit')
+    await client.query('COMMIT')
     return result
   } catch (error) {
-    await client.query('rollback')
+    await client.query('ROLLBACK')
     throw error
   } finally {
     client.release()
@@ -123,10 +123,10 @@ export class PostgresMemoryCatalogStore implements MemoryCatalogStore {
         intent.registration.trajectory_reference.digest
       ]
       const result = await client.query<ExtractionPublication & { identical: boolean }>(
-        `insert into extraction_publications (extraction_id, digest, intent)
-         values ($1,$2,$3)
-         on conflict (extraction_id, digest) do select for update
-         returning intent, status, intent=$3::jsonb as identical`,
+        `INSERT INTO extraction_publications (extraction_id, digest, intent)
+         VALUES ($1, $2, $3)
+         ON CONFLICT (extraction_id, digest) DO SELECT FOR UPDATE
+         RETURNING intent, status, intent = $3::jsonb AS identical`,
         [...identity, intent]
       )
       const row = result.rows[0]!
@@ -141,8 +141,8 @@ export class PostgresMemoryCatalogStore implements MemoryCatalogStore {
     intent: ExtractionPublicationIntent
   ): Promise<ExtractionPublication> {
     const result = await this.#pool.query<ExtractionPublication>(
-      `update extraction_publications set status=case when status='selected' then status else 'present' end
-       where extraction_id=$1 and digest=$2 and intent=$3::jsonb returning intent,status`,
+      `UPDATE extraction_publications SET status = CASE WHEN status = 'selected' THEN status ELSE 'present' END
+       WHERE extraction_id = $1 AND digest = $2 AND intent = $3::jsonb RETURNING intent, status`,
       [intent.registration.extraction_id, intent.registration.trajectory_reference.digest, intent]
     )
     if (!result.rows[0]) {
@@ -153,8 +153,8 @@ export class PostgresMemoryCatalogStore implements MemoryCatalogStore {
 
   async listExtractionPublications(extractionId: string): Promise<ExtractionPublication[]> {
     const result = await this.#pool.query<ExtractionPublication>(
-      `select intent,status from extraction_publications where extraction_id=$1
-       order by (status='selected') desc, created_at, digest`,
+      `SELECT intent, status FROM extraction_publications WHERE extraction_id = $1
+       ORDER BY (status = 'selected') DESC, created_at, digest`,
       [extractionId]
     )
     return result.rows
@@ -170,11 +170,11 @@ export class PostgresMemoryCatalogStore implements MemoryCatalogStore {
         status: VersionPublication['status']
         identical: boolean
       }>(
-        `insert into memory_version_publications
+        `INSERT INTO memory_version_publications
          (source_kind, operation_id, tree_digest, trajectory_digest, intent)
-         values ($1,$2,$3,$4,$5)
-         on conflict (source_kind, operation_id, tree_digest, trajectory_digest) do select for update
-         returning intent, status, intent=$5::jsonb as identical`,
+         VALUES ($1, $2, $3, $4, $5)
+         ON CONFLICT (source_kind, operation_id, tree_digest, trajectory_digest) DO SELECT FOR UPDATE
+         RETURNING intent, status, intent = $5::jsonb AS identical`,
         [...identity, intent]
       )
       const row = result.rows[0]!
@@ -189,12 +189,12 @@ export class PostgresMemoryCatalogStore implements MemoryCatalogStore {
     intent: AuthenticatedMemoryTreeVersionCreation
   ): Promise<VersionPublication> {
     const result = await this.#pool.query<VersionPublicationRow>(
-      `update memory_version_publications
+      `UPDATE memory_version_publications
        -- Both CASEs read the row before this UPDATE, so only a reserved -> present move counts.
-       set status_changed_at=case when status='reserved' then clock_timestamp() else status_changed_at end,
-           status=case when status in ('selected','abandoned') then status else 'present' end
-       where source_kind=$1 and operation_id=$2 and tree_digest=$3 and trajectory_digest=$4 and intent=$5::jsonb
-       returning intent,status`,
+       SET status_changed_at = CASE WHEN status = 'reserved' THEN clock_timestamp() ELSE status_changed_at END,
+           status = CASE WHEN status IN ('selected', 'abandoned') THEN status ELSE 'present' END
+       WHERE source_kind = $1 AND operation_id = $2 AND tree_digest = $3 AND trajectory_digest = $4 AND intent = $5::jsonb
+       RETURNING intent, status`,
       [...versionPublicationIdentity(intent), intent]
     )
     if (!result.rows[0]) {
@@ -210,8 +210,8 @@ export class PostgresMemoryCatalogStore implements MemoryCatalogStore {
     ownerId: string
   ): Promise<VersionPublication[]> {
     const result = await this.#pool.query<VersionPublicationRow>(
-      `select intent,status from memory_version_publications where source_kind=$1 and operation_id=$2
-       order by (status='selected') desc, created_at, tree_digest, trajectory_digest`,
+      `SELECT intent, status FROM memory_version_publications WHERE source_kind = $1 AND operation_id = $2
+       ORDER BY (status = 'selected') DESC, created_at, tree_digest, trajectory_digest`,
       [kind, ownerId]
     )
     return result.rows.map(projectVersionPublication)
@@ -221,7 +221,7 @@ export class PostgresMemoryCatalogStore implements MemoryCatalogStore {
     input: AutomaticVersionPublicationOwner
   ): Promise<VersionPublication[]> {
     return await inTransaction(this.#pool, async (client) => {
-      await client.query('select pg_advisory_xact_lock(hashtextextended($1, 0))', [
+      await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [
         `version:${input.operation_id}`
       ])
       const abandoned = await abandonUnselectedVersionPublications(
@@ -236,36 +236,36 @@ export class PostgresMemoryCatalogStore implements MemoryCatalogStore {
   async registerExtraction(input: ExtractionRegistration): Promise<boolean> {
     return await inTransaction(this.#pool, async (client) => {
       // Serialize candidates by owner even before an authoritative extraction row exists.
-      await client.query(`select pg_advisory_xact_lock(hashtextextended($1, 0))`, [
+      await client.query(`SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, [
         `extraction:${input.extraction_id}`
       ])
       const selected = await client.query(
-        `select 1 from extraction_publications
-        where extraction_id=$1 and status='selected' and intent->'registration'<>$2::jsonb`,
+        `SELECT 1 FROM extraction_publications
+        WHERE extraction_id = $1 AND status = 'selected' AND intent->'registration' <> $2::jsonb`,
         [input.extraction_id, input]
       )
       if (selected.rows[0]) {
         throw new ExtractionConflictError('A different extraction publication is already selected.')
       }
       const publication = await client.query<{ digest: string }>(
-        `select digest from extraction_publications where extraction_id=$1
-         and intent->'registration'=$2::jsonb and status in ('present','selected') for update`,
+        `SELECT digest FROM extraction_publications WHERE extraction_id = $1
+         AND intent->'registration' = $2::jsonb AND status IN ('present', 'selected') FOR UPDATE`,
         [input.extraction_id, input]
       )
       if (!publication.rows[0]) {
         throw new ExtractionConflictError('A confirmed extraction publication is required.')
       }
       await client.query(
-        `update extraction_publications set status='selected'
-        where extraction_id=$1 and digest=$2`,
+        `UPDATE extraction_publications SET status = 'selected'
+        WHERE extraction_id = $1 AND digest = $2`,
         [input.extraction_id, publication.rows[0].digest]
       )
       const inserted = await client.query(
-        `insert into extractions (
+        `INSERT INTO extractions (
            extraction_id, source_workflow, source_run_id, source_unit_id,
            execution_archive_digest, trajectory_reference
-         ) values ($1,$2,$3,$4,$5,$6)
-         on conflict (extraction_id) do nothing`,
+         ) VALUES ($1, $2, $3, $4, $5, $6)
+         ON CONFLICT (extraction_id) DO NOTHING`,
         [
           input.extraction_id,
           input.source_workflow,
@@ -278,8 +278,8 @@ export class PostgresMemoryCatalogStore implements MemoryCatalogStore {
       if (inserted.rowCount === 1) {
         for (const observation of input.observations) {
           const insertedObservation = await client.query(
-            `insert into observations (observation_id, extraction_id, body_markdown)
-             values ($1,$2,$3) on conflict (observation_id) do nothing`,
+            `INSERT INTO observations (observation_id, extraction_id, body_markdown)
+             VALUES ($1, $2, $3) ON CONFLICT (observation_id) DO NOTHING`,
             [observation.observation_id, input.extraction_id, observation.body_markdown]
           )
           if (insertedObservation.rowCount !== 1) {
@@ -291,14 +291,14 @@ export class PostgresMemoryCatalogStore implements MemoryCatalogStore {
         return true
       }
       const existing = await client.query<{ identical: boolean }>(
-        `select source_workflow=$2 and source_run_id=$3 and
-                source_unit_id=$4 and execution_archive_digest=$5 and
-                trajectory_reference=$6::jsonb and
-                coalesce((select jsonb_agg(jsonb_build_object('observation_id', observation_id,
-                   'body_markdown', body_markdown) order by observation_id)
-                   from observations where extraction_id=$1), '[]'::jsonb)=$7::jsonb as identical
-         from extractions extraction
-         where extraction.extraction_id=$1`,
+        `SELECT source_workflow = $2 AND source_run_id = $3 AND
+                source_unit_id = $4 AND execution_archive_digest = $5 AND
+                trajectory_reference = $6::jsonb AND
+                coalesce((SELECT jsonb_agg(jsonb_build_object('observation_id', observation_id,
+                   'body_markdown', body_markdown) ORDER BY observation_id)
+                   FROM observations WHERE extraction_id = $1), '[]'::jsonb) = $7::jsonb AS identical
+         FROM extractions extraction
+         WHERE extraction.extraction_id = $1`,
         [
           input.extraction_id,
           input.source_workflow,
@@ -332,8 +332,8 @@ export class PostgresMemoryCatalogStore implements MemoryCatalogStore {
         state: 'enabled' | 'paused'
         version: string
       }>(
-        `select state, version from memory_tree_automation
-         where singleton=true for update`
+        `SELECT state, version FROM memory_tree_automation
+         WHERE singleton = TRUE FOR UPDATE`
       )
       const replay = await client.query<{
         identical: boolean
@@ -342,11 +342,11 @@ export class PostgresMemoryCatalogStore implements MemoryCatalogStore {
         actor: Actor
         changed_at: Date
       }>(
-        `select target_state=$2 and expected_version=$3 and
-                actor=$4::jsonb as identical,
-                target_state as resulting_state, expected_version + 1 as resulting_version,
+        `SELECT target_state = $2 AND expected_version = $3 AND
+                actor = $4::jsonb AS identical,
+                target_state AS resulting_state, expected_version + 1 AS resulting_version,
                 actor, changed_at
-         from memory_tree_automation_operations where operation_id=$1`,
+         FROM memory_tree_automation_operations WHERE operation_id = $1`,
         [input.operation_id, targetState, input.expected_version, JSON.stringify(input.actor)]
       )
       const existing = replay.rows[0]
@@ -388,11 +388,11 @@ export class PostgresMemoryCatalogStore implements MemoryCatalogStore {
         changed_by: Actor
         changed_at: Date
       }>(
-        `update memory_tree_automation
-         set state=$1, version=version+1, changed_by=$2,
-             changed_at=clock_timestamp()
-         where singleton=true
-         returning state, version, changed_by, changed_at`,
+        `UPDATE memory_tree_automation
+         SET state = $1, version = version+1, changed_by = $2,
+             changed_at = clock_timestamp()
+         WHERE singleton = TRUE
+         RETURNING state, version, changed_by, changed_at`,
         [targetState, input.actor]
       )
       const control = changed.rows[0]
@@ -400,9 +400,9 @@ export class PostgresMemoryCatalogStore implements MemoryCatalogStore {
         throw new Error('Memory-tree automation update returned no row.')
       }
       await client.query(
-        `insert into memory_tree_automation_operations (
+        `INSERT INTO memory_tree_automation_operations (
            operation_id, target_state, expected_version, actor, changed_at
-         ) values ($1,$2,$3,$4,$5)`,
+         ) VALUES ($1, $2, $3, $4, $5)`,
         [input.operation_id, targetState, input.expected_version, input.actor, control.changed_at]
       )
       return {
@@ -423,10 +423,10 @@ export class PostgresMemoryCatalogStore implements MemoryCatalogStore {
         observation_id: string
         body_markdown: string
       }>(
-        `select observation_id, body_markdown
-         from observations
-         where consumed_version is null
-         order by created_at, observation_id limit $1`,
+        `SELECT observation_id, body_markdown
+         FROM observations
+         WHERE consumed_version IS NULL
+         ORDER BY created_at, observation_id LIMIT $1`,
         [limit]
       )
       if (observations.rowCount === 0) {
@@ -435,11 +435,11 @@ export class PostgresMemoryCatalogStore implements MemoryCatalogStore {
       const active = await client.query<{
         version: string
         memory_tree_reference: ArtifactReference | null
-      }>(`select state.active_version as version, version.memory_tree_reference
-          from memory_tree_state state
-          left join memory_tree_versions version
-            on version.version=state.active_version
-          where state.singleton=true`)
+      }>(`SELECT state.active_version AS version, version.memory_tree_reference
+          FROM memory_tree_state state
+          LEFT JOIN memory_tree_versions version
+            ON version.version = state.active_version
+          WHERE state.singleton = TRUE`)
       const row = active.rows[0]
       if (row === undefined) {
         throw new Error('Memory tree state row is missing.')
@@ -458,12 +458,12 @@ export class PostgresMemoryCatalogStore implements MemoryCatalogStore {
     const result = await inTransaction(this.#pool, async (client) => {
       const source = input.source
       // Competing candidates must observe the winner before trying to select themselves.
-      await client.query(`select pg_advisory_xact_lock(hashtextextended($1, 0))`, [
+      await client.query(`SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, [
         `version:${source.operation_id}`
       ])
       const selected = await client.query(
-        `select 1 from memory_version_publications
-        where operation_id=$1 and status='selected' and intent<>$2::jsonb`,
+        `SELECT 1 FROM memory_version_publications
+        WHERE operation_id = $1 AND status = 'selected' AND intent <> $2::jsonb`,
         [source.operation_id, input]
       )
       if (selected.rows[0]) {
@@ -474,16 +474,18 @@ export class PostgresMemoryCatalogStore implements MemoryCatalogStore {
       const candidate = await client.query<{
         status: VersionPublication['status']
       }>(
-        'select status from memory_version_publications where source_kind=$1 and operation_id=$2 and tree_digest=$3 and trajectory_digest=$4 and intent=$5::jsonb',
+        `SELECT status FROM memory_version_publications
+         WHERE source_kind = $1 AND operation_id = $2
+           AND tree_digest = $3 AND trajectory_digest = $4 AND intent = $5::jsonb`,
         [...versionPublicationIdentity(input), input]
       )
       if (candidate.rows[0]?.status === 'abandoned') {
         throw new PublicationAbandonedError('Version publication has been abandoned.')
       }
       const publication = await client.query(
-        `select 1 from memory_version_publications where source_kind=$1 and operation_id=$2
-         and tree_digest=$3 and trajectory_digest=$4 and intent=$5::jsonb
-         and status in ('present','selected') for update`,
+        `SELECT 1 FROM memory_version_publications WHERE source_kind = $1 AND operation_id = $2
+         AND tree_digest = $3 AND trajectory_digest = $4 AND intent = $5::jsonb
+         AND status IN ('present', 'selected') FOR UPDATE`,
         [...versionPublicationIdentity(input), input]
       )
       if (!publication.rows[0]) {
@@ -505,8 +507,8 @@ export class PostgresMemoryCatalogStore implements MemoryCatalogStore {
 
       if (source.kind === 'learning' || source.kind === 'reorganization') {
         const control = await client.query<{ state: 'enabled' | 'paused' }>(
-          `select state from memory_tree_automation
-           where singleton=true for update`
+          `SELECT state FROM memory_tree_automation
+           WHERE singleton = TRUE FOR UPDATE`
         )
         if (control.rows[0]?.state !== 'enabled') {
           await abandonUnselectedVersionPublications(
@@ -519,13 +521,13 @@ export class PostgresMemoryCatalogStore implements MemoryCatalogStore {
       }
 
       await client.query(
-        `update memory_version_publications set status='selected', status_changed_at=clock_timestamp()
-        where source_kind=$1 and operation_id=$2 and tree_digest=$3 and trajectory_digest=$4`,
+        `UPDATE memory_version_publications SET status = 'selected', status_changed_at = clock_timestamp()
+        WHERE source_kind = $1 AND operation_id = $2 AND tree_digest = $3 AND trajectory_digest = $4`,
         versionPublicationIdentity(input)
       )
       const active = await client.query<{ version: string }>(
-        `select active_version as version from memory_tree_state
-         where singleton=true for update`
+        `SELECT active_version AS version FROM memory_tree_state
+         WHERE singleton = TRUE FOR UPDATE`
       )
       if (Number(active.rows[0]?.version) !== input.expected_active_version) {
         throw new MemoryTreeVersionConflictError(
@@ -534,8 +536,8 @@ export class PostgresMemoryCatalogStore implements MemoryCatalogStore {
       }
       if (source.kind === 'learning') {
         const selected = await client.query<{ observation_id: string }>(
-          `select observation_id from observations
-           where observation_id=any($1) and consumed_version is null for update`,
+          `SELECT observation_id FROM observations
+           WHERE observation_id = ANY($1) AND consumed_version IS NULL FOR UPDATE`,
           [source.observation_ids]
         )
         if (
@@ -550,15 +552,15 @@ export class PostgresMemoryCatalogStore implements MemoryCatalogStore {
         }
       }
       const next = await client.query<{ version: string }>(
-        `select coalesce(max(version), 0) + 1 as version
-         from memory_tree_versions`
+        `SELECT coalesce(max(version), 0) + 1 AS version
+         FROM memory_tree_versions`
       )
       const nextVersion = Number(next.rows[0]?.version)
       await client.query(
-        `insert into memory_tree_versions (
+        `INSERT INTO memory_tree_versions (
            version, predecessor_version, memory_tree_reference, source_kind,
            operation_id, trajectory_reference, maintenance_report, actor
-         ) values ($1,nullif($2, 0),$3,$4,$5,$6,$7,$8)`,
+         ) VALUES ($1, nullif($2, 0), $3, $4, $5, $6, $7, $8)`,
         [
           nextVersion,
           input.expected_active_version,
@@ -572,15 +574,15 @@ export class PostgresMemoryCatalogStore implements MemoryCatalogStore {
       )
       if (source.kind === 'learning') {
         await client.query(
-          `update observations set consumed_version=$1
-           where observation_id=any($2) and consumed_version is null`,
+          `UPDATE observations SET consumed_version = $1
+           WHERE observation_id = ANY($2) AND consumed_version IS NULL`,
           [nextVersion, source.observation_ids]
         )
       }
       await client.query(
-        `update memory_tree_state
-         set active_version=$1
-         where singleton=true`,
+        `UPDATE memory_tree_state
+         SET active_version = $1
+         WHERE singleton = TRUE`,
         [nextVersion]
       )
       return {
@@ -603,17 +605,17 @@ export class PostgresMemoryCatalogStore implements MemoryCatalogStore {
       // Lock before looking for a replay, for the same reason as automation changes: an overlapping
       // retry must find the first attempt's ledger row rather than an advanced active version.
       const active = await client.query<{ version: string }>(
-        `select active_version as version from memory_tree_state
-         where singleton=true for update`
+        `SELECT active_version AS version FROM memory_tree_state
+         WHERE singleton = TRUE FOR UPDATE`
       )
       const replay = await client.query<{
         identical: boolean
         restored_version: string
       }>(
-        `select expected_active_version=$2 and restored_version=$3 and
-                actor=$4::jsonb as identical,
+        `SELECT expected_active_version = $2 AND restored_version = $3 AND
+                actor = $4::jsonb AS identical,
                 restored_version
-         from memory_tree_restore_operations where operation_id=$1`,
+         FROM memory_tree_restore_operations WHERE operation_id = $1`,
         [
           input.operation_id,
           input.expected_active_version,
@@ -641,7 +643,7 @@ export class PostgresMemoryCatalogStore implements MemoryCatalogStore {
         )
       }
 
-      const target = await client.query(`select 1 from memory_tree_versions where version=$1`, [
+      const target = await client.query(`SELECT 1 FROM memory_tree_versions WHERE version = $1`, [
         input.restored_version
       ])
       if (target.rowCount === 0) {
@@ -651,15 +653,15 @@ export class PostgresMemoryCatalogStore implements MemoryCatalogStore {
       }
 
       await client.query(
-        `insert into memory_tree_restore_operations (
+        `INSERT INTO memory_tree_restore_operations (
            operation_id, expected_active_version, restored_version, actor
-         ) values ($1,$2,$3,$4)`,
+         ) VALUES ($1, $2, $3, $4)`,
         [input.operation_id, input.expected_active_version, input.restored_version, input.actor]
       )
       await client.query(
-        `update memory_tree_state
-         set active_version=$1
-         where singleton=true`,
+        `UPDATE memory_tree_state
+         SET active_version = $1
+         WHERE singleton = TRUE`,
         [input.restored_version]
       )
       return {
@@ -686,19 +688,19 @@ async function findVersionReplay(
   const { source } = input
   if (source.kind === 'learning') {
     const replay = await client.query<VersionReplay>(
-      `select version.version,
-              version.predecessor_version is not distinct from nullif($2, 0) and
-              version.memory_tree_reference=$3::jsonb and
-              version.trajectory_reference=$4::jsonb and
-              version.maintenance_report=$6::jsonb and
-              coalesce(array_agg(observation.observation_id order by observation.observation_id)
-                filter (where observation.observation_id is not null), '{}')=$5::text[]
-                as identical
-       from memory_tree_versions version
-       left join observations observation
-         on observation.consumed_version=version.version
-       where version.source_kind='learning' and version.operation_id=$1
-       group by version.version`,
+      `SELECT version.version,
+              version.predecessor_version IS NOT DISTINCT FROM nullif($2, 0) AND
+              version.memory_tree_reference = $3::jsonb AND
+              version.trajectory_reference = $4::jsonb AND
+              version.maintenance_report = $6::jsonb AND
+              coalesce(array_agg(observation.observation_id ORDER BY observation.observation_id)
+                FILTER (WHERE observation.observation_id IS NOT NULL), '{}') = $5::text[]
+                AS identical
+       FROM memory_tree_versions version
+       LEFT JOIN observations observation
+         ON observation.consumed_version = version.version
+       WHERE version.source_kind = 'learning' AND version.operation_id = $1
+       GROUP BY version.version`,
       [
         source.operation_id,
         input.expected_active_version,
@@ -711,14 +713,14 @@ async function findVersionReplay(
     return replay.rows[0]
   } else if (source.kind === 'reorganization') {
     const replay = await client.query<VersionReplay>(
-      `select version.version,
-              version.predecessor_version is not distinct from nullif($2, 0) and
-              version.memory_tree_reference=$3::jsonb and
-              version.trajectory_reference=$4::jsonb and
-              version.maintenance_report=$5::jsonb
-                as identical
-       from memory_tree_versions version
-       where version.source_kind='reorganization' and version.operation_id=$1`,
+      `SELECT version.version,
+              version.predecessor_version IS NOT DISTINCT FROM nullif($2, 0) AND
+              version.memory_tree_reference = $3::jsonb AND
+              version.trajectory_reference = $4::jsonb AND
+              version.maintenance_report = $5::jsonb
+                AS identical
+       FROM memory_tree_versions version
+       WHERE version.source_kind = 'reorganization' AND version.operation_id = $1`,
       [
         source.operation_id,
         input.expected_active_version,
@@ -730,12 +732,12 @@ async function findVersionReplay(
     return replay.rows[0]
   } else {
     const replay = await client.query<VersionReplay>(
-      `select version.version,
-              version.predecessor_version is not distinct from nullif($2, 0) and
-              version.memory_tree_reference=$3::jsonb and
-              version.actor=$4::jsonb as identical
-       from memory_tree_versions version
-       where version.source_kind='manual' and version.operation_id=$1`,
+      `SELECT version.version,
+              version.predecessor_version IS NOT DISTINCT FROM nullif($2, 0) AND
+              version.memory_tree_reference = $3::jsonb AND
+              version.actor = $4::jsonb AS identical
+       FROM memory_tree_versions version
+       WHERE version.source_kind = 'manual' AND version.operation_id = $1`,
       [
         source.operation_id,
         input.expected_active_version,
@@ -774,10 +776,10 @@ async function abandonUnselectedVersionPublications(
   reason: 'worker_cleanup' | 'automation_paused'
 ): Promise<VersionPublicationRow[]> {
   const result = await client.query<VersionPublicationRow>(
-    `update memory_version_publications
-     set status='abandoned', abandon_reason=$3, status_changed_at=clock_timestamp()
-     where source_kind=$1 and operation_id=$2 and status in ('reserved','present')
-     returning intent, status`,
+    `UPDATE memory_version_publications
+     SET status = 'abandoned', abandon_reason = $3, status_changed_at = clock_timestamp()
+     WHERE source_kind = $1 AND operation_id = $2 AND status IN ('reserved', 'present')
+     RETURNING intent, status`,
     [owner.kind, owner.operation_id, reason]
   )
   return result.rows

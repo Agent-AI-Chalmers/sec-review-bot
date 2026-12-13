@@ -258,8 +258,8 @@ test('catalog overview projects completed extraction outcomes by distinct unit',
     ]
   })
   expect(trendQuery?.values).toStrictEqual([29])
-  expect(trendQuery?.sql ?? '').toMatch(/created_at at time zone 'UTC'/)
-  expect(trendQuery?.sql ?? '').toMatch(/current_timestamp at time zone 'UTC'/)
+  expect(trendQuery?.sql ?? '').toMatch(/created_at at time zone 'UTC'/i)
+  expect(trendQuery?.sql ?? '').toMatch(/current_timestamp at time zone 'UTC'/i)
 })
 
 test('all-time catalog overview uses UTC month periods including an empty current month', async () => {
@@ -313,7 +313,7 @@ test('all-time catalog overview uses UTC month periods including an empty curren
   ])
   expect(trendQuery?.values).toStrictEqual([])
   expect(trendQuery?.sql ?? '').toMatch(/date_trunc\('month'/)
-  expect(trendQuery?.sql ?? '').toMatch(/at time zone 'UTC'/)
+  expect(trendQuery?.sql ?? '').toMatch(/at time zone 'UTC'/i)
   expect(trendQuery?.sql ?? '').toMatch(/coalesce\(/)
 })
 
