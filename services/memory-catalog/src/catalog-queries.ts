@@ -60,6 +60,22 @@ interface CatalogCursor {
   rowId: string
 }
 
+export interface AutomationRow {
+  state: MemoryTreeAutomation['state']
+  version: string
+  changed_by: Actor
+  changed_at: Date
+}
+
+export function projectAutomation(row: AutomationRow): MemoryTreeAutomation {
+  return {
+    state: row.state,
+    version: Number(row.version),
+    changed_by: row.changed_by,
+    changed_at: row.changed_at.toISOString()
+  }
+}
+
 type ExtractionRow = Omit<ExtractionRecord, 'created_at'> & { created_at: Date }
 
 const EXTRACTION_COLUMNS = `extraction.extraction_id, extraction.source_workflow,
@@ -383,23 +399,15 @@ export class PostgresMemoryCatalogQueries implements MemoryCatalogQueries {
   }
 
   async getMemoryTreeAutomation(): Promise<MemoryTreeAutomation> {
-    const result = await this.pool.query<{
-      state: 'enabled' | 'paused'
-      version: string
-      changed_by: Actor
-      changed_at: Date
-    }>(`SELECT state, version, changed_by, changed_at
-        FROM memory_tree_automation WHERE singleton = TRUE`)
+    const result = await this.pool.query<AutomationRow>(
+      `SELECT state, version, changed_by, changed_at
+       FROM memory_tree_automation WHERE singleton = TRUE`
+    )
     const row = result.rows[0]
     if (row === undefined) {
       throw new Error('Memory-tree automation row is missing.')
     }
-    return {
-      state: row.state,
-      version: Number(row.version),
-      changed_by: row.changed_by,
-      changed_at: row.changed_at.toISOString()
-    }
+    return projectAutomation(row)
   }
 
   async getMemoryTree(): Promise<MemoryTree> {

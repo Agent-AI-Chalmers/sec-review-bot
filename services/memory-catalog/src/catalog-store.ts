@@ -17,7 +17,12 @@ import type {
   MemoryTreeVersionCreationResult,
   ManualVersionSource
 } from './contract-types.generated.js'
-import { PostgresMemoryCatalogQueries, type MemoryCatalogQueries } from './catalog-queries.js'
+import {
+  PostgresMemoryCatalogQueries,
+  projectAutomation,
+  type AutomationRow,
+  type MemoryCatalogQueries
+} from './catalog-queries.js'
 import { applySchemaVersions } from './database/schema-version-runner.js'
 
 export type AuthenticatedMemoryTreeAutomationOperation = MemoryTreeAutomationOperation & {
@@ -90,6 +95,9 @@ export class MemoryTreeAutomationConflictError extends Error {}
 export class AutomationPausedError extends Error {}
 
 export class PublicationAbandonedError extends MemoryTreeVersionConflictError {}
+
+const AUTOMATION_SNAPSHOT = `target_state AS state, expected_version + 1 AS version,
+  actor AS changed_by, changed_at`
 
 /** Owns the pool lifecycle, publication ledgers, and atomic catalog transitions.
  * Read-only views live in queries; learning input retains its transaction here. */
@@ -276,19 +284,11 @@ export class PostgresMemoryCatalogStore implements MemoryCatalogStore {
         `SELECT state, version FROM memory_tree_automation
          WHERE singleton = TRUE FOR UPDATE`
       )
-      const replay = await client.query<{
-        identical: boolean
-        resulting_state: 'enabled' | 'paused'
-        resulting_version: string
-        actor: Actor
-        changed_at: Date
-      }>(
-        `SELECT target_state = $2 AND expected_version = $3 AND
-                actor = $4::jsonb AS identical,
-                target_state AS resulting_state, expected_version + 1 AS resulting_version,
-                actor, changed_at
+      const replay = await client.query<AutomationRow & { identical: boolean }>(
+        `SELECT ${AUTOMATION_SNAPSHOT},
+                target_state = $2 AND expected_version = $3 AND actor = $4::jsonb AS identical
          FROM memory_tree_automation_operations WHERE operation_id = $1`,
-        [input.operation_id, targetState, input.expected_version, JSON.stringify(input.actor)]
+        [input.operation_id, targetState, input.expected_version, input.actor]
       )
       const existing = replay.rows[0]
       if (existing !== undefined) {
@@ -297,15 +297,7 @@ export class PostgresMemoryCatalogStore implements MemoryCatalogStore {
             'Automation operation id already exists with different content.'
           )
         }
-        return {
-          created: false,
-          automation: {
-            state: existing.resulting_state,
-            version: Number(existing.resulting_version),
-            changed_by: existing.actor,
-            changed_at: existing.changed_at.toISOString()
-          }
-        }
+        return { created: false, automation: projectAutomation(existing) }
       }
 
       const row = current.rows[0]
@@ -323,38 +315,27 @@ export class PostgresMemoryCatalogStore implements MemoryCatalogStore {
           `Memory-tree automation cannot transition from ${row.state} to ${targetState}.`
         )
       }
-      const changed = await client.query<{
-        state: 'enabled' | 'paused'
-        version: string
-        changed_by: Actor
-        changed_at: Date
-      }>(
-        `UPDATE memory_tree_automation
-         SET state = $1, version = version+1, changed_by = $2,
-             changed_at = clock_timestamp()
-         WHERE singleton = TRUE
-         RETURNING state, version, changed_by, changed_at`,
-        [targetState, input.actor]
+      // Copy the locked transition directly into the ledger. Passing changed_at
+      // through a JavaScript Date would discard the database's microseconds.
+      const changed = await client.query<AutomationRow>(
+        `WITH transition AS (
+           UPDATE memory_tree_automation
+           SET state = $1, version = version + 1, changed_by = $2, changed_at = clock_timestamp()
+           WHERE singleton = TRUE
+           RETURNING state, OLD.version AS expected_version, changed_by, changed_at
+         )
+         INSERT INTO memory_tree_automation_operations (
+           operation_id, target_state, expected_version, actor, changed_at
+         )
+         SELECT $3, state, expected_version, changed_by, changed_at FROM transition
+         RETURNING ${AUTOMATION_SNAPSHOT}`,
+        [targetState, input.actor, input.operation_id]
       )
       const control = changed.rows[0]
       if (control === undefined) {
         throw new Error('Memory-tree automation update returned no row.')
       }
-      await client.query(
-        `INSERT INTO memory_tree_automation_operations (
-           operation_id, target_state, expected_version, actor, changed_at
-         ) VALUES ($1, $2, $3, $4, $5)`,
-        [input.operation_id, targetState, input.expected_version, input.actor, control.changed_at]
-      )
-      return {
-        created: true,
-        automation: {
-          state: control.state,
-          version: Number(control.version),
-          changed_by: control.changed_by,
-          changed_at: control.changed_at.toISOString()
-        }
-      }
+      return { created: true, automation: projectAutomation(control) }
     })
   }
 

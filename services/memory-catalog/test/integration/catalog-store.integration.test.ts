@@ -245,6 +245,32 @@ test('version operation identities cannot cross source kinds and reorganization 
   expect(reorganizationHistory.versions[0]).toStrictEqual(version)
 })
 
+test('an automation change records the same timestamp and actor in the control row and audit log', async ({
+  catalog: { store, pool }
+}) => {
+  const input = {
+    operation_id: 'pause',
+    expected_version: 0,
+    actor: { kind: 'user' as const, id: 'operator' }
+  }
+  const paused = await store.changeMemoryTreeAutomation('paused', input)
+  expect(await store.queries.getMemoryTreeAutomation()).toStrictEqual(paused.automation)
+  // Compare in PostgreSQL because both timestamps lose microseconds in a JavaScript Date.
+  const audit = await pool.query(
+    `SELECT op.changed_at = control.changed_at AS same_instant,
+            op.actor = control.changed_by AS same_actor,
+            op.target_state = control.state AS same_state,
+            op.expected_version + 1 = control.version AS same_version
+     FROM memory_tree_automation_operations op
+     CROSS JOIN memory_tree_automation control
+     WHERE op.operation_id = $1`,
+    [input.operation_id]
+  )
+  expect(audit.rows).toStrictEqual([
+    { same_instant: true, same_actor: true, same_state: true, same_version: true }
+  ])
+})
+
 test('pausing blocks new automatic commits but permits replays, manual edits and restores', async ({
   catalog: { store }
 }) => {
