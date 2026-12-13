@@ -222,9 +222,7 @@ export class PostgresMemoryCatalogStore implements MemoryCatalogStore {
     input: AutomaticVersionPublicationOwner
   ): Promise<VersionPublication[]> {
     return await inTransaction(this.#pool, async (client) => {
-      await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [
-        `version:${input.operation_id}`
-      ])
+      await lockVersionOperation(client, input.operation_id)
       const abandoned = await abandonUnselectedVersionPublications(
         client,
         versionOwner(input),
@@ -359,65 +357,32 @@ export class PostgresMemoryCatalogStore implements MemoryCatalogStore {
   async createMemoryTreeVersion(
     input: AuthenticatedMemoryTreeVersionCreation
   ): Promise<MemoryTreeVersionCreationResult> {
+    const { source } = input
+    const owner = versionOwner(source)
     const result = await inTransaction(this.#pool, async (client) => {
-      const source = input.source
-      // Competing candidates must observe the winner before trying to select themselves.
-      await client.query(`SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, [
-        `version:${source.operation_id}`
-      ])
-      await requireConfirmedVersionPublication(client, input)
-      const existing = await findVersionReplay(client, input)
-      if (existing !== undefined) {
-        if (!existing.identical) {
-          throw new MemoryTreeVersionConflictError(
-            'Version operation id already exists with different content.'
-          )
-        }
-        return {
-          created: false,
-          version: Number(existing.version),
-          source: versionOwner(source)
-        }
-      }
+      await lockVersionOperation(client, source.operation_id)
+      await lockConfirmedVersionPublication(client, input)
 
-      if (source.kind === 'learning' || source.kind === 'reorganization') {
-        const control = await client.query<{ state: 'enabled' | 'paused' }>(
-          `SELECT state FROM memory_tree_automation
-           WHERE singleton = TRUE FOR UPDATE`
-        )
-        if (control.rows[0]?.state !== 'enabled') {
-          await abandonUnselectedVersionPublications(
-            client,
-            versionOwner(source),
-            'automation_paused'
-          )
-          return null
-        }
+      // A successful retry can outlive both automation and active-version preconditions.
+      const replay = await findVersionReplay(client, input)
+      if (replay !== undefined) {
+        return { created: false, version: replay, source: owner }
+      }
+      if (source.kind !== 'manual' && (await abandonIfAutomationPaused(client, source))) {
+        return 'automation_paused'
       }
 
       await client.query(
-        `UPDATE memory_version_publications SET status = 'selected', status_changed_at = clock_timestamp()
-        WHERE source_kind = $1 AND operation_id = $2 AND tree_digest = $3 AND trajectory_digest = $4`,
+        `UPDATE memory_version_publications
+         SET status = 'selected', status_changed_at = clock_timestamp()
+         WHERE source_kind = $1 AND operation_id = $2 AND tree_digest = $3 AND trajectory_digest = $4`,
         versionPublicationIdentity(input)
       )
       const activeVersion = await lockActiveVersion(client)
       requireActiveVersion(activeVersion, input.expected_active_version)
+
       if (source.kind === 'learning') {
-        const selected = await client.query<{ observation_id: string }>(
-          `SELECT observation_id FROM observations
-           WHERE observation_id = ANY($1) AND consumed_version IS NULL FOR UPDATE`,
-          [source.observation_ids]
-        )
-        if (
-          selected.rowCount !== source.observation_ids.length ||
-          !source.observation_ids.every((id) =>
-            selected.rows.some((row) => row.observation_id === id)
-          )
-        ) {
-          throw new MemoryTreeVersionConflictError(
-            'One or more source observations are no longer pending.'
-          )
-        }
+        await lockPendingObservations(client, source.observation_ids)
       }
       const nextVersion = await insertVersion(client, input)
       if (source.kind === 'learning') {
@@ -431,14 +396,10 @@ export class PostgresMemoryCatalogStore implements MemoryCatalogStore {
         'UPDATE memory_tree_state SET active_version = $1 WHERE singleton = TRUE',
         [nextVersion]
       )
-      return {
-        created: true,
-        version: nextVersion,
-        source: versionOwner(source)
-      }
+      return { created: true, version: nextVersion, source: owner }
     })
     // Raise after committing abandonment so a lost response cannot revive this candidate.
-    if (result === null) {
+    if (result === 'automation_paused') {
       throw new AutomationPausedError('Automatic memory-tree version commits are paused.')
     }
     return result
@@ -583,9 +544,15 @@ async function insertOrReplayExtraction(
   return false
 }
 
-// The operation lock serializes competing selections. Preserve the distinction between a
-// permanently abandoned candidate and one whose upload has not yet been confirmed.
-async function requireConfirmedVersionPublication(
+// Selection and abandonment serialize on the operation ID across all source kinds.
+async function lockVersionOperation(client: PoolClient, operationId: string): Promise<void> {
+  await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [
+    `version:${operationId}`
+  ])
+}
+
+// Distinguish permanent abandonment from an upload that has not been confirmed yet.
+async function lockConfirmedVersionPublication(
   client: PoolClient,
   input: AuthenticatedMemoryTreeVersionCreation
 ): Promise<void> {
@@ -616,6 +583,34 @@ async function requireConfirmedVersionPublication(
   )
   if (!publication.rows[0]) {
     throw new MemoryTreeVersionConflictError('A confirmed version publication is required.')
+  }
+}
+
+async function abandonIfAutomationPaused(
+  client: PoolClient,
+  owner: AutomaticVersionPublicationOwner
+): Promise<boolean> {
+  const control = await client.query<{ state: 'enabled' | 'paused' }>(
+    `SELECT state FROM memory_tree_automation WHERE singleton = TRUE FOR UPDATE`
+  )
+  if (control.rows[0]?.state === 'enabled') {
+    return false
+  }
+  await abandonUnselectedVersionPublications(client, owner, 'automation_paused')
+  return true
+}
+
+async function lockPendingObservations(client: PoolClient, ids: string[]): Promise<void> {
+  const pending = await client.query<{ observation_id: string }>(
+    `SELECT observation_id FROM observations
+     WHERE observation_id = ANY($1) AND consumed_version IS NULL FOR UPDATE`,
+    [ids]
+  )
+  const lockedIds = new Set(pending.rows.map((row) => row.observation_id))
+  if (pending.rowCount !== ids.length || !ids.every((id) => lockedIds.has(id))) {
+    throw new MemoryTreeVersionConflictError(
+      'One or more source observations are no longer pending.'
+    )
   }
 }
 
@@ -676,19 +671,12 @@ async function insertVersion(
   return Number(inserted.version)
 }
 
-interface VersionReplay {
-  version: string
-  identical: boolean
-}
-
-// Check the stored version under the operation lock before applying today's automation
-// or active-version constraints. A successful retry can outlive either precondition.
 async function findVersionReplay(
   client: PoolClient,
   input: AuthenticatedMemoryTreeVersionCreation
-): Promise<VersionReplay | undefined> {
+): Promise<number | undefined> {
   const observations = input.source.kind === 'learning' ? input.source.observation_ids : null
-  const result = await client.query<VersionReplay>(
+  const result = await client.query<{ version: string; identical: boolean }>(
     `SELECT version,
             source_kind = $2 AND
             predecessor_version IS NOT DISTINCT FROM $3 AND
@@ -704,7 +692,16 @@ async function findVersionReplay(
      WHERE operation_id = $1`,
     [...versionValues(input), observations]
   )
-  return result.rows[0]
+  const existing = result.rows[0]
+  if (existing === undefined) {
+    return undefined
+  }
+  if (!existing.identical) {
+    throw new MemoryTreeVersionConflictError(
+      'Version operation id already exists with different content.'
+    )
+  }
+  return Number(existing.version)
 }
 
 type VersionPublicationRow = {
