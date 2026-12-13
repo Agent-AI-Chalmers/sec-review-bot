@@ -314,7 +314,7 @@ export class PublicationStore {
         PUBLICATION_STEP_ERROR_CODES.set_duplicate
       )
     }
-    const owned = await this.withOwnedPublication(runId, token, false, async (client) => {
+    const owned = await this.withOwnedPublication(runId, token, async (client) => {
       const existing = await client.query<{ step_key: string }>(
         `
         SELECT step_key FROM publication_steps
@@ -399,18 +399,13 @@ export class PublicationStore {
     })
   }
 
-  /** Run a step write inside a transaction that first locks the publication this token owns.
-   *
-   * This is the only way to write `publication_steps` under a claim token: the lock is what makes
-   * the step write and a concurrent publication conclusion serialise (see the module note), and
-   * what lets step reads skip their own `FOR UPDATE`. Answers `notOwned` without running `write`
-   * when the token no longer owns the publication. */
-  private async withOwnedPublication<T>(
+  /** Lock the publication before reading or writing steps. If ownership was lost,
+   * return false without running the callback. */
+  private async withOwnedPublication(
     runId: string,
     token: string,
-    notOwned: T,
-    write: (client: PoolClient) => Promise<T>
-  ): Promise<T> {
+    write: (client: PoolClient) => Promise<boolean>
+  ): Promise<boolean> {
     return await transaction(this.pool, async (client) => {
       const owner = await client.query(
         `SELECT 1 FROM publications
@@ -423,7 +418,7 @@ export class PublicationStore {
         [runId, this.connectorId, token, OWNED_PUBLICATION_STATUSES]
       )
       if (owner.rowCount !== 1) {
-        return notOwned
+        return false
       }
       return await write(client)
     })
@@ -436,7 +431,7 @@ export class PublicationStore {
   ): Promise<boolean> {
     // Reclaiming a running step starts another attempt. The connector still has to
     // reconcile the previous owner's remote effect before issuing a new one.
-    return await this.withOwnedPublication(runId, token, false, async (client) => {
+    return await this.withOwnedPublication(runId, token, async (client) => {
       const result = await client.query<{ from_status: PublicationStepRecord['status'] }>(
         `
         UPDATE publication_steps s
@@ -469,7 +464,7 @@ export class PublicationStore {
 
     // Recheck ownership after the failed claim. Commit any uncertainty and its audit
     // event before reporting exhaustion to the connector for remote reconciliation.
-    const exhausted = await this.withOwnedPublication(runId, token, false, async (client) => {
+    const exhausted = await this.withOwnedPublication(runId, token, async (client) => {
       const needsReconciliation = await this.markExhaustedStepUncertain(client, runId, stepKey)
       await derivePublicationStatus(client, this.connectorId, runId)
       return needsReconciliation
@@ -536,7 +531,7 @@ export class PublicationStore {
     stepKey: string,
     outcome: { found: true; remote: { id?: string | null; url?: string | null } } | { found: false }
   ): Promise<boolean> {
-    return await this.withOwnedPublication(runId, token, false, async (client) => {
+    return await this.withOwnedPublication(runId, token, async (client) => {
       // Both answers share one guard and one parameter prefix: $1-$3 name the step and $4 is the
       // attempt ceiling, so the two statements cannot drift apart on what "still exhausted" means.
       const exhaustedStep = `WHERE run_id = $1 AND connector_id = $2 AND step_key = $3
@@ -582,7 +577,7 @@ export class PublicationStore {
   ): Promise<boolean> {
     // Every step commit checks the current publication token, so a previous owner cannot
     // record remote data after takeover or release.
-    return await this.withOwnedPublication(runId, token, false, async (client) => {
+    return await this.withOwnedPublication(runId, token, async (client) => {
       const result = await client.query(
         `
         UPDATE publication_steps s
@@ -612,7 +607,7 @@ export class PublicationStore {
     options: { retry?: boolean; expectedUnresolvedRecoveryCount?: number } = {}
   ): Promise<boolean> {
     const expected = options.expectedUnresolvedRecoveryCount
-    return await this.withOwnedPublication(runId, token, false, async (client) => {
+    return await this.withOwnedPublication(runId, token, async (client) => {
       // A lost response may be retried after the step has already parked. Check the
       // reported count before applying the status guard so retries spend no extra budget.
       if (expected !== undefined) {
