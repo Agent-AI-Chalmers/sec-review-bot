@@ -201,7 +201,6 @@ export type ReviewRunRecord = {
   execution: ExecutionSummary
   publication: PublicationSummary
   /**
-   * @description
    * Format: `date-time`
    */
   created_at: string
@@ -329,7 +328,6 @@ export type PublicationWork = {
   execution: ExecutionSummary
   publication: PublicationSummary
   /**
-   * @description
    * Format: `date-time`
    */
   created_at: string
@@ -378,7 +376,6 @@ export type PublicationStepRecord = {
   unresolved_recovery_count: number
   remote_object_id: string | null
   /**
-   * @description
    * Format: `uri`
    */
   remote_object_url: string | null
@@ -405,7 +402,6 @@ export type ObservedPublicationStep = {
    */
   attempt_count: number
   /**
-   * @description
    * Format: `uri`
    */
   remote_object_url: string | null
@@ -528,12 +524,10 @@ export type ExecutionStatisticsSummary = {
   token_usage: ExecutionTokenUsage
   groups: ExecutionStatisticsGroup[]
   /**
-   * @description
    * Format: `date-time`
    */
   settled_at: string | null
   /**
-   * @description
    * Format: `date-time`
    */
   updated_at: string
@@ -565,7 +559,6 @@ export type ObservedRun = {
   execution_statistics: ExecutionStatisticsSummary | null
   publication: PublicationSummary
   /**
-   * @description
    * Format: `date-time`
    */
   created_at: string
@@ -597,7 +590,6 @@ export type ReviewRunEvent = {
    */
   reason_code: string | null
   /**
-   * @description
    * Format: `date-time`
    */
   occurred_at: string
@@ -712,12 +704,10 @@ export type ListRunsQuery = {
     source_platform?: 'github'
     workflow?: 'issue-review' | 'pull-request-review' | 'repository-review'
     /**
-     * @description
      * Format: `date-time`
      */
     from?: string
     /**
-     * @description
      * Format: `date-time`
      */
     to?: string

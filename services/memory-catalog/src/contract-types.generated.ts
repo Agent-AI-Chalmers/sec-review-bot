@@ -225,7 +225,6 @@ export type ExtractionRecord = {
   trajectory_reference: ArtifactReference
   observations: ExtractionObservation[]
   /**
-   * @description
    * Format: `date-time`
    */
   created_at: string
@@ -263,7 +262,6 @@ export type ObservationRecord = {
    */
   consumed_version: number | null
   /**
-   * @description
    * Format: `date-time`
    */
   created_at: string
@@ -280,7 +278,6 @@ export type ObservationBacklog = {
    */
   pending_count: number
   /**
-   * @description
    * Format: `date-time`
    */
   oldest_pending_created_at: string | null
@@ -455,7 +452,6 @@ export type MemoryTreeVersion = {
   memory_tree_reference: ArtifactReference
   source: MemoryTreeVersionSource
   /**
-   * @description
    * Format: `date-time`
    */
   created_at: string
@@ -512,7 +508,6 @@ export type MemoryTreeAutomation = {
   version: number
   changed_by: Actor
   /**
-   * @description
    * Format: `date-time`
    */
   changed_at: string
