@@ -46,7 +46,7 @@ export function TrajectoryContent({
         }
       })
     return request.cancel
-  }, [t, contentHref])
+  }, [contentHref])
   throwIfUnauthorized(error)
   if (error !== undefined) {
     return (

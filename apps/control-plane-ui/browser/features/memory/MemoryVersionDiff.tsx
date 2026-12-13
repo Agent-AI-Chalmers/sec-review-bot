@@ -131,7 +131,7 @@ export function MemoryVersionDiffContent({
         }
       })
     return (): void => controller.abort()
-  }, [predecessorVersion, version, t])
+  }, [predecessorVersion, version])
 
   throwIfUnauthorized(error)
 
