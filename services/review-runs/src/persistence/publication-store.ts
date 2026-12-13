@@ -41,11 +41,9 @@ const MAX_PUBLICATION_STEP_ATTEMPTS = 3
 /** Failed remote lookups that leave a step unresolved; operator resume resets this budget. */
 const MAX_PUBLICATION_STEP_UNRESOLVED_RECOVERIES = 3
 
-/** Project the strongest step state onto an owned publication: disconnected, uncertain,
- * otherwise publishing. Preserve the token so its owner can continue permitted step work.
- * Overall completion and failure are separate owner decisions.
- */
-async function derivePublicationStatus(
+/** Update the owned publication and audit the transition. A disconnected step takes
+ * precedence over an uncertain one and requires an operator notice. Keep the claim token. */
+async function syncPublicationStatusFromSteps(
   client: PoolClient,
   connectorId: string,
   runId: string
@@ -61,10 +59,6 @@ async function derivePublicationStatus(
         AND status = ANY($3::text[])
       FOR UPDATE
     ),
-    -- The axis reports the strongest step-level uncertainty. When no step is in either state, an
-    -- axis that had been reporting one returns to publishing: the claim is still held, and the
-    -- publisher carries on with the steps that remain. A step whose reconciliation ran out
-    -- outranks an uncertain one, because that is what an operator queue has to surface.
     derived AS (
       SELECT p.run_id, p.status AS from_status,
              CASE
@@ -84,7 +78,6 @@ async function derivePublicationStatus(
     SET status = derived.to_status, updated_at = clock_timestamp()
     FROM derived
     WHERE p.run_id = derived.run_id
-      -- Only a real change is a transition, and only a transition is audited below.
       AND derived.from_status <> derived.to_status
     RETURNING derived.from_status, p.status AS to_status
   `,
@@ -94,8 +87,6 @@ async function derivePublicationStatus(
   if (changed === undefined) {
     return
   }
-  // The axis moved because of what a step did, and the audit log records every other transition
-  // for the same reason: an axis state that changed with no event would make the timeline lie.
   const eventId = await appendEvent(client, {
     runId,
     connectorId,
@@ -104,10 +95,6 @@ async function derivePublicationStatus(
     toStatus: changed.to_status
   })
   if (changed.to_status === 'disconnected') {
-    // A disconnected publication has stopped automatic recovery without establishing whether
-    // its GitHub side effect happened. That is an attention condition, not a failure. Keeping it
-    // in the same transaction as the transition means a crashed coordinator cannot park work
-    // without also leaving the connector something durable to tell the operator.
     await queueRunNotice(client, {
       runId,
       connectorId,
@@ -464,12 +451,12 @@ export class PublicationStore {
 
     // Recheck ownership after the failed claim. Commit any uncertainty and its audit
     // event before reporting exhaustion to the connector for remote reconciliation.
-    const exhausted = await this.withOwnedPublication(runId, token, async (client) => {
-      const needsReconciliation = await this.markExhaustedStepUncertain(client, runId, stepKey)
-      await derivePublicationStatus(client, this.connectorId, runId)
-      return needsReconciliation
+    const needsReconciliation = await this.withOwnedPublication(runId, token, async (client) => {
+      const exhausted = await this.markExhaustedStepUncertain(client, runId, stepKey)
+      await syncPublicationStatusFromSteps(client, this.connectorId, runId)
+      return exhausted
     })
-    if (exhausted) {
+    if (needsReconciliation) {
       throw new DeterministicReviewRunError(
         `Publication step ${stepKey} has no attempts left; reconcile the remote effect before concluding it.`,
         PUBLICATION_STEP_ERROR_CODES.retry_exhausted
@@ -563,8 +550,7 @@ export class PublicationStore {
         fromStatus: 'uncertain',
         toStatus: outcome.found ? 'succeeded' : 'terminal_failed'
       })
-      // Settling is what clears a step-level uncertainty, so the axis has to follow it back.
-      await derivePublicationStatus(client, this.connectorId, runId)
+      await syncPublicationStatusFromSteps(client, this.connectorId, runId)
       return true
     })
   }
@@ -633,7 +619,7 @@ export class PublicationStore {
         reasonCode: error.code ?? null
       })
       // A disconnected step parks the axis. Terminal failure ends only this step.
-      await derivePublicationStatus(client, this.connectorId, runId)
+      await syncPublicationStatusFromSteps(client, this.connectorId, runId)
       return true
     })
   }
