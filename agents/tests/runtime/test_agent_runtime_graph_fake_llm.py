@@ -7,6 +7,7 @@ from langchain.agents import create_agent
 from langchain.agents.middleware import SummarizationMiddleware
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 from pydantic import BaseModel, Field
+from structlog.testing import capture_logs
 
 from sec_review_agents.runtime.agent_runtime_graph import (
     invoke_agent_runtime_graph,
@@ -30,6 +31,66 @@ def lookup_evidence(query: str) -> str:
     """Look up evidence for a test query."""
 
     return f"evidence for {query}"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("record", [False, True])
+async def test_repeated_tool_results_warn_once_without_intervening(
+    tmp_path: Path, record: bool
+) -> None:
+    """Parallel tools can reach the threshold in fewer than six model turns."""
+
+    def lookup(index: int) -> str:
+        """Return the same data for different queries."""
+        return "private result"
+
+    expected = PatchClaimProbeOutput(status="ok", changed_files=[], rationale="done")
+    path = tmp_path / "trajectory.jsonl"
+    model = RecordingToolCallingFakeMessagesListChatModel(
+        responses=[
+            AIMessage(
+                content="",
+                tool_calls=[
+                    {"name": "lookup", "args": {"index": i}, "id": f"call-{i}"}
+                    for i in batch
+                ],
+            )
+            for batch in (range(4), range(4, 8))
+        ]
+        + [structured_tool_call_message(PatchClaimProbeOutput, expected.model_dump())]
+    )
+    with capture_logs() as events:
+        result = await run_agent_runtime_graph(
+            agent_name="probe",
+            model=model,
+            backend=None,
+            tools=[lookup],
+            system_prompt="Run the lookup.",
+            user_prompt="Start.",
+            response_format=PatchClaimProbeOutput,
+            trajectory_paths=(path,) if record else (),
+        )
+
+    assert result == expected
+    assert len(model.message_batches) == 3
+    final_input = model.message_batches[-1]
+    assert [m.content for m in final_input if isinstance(m, ToolMessage)] == [
+        "private result"
+    ] * 8
+    assert [m.content for m in final_input if isinstance(m, HumanMessage)] == ["Start."]
+    if record:
+        history = read_trajectory_messages(path)
+        assert [m["content"] for m in history if m["role"] == "user"] == ["Start."]
+        assert sum(m["name"] == "lookup" for m in history) == 8
+    warnings = [e for e in events if e["event"] == "repeated_tool_results"]
+    assert len(warnings) == 1
+    warning = warnings[0]
+    assert warning["log_level"] == "warning"
+    assert warning["agent_name"] == "probe"
+    assert warning["repeated_results"] == 6
+    assert warning["first_model_turn"] == 1
+    assert warning["model_turn"] == 2
+    assert "private result" not in str(warning)
 
 
 @pytest.mark.asyncio
