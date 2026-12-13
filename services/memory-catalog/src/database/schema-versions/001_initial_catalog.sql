@@ -1,172 +1,178 @@
 -- Every completed extractor invocation is registered, including invocations that produce no
 -- observation. The stable extraction id is the idempotency and provenance boundary.
-create table extractions (
-  extraction_id text primary key,
-  source_workflow text not null,
-  source_run_id text not null,
-  source_unit_id text not null,
-  execution_archive_digest text not null,
-  trajectory_reference jsonb not null,
-  created_at timestamptz not null default clock_timestamp()
+CREATE TABLE extractions (
+  extraction_id text PRIMARY KEY,
+  source_workflow text NOT NULL,
+  source_run_id text NOT NULL,
+  source_unit_id text NOT NULL,
+  execution_archive_digest text NOT NULL,
+  trajectory_reference jsonb NOT NULL,
+  created_at timestamptz NOT NULL DEFAULT clock_timestamp()
 );
 
-comment on table extractions is
+COMMENT ON TABLE extractions IS
   'Completed memory extractor invocations and their content-addressed trajectories.';
-comment on column extractions.execution_archive_digest is
+COMMENT ON COLUMN extractions.execution_archive_digest IS
   'Digest of the immutable execution archive supplied to the extraction workflow.';
-comment on column extractions.trajectory_reference is
+COMMENT ON COLUMN extractions.trajectory_reference IS
   'Content-addressed compressed trajectory for this extractor invocation.';
 
 -- Each extraction produces zero or more independently maintained observations.
-create table observations (
-  observation_id text primary key,
-  extraction_id text not null references extractions(extraction_id),
-  body_markdown text not null,
+CREATE TABLE observations (
+  observation_id text PRIMARY KEY,
+  extraction_id text NOT NULL REFERENCES extractions(extraction_id),
+  body_markdown text NOT NULL,
   consumed_version bigint,
-  created_at timestamptz not null default clock_timestamp()
+  created_at timestamptz NOT NULL DEFAULT clock_timestamp()
 );
 
-comment on table observations is
+COMMENT ON TABLE observations IS
   'Independent durable observations produced by completed extractions.';
-create index observations_extraction on observations (extraction_id);
-comment on column observations.consumed_version is
+CREATE INDEX observations_extraction ON observations (extraction_id);
+COMMENT ON COLUMN observations.consumed_version IS
   'NULL while pending; otherwise the immutable memory version that consumed this observation.';
 
 -- Immutable memory history. Learning, reorganization, and manual edits share the same version
 -- sequence; active state advances through a separate pointer.
-create table memory_tree_versions (
-  version bigint primary key check (version > 0),
-  predecessor_version bigint references memory_tree_versions(version),
-  memory_tree_reference jsonb not null,
-  source_kind text not null check (source_kind in ('learning', 'reorganization', 'manual')),
-  operation_id text not null,
+CREATE TABLE memory_tree_versions (
+  version bigint PRIMARY KEY CHECK (version > 0),
+  predecessor_version bigint REFERENCES memory_tree_versions(version),
+  memory_tree_reference jsonb NOT NULL,
+  source_kind text NOT NULL CHECK (source_kind IN ('learning', 'reorganization', 'manual')),
+  operation_id text NOT NULL,
   trajectory_reference jsonb,
   maintenance_report jsonb,
   actor jsonb,
-  created_at timestamptz not null default clock_timestamp(),
-  unique (operation_id),
-  constraint memory_tree_versions_source_shape_check check (
+  created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+  UNIQUE (operation_id),
+  CONSTRAINT memory_tree_versions_source_shape_check CHECK (
     (
-      source_kind in ('learning', 'reorganization') and
-      trajectory_reference is not null and maintenance_report is not null and
-      actor is null
-    ) or (
-      source_kind = 'manual' and
-      trajectory_reference is null and maintenance_report is null and
-      actor is not null
+      source_kind IN ('learning', 'reorganization') AND
+      trajectory_reference IS NOT NULL AND maintenance_report IS NOT NULL AND
+      actor IS NULL
+    ) OR (
+      source_kind = 'manual' AND
+      trajectory_reference IS NULL AND maintenance_report IS NULL AND
+      actor IS NOT NULL
     )
   )
 );
 
-comment on table memory_tree_versions is
+COMMENT ON TABLE memory_tree_versions IS
   'Immutable history of learning, reorganization, and manual memory tree versions.';
-comment on column memory_tree_versions.predecessor_version is
+COMMENT ON COLUMN memory_tree_versions.predecessor_version IS
   'Version that was active when this version was created; NULL for the first version.';
-comment on column memory_tree_versions.memory_tree_reference is
+COMMENT ON COLUMN memory_tree_versions.memory_tree_reference IS
   'Content-addressed memory tree artifact published before this version committed.';
-comment on column memory_tree_versions.trajectory_reference is
+COMMENT ON COLUMN memory_tree_versions.trajectory_reference IS
   'Content-addressed compressed trajectory for the maintainer invocation that produced this version.';
-comment on column memory_tree_versions.source_kind is
+COMMENT ON COLUMN memory_tree_versions.source_kind IS
   'Tagged provenance kind: learning, reorganization, or manual.';
-comment on column memory_tree_versions.operation_id is
+COMMENT ON COLUMN memory_tree_versions.operation_id IS
   'Globally unique idempotency identity of a version operation.';
-comment on column memory_tree_versions.actor is
+COMMENT ON COLUMN memory_tree_versions.actor IS
   'Server-authenticated actor identity for a manual version.';
 
-alter table observations
-  add constraint observations_consumed_version_fkey
-  foreign key (consumed_version) references memory_tree_versions(version);
+ALTER TABLE observations
+  ADD CONSTRAINT observations_consumed_version_fkey
+  FOREIGN KEY (consumed_version) REFERENCES memory_tree_versions(version);
 
-create index observations_pending_order
-  on observations (created_at, observation_id)
-  where consumed_version is null;
+CREATE INDEX observations_pending_order
+  ON observations (created_at, observation_id)
+  WHERE consumed_version IS NULL;
 
 -- This singleton is only the mutable active pointer. Version zero represents an empty catalog
 -- before the first version commit and deliberately has no memory_tree_versions row.
-create table memory_tree_state (
-  singleton boolean primary key default true check (singleton),
-  active_version bigint not null check (active_version >= 0)
+CREATE TABLE memory_tree_state (
+  singleton boolean PRIMARY KEY DEFAULT TRUE CHECK (singleton),
+  active_version bigint NOT NULL CHECK (active_version >= 0)
 );
 
-comment on table memory_tree_state is
+COMMENT ON TABLE memory_tree_state IS
   'Mutable pointer to the active immutable memory version; version zero means no memory tree has been committed.';
 
-insert into memory_tree_state (singleton, active_version) values (true, 0);
+INSERT INTO memory_tree_state (singleton, active_version) VALUES (TRUE, 0);
 
-create table memory_tree_restore_operations (
-  operation_id text primary key,
-  expected_active_version bigint not null references memory_tree_versions(version),
-  restored_version bigint not null references memory_tree_versions(version),
-  actor jsonb not null,
-  created_at timestamptz not null default clock_timestamp()
+CREATE TABLE memory_tree_restore_operations (
+  operation_id text PRIMARY KEY,
+  expected_active_version bigint NOT NULL REFERENCES memory_tree_versions(version),
+  restored_version bigint NOT NULL REFERENCES memory_tree_versions(version),
+  actor jsonb NOT NULL,
+  created_at timestamptz NOT NULL DEFAULT clock_timestamp()
 );
 
-comment on table memory_tree_restore_operations is
+COMMENT ON TABLE memory_tree_restore_operations IS
   'Idempotent audit ledger for active-pointer restores; restores never create versions.';
 
-create table memory_tree_automation (
-  singleton boolean primary key default true check (singleton),
-  state text not null check (state in ('enabled', 'paused')),
-  version bigint not null check (version >= 0),
-  changed_by jsonb not null,
-  changed_at timestamptz not null default clock_timestamp()
+CREATE TABLE memory_tree_automation (
+  singleton boolean PRIMARY KEY DEFAULT TRUE CHECK (singleton),
+  state text NOT NULL CHECK (state IN ('enabled', 'paused')),
+  version bigint NOT NULL CHECK (version >= 0),
+  changed_by jsonb NOT NULL,
+  changed_at timestamptz NOT NULL DEFAULT clock_timestamp()
 );
 
-comment on table memory_tree_automation is
+COMMENT ON TABLE memory_tree_automation IS
   'Durable singleton controlling whether new learning and reorganization memory-tree versions may commit.';
 
-insert into memory_tree_automation (
+INSERT INTO memory_tree_automation (
   singleton, state, version, changed_by
-) values (
-  true, 'enabled', 0, '{"kind":"service","id":"memory-catalog"}'
+) VALUES (
+  TRUE, 'enabled', 0, '{"kind":"service","id":"memory-catalog"}'
 );
 
-create table memory_tree_automation_operations (
-  operation_id text primary key,
-  target_state text not null check (target_state in ('enabled', 'paused')),
-  expected_version bigint not null check (expected_version >= 0),
-  actor jsonb not null,
-  changed_at timestamptz not null
+CREATE TABLE memory_tree_automation_operations (
+  operation_id text PRIMARY KEY,
+  target_state text NOT NULL CHECK (target_state IN ('enabled', 'paused')),
+  expected_version bigint NOT NULL CHECK (expected_version >= 0),
+  actor jsonb NOT NULL,
+  changed_at timestamptz NOT NULL
 );
 
-comment on table memory_tree_automation_operations is
+COMMENT ON TABLE memory_tree_automation_operations IS
   'Idempotency ledger for explicit pause and resume transitions.';
 
 -- Full intents survive worker/BFF loss between object publication and attachment.
 -- Multiple model attempts may produce different bytes for the same logical owner.
-create table extraction_publications (
-  extraction_id text not null,
-  digest text not null,
-  intent jsonb not null,
-  status text not null default 'reserved' check (status in ('reserved', 'present', 'selected')),
-  created_at timestamptz not null default clock_timestamp(),
-  primary key (extraction_id, digest),
-  check (extraction_id = intent #>> '{registration,extraction_id}'),
-  check (digest = intent #>> '{registration,trajectory_reference,digest}')
+CREATE TABLE extraction_publications (
+  extraction_id text NOT NULL,
+  digest text NOT NULL,
+  intent jsonb NOT NULL,
+  status text NOT NULL DEFAULT 'reserved' CHECK (status IN ('reserved', 'present', 'selected')),
+  created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+  PRIMARY KEY (extraction_id, digest),
+  CHECK (extraction_id = intent #>> '{registration,extraction_id}'),
+  CHECK (digest = intent #>> '{registration,trajectory_reference,digest}')
 );
-create unique index extraction_publications_selected on extraction_publications (extraction_id) where status = 'selected';
 
-create table memory_version_publications (
-  source_kind text not null check (source_kind in ('learning', 'reorganization', 'manual')),
-  operation_id text not null,
-  tree_digest text not null,
-  trajectory_digest text not null,
-  intent jsonb not null,
-  status text not null default 'reserved' check (status in ('reserved', 'present', 'selected', 'abandoned')),
+CREATE UNIQUE INDEX extraction_publications_selected
+  ON extraction_publications (extraction_id)
+  WHERE status = 'selected';
+
+CREATE TABLE memory_version_publications (
+  source_kind text NOT NULL CHECK (source_kind IN ('learning', 'reorganization', 'manual')),
+  operation_id text NOT NULL,
+  tree_digest text NOT NULL,
+  trajectory_digest text NOT NULL,
+  intent jsonb NOT NULL,
+  status text NOT NULL DEFAULT 'reserved' CHECK (status IN ('reserved', 'present', 'selected', 'abandoned')),
   -- Why an abandoned candidate was abandoned: an explicit worker cleanup, or a commit refused
   -- because automation was paused. Null for every other status.
-  abandon_reason text check (abandon_reason in ('worker_cleanup', 'automation_paused')),
-  created_at timestamptz not null default clock_timestamp(),
-  status_changed_at timestamptz not null default clock_timestamp(),
-  check ((status = 'abandoned') = (abandon_reason is not null)),
-  primary key (source_kind, operation_id, tree_digest, trajectory_digest),
-  check (source_kind = intent #>> '{source,kind}'),
-  check (operation_id = intent #>> '{source,operation_id}'),
-  check (tree_digest = intent #>> '{memory_tree_reference,digest}'),
-  check (trajectory_digest = coalesce(intent #>> '{source,trajectory_reference,digest}', ''))
+  abandon_reason text CHECK (abandon_reason IN ('worker_cleanup', 'automation_paused')),
+  created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+  status_changed_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+  CHECK ((status = 'abandoned') = (abandon_reason IS NOT NULL)),
+  PRIMARY KEY (source_kind, operation_id, tree_digest, trajectory_digest),
+  CHECK (source_kind = intent #>> '{source,kind}'),
+  CHECK (operation_id = intent #>> '{source,operation_id}'),
+  CHECK (tree_digest = intent #>> '{memory_tree_reference,digest}'),
+  CHECK (trajectory_digest = COALESCE(intent #>> '{source,trajectory_reference,digest}', ''))
 );
-create unique index memory_version_publications_selected on memory_version_publications (operation_id) where status = 'selected';
-comment on column memory_version_publications.abandon_reason is
+
+CREATE UNIQUE INDEX memory_version_publications_selected
+  ON memory_version_publications (operation_id)
+  WHERE status = 'selected';
+COMMENT ON COLUMN memory_version_publications.abandon_reason IS
   'Why the candidate was abandoned: worker_cleanup (explicit abandon request) or automation_paused (a commit refused while automation was paused). Null unless status is abandoned.';
-comment on column memory_version_publications.status_changed_at is
+COMMENT ON COLUMN memory_version_publications.status_changed_at IS
   'When status last changed. Together with abandon_reason it records when and why a candidate stopped being eligible.';

@@ -30,19 +30,17 @@ test('applies the complete catalog schema as version 1', async () => {
 
   await applySchemaVersions(poolWithAppliedVersions([], statements))
 
-  expect.assert(statements.some(({ sql }) => sql.includes('create table memory_tree_versions')))
-  expect.assert(statements.some(({ sql }) => sql.includes('create table memory_tree_automation')))
-  expect.assert(statements.some(({ sql }) => sql.includes('source_kind text')))
-  expect.assert(
-    statements.some(({ sql }) => sql.includes('create table memory_tree_automation_operations'))
+  const sql = await readFile(
+    new URL('../src/database/schema-versions/001_initial_catalog.sql', import.meta.url),
+    'utf8'
   )
-  const ledgerInserts = statements.filter(({ sql }) => sql.includes('INSERT INTO schema_versions'))
-  expect(ledgerInserts.map(({ parameters }) => parameters?.slice(0, 2))).toStrictEqual([
-    [1, 'initial_catalog']
+  const applied = statements.findIndex((statement) => statement.sql === sql)
+  expect(applied).toBeGreaterThanOrEqual(0)
+  expect(statements[applied + 1]?.parameters).toStrictEqual([
+    1,
+    'initial_catalog',
+    crypto.createHash('sha256').update(sql).digest('hex')
   ])
-  for (const insert of ledgerInserts) {
-    expect(String(insert.parameters?.[2])).toMatch(/^[a-f0-9]{64}$/)
-  }
 })
 
 test('rejects a database schema newer than this catalog understands', async () => {
@@ -54,17 +52,9 @@ test('rejects a database schema newer than this catalog understands', async () =
 })
 
 test('rejects changes to an applied schema version', async () => {
-  const sql = await readFile(
-    new URL('../src/database/schema-versions/001_initial_catalog.sql', import.meta.url),
-    'utf8'
-  )
-  const checksum = crypto.createHash('sha256').update(sql).digest('hex')
-
   await expect(
     applySchemaVersions(
-      poolWithAppliedVersions([
-        { version: 1, name: 'initial_catalog', checksum: `${checksum}changed` }
-      ])
+      poolWithAppliedVersions([{ version: 1, name: 'initial_catalog', checksum: '0'.repeat(64) }])
     )
   ).rejects.toThrow(/no longer matches its checked-in SQL file/)
 })
