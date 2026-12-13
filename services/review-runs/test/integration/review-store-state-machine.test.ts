@@ -560,6 +560,7 @@ test('ReviewRunStore exhausts a preparation whose final claim lease expires', as
     expect(notice.run_id).toBe(runId)
     expect(notice.input).toStrictEqual({})
     expect(notice.reason_code).toBe('PREPARATION_RETRY_EXHAUSTED')
+    expect(run?.notices[0]?.notice_id).toBe(notice.notice_id)
     expect((await store.queries.getRun(runId))?.notices?.[0]?.status).toBe('delivering')
     expect(
       // A stale claim is rejected, not thrown at: the delivery is well-formed, it simply no

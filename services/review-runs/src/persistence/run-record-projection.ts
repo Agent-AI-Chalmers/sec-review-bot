@@ -117,7 +117,7 @@ export const RUN_SELECT = `
     ) AS preparation,
     COALESCE((
       SELECT jsonb_agg(jsonb_build_object(
-        'notice_id', n.notice_id,
+        'notice_id', n.notice_id::text,
         'kind', n.kind,
         'axis', n.axis,
         'status', n.status,
