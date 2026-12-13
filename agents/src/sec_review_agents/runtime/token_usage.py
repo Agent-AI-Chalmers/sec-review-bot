@@ -49,6 +49,19 @@ def validate_token_usage(value: Any) -> None:
         raise ValueError("Trajectory reasoning subset exceeds output tokens")
 
 
+def _bounded_subset(field: str, count: int | None, limit: int | None) -> int | None:
+    if count is not None and (
+        count > MAX_TOKEN_COUNT or (limit is not None and count > limit)
+    ):
+        warnings.warn(
+            f"trajectory_source_subset_exceeds_total {field}",
+            RuntimeWarning,
+            stacklevel=4,
+        )
+        return None
+    return count
+
+
 def _canonical(
     input_tokens: int | None,
     output_tokens: int | None,
@@ -57,11 +70,23 @@ def _canonical(
     reasoning: int | None,
     source_total: Any,
 ) -> dict[str, int | None] | None:
+    # Both LangChain and raw provider metadata can report inconsistent details.
+    # Keep a valid cache read if the additional write count would exceed input.
+    cache_read = _bounded_subset("cache_read_input_tokens", cache_read, input_tokens)
+    remaining = None if input_tokens is None else input_tokens - (cache_read or 0)
+    cache_creation = _bounded_subset(
+        "cache_creation_input_tokens", cache_creation, remaining
+    )
+    reasoning = _bounded_subset("reasoning_tokens", reasoning, output_tokens)
     total = (
         input_tokens + output_tokens
         if input_tokens is not None and output_tokens is not None
         else None
     )
+    if total is not None and total > MAX_TOKEN_COUNT:
+        # The record cannot express both components with a safe derived total.
+        warnings.warn("trajectory_source_total_overflow", RuntimeWarning, stacklevel=3)
+        return None
     reported_total = token_count(source_total)
     if reported_total is not None and total is not None and reported_total != total:
         warnings.warn("trajectory_source_total_mismatch", RuntimeWarning, stacklevel=3)
@@ -113,34 +138,42 @@ def normalize_langchain_usage(value: Mapping[str, Any]) -> dict[str, int | None]
 
 def normalize_provider_usage(value: Mapping[str, Any]) -> dict[str, int | None] | None:
     """Handle explicit OpenAI or Anthropic response usage, never infer a wire shape."""
-    if "prompt_tokens" in value or "completion_tokens" in value:
-        input_details = value.get("prompt_tokens_details")
-        output_details = value.get("completion_tokens_details")
+    chat = "prompt_tokens" in value or "completion_tokens" in value
+    if chat or "input_tokens_details" in value:
+        # Chat Completions and Responses both include cached tokens in the input count.
+        input_key = "prompt_tokens" if chat else "input_tokens"
+        output_key = "completion_tokens" if chat else "output_tokens"
+        input_details = value.get(f"{input_key}_details")
+        output_details = value.get(f"{output_key}_details")
         input_details = input_details if isinstance(input_details, Mapping) else {}
         output_details = output_details if isinstance(output_details, Mapping) else {}
         return _canonical(
-            token_count(value.get("prompt_tokens")),
-            token_count(value.get("completion_tokens")),
+            token_count(value.get(input_key)),
+            token_count(value.get(output_key)),
             token_count(input_details.get("cached_tokens")),
-            None,
+            token_count(input_details.get("cache_write_tokens")),
             token_count(output_details.get("reasoning_tokens")),
             value.get("total_tokens"),
         )
+    output_tokens = token_count(value.get("output_tokens"))
     ordinary_input = token_count(value.get("input_tokens"))
     cache_read = token_count(value.get("cache_read_input_tokens"))
     cache_creation = token_count(value.get("cache_creation_input_tokens"))
+    output_details = value.get("output_tokens_details")
     # This adapter's input bucket excludes cache. Absent optional cache buckets
     # add nothing to its total, but do not establish a reported subset value.
     return _canonical(
         (
             None
             if ordinary_input is None
-            else ordinary_input + (cache_read or 0) + (cache_creation or 0)
+            else token_count(ordinary_input + (cache_read or 0) + (cache_creation or 0))
         ),
-        token_count(value.get("output_tokens")),
+        output_tokens,
         cache_read,
         cache_creation,
-        None,
+        token_count(output_details.get("thinking_tokens"))
+        if isinstance(output_details, Mapping)
+        else None,
         value.get("total_tokens"),
     )
 

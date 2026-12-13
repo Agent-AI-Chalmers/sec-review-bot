@@ -4,12 +4,15 @@ import pytest
 from langchain_core.messages import AIMessage
 
 from sec_review_agents.runtime.token_usage import (
+    MAX_TOKEN_COUNT,
     message_token_usage,
     normalize_langchain_usage,
     normalize_provider_usage,
+    validate_token_usage,
 )
 from sec_review_agents.runtime.trajectories import (
     TrajectoryWriter,
+    read_trajectory_events,
     read_trajectory_messages,
 )
 
@@ -25,13 +28,17 @@ def test_langchain_usage_is_inclusive_and_preserves_unknown_subsets():
     }
 
 
-def test_anthropic_cache_buckets_are_added_once():
+@pytest.mark.parametrize("thinking", [None, 0, 2])
+def test_anthropic_cache_buckets_are_added_once(thinking):
     assert normalize_provider_usage(
         {
             "input_tokens": 6,
             "output_tokens": 5,
             "cache_read_input_tokens": 3,
             "cache_creation_input_tokens": 1,
+            "output_tokens_details": (
+                {"thinking_tokens": thinking} if thinking is not None else None
+            ),
         }
     ) == {
         "input_tokens": 10,
@@ -39,7 +46,7 @@ def test_anthropic_cache_buckets_are_added_once():
         "total_tokens": 15,
         "cache_read_input_tokens": 3,
         "cache_creation_input_tokens": 1,
-        "reasoning_tokens": None,
+        "reasoning_tokens": thinking,
     }
 
 
@@ -91,6 +98,27 @@ def test_openai_prompt_and_completion_already_include_subsets():
     assert usage["output_tokens"] == 5
     assert usage["cache_read_input_tokens"] == 3
     assert usage["reasoning_tokens"] == 2
+
+
+@pytest.mark.parametrize(
+    "input_key,output_key",
+    [("prompt_tokens", "completion_tokens"), ("input_tokens", "output_tokens")],
+)
+def test_raw_openai_usage_keeps_cache_writes_and_reasoning(input_key, output_key):
+    raw = {
+        input_key: 10,
+        output_key: 5,
+        f"{input_key}_details": {"cached_tokens": 3, "cache_write_tokens": 2},
+        f"{output_key}_details": {"reasoning_tokens": 0},
+    }
+    assert message_token_usage({"response_metadata": {"usage": raw}}) == {
+        "input_tokens": 10,
+        "output_tokens": 5,
+        "total_tokens": 15,
+        "cache_read_input_tokens": 3,
+        "cache_creation_input_tokens": 2,
+        "reasoning_tokens": 0,
+    }
 
 
 @pytest.mark.parametrize("tier", ["", "flex_", "priority_"])
@@ -201,12 +229,141 @@ def test_writer_owns_usage_conversion_and_preserves_raw_response_evidence(tmp_pa
 
 
 @pytest.mark.parametrize(
-    "raw",
+    "field",
     [
-        {"input_tokens": 1, "input_token_details": {"cache_read": 2}},
-        {"output_tokens": 1, "output_token_details": {"reasoning": 2}},
+        "cache_read_input_tokens",
+        "cache_creation_input_tokens",
+        "reasoning_tokens",
     ],
 )
-def test_producer_rejects_impossible_subsets(raw):
+def test_canonical_usage_still_rejects_impossible_subsets(field):
+    canonical = normalize_langchain_usage({"input_tokens": 1, "output_tokens": 1})
+    assert canonical is not None
     with pytest.raises(ValueError):
-        normalize_langchain_usage(raw)
+        validate_token_usage({**canonical, field: 2})
+
+
+@pytest.mark.parametrize("prefix", ["", "flex_", "priority_"])
+def test_langchain_subsets_cannot_prevent_recording_a_response(tmp_path, prefix):
+    raw = {
+        "prompt_tokens": 4,
+        "completion_tokens": 1,
+        "prompt_tokens_details": {"cached_tokens": 3, "cache_write_tokens": 2},
+        "completion_tokens_details": {"reasoning_tokens": 2},
+    }
+    response = AIMessage(
+        content="answer",
+        usage_metadata={
+            "input_tokens": 4,
+            "output_tokens": 1,
+            "total_tokens": 5,
+            "input_token_details": {
+                f"{prefix}cache_read": 3,
+                f"{prefix}cache_creation": 2,
+            },
+            "output_token_details": {f"{prefix}reasoning": 2},
+        },
+        response_metadata={"token_usage": raw},
+    )
+    path = tmp_path / "trajectory.jsonl"
+    with pytest.warns(RuntimeWarning, match="trajectory_source_subset"):
+        TrajectoryWriter((path,)).write_messages([response])
+    stored = read_trajectory_messages(path)[0]
+    assert stored["response_metadata"]["token_usage"] == raw
+    assert stored["usage_metadata"] == {
+        "input_tokens": 4,
+        "output_tokens": 1,
+        "total_tokens": 5,
+        "cache_read_input_tokens": 3,
+        "cache_creation_input_tokens": None,
+        "reasoning_tokens": None,
+    }
+
+
+def test_an_overflowing_usage_total_does_not_prevent_recording(tmp_path):
+    path = tmp_path / "trajectory.jsonl"
+    message = {
+        "role": "assistant",
+        "content": "answer",
+        "usage_metadata": {"input_tokens": MAX_TOKEN_COUNT, "output_tokens": 1},
+    }
+    with pytest.warns(RuntimeWarning, match="trajectory_source_total"):
+        TrajectoryWriter((path,)).write_messages([message])
+    stored = read_trajectory_messages(path)[0]
+    assert stored["content"] == "answer"
+    assert stored["usage_metadata"] is None
+
+
+@pytest.mark.parametrize(
+    "raw,subsets",
+    [
+        (
+            {
+                "prompt_tokens": 4,
+                "completion_tokens": 1,
+                "prompt_tokens_details": {"cache_write_tokens": 5},
+            },
+            (None, None, None),
+        ),
+        (
+            {
+                "prompt_tokens": 4,
+                "completion_tokens": 1,
+                "prompt_tokens_details": {"cached_tokens": 3, "cache_write_tokens": 2},
+                "completion_tokens_details": {"reasoning_tokens": 0},
+            },
+            (3, None, 0),
+        ),
+        (
+            {
+                "input_tokens": 4,
+                "output_tokens": 1,
+                "input_tokens_details": {"cached_tokens": 5, "cache_write_tokens": 1},
+                "output_tokens_details": {"reasoning_tokens": 2},
+            },
+            (None, 1, None),
+        ),
+        (
+            {
+                "input_tokens": 4,
+                "output_tokens": 1,
+                "output_tokens_details": {"thinking_tokens": 2},
+            },
+            (None, None, None),
+        ),
+    ],
+)
+def test_invalid_provider_subsets_do_not_interrupt_model_call_recording(
+    tmp_path, raw, subsets
+):
+    path = tmp_path / "trajectory.jsonl"
+    writer = TrajectoryWriter((path,))
+    writer.write_event("model_calls_start")
+    response = AIMessage(content="answer", response_metadata={"usage": raw})
+    writer.write_execution_event(
+        {"event": "on_chat_model_start", "run_id": "call", "data": {}}
+    )
+    with pytest.warns(RuntimeWarning, match="trajectory_source_subset"):
+        writer.write_execution_event(
+            {
+                "event": "on_chat_model_end",
+                "run_id": "call",
+                "data": {"output": response},
+            }
+        )
+    writer.write_event("model_calls_end", status="completed")
+    _, start, event, end, _ = read_trajectory_events(path)
+    assert start["event"] == "model_call_start"
+    assert end["event"] == "model_call_end"
+    message = event["message"]
+    assert end["message_id"] == message["id"]
+    assert message["response_metadata"]["usage"] == raw
+    read, creation, reasoning = subsets
+    assert message["usage_metadata"] == {
+        "input_tokens": 4,
+        "output_tokens": 1,
+        "total_tokens": 5,
+        "cache_read_input_tokens": read,
+        "cache_creation_input_tokens": creation,
+        "reasoning_tokens": reasoning,
+    }
