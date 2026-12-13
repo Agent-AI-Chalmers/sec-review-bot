@@ -294,9 +294,12 @@ export class PostgresMemoryCatalogStore implements MemoryCatalogStore {
         `SELECT source_workflow = $2 AND source_run_id = $3 AND
                 source_unit_id = $4 AND execution_archive_digest = $5 AND
                 trajectory_reference = $6::jsonb AND
-                coalesce((SELECT jsonb_agg(jsonb_build_object('observation_id', observation_id,
-                   'body_markdown', body_markdown) ORDER BY observation_id)
-                   FROM observations WHERE extraction_id = $1), '[]'::jsonb) = $7::jsonb AS identical
+                ARRAY(
+                  SELECT jsonb_build_object('observation_id', observation_id, 'body_markdown', body_markdown)
+                  FROM observations WHERE extraction_id = $1 ORDER BY observation_id
+                ) = ARRAY(
+                  SELECT value FROM jsonb_array_elements($7::jsonb) ORDER BY value->>'observation_id'
+                ) AS identical
          FROM extractions extraction
          WHERE extraction.extraction_id = $1`,
         [
@@ -306,9 +309,7 @@ export class PostgresMemoryCatalogStore implements MemoryCatalogStore {
           input.source_unit_id,
           input.execution_archive_digest,
           JSON.stringify(input.trajectory_reference),
-          JSON.stringify(
-            input.observations.toSorted((a, b) => a.observation_id.localeCompare(b.observation_id))
-          )
+          JSON.stringify(input.observations)
         ]
       )
       if (existing.rows[0]?.identical !== true) {
@@ -711,7 +712,7 @@ async function findVersionReplay(
               version.trajectory_reference = $4::jsonb AND
               version.maintenance_report = $6::jsonb AND
               coalesce(array_agg(observation.observation_id ORDER BY observation.observation_id)
-                FILTER (WHERE observation.observation_id IS NOT NULL), '{}') = $5::text[]
+                FILTER (WHERE observation.observation_id IS NOT NULL), '{}') = array_sort($5::text[])
                 AS identical
        FROM memory_tree_versions version
        LEFT JOIN observations observation
@@ -723,7 +724,7 @@ async function findVersionReplay(
         input.expected_active_version,
         JSON.stringify(input.memory_tree_reference),
         JSON.stringify(source.trajectory_reference),
-        source.observation_ids.toSorted(),
+        source.observation_ids,
         JSON.stringify(source.maintenance_report)
       ]
     )

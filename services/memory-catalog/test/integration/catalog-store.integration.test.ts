@@ -535,3 +535,56 @@ test('overview counts distinct units in UTC days and months even outside UTC', a
     await client.end()
   }
 })
+
+test('identical extraction retries compare complete observations across collations', async ({
+  catalog: { store, pool }
+}) => {
+  // Z and a can sort differently in Node and PostgreSQL. The registration itself is unchanged.
+  const registration = {
+    ...extraction,
+    observations: ['a', 'Z', '观察', 'a:2'].map((observation_id) => ({
+      observation_id,
+      body_markdown: `Lesson ${observation_id}`
+    }))
+  }
+  const intent = { registration, summary: 'Mixed observation IDs.' }
+  await store.reserveExtractionPublication(intent)
+  await store.confirmExtractionPublication(intent)
+  expect(await store.registerExtraction(registration)).toBe(true)
+  expect(await store.registerExtraction(registration)).toBe(false)
+
+  // Keep the intent identical so the replay check must detect drift in the stored rows.
+  await pool.query("UPDATE observations SET body_markdown = 'changed' WHERE observation_id = 'Z'")
+  await expect(store.registerExtraction(registration)).rejects.toThrow(ExtractionConflictError)
+})
+
+test('a learning retry compares consumed IDs independently of their input order', async ({
+  catalog: { store, pool }
+}) => {
+  const ids = ['a', 'Z', 'a:2']
+  const registration = {
+    ...extraction,
+    observations: ids.map((observation_id) => ({ observation_id, body_markdown: observationBody }))
+  }
+  const intent = { registration, summary: 'Learning input.' }
+  await store.reserveExtractionPublication(intent)
+  await store.confirmExtractionPublication(intent)
+  await store.registerExtraction(registration)
+  const version = {
+    ...versionInput,
+    source: {
+      ...versionInput.source,
+      observation_ids: ids,
+      maintenance_report: learningReport(ids)
+    }
+  }
+  await store.reserveVersionPublication(version)
+  await store.confirmVersionPublication(version)
+  const created = await store.createMemoryTreeVersion(version)
+  expect(await store.createMemoryTreeVersion(version)).toStrictEqual({ ...created, created: false })
+
+  await pool.query("UPDATE observations SET consumed_version = NULL WHERE observation_id = 'Z'")
+  await expect(store.createMemoryTreeVersion(version)).rejects.toThrow(
+    MemoryTreeVersionConflictError
+  )
+})
