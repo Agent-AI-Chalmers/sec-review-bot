@@ -168,17 +168,11 @@ export class PublicationStore {
    * to the publisher that will actually use it. */
   async resumeDisconnectedOn(client: PoolClient, runId: string): Promise<boolean> {
     const result = await client.query<{ from_status: string }>(
-      `WITH previous AS (
-         SELECT run_id, status FROM publications
-         WHERE run_id = $1 AND connector_id = $2 AND status = 'disconnected'
-         FOR UPDATE
-       )
-       UPDATE publications p
+      `UPDATE publications p
        SET status = 'pending', claim_token = NULL, claimed_at = NULL,
            updated_at = clock_timestamp()
-       FROM previous
-       WHERE p.run_id = previous.run_id
-       RETURNING previous.status AS from_status`,
+       WHERE run_id = $1 AND connector_id = $2 AND status = 'disconnected'
+       RETURNING OLD.status AS from_status`,
       [runId, this.connectorId]
     )
     const row = result.rows[0]
@@ -268,19 +262,13 @@ export class PublicationStore {
       // Only CONCLUDABLE_PUBLICATION_STATUSES may conclude; a refused `disconnected` axis returns
       // false, which the caller already treats as nothing committed.
       const result = await client.query<{ from_status: string }>(
-        `WITH previous AS (
-           SELECT run_id, status FROM publications
-           WHERE run_id = $1 AND connector_id = $2
-             AND status = ANY($7::text[]) AND claim_token = $3
-           FOR UPDATE
-         )
-         UPDATE publications p SET status = $4, claim_token = NULL, claimed_at = NULL, failure_code = $5,
+        `UPDATE publications p SET status = $4, claim_token = NULL, claimed_at = NULL, failure_code = $5,
            failure_message = $6,
            finished_at = CASE WHEN $4 = 'failed' THEN clock_timestamp() ELSE NULL END,
            updated_at = clock_timestamp()
-         FROM previous
-         WHERE p.run_id = previous.run_id
-         RETURNING previous.status AS from_status`,
+         WHERE run_id = $1 AND connector_id = $2
+           AND status = ANY($7::text[]) AND claim_token = $3
+         RETURNING OLD.status AS from_status`,
         [
           runId,
           this.connectorId,
@@ -469,9 +457,6 @@ export class PublicationStore {
         UPDATE publication_steps s
         SET status = 'running', claimed_by = $3, attempt_count = s.attempt_count+1,
             last_attempt_at = clock_timestamp(), updated_at = clock_timestamp()
-        -- Step reads need no FOR UPDATE under the publication lock; see the module note.
-        FROM (SELECT status FROM publication_steps
-              WHERE run_id = $1 AND connector_id = $2 AND step_key = $4) previous
         WHERE s.run_id = $1 AND s.connector_id = $2 AND s.step_key = $4
           -- Every claimable state shares one condition: the budget is checked on the effective
           -- attempt number, which is the stored count plus the claim about to happen. Testing
@@ -488,7 +473,7 @@ export class PublicationStore {
             OR (s.status = 'running' AND s.claimed_by IS DISTINCT FROM $3::uuid)
             OR s.status = 'failed'
           )
-        RETURNING previous.status AS from_status
+        RETURNING OLD.status AS from_status
       `,
         [runId, this.connectorId, token, stepKey, MAX_PUBLICATION_STEP_ATTEMPTS]
       )
@@ -701,13 +686,10 @@ export class PublicationStore {
               ELSE s.unresolved_recovery_count
             END,
             failure_code = $3, failure_message = $4, updated_at = clock_timestamp()
-        -- Step reads need no FOR UPDATE under the publication lock; see the module note.
-        FROM (SELECT status FROM publication_steps
-              WHERE run_id = $1 AND connector_id = $2 AND step_key = $6) previous
         WHERE s.run_id = $1 AND s.connector_id = $2 AND s.step_key = $6
           AND s.status IN ('running', 'uncertain')
           AND ($9::integer IS NULL OR s.unresolved_recovery_count = $9)
-        RETURNING previous.status AS from_status, s.status AS to_status
+        RETURNING OLD.status AS from_status, NEW.status AS to_status
       `,
         [
           runId,

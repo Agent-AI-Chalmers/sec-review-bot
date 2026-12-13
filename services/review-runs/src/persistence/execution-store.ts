@@ -94,23 +94,17 @@ export class ExecutionStore {
     storage: ExecutionArtifactStorage | undefined
   ): Promise<boolean> {
     return await transaction(this.pool, async (client) => {
-      // RETURNING the previous status through a CTE gives the event a truthful from_status: the
+      // Returning the previous status gives the event a truthful from_status: the
       // run may have been queued or running, and the log must say which.
       const result = await client.query<{ from_status: string }>(
         `
-        WITH previous AS (
-          SELECT run_id, status FROM executions
-          WHERE run_id = $1 AND connector_id = $2 AND status IN ('queued', 'running')
-          FOR UPDATE
-        )
         UPDATE executions e
         SET status = 'succeeded', workflow_result = $3::jsonb,
             artifact_storage = $4::jsonb, failure_code = NULL,
             failure_message = NULL, finished_at = clock_timestamp(),
             observed_at = clock_timestamp(), updated_at = clock_timestamp()
-        FROM previous
-        WHERE e.run_id = previous.run_id
-        RETURNING previous.status AS from_status
+        WHERE run_id = $1 AND connector_id = $2 AND status IN ('queued', 'running')
+        RETURNING OLD.status AS from_status
       `,
         [
           runId,

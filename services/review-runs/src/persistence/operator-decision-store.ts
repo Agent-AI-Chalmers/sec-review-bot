@@ -116,21 +116,15 @@ export class OperatorDecisionStore {
       // cannot deliver anything now, so it ends here; `skipped` is wrong for it because it did
       // run.
       const stoppedExecution = await client.query<{ from_status: string }>(
-        `WITH previous AS (
-           SELECT run_id, status FROM executions
-           WHERE run_id = $1 AND connector_id = $2
-             AND status IN ('queued', 'running', 'uncertain')
-           FOR UPDATE
-         )
-         UPDATE executions e
+        `UPDATE executions e
          SET status = 'failed', claim_token = NULL, claimed_at = NULL,
              failure_code = $4,
              failure_message = $3,
              finished_at = COALESCE(e.finished_at, clock_timestamp()),
              observed_at = clock_timestamp(), updated_at = clock_timestamp()
-         FROM previous
-         WHERE e.run_id = previous.run_id
-         RETURNING previous.status AS from_status`,
+         WHERE run_id = $1 AND connector_id = $2
+           AND status IN ('queued', 'running', 'uncertain')
+         RETURNING OLD.status AS from_status`,
         [runId, this.connectorId, reason, abandonCode]
       )
       if (stoppedExecution.rows[0] !== undefined) {

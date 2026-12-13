@@ -36,18 +36,12 @@ export async function abandonInFlightPublication(
     [runId, connectorId]
   )
   const result = await client.query<{ from_status: PublicationStatus }>(
-    `WITH previous AS (
-       SELECT run_id, status FROM publications
-       WHERE run_id = $1 AND connector_id = $2 AND status IN ('pending', 'publishing')
-       FOR UPDATE
-     )
-     UPDATE publications p
+    `UPDATE publications p
      SET status = 'skipped', claim_token = NULL, claimed_at = NULL,
          finished_at = clock_timestamp(),
          failure_code = NULL, failure_message = NULL, updated_at = clock_timestamp()
-     FROM previous
-     WHERE p.run_id = previous.run_id
-     RETURNING previous.status AS from_status`,
+     WHERE run_id = $1 AND connector_id = $2 AND status IN ('pending', 'publishing')
+     RETURNING OLD.status AS from_status`,
     [runId, connectorId]
   )
   const fromStatus = result.rows[0]?.from_status ?? null
