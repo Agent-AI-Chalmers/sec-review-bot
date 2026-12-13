@@ -461,36 +461,7 @@ export class PostgresMemoryCatalogStore implements MemoryCatalogStore {
       await client.query(`SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, [
         `version:${source.operation_id}`
       ])
-      const selected = await client.query(
-        `SELECT 1 FROM memory_version_publications
-        WHERE operation_id = $1 AND status = 'selected' AND intent <> $2::jsonb`,
-        [source.operation_id, input]
-      )
-      if (selected.rows[0]) {
-        throw new MemoryTreeVersionConflictError(
-          'A different version publication is already selected.'
-        )
-      }
-      const candidate = await client.query<{
-        status: VersionPublication['status']
-      }>(
-        `SELECT status FROM memory_version_publications
-         WHERE source_kind = $1 AND operation_id = $2
-           AND tree_digest = $3 AND trajectory_digest = $4 AND intent = $5::jsonb`,
-        [...versionPublicationIdentity(input), input]
-      )
-      if (candidate.rows[0]?.status === 'abandoned') {
-        throw new PublicationAbandonedError('Version publication has been abandoned.')
-      }
-      const publication = await client.query(
-        `SELECT 1 FROM memory_version_publications WHERE source_kind = $1 AND operation_id = $2
-         AND tree_digest = $3 AND trajectory_digest = $4 AND intent = $5::jsonb
-         AND status IN ('present', 'selected') FOR UPDATE`,
-        [...versionPublicationIdentity(input), input]
-      )
-      if (!publication.rows[0]) {
-        throw new MemoryTreeVersionConflictError('A confirmed version publication is required.')
-      }
+      await requireConfirmedVersionPublication(client, input)
       const existing = await findVersionReplay(client, input)
       if (existing !== undefined) {
         if (!existing.identical) {
@@ -551,27 +522,7 @@ export class PostgresMemoryCatalogStore implements MemoryCatalogStore {
           )
         }
       }
-      const next = await client.query<{ version: string }>(
-        `SELECT coalesce(max(version), 0) + 1 AS version
-         FROM memory_tree_versions`
-      )
-      const nextVersion = Number(next.rows[0]?.version)
-      await client.query(
-        `INSERT INTO memory_tree_versions (
-           version, predecessor_version, memory_tree_reference, source_kind,
-           operation_id, trajectory_reference, maintenance_report, actor
-         ) VALUES ($1, nullif($2, 0), $3, $4, $5, $6, $7, $8)`,
-        [
-          nextVersion,
-          input.expected_active_version,
-          input.memory_tree_reference,
-          source.kind,
-          source.operation_id,
-          source.kind === 'manual' ? null : source.trajectory_reference,
-          source.kind === 'manual' ? null : source.maintenance_report,
-          source.kind === 'manual' ? source.actor : null
-        ]
-      )
+      const nextVersion = await insertVersion(client, input)
       if (source.kind === 'learning') {
         await client.query(
           `UPDATE observations SET consumed_version = $1
@@ -673,7 +624,73 @@ export class PostgresMemoryCatalogStore implements MemoryCatalogStore {
   }
 }
 
-/** A `memory_version_publications` row as the store reads it back. */
+// The operation lock serializes competing selections. Preserve the distinction between a
+// permanently abandoned candidate and one whose upload has not yet been confirmed.
+async function requireConfirmedVersionPublication(
+  client: PoolClient,
+  input: AuthenticatedMemoryTreeVersionCreation
+): Promise<void> {
+  const selected = await client.query(
+    `SELECT 1 FROM memory_version_publications
+    WHERE operation_id = $1 AND status = 'selected' AND intent <> $2::jsonb`,
+    [input.source.operation_id, input]
+  )
+  if (selected.rows[0]) {
+    throw new MemoryTreeVersionConflictError('A different version publication is already selected.')
+  }
+  const candidate = await client.query<{
+    status: VersionPublication['status']
+  }>(
+    `SELECT status FROM memory_version_publications
+     WHERE source_kind = $1 AND operation_id = $2
+       AND tree_digest = $3 AND trajectory_digest = $4 AND intent = $5::jsonb`,
+    [...versionPublicationIdentity(input), input]
+  )
+  if (candidate.rows[0]?.status === 'abandoned') {
+    throw new PublicationAbandonedError('Version publication has been abandoned.')
+  }
+  const publication = await client.query(
+    `SELECT 1 FROM memory_version_publications WHERE source_kind = $1 AND operation_id = $2
+     AND tree_digest = $3 AND trajectory_digest = $4 AND intent = $5::jsonb
+     AND status IN ('present', 'selected') FOR UPDATE`,
+    [...versionPublicationIdentity(input), input]
+  )
+  if (!publication.rows[0]) {
+    throw new MemoryTreeVersionConflictError('A confirmed version publication is required.')
+  }
+}
+
+// The caller holds the active-pointer lock. A restore can move that pointer backwards,
+// so allocate from the immutable history, never from the active version.
+async function insertVersion(
+  client: PoolClient,
+  input: AuthenticatedMemoryTreeVersionCreation
+): Promise<number> {
+  const { source } = input
+  const next = await client.query<{ version: string }>(
+    `SELECT coalesce(max(version), 0) + 1 AS version
+     FROM memory_tree_versions`
+  )
+  const nextVersion = Number(next.rows[0]?.version)
+  await client.query(
+    `INSERT INTO memory_tree_versions (
+       version, predecessor_version, memory_tree_reference, source_kind,
+       operation_id, trajectory_reference, maintenance_report, actor
+     ) VALUES ($1, nullif($2, 0), $3, $4, $5, $6, $7, $8)`,
+    [
+      nextVersion,
+      input.expected_active_version,
+      input.memory_tree_reference,
+      source.kind,
+      source.operation_id,
+      source.kind === 'manual' ? null : source.trajectory_reference,
+      source.kind === 'manual' ? null : source.maintenance_report,
+      source.kind === 'manual' ? source.actor : null
+    ]
+  )
+  return nextVersion
+}
+
 interface VersionReplay {
   version: string
   identical: boolean
