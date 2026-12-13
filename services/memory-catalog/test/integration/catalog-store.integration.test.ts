@@ -1,7 +1,7 @@
 import crypto from 'node:crypto'
 import { expect, test as base } from 'vitest'
 
-import { Pool } from 'pg'
+import { Client, Pool } from 'pg'
 
 import { PostgresMemoryCatalogQueries } from '../../src/catalog-queries.js'
 
@@ -115,8 +115,7 @@ test('extractions are idempotent and learning consumes observations atomically',
   ).rejects.toThrow(ExtractionConflictError)
 
   const stored = await store.queries.getExtraction(extraction.extraction_id)
-  expect(stored?.observations[0]?.body_markdown).toBe(extraction.observations[0]?.body_markdown)
-  expect(stored?.trajectory_reference).toStrictEqual(extraction.trajectory_reference)
+  expect(stored).toStrictEqual({ ...extraction, created_at: expect.any(String) as unknown })
 
   const extractionPage = await store.queries.listExtractions(undefined, 10, {
     sourceRunId: extraction.source_run_id,
@@ -156,10 +155,17 @@ test('extractions are idempotent and learning consumes observations atomically',
 
   expect((await store.queries.getObservationBacklog()).pending_count).toBe(0)
   expect((await store.queries.getMemoryTree()).version).toBe(1)
-  expect((await store.queries.getMemoryTreeVersion(1))?.predecessor_version).toBe(null)
+  const version = await store.queries.getMemoryTreeVersion(1)
+  expect(version).toStrictEqual({
+    version: 1,
+    predecessor_version: null,
+    memory_tree_reference: versionInput.memory_tree_reference,
+    source: versionInput.source,
+    created_at: expect.any(String) as unknown
+  })
 
   const history = await store.queries.listMemoryTreeVersions(undefined, 10)
-  expect(history.versions).toStrictEqual([await store.queries.getMemoryTreeVersion(1)])
+  expect(history.versions).toStrictEqual([version])
   expect(history.next_before_version).toBe(null)
   const consumed = await store.queries.listObservations(undefined, 10, {
     status: 'consumed',
@@ -315,7 +321,22 @@ test('pausing blocks new automatic commits but permits replays, manual edits and
   }
   await store.reserveVersionPublication(manual)
   await store.confirmVersionPublication(manual)
-  expect((await store.createMemoryTreeVersion(manual)).version).toBe(3)
+  const created = await store.createMemoryTreeVersion(manual)
+  expect(created.version).toBe(3)
+  expect(await store.createMemoryTreeVersion(manual)).toStrictEqual({ ...created, created: false })
+  await expect(
+    store.createMemoryTreeVersion({
+      ...manual,
+      source: { ...manual.source, actor: { ...actor, id: 'different-user' } }
+    })
+  ).rejects.toThrow(MemoryTreeVersionConflictError)
+  expect(await store.queries.getMemoryTreeVersion(3)).toStrictEqual({
+    version: 3,
+    predecessor_version: 2,
+    memory_tree_reference: manual.memory_tree_reference,
+    source: manual.source,
+    created_at: expect.any(String) as unknown
+  })
   expect((await store.queries.getObservationBacklog()).pending_count).toBe(1)
   expect(
     (
@@ -327,6 +348,10 @@ test('pausing blocks new automatic commits but permits replays, manual edits and
       })
     ).active_version
   ).toBe(1)
+  expect((await store.queries.getMemoryTree()).version).toBe(1)
+  expect(
+    (await store.queries.listMemoryTreeVersions(undefined, 10)).versions.map((item) => item.version)
+  ).toStrictEqual([3, 2, 1])
   const resumed = await store.changeMemoryTreeAutomation('enabled', {
     operation_id: 'resume-automation',
     expected_version: 1,
@@ -418,4 +443,148 @@ test('one extraction publishes multiple observations that paginate and consume i
   expect(overview.totals.completed_extraction_count).toBe(1)
   expect(overview.totals.extracted_unit_count).toBe(1)
   expect(overview.totals.observation_count).toBe(2)
+})
+
+test('overview counts distinct units in UTC days and months even outside UTC', async ({
+  catalog: { pool }
+}) => {
+  // The overview runs three queries concurrently on the same transaction snapshot.
+  const client = new Client({
+    connectionString: databaseUrl,
+    options: pool.options.options,
+    pipeline: true
+  })
+  await client.connect()
+  try {
+    // Keep CURRENT_TIMESTAMP fixed across all reads, even when the test crosses midnight.
+    await client.query('BEGIN')
+    await client.query("SET LOCAL TIME ZONE 'America/Los_Angeles'")
+    const queries = new PostgresMemoryCatalogQueries(client)
+    const now = (await client.query<{ now: Date }>('SELECT CURRENT_TIMESTAMP AS now')).rows[0]!.now
+    const day = (offset: number) =>
+      new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + offset))
+    const month = (offset: number) =>
+      new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + offset, 1))
+    const point = (date: Date, units = 0, observed = 0) => ({
+      period_start: date.toISOString().slice(0, 10),
+      extracted_unit_count: units,
+      units_with_observation_count: observed
+    })
+
+    expect((await queries.getCatalogOverview('all')).trend_points).toStrictEqual([point(month(0))])
+    await client.query(
+      `INSERT INTO extractions (extraction_id, source_workflow, source_run_id, source_unit_id,
+         execution_archive_digest, trajectory_reference, created_at)
+       SELECT id, 'issue-review', 'run', unit_id, 'digest', '{}'::jsonb, created_at
+       FROM (VALUES
+         ('before', 'one', $1::timestamptz - INTERVAL '1 second'),
+         ('after', 'two', $1::timestamptz),
+         ('retry', 'two', $1::timestamptz),
+         ('older', 'three', $2::timestamptz)
+       ) AS samples(id, unit_id, created_at)`,
+      [day(-1), day(-30)]
+    )
+    await client.query(`INSERT INTO observations (observation_id, extraction_id, body_markdown)
+                        VALUES ('observed', 'after', 'body')`)
+    for (const range of ['30d', '90d'] as const) {
+      const overview = await queries.getCatalogOverview(range)
+      const length = range === '30d' ? 30 : 90
+      expect(overview.trend_granularity).toBe('day')
+      expect(overview.trend_points).toHaveLength(length)
+      expect(overview.trend_points[0]).toStrictEqual(point(day(1 - length)))
+      expect(overview.trend_points.slice(-3)).toStrictEqual([
+        point(day(-2), 1),
+        point(day(-1), 1, 1),
+        point(day(0))
+      ])
+      if (range === '90d') {
+        expect(overview.trend_points.at(-31)).toStrictEqual(point(day(-30), 1))
+      }
+      expect(overview.totals).toStrictEqual({
+        completed_extraction_count: 4,
+        extracted_unit_count: 3,
+        units_with_observation_count: 1,
+        units_without_observation_count: 2,
+        observation_count: 1,
+        pending_observation_count: 1,
+        consumed_observation_count: 0
+      })
+      expect(overview.workflows).toStrictEqual([
+        {
+          source_workflow: 'issue-review',
+          extracted_unit_count: 3,
+          units_with_observation_count: 1,
+          units_without_observation_count: 2
+        }
+      ])
+    }
+    await client.query(
+      `UPDATE extractions SET created_at = CASE WHEN extraction_id = 'before'
+         THEN $1::timestamptz - INTERVAL '1 second' ELSE $1::timestamptz END`,
+      [month(-2)]
+    )
+    const monthly = await queries.getCatalogOverview('all')
+    expect(monthly.trend_granularity).toBe('month')
+    expect(monthly.trend_points).toStrictEqual([
+      point(month(-3), 1),
+      point(month(-2), 2, 1),
+      point(month(-1)),
+      point(month(0))
+    ])
+  } finally {
+    await client.end()
+  }
+})
+
+test('identical extraction retries compare complete observations across collations', async ({
+  catalog: { store, pool }
+}) => {
+  // Z and a can sort differently in Node and PostgreSQL. The registration itself is unchanged.
+  const registration = {
+    ...extraction,
+    observations: ['a', 'Z', '观察', 'a:2'].map((observation_id) => ({
+      observation_id,
+      body_markdown: `Lesson ${observation_id}`
+    }))
+  }
+  const intent = { registration, summary: 'Mixed observation IDs.' }
+  await store.reserveExtractionPublication(intent)
+  await store.confirmExtractionPublication(intent)
+  expect(await store.registerExtraction(registration)).toBe(true)
+  expect(await store.registerExtraction(registration)).toBe(false)
+
+  // Keep the intent identical so the replay check must detect drift in the stored rows.
+  await pool.query("UPDATE observations SET body_markdown = 'changed' WHERE observation_id = 'Z'")
+  await expect(store.registerExtraction(registration)).rejects.toThrow(ExtractionConflictError)
+})
+
+test('a learning retry compares consumed IDs independently of their input order', async ({
+  catalog: { store, pool }
+}) => {
+  const ids = ['a', 'Z', 'a:2']
+  const registration = {
+    ...extraction,
+    observations: ids.map((observation_id) => ({ observation_id, body_markdown: observationBody }))
+  }
+  const intent = { registration, summary: 'Learning input.' }
+  await store.reserveExtractionPublication(intent)
+  await store.confirmExtractionPublication(intent)
+  await store.registerExtraction(registration)
+  const version = {
+    ...versionInput,
+    source: {
+      ...versionInput.source,
+      observation_ids: ids,
+      maintenance_report: learningReport(ids)
+    }
+  }
+  await store.reserveVersionPublication(version)
+  await store.confirmVersionPublication(version)
+  const created = await store.createMemoryTreeVersion(version)
+  expect(await store.createMemoryTreeVersion(version)).toStrictEqual({ ...created, created: false })
+
+  await pool.query("UPDATE observations SET consumed_version = NULL WHERE observation_id = 'Z'")
+  await expect(store.createMemoryTreeVersion(version)).rejects.toThrow(
+    MemoryTreeVersionConflictError
+  )
 })

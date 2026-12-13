@@ -10,7 +10,7 @@ const OBSERVATION_TIME_MARGIN_MS = 5 * 60 * 1000
 
 type StatisticsStore = Pick<
   ExecutionStatisticsStore,
-  'claimNext' | 'recordSnapshot' | 'recordFailure' | 'recordRateLimit'
+  'admitTerminalExecutions' | 'claimNext' | 'recordSnapshot' | 'recordFailure' | 'recordRateLimit'
 >
 
 type ObservationsReader = Pick<LangfuseObservationsClient, 'readRun'>
@@ -85,6 +85,7 @@ export async function reconcileExecutionStatisticsPass({
   onResult,
   onError
 }: ReconciliationOptions & { maxItems: number }): Promise<number> {
+  await store.admitTerminalExecutions()
   let processed = 0
   while (processed < maxItems) {
     const work = await store.claimNext()

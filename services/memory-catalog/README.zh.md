@@ -57,6 +57,10 @@ Worker 可通过 `POST /v1/memory-tree/versions/publications/abandon` 放弃已�
 
 ## 本地运行
 
+<!-- doc-default: memory-catalog.minimum-postgresql; source=services/memory-catalog/src/database/schema-version-runner.ts -->
+
+请使用 PostgreSQL 19 或更高版本。服务会在初始化 schema 前检查数据库服务器版本。
+
 数据库结构更新工具会核对已应用 SQL 的校验和。已有数据库中的 `001` 与仓库文件不一致时，必须显式升级或重建；只编辑 SQL 文件不会自动迁移现有数据库。
 
 ```bash

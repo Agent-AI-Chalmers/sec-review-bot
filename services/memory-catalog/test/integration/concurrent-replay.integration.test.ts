@@ -169,3 +169,48 @@ test('an overlapping retry of a restore replays instead of conflicting', async (
     expect(created.toSorted()).toStrictEqual([false, true])
   })
 })
+
+test('overlapping version commits select one candidate and replay the same immutable version', async () => {
+  await withStore(async (store, pool) => {
+    const input = {
+      expected_active_version: 0,
+      memory_tree_reference: {
+        uri: 's3://sec-review/memory/trees/manual.tar.zst',
+        digest: `sha256:${'c'.repeat(64)}`,
+        media_type: 'application/zstd',
+        size_bytes: 42
+      },
+      source: { kind: 'manual' as const, operation_id: 'overlap', actor }
+    }
+    await store.reserveVersionPublication(input)
+    await store.confirmVersionPublication(input)
+    const commit = () => store.createMemoryTreeVersion(input)
+    const results = await overlapBehindLock(
+      pool,
+      'SELECT 1 FROM memory_tree_state WHERE singleton FOR UPDATE',
+      [commit, commit]
+    )
+    const expected = { version: 1, source: { kind: 'manual', operation_id: 'overlap' } }
+    expect(results).toEqual(
+      expect.arrayContaining(
+        [true, false].map((created) => ({
+          status: 'fulfilled',
+          value: { ...expected, created }
+        }))
+      )
+    )
+    const history = await store.queries.listMemoryTreeVersions(undefined, 10)
+    expect(history.versions).toHaveLength(1)
+    expect(history.versions[0]).toStrictEqual({
+      version: 1,
+      predecessor_version: null,
+      memory_tree_reference: input.memory_tree_reference,
+      source: input.source,
+      created_at: expect.any(String) as unknown
+    })
+    expect(await store.queries.getMemoryTree()).toStrictEqual({
+      version: 1,
+      memory_tree_reference: input.memory_tree_reference
+    })
+  })
+})

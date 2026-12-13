@@ -208,6 +208,10 @@ Read responses report the independent lifecycle axes as nested objects of the sa
 
 ## Database schema
 
+<!-- doc-default: review-runs.minimum-postgresql; source=services/review-runs/src/database/schema-version-runner.ts -->
+
+Use PostgreSQL 19 or later. The service checks the server version before initializing the schema.
+
 Schema files live in `src/database/schema-versions`. Applied versions and SHA-256 checksums are recorded in `schema_versions`. Startup uses a PostgreSQL advisory lock to serialize schema work and rejects a database whose recorded checksum differs from the checked-in file. The experimental deployment policy permits destructive schema resets.
 
 Execution statistics are stored in `execution_statistics`, which owns reconciliation state and run totals, and `execution_statistics_groups`, which stores totals by case, delivery, agent phase, feedback retry, draft batch, discovery chunk, agent, provider, and model. Model-call records remain in external Langfuse. A snapshot is `settled` only after two matching reads that contain at least one review root; reaching the reconciliation deadline first produces `partial_window`, or `no_observations` when no review root arrived before that deadline. Usage coverage applies only to calls returned by Langfuse and is not an upload-completeness claim.

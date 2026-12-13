@@ -5,6 +5,7 @@ import {
   type ExecutionStatus,
   type ObservedRun,
   type PublicationStatus,
+  type PreparationStatus,
   type ReviewRunRecord
 } from '../shapes.js'
 
@@ -45,7 +46,7 @@ export interface ReviewRunRow {
     workflow_result: unknown
   }
   publication: AxisRowColumns<PublicationStatus>
-  preparation: AxisRowColumns<'pending' | 'preparing' | 'submitted' | 'failed' | null> & {
+  preparation: AxisRowColumns<PreparationStatus | null> & {
     missing: boolean
     attempt_count: number | null
     disconnect_reason: string | null
@@ -237,7 +238,7 @@ export async function findRunRecord(
 ): Promise<ReviewRunRecord | null> {
   const result = await queryable.query<ReviewRunRow>(
     `${RUN_SELECT}
-    WHERE r.run_id=$1 AND r.connector_id=$2`,
+    WHERE r.run_id = $1 AND r.connector_id = $2`,
     [runId, connectorId]
   )
   const row = result.rows[0]

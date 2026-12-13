@@ -15,13 +15,13 @@ export async function requirePreparationClaim(
   // Acquire first, then evaluate the lease using database time. A lock wait must not
   // preserve a lease check that passed before the wait began.
   await client.query(
-    `SELECT run_id FROM preparations WHERE run_id=$1 AND connector_id=$2 FOR UPDATE`,
+    `SELECT run_id FROM preparations WHERE run_id = $1 AND connector_id = $2 FOR UPDATE`,
     [runId, connectorId]
   )
   const result = await client.query(
     `SELECT run_id FROM preparations
-     WHERE run_id=$1 AND connector_id=$2 AND status='preparing' AND claim_token=$3
-       AND claimed_at > clock_timestamp()-($4*interval '1 millisecond')
+     WHERE run_id = $1 AND connector_id = $2 AND status = 'preparing' AND claim_token = $3
+       AND claimed_at > clock_timestamp()-($4*INTERVAL '1 millisecond')
      FOR UPDATE`,
     [runId, connectorId, token, timeoutMs]
   )
@@ -78,14 +78,14 @@ export class InputBundleCandidateStore {
     return await transaction(this.database.pool(), async (client) => {
       await requirePreparationClaim(client, runId, this.connectorId, token, this.claimTimeoutMs)
       const result = await client.query<InputBundleCandidate>(
-        `INSERT INTO input_bundle_candidates (run_id,connector_id,digest,reference,input,publish_context,reserved_by,status)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,'reserved')
-         ON CONFLICT (run_id,digest) DO UPDATE SET status=CASE WHEN input_bundle_candidates.status='abandoned' THEN 'reserved' ELSE input_bundle_candidates.status END,
-           updated_at=CASE WHEN input_bundle_candidates.status='abandoned' THEN clock_timestamp() ELSE input_bundle_candidates.updated_at END
-         WHERE input_bundle_candidates.connector_id=EXCLUDED.connector_id
-           AND input_bundle_candidates.reference=EXCLUDED.reference
-           AND input_bundle_candidates.input=EXCLUDED.input
-           AND input_bundle_candidates.publish_context=EXCLUDED.publish_context
+        `INSERT INTO input_bundle_candidates (run_id, connector_id, digest, reference, input, publish_context, reserved_by, status)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, 'reserved')
+         ON CONFLICT (run_id, digest) DO UPDATE SET status = CASE WHEN input_bundle_candidates.status = 'abandoned' THEN 'reserved' ELSE input_bundle_candidates.status END,
+           updated_at = CASE WHEN input_bundle_candidates.status = 'abandoned' THEN clock_timestamp() ELSE input_bundle_candidates.updated_at END
+         WHERE input_bundle_candidates.connector_id = EXCLUDED.connector_id
+           AND input_bundle_candidates.reference = EXCLUDED.reference
+           AND input_bundle_candidates.input = EXCLUDED.input
+           AND input_bundle_candidates.publish_context = EXCLUDED.publish_context
 
          RETURNING ${projection}`,
         [
@@ -110,8 +110,8 @@ export class InputBundleCandidateStore {
       await requirePreparationClaim(client, runId, this.connectorId, token, this.claimTimeoutMs)
       const result = await client.query<InputBundleCandidate>(
         `SELECT ${projection} FROM input_bundle_candidates
-         WHERE run_id=$1 AND connector_id=$2 AND status <> 'abandoned'
-         ORDER BY (status='selected') DESC, created_at, digest`,
+         WHERE run_id = $1 AND connector_id = $2 AND status <> 'abandoned'
+         ORDER BY (status = 'selected') DESC, created_at, digest`,
         [runId, this.connectorId]
       )
       return result.rows
@@ -127,10 +127,10 @@ export class InputBundleCandidateStore {
     return await transaction(this.database.pool(), async (client) => {
       await requirePreparationClaim(client, runId, this.connectorId, token, this.claimTimeoutMs)
       const result = await client.query<InputBundleCandidate>(
-        `UPDATE input_bundle_candidates SET status=$4,
-           updated_at=CASE WHEN status=$4 THEN updated_at ELSE clock_timestamp() END
-         WHERE run_id=$1 AND connector_id=$2 AND digest=$3
-           AND (status IN ('reserved','present') OR status=$4)
+        `UPDATE input_bundle_candidates SET status = $4,
+           updated_at = CASE WHEN status = $4 THEN updated_at ELSE clock_timestamp() END
+         WHERE run_id = $1 AND connector_id = $2 AND digest = $3
+           AND (status IN ('reserved', 'present') OR status = $4)
          RETURNING ${projection}`,
         [runId, this.connectorId, digest, status]
       )

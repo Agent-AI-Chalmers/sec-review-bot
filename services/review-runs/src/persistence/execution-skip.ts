@@ -30,11 +30,11 @@ export async function skipPendingExecutions(
     return []
   }
   const result = await client.query<{ run_id: string }>(
-    `UPDATE executions SET status='skipped',
-       failure_code=NULL, failure_message=NULL,
-       finished_at=clock_timestamp(),
-       observed_at=clock_timestamp(), updated_at=clock_timestamp()
-     WHERE run_id=ANY($1::text[]) AND connector_id=$2 AND status='pending'
+    `UPDATE executions SET status = 'skipped',
+       failure_code = NULL, failure_message = NULL,
+       finished_at = clock_timestamp(),
+       observed_at = clock_timestamp(), updated_at = clock_timestamp()
+     WHERE run_id = ANY($1::text[]) AND connector_id = $2 AND status = 'pending'
      RETURNING run_id`,
     [runIds, connectorId]
   )

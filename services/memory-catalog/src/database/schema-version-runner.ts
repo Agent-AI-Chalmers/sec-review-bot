@@ -24,12 +24,12 @@ async function transaction<T>(
 ): Promise<T> {
   const client = await pool.connect()
   try {
-    await client.query('begin')
+    await client.query('BEGIN')
     const result = await operation(client)
-    await client.query('commit')
+    await client.query('COMMIT')
     return result
   } catch (error) {
-    await client.query('rollback')
+    await client.query('ROLLBACK')
     throw error
   } finally {
     client.release()
@@ -46,16 +46,28 @@ async function loadSchemaVersion(file: string): Promise<{ sql: string; checksum:
 
 export async function applySchemaVersions(pool: Pool): Promise<void> {
   await transaction(pool, async (client) => {
-    await client.query('select pg_advisory_xact_lock($1)', [SCHEMA_LOCK_ID])
-    await client.query(`create table if not exists schema_versions (
-      version integer primary key,
-      name text not null,
-      checksum text not null,
-      applied_at timestamptz not null default clock_timestamp()
+    const version = await client.query<{ server_version_num: string }>('SHOW server_version_num')
+    const versionNumber = Number(version.rows[0]?.server_version_num)
+    if (!Number.isSafeInteger(versionNumber) || versionNumber < 10_000) {
+      throw new Error('Could not determine the PostgreSQL server version.')
+    }
+    const major = Math.floor(versionNumber / 10_000)
+    if (major < 19) {
+      throw new Error(
+        `Memory Catalog requires PostgreSQL 19 or later. Detected PostgreSQL ${major}.`
+      )
+    }
+
+    await client.query('SELECT pg_advisory_xact_lock($1)', [SCHEMA_LOCK_ID])
+    await client.query(`CREATE TABLE IF NOT EXISTS schema_versions (
+      version integer PRIMARY KEY,
+      name text NOT NULL,
+      checksum text NOT NULL,
+      applied_at timestamptz NOT NULL DEFAULT clock_timestamp()
     )`)
 
     const applied = await client.query<AppliedSchemaVersion>(
-      'select version,name,checksum from schema_versions order by version'
+      'SELECT version, name, checksum FROM schema_versions ORDER BY version'
     )
     const knownVersions = new Set<number>(SCHEMA_VERSIONS.map(({ version }) => version))
     const unknown = applied.rows.find(({ version }) => !knownVersions.has(version))
@@ -79,11 +91,10 @@ export async function applySchemaVersions(pool: Pool): Promise<void> {
       }
 
       await client.query(source.sql)
-      await client.query('insert into schema_versions (version,name,checksum) values ($1,$2,$3)', [
-        schemaVersion.version,
-        schemaVersion.name,
-        source.checksum
-      ])
+      await client.query(
+        'INSERT INTO schema_versions (version, name, checksum) VALUES ($1, $2, $3)',
+        [schemaVersion.version, schemaVersion.name, source.checksum]
+      )
     }
   })
 }

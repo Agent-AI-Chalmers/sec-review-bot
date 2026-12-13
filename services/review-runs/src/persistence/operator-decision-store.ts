@@ -50,8 +50,8 @@ export class OperatorDecisionStore {
       // doubles as the "still needs a decision" flag.
       const blocked = await client.query(
         `SELECT 1 FROM preparations
-         WHERE run_id=$1 AND connector_id=$2
-           AND status='disconnected'
+         WHERE run_id = $1 AND connector_id = $2
+           AND status = 'disconnected'
          FOR UPDATE`,
         [runId, this.connectorId]
       )
@@ -66,15 +66,15 @@ export class OperatorDecisionStore {
       const abandonCode = 'PREPARATION_ABANDONED_BY_OPERATOR'
       const failed = await client.query(
         `UPDATE preparations
-         SET status='failed', claim_token=NULL, claimed_at=NULL,
-             failure_code=$4,
-             failure_message=$3,
-             last_failure_code=$4,
-             last_failure_message=$3,
-             finished_at=clock_timestamp(),
-             disconnect_reason=NULL,
-             updated_at=clock_timestamp()
-         WHERE run_id=$1 AND connector_id=$2 AND status='disconnected'`,
+         SET status = 'failed', claim_token = NULL, claimed_at = NULL,
+             failure_code = $4,
+             failure_message = $3,
+             last_failure_code = $4,
+             last_failure_message = $3,
+             finished_at = clock_timestamp(),
+             disconnect_reason = NULL,
+             updated_at = clock_timestamp()
+         WHERE run_id = $1 AND connector_id = $2 AND status = 'disconnected'`,
         [runId, this.connectorId, reason, abandonCode]
       )
       if (failed.rowCount !== 1)
@@ -116,21 +116,15 @@ export class OperatorDecisionStore {
       // cannot deliver anything now, so it ends here; `skipped` is wrong for it because it did
       // run.
       const stoppedExecution = await client.query<{ from_status: string }>(
-        `WITH previous AS (
-           SELECT run_id, status FROM executions
-           WHERE run_id=$1 AND connector_id=$2
-             AND status IN ('queued','running','uncertain')
-           FOR UPDATE
-         )
-         UPDATE executions e
-         SET status='failed', claim_token=NULL, claimed_at=NULL,
-             failure_code=$4,
-             failure_message=$3,
-             finished_at=COALESCE(e.finished_at, clock_timestamp()),
-             observed_at=clock_timestamp(), updated_at=clock_timestamp()
-         FROM previous
-         WHERE e.run_id=previous.run_id
-         RETURNING previous.status AS from_status`,
+        `UPDATE executions e
+         SET status = 'failed', claim_token = NULL, claimed_at = NULL,
+             failure_code = $4,
+             failure_message = $3,
+             finished_at = COALESCE(e.finished_at, clock_timestamp()),
+             observed_at = clock_timestamp(), updated_at = clock_timestamp()
+         WHERE run_id = $1 AND connector_id = $2
+           AND status IN ('queued', 'running', 'uncertain')
+         RETURNING OLD.status AS from_status`,
         [runId, this.connectorId, reason, abandonCode]
       )
       if (stoppedExecution.rows[0] !== undefined) {
@@ -274,14 +268,14 @@ export class OperatorDecisionStore {
     return await transaction(this.pool, async (client) => {
       const gaveUp = await client.query(
         `UPDATE preparations
-         SET status='failed', claim_token=NULL, claimed_at=NULL,
-             failure_code='PREPARATION_GIVEN_UP_BY_OPERATOR',
-             failure_message=$3,
-             last_failure_code='PREPARATION_GIVEN_UP_BY_OPERATOR',
-             last_failure_message=$3,
-             finished_at=clock_timestamp(), disconnect_reason=NULL,
-             updated_at=clock_timestamp()
-         WHERE run_id=$1 AND connector_id=$2 AND status='disconnected'`,
+         SET status = 'failed', claim_token = NULL, claimed_at = NULL,
+             failure_code = 'PREPARATION_GIVEN_UP_BY_OPERATOR',
+             failure_message = $3,
+             last_failure_code = 'PREPARATION_GIVEN_UP_BY_OPERATOR',
+             last_failure_message = $3,
+             finished_at = clock_timestamp(), disconnect_reason = NULL,
+             updated_at = clock_timestamp()
+         WHERE run_id = $1 AND connector_id = $2 AND status = 'disconnected'`,
         [runId, this.connectorId, reason]
       )
       if (gaveUp.rowCount !== 1) {
@@ -337,12 +331,12 @@ export class OperatorDecisionStore {
     return await transaction(this.pool, async (client) => {
       const gaveUp = await client.query(
         `UPDATE executions
-         SET status='failed', claim_token=NULL, claimed_at=NULL,
-             failure_code='SUBMISSION_RECOVERY_GIVEN_UP_BY_OPERATOR',
-             failure_message=$3,
-             finished_at=COALESCE(finished_at, clock_timestamp()),
-             observed_at=clock_timestamp(), updated_at=clock_timestamp()
-         WHERE run_id=$1 AND connector_id=$2 AND status='disconnected'`,
+         SET status = 'failed', claim_token = NULL, claimed_at = NULL,
+             failure_code = 'SUBMISSION_RECOVERY_GIVEN_UP_BY_OPERATOR',
+             failure_message = $3,
+             finished_at = COALESCE(finished_at, clock_timestamp()),
+             observed_at = clock_timestamp(), updated_at = clock_timestamp()
+         WHERE run_id = $1 AND connector_id = $2 AND status = 'disconnected'`,
         [runId, this.connectorId, reason]
       )
       if (gaveUp.rowCount !== 1) {
@@ -399,12 +393,12 @@ export class OperatorDecisionStore {
     return await transaction(this.pool, async (client) => {
       const gaveUp = await client.query(
         `UPDATE publications
-         SET status='failed', claim_token=NULL, claimed_at=NULL,
-             failure_code='PUBLICATION_GIVEN_UP_BY_OPERATOR',
-             failure_message=$3,
-             finished_at=COALESCE(finished_at, clock_timestamp()),
-             updated_at=clock_timestamp()
-         WHERE run_id=$1 AND connector_id=$2 AND status='disconnected'`,
+         SET status = 'failed', claim_token = NULL, claimed_at = NULL,
+             failure_code = 'PUBLICATION_GIVEN_UP_BY_OPERATOR',
+             failure_message = $3,
+             finished_at = COALESCE(finished_at, clock_timestamp()),
+             updated_at = clock_timestamp()
+         WHERE run_id = $1 AND connector_id = $2 AND status = 'disconnected'`,
         [runId, this.connectorId, reason]
       )
       if (gaveUp.rowCount !== 1) {
@@ -474,9 +468,9 @@ export class OperatorDecisionStore {
     return await transaction(this.pool, async (client) => {
       const resumed = await client.query(
         `UPDATE preparations
-         SET status='uncertain', disconnect_reason=NULL, attempt_count=0,
-             available_at=clock_timestamp(), updated_at=clock_timestamp()
-         WHERE run_id=$1 AND connector_id=$2 AND status='disconnected'`,
+         SET status = 'uncertain', disconnect_reason = NULL, attempt_count = 0,
+             available_at = clock_timestamp(), updated_at = clock_timestamp()
+         WHERE run_id = $1 AND connector_id = $2 AND status = 'disconnected'`,
         [runId, this.connectorId]
       )
       if (resumed.rowCount !== 1) {

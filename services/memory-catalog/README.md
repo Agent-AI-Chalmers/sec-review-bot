@@ -55,6 +55,10 @@ Manual edit retries reuse the operation ID and original expected version. Identi
 
 ## Run Locally
 
+<!-- doc-default: memory-catalog.minimum-postgresql; source=services/memory-catalog/src/database/schema-version-runner.ts -->
+
+Use PostgreSQL 19 or later. The service checks the server version before initializing the schema.
+
 The schema runner verifies applied SQL checksums. An existing database whose applied `001` differs from the checked-in schema must be explicitly upgraded or recreated; editing the SQL file does not migrate it.
 
 ```bash

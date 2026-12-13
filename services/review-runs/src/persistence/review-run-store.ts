@@ -158,19 +158,13 @@ export class ReviewRunStore {
       // As with success, capture the pre-update status so the event names the real origin.
       const run = await client.query<{ from_status: string }>(
         `
-        WITH previous AS (
-          SELECT run_id, status FROM executions
-          WHERE run_id=$1 AND connector_id=$2 AND status IN ('queued','running')
-          FOR UPDATE
-        )
         UPDATE executions e
-        SET status='failed', claim_token=NULL, claimed_at=NULL,
-            failure_code=$3, failure_message=$4, artifact_storage=$5::jsonb,
-            finished_at=clock_timestamp(),
-            observed_at=clock_timestamp(), updated_at=clock_timestamp()
-        FROM previous
-        WHERE e.run_id=previous.run_id
-        RETURNING previous.status AS from_status
+        SET status = 'failed', claim_token = NULL, claimed_at = NULL,
+            failure_code = $3, failure_message = $4, artifact_storage = $5::jsonb,
+            finished_at = clock_timestamp(),
+            observed_at = clock_timestamp(), updated_at = clock_timestamp()
+        WHERE run_id = $1 AND connector_id = $2 AND status IN ('queued', 'running')
+        RETURNING OLD.status AS from_status
       `,
         [
           runId,

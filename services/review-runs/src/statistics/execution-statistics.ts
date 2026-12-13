@@ -21,7 +21,7 @@ export const REVIEW_AGENT_NAMES = new Set([
   'patch-synthesizer'
 ])
 
-const TOKEN_FIELDS = [
+export const TOKEN_FIELDS = [
   'input_tokens',
   'output_tokens',
   'total_tokens',

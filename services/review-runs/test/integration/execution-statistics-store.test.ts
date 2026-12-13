@@ -56,8 +56,8 @@ test('statistics settle only after two identical reads and persist relational gr
         output_tokens: 2,
         total_tokens: 12,
         cache_read_input_tokens: 4,
-        cache_creation_input_tokens: 0,
-        reasoning_tokens: 0
+        cache_creation_input_tokens: 3,
+        reasoning_tokens: 1
       },
       groups: [
         {
@@ -77,13 +77,14 @@ test('statistics settle only after two identical reads and persist relational gr
             output_tokens: 2,
             total_tokens: 12,
             cache_read_input_tokens: 4,
-            cache_creation_input_tokens: 0,
-            reasoning_tokens: 0
+            cache_creation_input_tokens: 3,
+            reasoning_tokens: 1
           }
         }
       ]
     }
 
+    await statistics.admitTerminalExecutions()
     const first = await statistics.claimNext()
     expect.assert(first)
     expect(await statistics.recordSnapshot(first, snapshot, 0)).toBe('pending')
@@ -95,6 +96,21 @@ test('statistics settle only after two identical reads and persist relational gr
     expect(deadline.rows[0]?.future).toBe(true)
     const second = await statistics.claimNext()
     expect.assert(second)
+    // A duplicate group fails after the old groups have been deleted. Both the previous
+    // snapshot and this claim must survive the rollback.
+    await expect(
+      statistics.recordSnapshot(
+        second,
+        {
+          ...snapshot,
+          groups: [...snapshot.groups, ...snapshot.groups]
+        },
+        0
+      )
+    ).rejects.toMatchObject({ code: '23505' })
+    const retained = (await reviewStore.queries.getExecutionStatistics([runId])).get(runId)
+    expect(retained?.groups).toHaveLength(1)
+    expect(retained?.reconciliation_status).toBe('reconciling')
     expect(await statistics.recordRateLimit(second, 0)).toBe('pending')
     const third = await statistics.claimNext()
     expect.assert(third)
@@ -170,8 +186,8 @@ test('statistics settle only after two identical reads and persist relational gr
         output_tokens: 2,
         total_tokens: 12,
         cache_read_input_tokens: 4,
-        cache_creation_input_tokens: 0,
-        reasoning_tokens: 0
+        cache_creation_input_tokens: 3,
+        reasoning_tokens: 1
       },
       groups: [
         {
@@ -191,8 +207,8 @@ test('statistics settle only after two identical reads and persist relational gr
             output_tokens: 2,
             total_tokens: 12,
             cache_read_input_tokens: 4,
-            cache_creation_input_tokens: 0,
-            reasoning_tokens: 0
+            cache_creation_input_tokens: 3,
+            reasoning_tokens: 1
           }
         }
       ],
@@ -255,6 +271,7 @@ test('an empty observation set waits for the full window instead of settling as 
       [runId, connectorId]
     )
 
+    await statistics.admitTerminalExecutions()
     const first = await statistics.claimNext()
     expect.assert(first)
     expect(await statistics.recordSnapshot(first, emptySnapshot, 0)).toBe('pending')
@@ -325,6 +342,7 @@ test('rate limiting concludes at the reconciliation deadline without spending fa
       [runId, connectorId]
     )
 
+    await statistics.admitTerminalExecutions()
     const claimed = await statistics.claimNext()
     expect.assert(claimed)
     await observer.query(
@@ -456,6 +474,7 @@ test('task phases and feedback retries survive snapshot persistence and read pro
         usageDetails: { input: 1, output: 1, total: 2 }
       }))
     })
+    await statistics.admitTerminalExecutions()
     for (const expected of ['pending', 'settled']) {
       const work = await statistics.claimNext()
       expect.assert(work)
@@ -482,5 +501,66 @@ test('task phases and feedback retries survive snapshot persistence and read pro
     await observer.query('DELETE FROM review_runs WHERE run_id=$1', [runId])
     await observer.end()
     await reviewStore.close()
+  }
+})
+
+test('concurrent discovery admits only eligible runs and preserves ownership until takeover', async () => {
+  const connectionString = databaseUrl()
+  const connectorId = randomUUID()
+  const store = new ReviewRunStore({ connectionString, connectorId })
+  const observer = new Pool({ connectionString })
+  const statistics = new ExecutionStatisticsStore({
+    connectionString,
+    connectorId,
+    claimTimeoutMs: 60_000,
+    initialDelayMs: 0,
+    settlementWindowMs: 600_000
+  })
+  const run = randomUUID()
+  const rejected = randomUUID()
+  const other = randomUUID()
+  try {
+    await store.initialize()
+    await observer.query(
+      `INSERT INTO review_runs (run_id, connector_id, workflow, source_platform)
+       VALUES ($1, $4, 'issue-review', 'github'), ($2, $4, 'issue-review', 'github'),
+              ($3, $5, 'issue-review', 'github')`,
+      [run, rejected, other, connectorId, randomUUID()]
+    )
+    await observer.query(
+      `INSERT INTO executions (run_id, connector_id, status, started_at, finished_at)
+       SELECT run_id, connector_id, 'failed',
+              CASE WHEN run_id <> $1 THEN now() - INTERVAL '1 minute' END, now()
+       FROM review_runs WHERE run_id = ANY($2)`,
+      [rejected, [run, rejected, other]]
+    )
+    expect(await statistics.claimNext()).toBeNull()
+    await Promise.all([statistics.admitTerminalExecutions(), statistics.admitTerminalExecutions()])
+    const rows = await observer.query(
+      'SELECT run_id, status, reconciliation_deadline_at FROM execution_statistics WHERE run_id = ANY($1)',
+      [[run, rejected, other]]
+    )
+    expect(rows.rows).toStrictEqual([
+      { run_id: run, status: 'pending', reconciliation_deadline_at: null }
+    ])
+    const first = await statistics.claimNext()
+    expect.assert(first)
+    await statistics.admitTerminalExecutions()
+    expect(await statistics.claimNext()).toBeNull()
+    await observer.query(
+      `UPDATE execution_statistics SET claimed_at = now() - INTERVAL '2 minutes'
+       WHERE run_id = $1 AND claim_token = $2`,
+      [run, first.claimToken]
+    )
+    const replacement = await statistics.claimNext()
+    expect.assert(replacement)
+    await expect(statistics.recordFailure(first, 1, 0)).rejects.toThrow(/claim was lost/)
+    expect(await statistics.recordFailure(replacement, 1, 0)).toBe('unavailable')
+    await statistics.admitTerminalExecutions()
+    expect(await statistics.claimNext()).toBeNull()
+  } finally {
+    await statistics.close()
+    await observer.end()
+    await store.close()
   }
 })

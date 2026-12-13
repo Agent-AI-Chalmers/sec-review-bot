@@ -12,8 +12,13 @@ import type {
   ReviewRunEvent,
   ReviewRunRecord
 } from '../shapes.js'
+import { TOKEN_FIELDS } from '../statistics/execution-statistics.js'
 import { listEvents } from './review-run-events.js'
 import { RUN_SELECT, rowToRecord, type ReviewRunRow } from './run-record-projection.js'
+
+function tokenProjection(alias: 's' | 'g'): string {
+  return TOKEN_FIELDS.map((field) => `'${field}', ${alias}.${field}`).join(', ')
+}
 
 /** A run-list cursor: the full-precision timestamp and id of the last row of a page. */
 export interface RunListCursor {
@@ -138,7 +143,7 @@ function parkedAxisSelect({ table, axis, reasonSql }: (typeof PARKED_AXES)[numbe
              ORDER BY e.occurred_at DESC LIMIT 1
            ), updated_at) AS parked_at
          FROM ${table}
-         WHERE connector_id=$1 AND status='disconnected'`
+         WHERE connector_id = $1 AND status = 'disconnected'`
 }
 
 export class ReviewRunQueries {
@@ -157,7 +162,7 @@ export class ReviewRunQueries {
   /** Check the trunk directly so a corrupt axis row does not hide a readable event history. */
   async runExists(runId: string): Promise<boolean> {
     const result = await this.pool.query(
-      'SELECT 1 FROM review_runs WHERE run_id=$1 AND connector_id=$2',
+      'SELECT 1 FROM review_runs WHERE run_id = $1 AND connector_id = $2',
       [runId, this.connectorId]
     )
     return result.rowCount === 1
@@ -170,7 +175,7 @@ export class ReviewRunQueries {
   async getRun(runId: string): Promise<ReviewRunRecord | null> {
     const result = await this.pool.query<ReviewRunRow>(
       `${RUN_SELECT}
-      WHERE r.run_id=$1 AND r.connector_id=$2`,
+      WHERE r.run_id = $1 AND r.connector_id = $2`,
       [runId, this.connectorId]
     )
     const row = result.rows[0]
@@ -206,14 +211,7 @@ export class ReviewRunQueries {
           'excluded_non_review_root_count', s.excluded_non_review_root_count,
           'observed_call_count', s.observed_call_count,
           'usage_reported_call_count', s.usage_reported_call_count,
-          'token_usage', json_build_object(
-            'input_tokens', s.input_tokens,
-            'output_tokens', s.output_tokens,
-            'total_tokens', s.total_tokens,
-            'cache_read_input_tokens', s.cache_read_input_tokens,
-            'cache_creation_input_tokens', s.cache_creation_input_tokens,
-            'reasoning_tokens', s.reasoning_tokens
-          ),
+          'token_usage', json_build_object(${tokenProjection('s')}),
           'groups', COALESCE((
             SELECT jsonb_agg(jsonb_build_object(
               'agent_name', g.agent_name,
@@ -227,27 +225,20 @@ export class ReviewRunQueries {
               'model', g.model,
               'model_call_count', g.model_call_count,
               'usage_reported_call_count', g.usage_reported_call_count,
-              'token_usage', jsonb_build_object(
-                'input_tokens', g.input_tokens,
-                'output_tokens', g.output_tokens,
-                'total_tokens', g.total_tokens,
-                'cache_read_input_tokens', g.cache_read_input_tokens,
-                'cache_creation_input_tokens', g.cache_creation_input_tokens,
-                'reasoning_tokens', g.reasoning_tokens
-              )
-            ) ORDER BY g.case_id NULLS FIRST,g.delivery_id NULLS FIRST,
+              'token_usage', jsonb_build_object(${tokenProjection('g')})
+            ) ORDER BY g.case_id NULLS FIRST, g.delivery_id NULLS FIRST,
               CASE g.agent_phase WHEN 'initial' THEN 0 WHEN 'draft' THEN 1
                 WHEN 'refinement' THEN 2 WHEN 'feedback' THEN 3 ELSE 4 END,
-              g.feedback_retry_index NULLS FIRST,g.batch_index NULLS FIRST,g.chunk_id NULLS FIRST,
-              g.agent_name,g.provider,g.model NULLS FIRST)
-            FROM execution_statistics_groups g WHERE g.run_id=s.run_id
+              g.feedback_retry_index NULLS FIRST, g.batch_index NULLS FIRST, g.chunk_id NULLS FIRST,
+              g.agent_name, g.provider, g.model NULLS FIRST)
+            FROM execution_statistics_groups g WHERE g.run_id = s.run_id
           ), '[]'::jsonb),
           'settled_at', s.settled_at,
           'updated_at', s.updated_at
         ) AS statistics
        FROM execution_statistics s
-       JOIN review_runs r ON r.run_id=s.run_id
-       WHERE r.connector_id=$1 AND s.run_id=ANY($2::text[])`,
+       JOIN review_runs r ON r.run_id = s.run_id
+       WHERE r.connector_id = $1 AND s.run_id = ANY($2::text[])`,
       [this.connectorId, runIds]
     )
     return new Map(result.rows.map(({ run_id, statistics }) => [run_id, statistics]))
@@ -255,29 +246,29 @@ export class ReviewRunQueries {
 
   private async listRunRows(options: ListRunsOptions, limit: number): Promise<ReviewRunRow[]> {
     const values: unknown[] = [this.connectorId]
-    const clauses = ['r.connector_id=$1']
+    const clauses = ['r.connector_id = $1']
     const add = (value: unknown): string => {
       values.push(value)
       return `$${values.length}`
     }
     if (options.workflow !== undefined) {
-      clauses.push(`r.workflow=${add(options.workflow)}`)
+      clauses.push(`r.workflow = ${add(options.workflow)}`)
     }
     if (options.source_platform !== undefined) {
-      clauses.push(`r.source_platform=${add(options.source_platform)}`)
+      clauses.push(`r.source_platform = ${add(options.source_platform)}`)
     }
     // Missing LEFT JOINed axes are corruption and must remain visible to projection even when a
     // status filter is present.
     if (options.execution_status !== undefined) {
       const status = add(options.execution_status)
-      clauses.push(`(e.status=${status} OR e.run_id IS NULL)`)
+      clauses.push(`(e.status = ${status} OR e.run_id IS NULL)`)
     }
     if (options.publication_status !== undefined) {
-      clauses.push(`p.status=${add(options.publication_status)}`)
+      clauses.push(`p.status = ${add(options.publication_status)}`)
     }
     if (options.preparation_status !== undefined) {
       const status = add(options.preparation_status)
-      clauses.push(`(pr.status=${status} OR pr.run_id IS NULL)`)
+      clauses.push(`(pr.status = ${status} OR pr.run_id IS NULL)`)
     }
     if (options.from !== undefined) {
       clauses.push(`r.created_at>=${add(options.from)}`)
@@ -346,11 +337,11 @@ export class ReviewRunQueries {
   async listSubmissionRecoveries(): Promise<RunRowsProjection> {
     const result = await this.pool.query<ReviewRunRow>(
       `${RUN_SELECT}
-      WHERE r.connector_id=$1
-        AND e.status='uncertain'
+      WHERE r.connector_id = $1
+        AND e.status = 'uncertain'
         AND (
           e.claim_token IS NULL
-          OR e.claimed_at <= clock_timestamp()-($2*interval '1 millisecond')
+          OR e.claimed_at <= clock_timestamp()-($2*INTERVAL '1 millisecond')
         )
       ORDER BY e.updated_at`,
       [this.connectorId, this.claimTimeoutMs]
@@ -361,8 +352,8 @@ export class ReviewRunQueries {
   async listActiveRuns(): Promise<RunRowsProjection> {
     const result = await this.pool.query<ReviewRunRow>(
       `${RUN_SELECT}
-      WHERE r.connector_id=$1
-        AND e.status IN ('queued','running')
+      WHERE r.connector_id = $1
+        AND e.status IN ('queued', 'running')
       ORDER BY e.updated_at`,
       [this.connectorId]
     )
