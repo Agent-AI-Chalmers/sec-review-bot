@@ -59,7 +59,7 @@ export async function applySchemaVersions(pool: Pool): Promise<void> {
     }
 
     await client.query('SELECT pg_advisory_xact_lock($1)', [SCHEMA_LOCK_ID])
-    await client.query(`CREATE TABLE if NOT EXISTS schema_versions (
+    await client.query(`CREATE TABLE IF NOT EXISTS schema_versions (
       version integer PRIMARY KEY,
       name text NOT NULL,
       checksum text NOT NULL,

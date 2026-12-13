@@ -198,7 +198,7 @@ export class PostgresMemoryCatalogQueries implements MemoryCatalogQueries {
               observation.consumed_version, observation.created_at,
               observation.created_at::text AS cursor_created_at
        FROM observations observation
-       JOIN extractions extraction using (extraction_id)
+       JOIN extractions extraction USING (extraction_id)
        WHERE ($1::timestamptz IS NULL OR
                 (observation.created_at, observation.observation_id) < ($1, $2))
          AND ($3::text IS NULL OR
@@ -265,7 +265,7 @@ export class PostgresMemoryCatalogQueries implements MemoryCatalogQueries {
                     extraction.source_run_id, extraction.source_unit_id,
                     bool_or(observation.extraction_id IS NOT NULL) AS has_observation
              FROM extractions extraction
-             LEFT JOIN observations observation using (extraction_id)
+             LEFT JOIN observations observation USING (extraction_id)
              CROSS JOIN bounds
              WHERE extraction.created_at >=
                    (bounds.current_period::timestamp AT TIME ZONE 'UTC') -
@@ -302,7 +302,7 @@ export class PostgresMemoryCatalogQueries implements MemoryCatalogQueries {
                     extraction.source_run_id, extraction.source_unit_id,
                     bool_or(observation.extraction_id IS NOT NULL) AS has_observation
              FROM extractions extraction
-             LEFT JOIN observations observation using (extraction_id)
+             LEFT JOIN observations observation USING (extraction_id)
              GROUP BY date_trunc(
                         'month', extraction.created_at AT TIME ZONE 'UTC'
                       )::date,
@@ -329,7 +329,7 @@ export class PostgresMemoryCatalogQueries implements MemoryCatalogQueries {
              SELECT extraction.source_run_id, extraction.source_unit_id,
                     bool_or(observation.extraction_id IS NOT NULL) AS has_observation
              FROM extractions extraction
-             LEFT JOIN observations observation using (extraction_id)
+             LEFT JOIN observations observation USING (extraction_id)
              GROUP BY extraction.source_run_id, extraction.source_unit_id
            )
            SELECT (SELECT count(*) FROM extractions) AS completed_extraction_count,
@@ -360,7 +360,7 @@ export class PostgresMemoryCatalogQueries implements MemoryCatalogQueries {
                     extraction.source_unit_id,
                     bool_or(observation.extraction_id IS NOT NULL) AS has_observation
              FROM extractions extraction
-             LEFT JOIN observations observation using (extraction_id)
+             LEFT JOIN observations observation USING (extraction_id)
              GROUP BY extraction.source_workflow, extraction.source_run_id,
                       extraction.source_unit_id
            )
