@@ -1,7 +1,7 @@
 import crypto from 'node:crypto'
 import { Pool } from 'pg'
 
-import type { ExecutionStatisticsSnapshot } from './execution-statistics.js'
+import { TOKEN_FIELDS, type ExecutionStatisticsSnapshot } from './execution-statistics.js'
 import { transaction } from '../database/transaction.js'
 
 export interface ExecutionStatisticsWork {
@@ -18,25 +18,9 @@ interface ClaimedRow {
   execution_finished_at: string
 }
 
-const TOKEN_COLUMNS = [
-  'input_tokens',
-  'output_tokens',
-  'total_tokens',
-  'cache_read_input_tokens',
-  'cache_creation_input_tokens',
-  'reasoning_tokens'
-] as const
-
-function tokenValues(snapshot: ExecutionStatisticsSnapshot): Array<number | null> {
-  return [
-    snapshot.tokenUsage.input_tokens,
-    snapshot.tokenUsage.output_tokens,
-    snapshot.tokenUsage.total_tokens,
-    snapshot.tokenUsage.cache_read_input_tokens,
-    snapshot.tokenUsage.cache_creation_input_tokens,
-    snapshot.tokenUsage.reasoning_tokens
-  ]
-}
+// Both writes bind twelve fixed parameters followed by the same ordered token counts.
+const TOKEN_COLUMNS = TOKEN_FIELDS.join(', ')
+const TOKEN_PARAMETERS = TOKEN_FIELDS.map((_, index) => `$${13 + index}`).join(', ')
 
 /** Durable queue and relational snapshot for terminal execution statistics. */
 export class ExecutionStatisticsStore {
@@ -174,7 +158,6 @@ export class ExecutionStatisticsStore {
             ? 'partial_window'
             : 'no_observations'
           : 'pending'
-      const values = tokenValues(snapshot)
       await client.query(
         `UPDATE execution_statistics
          SET status=$3,
@@ -185,12 +168,12 @@ export class ExecutionStatisticsStore {
              excluded_non_review_root_count=$8,
              observed_call_count=$9,
              usage_reported_call_count=$10,
-             ${TOKEN_COLUMNS.map((column, index) => `${column}=$${11 + index}`).join(',')},
-             next_attempt_at=CASE WHEN $17 THEN next_attempt_at
-               ELSE clock_timestamp()+($18::bigint * interval '1 millisecond') END,
+             next_attempt_at=CASE WHEN $11 THEN next_attempt_at
+               ELSE clock_timestamp()+($12::bigint * interval '1 millisecond') END,
+             (${TOKEN_COLUMNS}) = (${TOKEN_PARAMETERS}),
              consecutive_failure_count=0,
              claim_token=NULL,claimed_at=NULL,failure_code=NULL,
-             settled_at=CASE WHEN $17 THEN clock_timestamp() ELSE NULL END,
+             settled_at=CASE WHEN $11 THEN clock_timestamp() ELSE NULL END,
              updated_at=clock_timestamp()
          WHERE run_id=$1 AND status='reconciling' AND claim_token=$2`,
         [
@@ -204,9 +187,9 @@ export class ExecutionStatisticsStore {
           snapshot.excludedNonReviewRootCount,
           snapshot.observedCallCount,
           snapshot.usageReportedCallCount,
-          ...values,
           terminal,
-          confirmationDelayMs
+          confirmationDelayMs,
+          ...TOKEN_FIELDS.map((field) => snapshot.tokenUsage[field])
         ]
       )
       await client.query('DELETE FROM execution_statistics_groups WHERE run_id=$1', [work.runId])
@@ -215,9 +198,8 @@ export class ExecutionStatisticsStore {
           `INSERT INTO execution_statistics_groups
              (run_id,agent_name,case_id,delivery_id,agent_phase,feedback_retry_index,batch_index,
               chunk_id,provider,model,model_call_count,
-              usage_reported_call_count,input_tokens,output_tokens,total_tokens,
-              cache_read_input_tokens,cache_creation_input_tokens,reasoning_tokens)
-           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18)`,
+              usage_reported_call_count, ${TOKEN_COLUMNS})
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, ${TOKEN_PARAMETERS})`,
           [
             work.runId,
             group.agentName,
@@ -231,12 +213,7 @@ export class ExecutionStatisticsStore {
             group.model,
             group.modelCallCount,
             group.usageReportedCallCount,
-            group.tokenUsage.input_tokens,
-            group.tokenUsage.output_tokens,
-            group.tokenUsage.total_tokens,
-            group.tokenUsage.cache_read_input_tokens,
-            group.tokenUsage.cache_creation_input_tokens,
-            group.tokenUsage.reasoning_tokens
+            ...TOKEN_FIELDS.map((field) => group.tokenUsage[field])
           ]
         )
       }

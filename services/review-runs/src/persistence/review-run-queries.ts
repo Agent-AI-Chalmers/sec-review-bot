@@ -12,8 +12,13 @@ import type {
   ReviewRunEvent,
   ReviewRunRecord
 } from '../shapes.js'
+import { TOKEN_FIELDS } from '../statistics/execution-statistics.js'
 import { listEvents } from './review-run-events.js'
 import { RUN_SELECT, rowToRecord, type ReviewRunRow } from './run-record-projection.js'
+
+function tokenProjection(alias: 's' | 'g'): string {
+  return TOKEN_FIELDS.map((field) => `'${field}', ${alias}.${field}`).join(', ')
+}
 
 /** A run-list cursor: the full-precision timestamp and id of the last row of a page. */
 export interface RunListCursor {
@@ -206,14 +211,7 @@ export class ReviewRunQueries {
           'excluded_non_review_root_count', s.excluded_non_review_root_count,
           'observed_call_count', s.observed_call_count,
           'usage_reported_call_count', s.usage_reported_call_count,
-          'token_usage', json_build_object(
-            'input_tokens', s.input_tokens,
-            'output_tokens', s.output_tokens,
-            'total_tokens', s.total_tokens,
-            'cache_read_input_tokens', s.cache_read_input_tokens,
-            'cache_creation_input_tokens', s.cache_creation_input_tokens,
-            'reasoning_tokens', s.reasoning_tokens
-          ),
+          'token_usage', json_build_object(${tokenProjection('s')}),
           'groups', COALESCE((
             SELECT jsonb_agg(jsonb_build_object(
               'agent_name', g.agent_name,
@@ -227,14 +225,7 @@ export class ReviewRunQueries {
               'model', g.model,
               'model_call_count', g.model_call_count,
               'usage_reported_call_count', g.usage_reported_call_count,
-              'token_usage', jsonb_build_object(
-                'input_tokens', g.input_tokens,
-                'output_tokens', g.output_tokens,
-                'total_tokens', g.total_tokens,
-                'cache_read_input_tokens', g.cache_read_input_tokens,
-                'cache_creation_input_tokens', g.cache_creation_input_tokens,
-                'reasoning_tokens', g.reasoning_tokens
-              )
+              'token_usage', jsonb_build_object(${tokenProjection('g')})
             ) ORDER BY g.case_id NULLS FIRST,g.delivery_id NULLS FIRST,
               CASE g.agent_phase WHEN 'initial' THEN 0 WHEN 'draft' THEN 1
                 WHEN 'refinement' THEN 2 WHEN 'feedback' THEN 3 ELSE 4 END,
