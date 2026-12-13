@@ -193,6 +193,40 @@ test('extractions are idempotent and learning consumes observations atomically',
   ).rejects.toThrow(MemoryTreeVersionConflictError)
 })
 
+test('version creation and replay preserve bigint predecessors after a restore', async ({
+  catalog: { store, pool }
+}) => {
+  // Seed a history above the int4 range without creating billions of versions.
+  const restored = 2 ** 31
+  const actor = { kind: 'user' as const, id: 'operator' }
+  await pool.query(
+    `INSERT INTO memory_tree_versions (
+       version, memory_tree_reference, source_kind, operation_id, actor
+     ) VALUES ($1, $3, 'manual', 'restored', $4), ($2, $3, 'manual', 'latest', $4)`,
+    [restored, restored + 1, artifact('seed', 'a'), actor]
+  )
+  await pool.query('UPDATE memory_tree_state SET active_version = $1', [restored + 1])
+  await store.restoreMemoryTree({
+    operation_id: 'restore',
+    expected_active_version: restored + 1,
+    restored_version: restored,
+    actor
+  })
+  const edit = {
+    expected_active_version: restored,
+    memory_tree_reference: artifact('edit', 'b'),
+    source: { kind: 'manual' as const, operation_id: 'after-restore', actor }
+  }
+  await store.reserveVersionPublication(edit)
+  await store.confirmVersionPublication(edit)
+  const created = await store.createMemoryTreeVersion(edit)
+  expect(created.version).toBe(restored + 2)
+  expect((await store.queries.getMemoryTreeVersion(created.version))?.predecessor_version).toBe(
+    restored
+  )
+  expect(await store.createMemoryTreeVersion(edit)).toStrictEqual({ ...created, created: false })
+})
+
 test('version operation identities cannot cross source kinds and reorganization replays safely', async ({
   catalog: { store, pool }
 }) => {

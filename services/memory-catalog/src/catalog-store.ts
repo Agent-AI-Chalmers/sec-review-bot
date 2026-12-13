@@ -675,7 +675,7 @@ async function insertVersion(
     `INSERT INTO memory_tree_versions (
        version, predecessor_version, memory_tree_reference, source_kind,
        operation_id, trajectory_reference, maintenance_report, actor
-     ) VALUES ($1, nullif($2, 0), $3, $4, $5, $6, $7, $8)`,
+     ) VALUES ($1, NULLIF($2::bigint, 0), $3, $4, $5, $6, $7, $8)`,
     [
       nextVersion,
       input.expected_active_version,
@@ -705,7 +705,7 @@ async function findVersionReplay(
   if (source.kind === 'learning') {
     const replay = await client.query<VersionReplay>(
       `SELECT version.version,
-              version.predecessor_version IS NOT DISTINCT FROM nullif($2, 0) AND
+              version.predecessor_version IS NOT DISTINCT FROM NULLIF($2::bigint, 0) AND
               version.memory_tree_reference = $3::jsonb AND
               version.trajectory_reference = $4::jsonb AND
               version.maintenance_report = $6::jsonb AND
@@ -730,7 +730,7 @@ async function findVersionReplay(
   } else if (source.kind === 'reorganization') {
     const replay = await client.query<VersionReplay>(
       `SELECT version.version,
-              version.predecessor_version IS NOT DISTINCT FROM nullif($2, 0) AND
+              version.predecessor_version IS NOT DISTINCT FROM NULLIF($2::bigint, 0) AND
               version.memory_tree_reference = $3::jsonb AND
               version.trajectory_reference = $4::jsonb AND
               version.maintenance_report = $5::jsonb
@@ -749,7 +749,7 @@ async function findVersionReplay(
   } else {
     const replay = await client.query<VersionReplay>(
       `SELECT version.version,
-              version.predecessor_version IS NOT DISTINCT FROM nullif($2, 0) AND
+              version.predecessor_version IS NOT DISTINCT FROM NULLIF($2::bigint, 0) AND
               version.memory_tree_reference = $3::jsonb AND
               version.actor = $4::jsonb AS identical
        FROM memory_tree_versions version
