@@ -15,7 +15,7 @@ import type {
   MemoryTreeRestoreOperationResult,
   MemoryTreeVersionCreation,
   MemoryTreeVersionCreationResult,
-  ManualVersionSource
+  MemoryTreeVersionSource
 } from './contract-types.generated.js'
 import {
   PostgresMemoryCatalogQueries,
@@ -30,10 +30,7 @@ export type AuthenticatedMemoryTreeAutomationOperation = MemoryTreeAutomationOpe
 }
 export type AuthenticatedMemoryTreeRestoreOperation = MemoryTreeRestoreOperation & { actor: Actor }
 export type AuthenticatedMemoryTreeVersionCreation = Omit<MemoryTreeVersionCreation, 'source'> & {
-  source:
-    | Extract<MemoryTreeVersionCreation['source'], { kind: 'learning' }>
-    | Extract<MemoryTreeVersionCreation['source'], { kind: 'reorganization' }>
-    | ManualVersionSource
+  source: MemoryTreeVersionSource
 }
 
 async function inTransaction<T>(
@@ -173,11 +170,7 @@ export class PostgresMemoryCatalogStore implements MemoryCatalogStore {
   ): Promise<VersionPublication> {
     return await inTransaction(this.#pool, async (client) => {
       const identity = versionPublicationIdentity(intent)
-      const result = await client.query<{
-        intent: AuthenticatedMemoryTreeVersionCreation
-        status: VersionPublication['status']
-        identical: boolean
-      }>(
+      const result = await client.query<VersionPublicationRow & { identical: boolean }>(
         `INSERT INTO memory_version_publications
          (source_kind, operation_id, tree_digest, trajectory_digest, intent)
          VALUES ($1, $2, $3, $4, $5)
@@ -659,35 +652,45 @@ async function requireConfirmedVersionPublication(
   }
 }
 
+// Use the same stored representation on insertion and replay. Version zero denotes
+// an empty tree, so its successor has no predecessor row.
+function versionValues({
+  source,
+  expected_active_version,
+  memory_tree_reference
+}: AuthenticatedMemoryTreeVersionCreation) {
+  return [
+    source.operation_id,
+    source.kind,
+    expected_active_version === 0 ? null : expected_active_version,
+    memory_tree_reference,
+    source.kind === 'manual' ? null : source.trajectory_reference,
+    source.kind === 'manual' ? null : source.maintenance_report,
+    source.kind === 'manual' ? source.actor : null
+  ]
+}
+
 // The caller holds the active-pointer lock. A restore can move that pointer backwards,
 // so allocate from the immutable history, never from the active version.
 async function insertVersion(
   client: PoolClient,
   input: AuthenticatedMemoryTreeVersionCreation
 ): Promise<number> {
-  const { source } = input
-  const next = await client.query<{ version: string }>(
-    `SELECT coalesce(max(version), 0) + 1 AS version
-     FROM memory_tree_versions`
-  )
-  const nextVersion = Number(next.rows[0]?.version)
-  await client.query(
+  const result = await client.query<{ version: string }>(
     `INSERT INTO memory_tree_versions (
-       version, predecessor_version, memory_tree_reference, source_kind,
-       operation_id, trajectory_reference, maintenance_report, actor
-     ) VALUES ($1, NULLIF($2::bigint, 0), $3, $4, $5, $6, $7, $8)`,
-    [
-      nextVersion,
-      input.expected_active_version,
-      input.memory_tree_reference,
-      source.kind,
-      source.operation_id,
-      source.kind === 'manual' ? null : source.trajectory_reference,
-      source.kind === 'manual' ? null : source.maintenance_report,
-      source.kind === 'manual' ? source.actor : null
-    ]
+       operation_id, source_kind, predecessor_version, memory_tree_reference,
+       trajectory_reference, maintenance_report, actor, version
+     )
+     SELECT $1, $2, $3, $4, $5, $6, $7, COALESCE(max(version), 0) + 1
+     FROM memory_tree_versions
+     RETURNING version`,
+    versionValues(input)
   )
-  return nextVersion
+  const inserted = result.rows[0]
+  if (inserted === undefined) {
+    throw new Error('Memory tree version insert returned no row.')
+  }
+  return Number(inserted.version)
 }
 
 interface VersionReplay {
@@ -701,68 +704,24 @@ async function findVersionReplay(
   client: PoolClient,
   input: AuthenticatedMemoryTreeVersionCreation
 ): Promise<VersionReplay | undefined> {
-  const { source } = input
-  if (source.kind === 'learning') {
-    const replay = await client.query<VersionReplay>(
-      `SELECT version.version,
-              version.predecessor_version IS NOT DISTINCT FROM NULLIF($2::bigint, 0) AND
-              version.memory_tree_reference = $3::jsonb AND
-              version.trajectory_reference = $4::jsonb AND
-              version.maintenance_report = $6::jsonb AND
-              coalesce(array_agg(observation.observation_id ORDER BY observation.observation_id)
-                FILTER (WHERE observation.observation_id IS NOT NULL), '{}') = array_sort($5::text[])
-                AS identical
-       FROM memory_tree_versions version
-       LEFT JOIN observations observation
-         ON observation.consumed_version = version.version
-       WHERE version.source_kind = 'learning' AND version.operation_id = $1
-       GROUP BY version.version`,
-      [
-        source.operation_id,
-        input.expected_active_version,
-        JSON.stringify(input.memory_tree_reference),
-        JSON.stringify(source.trajectory_reference),
-        source.observation_ids,
-        JSON.stringify(source.maintenance_report)
-      ]
-    )
-    return replay.rows[0]
-  } else if (source.kind === 'reorganization') {
-    const replay = await client.query<VersionReplay>(
-      `SELECT version.version,
-              version.predecessor_version IS NOT DISTINCT FROM NULLIF($2::bigint, 0) AND
-              version.memory_tree_reference = $3::jsonb AND
-              version.trajectory_reference = $4::jsonb AND
-              version.maintenance_report = $5::jsonb
-                AS identical
-       FROM memory_tree_versions version
-       WHERE version.source_kind = 'reorganization' AND version.operation_id = $1`,
-      [
-        source.operation_id,
-        input.expected_active_version,
-        JSON.stringify(input.memory_tree_reference),
-        JSON.stringify(source.trajectory_reference),
-        JSON.stringify(source.maintenance_report)
-      ]
-    )
-    return replay.rows[0]
-  } else {
-    const replay = await client.query<VersionReplay>(
-      `SELECT version.version,
-              version.predecessor_version IS NOT DISTINCT FROM NULLIF($2::bigint, 0) AND
-              version.memory_tree_reference = $3::jsonb AND
-              version.actor = $4::jsonb AS identical
-       FROM memory_tree_versions version
-       WHERE version.source_kind = 'manual' AND version.operation_id = $1`,
-      [
-        source.operation_id,
-        input.expected_active_version,
-        JSON.stringify(input.memory_tree_reference),
-        JSON.stringify(source.actor)
-      ]
-    )
-    return replay.rows[0]
-  }
+  const observations = input.source.kind === 'learning' ? input.source.observation_ids : null
+  const result = await client.query<VersionReplay>(
+    `SELECT version,
+            source_kind = $2 AND
+            predecessor_version IS NOT DISTINCT FROM $3 AND
+            memory_tree_reference = $4 AND
+            trajectory_reference IS NOT DISTINCT FROM $5 AND
+            maintenance_report IS NOT DISTINCT FROM $6 AND
+            actor IS NOT DISTINCT FROM $7 AND
+            ($8::text[] IS NULL OR ARRAY(
+              SELECT observation_id FROM observations
+              WHERE consumed_version = v.version ORDER BY observation_id
+            ) = array_sort($8::text[])) AS identical
+     FROM memory_tree_versions v
+     WHERE operation_id = $1`,
+    [...versionValues(input), observations]
+  )
+  return result.rows[0]
 }
 
 type VersionPublicationRow = {

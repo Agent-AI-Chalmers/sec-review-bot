@@ -279,6 +279,45 @@ test('version operation identities cannot cross source kinds and reorganization 
   expect(reorganizationHistory.versions[0]).toStrictEqual(version)
 })
 
+test('version retries detect changed provenance even with an identical publication intent', async ({
+  catalog: { store, pool }
+}) => {
+  const manual = {
+    expected_active_version: 0,
+    memory_tree_reference: artifact('manual', 'c'),
+    source: {
+      kind: 'manual' as const,
+      operation_id: 'manual',
+      actor: { kind: 'user' as const, id: 'author' }
+    }
+  }
+  for (const input of [manual, reorganizationInput]) {
+    await store.reserveVersionPublication(input)
+    await store.confirmVersionPublication(input)
+    await store.createMemoryTreeVersion(input)
+  }
+
+  // Change only the stored version. A changed request would fail the earlier intent check.
+  await pool.query(`UPDATE memory_tree_versions SET actor = $1 WHERE operation_id = $2`, [
+    { ...manual.source.actor, id: 'other' },
+    manual.source.operation_id
+  ])
+  await expect(store.createMemoryTreeVersion(manual)).rejects.toThrow(
+    MemoryTreeVersionConflictError
+  )
+  await pool.query(
+    `UPDATE memory_tree_versions SET maintenance_report = $1 WHERE operation_id = $2`,
+    [
+      { ...reorganizationReport, summary: 'Changed report.' },
+      reorganizationInput.source.operation_id
+    ]
+  )
+  await expect(store.createMemoryTreeVersion(reorganizationInput)).rejects.toThrow(
+    MemoryTreeVersionConflictError
+  )
+  expect((await store.queries.getMemoryTree()).version).toBe(2)
+})
+
 test('an automation change records the same timestamp and actor in the control row and audit log', async ({
   catalog: { store, pool }
 }) => {
