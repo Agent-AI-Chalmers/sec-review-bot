@@ -427,7 +427,10 @@ export class PostgresMemoryCatalogStore implements MemoryCatalogStore {
           [nextVersion, source.observation_ids]
         )
       }
-      await client.query(SET_ACTIVE_VERSION, [nextVersion])
+      await client.query(
+        'UPDATE memory_tree_state SET active_version = $1 WHERE singleton = TRUE',
+        [nextVersion]
+      )
       return {
         created: true,
         version: nextVersion,
@@ -448,12 +451,6 @@ export class PostgresMemoryCatalogStore implements MemoryCatalogStore {
       // A retry may find that its original restore already moved the pointer.
       // Read the ledger after locking and before checking the expected version.
       const activeVersion = await lockActiveVersion(client)
-      const operation = [
-        input.operation_id,
-        input.expected_active_version,
-        input.restored_version,
-        input.actor
-      ]
       const replay = await client.query<{
         identical: boolean
         restored_version: string
@@ -462,7 +459,7 @@ export class PostgresMemoryCatalogStore implements MemoryCatalogStore {
                 actor = $4::jsonb AS identical,
                 restored_version
          FROM memory_tree_restore_operations WHERE operation_id = $1`,
-        operation
+        [input.operation_id, input.expected_active_version, input.restored_version, input.actor]
       )
       const existing = replay.rows[0]
       if (existing !== undefined) {
@@ -480,22 +477,26 @@ export class PostgresMemoryCatalogStore implements MemoryCatalogStore {
 
       requireActiveVersion(activeVersion, input.expected_active_version)
 
-      const target = await client.query(`SELECT 1 FROM memory_tree_versions WHERE version = $1`, [
-        input.restored_version
-      ])
-      if (target.rowCount === 0) {
+      const restored = await client.query(
+        `WITH transition AS (
+           UPDATE memory_tree_state
+           SET active_version = target.version
+           FROM memory_tree_versions target
+           WHERE singleton = TRUE AND target.version = $1
+           RETURNING OLD.active_version AS expected_active_version,
+                     NEW.active_version AS restored_version
+         )
+         INSERT INTO memory_tree_restore_operations (
+           operation_id, expected_active_version, restored_version, actor
+         )
+         SELECT $2, expected_active_version, restored_version, $3 FROM transition`,
+        [input.restored_version, input.operation_id, input.actor]
+      )
+      if (restored.rowCount === 0) {
         throw new MemoryTreeVersionConflictError(
           `Restored version does not exist: ${input.restored_version}.`
         )
       }
-
-      await client.query(
-        `INSERT INTO memory_tree_restore_operations (
-           operation_id, expected_active_version, restored_version, actor
-         ) VALUES ($1, $2, $3, $4)`,
-        operation
-      )
-      await client.query(SET_ACTIVE_VERSION, [input.restored_version])
       return {
         created: true,
         active_version: input.restored_version,
@@ -617,8 +618,6 @@ async function requireConfirmedVersionPublication(
     throw new MemoryTreeVersionConflictError('A confirmed version publication is required.')
   }
 }
-
-const SET_ACTIVE_VERSION = 'UPDATE memory_tree_state SET active_version = $1 WHERE singleton = TRUE'
 
 async function lockActiveVersion(client: PoolClient): Promise<number | undefined> {
   const result = await client.query<{ active_version: string }>(
