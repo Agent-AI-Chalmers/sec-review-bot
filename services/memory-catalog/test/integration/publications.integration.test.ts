@@ -347,3 +347,85 @@ test('publication recovery preserves intents and attachment transactions select 
     await admin.end()
   }
 })
+
+test.each(['extraction', 'version'] as const)(
+  '%s reservations preserve concurrent intent identity and confirmed status',
+  async (kind) => {
+    // Concurrent retries must preserve the stored intent and its publication progress.
+    const databaseUrl = process.env.TEST_DATABASE_URL
+    expect.assert(databaseUrl)
+    const schema = `reservation_race_${crypto.randomUUID().replaceAll('-', '_')}`
+    await using resources = new AsyncDisposableStack()
+    const admin = new Pool({ connectionString: databaseUrl })
+    resources.defer(() => admin.end())
+    await admin.query(`create schema ${schema}`)
+    resources.defer(async () => {
+      await admin.query(`drop schema if exists ${schema} cascade`)
+    })
+    const pool = new Pool({
+      connectionString: databaseUrl,
+      options: `-c search_path=${schema},public`
+    })
+    const store = new PostgresMemoryCatalogStore('unused', pool)
+    resources.defer(() => store.close())
+    await store.initialize()
+    const extraction: ExtractionPublicationIntent = {
+      registration: {
+        extraction_id: 'race',
+        source_workflow: 'issue-review',
+        source_run_id: 'run',
+        source_unit_id: 'review',
+        execution_archive_digest: `sha256:${'d'.repeat(64)}`,
+        trajectory_reference: artifact('a'),
+        observations: []
+      },
+      summary: 'Original'
+    }
+    const version = {
+      expected_active_version: 0,
+      memory_tree_reference: artifact('b'),
+      source: {
+        kind: 'manual' as const,
+        operation_id: 'race',
+        actor: { kind: 'service' as const, id: 'operator' }
+      }
+    }
+    const expectedIntent =
+      kind === 'extraction'
+        ? extraction
+        : {
+            ...version,
+            source: { kind: version.source.kind, operation_id: version.source.operation_id }
+          }
+    const reserve = () =>
+      kind === 'extraction'
+        ? store.reserveExtractionPublication(extraction)
+        : store.reserveVersionPublication(version)
+    const results = await Promise.all(Array.from({ length: 4 }, reserve))
+    for (const result of results) {
+      expect(result.status).toBe('reserved')
+      expect(result.intent).toStrictEqual(expectedIntent)
+    }
+    if (kind === 'extraction') {
+      await store.confirmExtractionPublication(extraction)
+    } else {
+      await store.confirmVersionPublication(version)
+    }
+    const outcomes = await Promise.allSettled([
+      reserve(),
+      kind === 'extraction'
+        ? store.reserveExtractionPublication({ ...extraction, summary: 'Changed' })
+        : store.reserveVersionPublication({ ...version, expected_active_version: 1 })
+    ])
+    expect(outcomes[0]).toMatchObject({ status: 'fulfilled', value: { status: 'present' } })
+    expect(outcomes[1]).toMatchObject({ status: 'rejected' })
+    if (outcomes[1]?.status === 'rejected') {
+      expect(outcomes[1].reason).toBeInstanceOf(
+        kind === 'extraction' ? ExtractionConflictError : MemoryTreeVersionConflictError
+      )
+    }
+    const replay = await reserve()
+    expect(replay.intent).toStrictEqual(expectedIntent)
+    expect(replay.status).toBe('present')
+  }
+)

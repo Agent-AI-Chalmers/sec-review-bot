@@ -122,14 +122,11 @@ export class PostgresMemoryCatalogStore implements MemoryCatalogStore {
         intent.registration.extraction_id,
         intent.registration.trajectory_reference.digest
       ]
-      await client.query(
-        `insert into extraction_publications (extraction_id, digest, intent)
-        values ($1,$2,$3) on conflict do nothing`,
-        [...identity, intent]
-      )
       const result = await client.query<ExtractionPublication & { identical: boolean }>(
-        `select intent, status, intent=$3::jsonb as identical from extraction_publications
-         where extraction_id=$1 and digest=$2 for update`,
+        `insert into extraction_publications (extraction_id, digest, intent)
+         values ($1,$2,$3)
+         on conflict (extraction_id, digest) do select for update
+         returning intent, status, intent=$3::jsonb as identical`,
         [...identity, intent]
       )
       const row = result.rows[0]!
@@ -168,19 +165,16 @@ export class PostgresMemoryCatalogStore implements MemoryCatalogStore {
   ): Promise<VersionPublication> {
     return await inTransaction(this.#pool, async (client) => {
       const identity = versionPublicationIdentity(intent)
-      await client.query(
-        `insert into memory_version_publications
-        (source_kind, operation_id, tree_digest, trajectory_digest, intent)
-        values ($1,$2,$3,$4,$5) on conflict do nothing`,
-        [...identity, intent]
-      )
       const result = await client.query<{
         intent: AuthenticatedMemoryTreeVersionCreation
         status: VersionPublication['status']
         identical: boolean
       }>(
-        `select intent, status, intent=$5::jsonb as identical from memory_version_publications
-         where source_kind=$1 and operation_id=$2 and tree_digest=$3 and trajectory_digest=$4 for update`,
+        `insert into memory_version_publications
+         (source_kind, operation_id, tree_digest, trajectory_digest, intent)
+         values ($1,$2,$3,$4,$5)
+         on conflict (source_kind, operation_id, tree_digest, trajectory_digest) do select for update
+         returning intent, status, intent=$5::jsonb as identical`,
         [...identity, intent]
       )
       const row = result.rows[0]!
