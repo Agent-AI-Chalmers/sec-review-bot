@@ -10,6 +10,8 @@ CREATE TABLE extractions (
   created_at timestamptz NOT NULL DEFAULT clock_timestamp()
 );
 
+CREATE INDEX extractions_page_idx ON extractions (created_at, extraction_id);
+
 COMMENT ON TABLE extractions IS
   'Completed memory extractor invocations and their content-addressed trajectories.';
 COMMENT ON COLUMN extractions.execution_archive_digest IS
@@ -29,6 +31,7 @@ CREATE TABLE observations (
 COMMENT ON TABLE observations IS
   'Independent durable observations produced by completed extractions.';
 CREATE INDEX observations_extraction ON observations (extraction_id);
+CREATE INDEX observations_page_idx ON observations (created_at, observation_id);
 COMMENT ON COLUMN observations.consumed_version IS
   'NULL while pending; otherwise the immutable memory version that consumed this observation.';
 
