@@ -41,15 +41,20 @@ function linkedFile(
   selectedFile: string,
   href: string | undefined
 ): string | undefined {
-  if (!href || /^(?:[a-z]+:|#)/i.test(href)) {
+  if (!href || /^(?:[a-z][a-z0-9+.-]*:|\/\/|[?#])/i.test(href)) {
     return undefined
   }
-  const withoutQuery = decodeURIComponent(href).split(/[?#]/, 1)[0] ?? ''
-  const candidate = withoutQuery.replace(/^\.\//, '').replace(/^\//, '')
-  const directory = selectedFile.includes('/')
-    ? selectedFile.slice(0, selectedFile.lastIndexOf('/') + 1)
-    : ''
-  const parts = `${directory}${candidate}`.split('/')
+  // Literal query/fragment delimiters end the path. Encoded ones are filename characters.
+  let path: string
+  try {
+    path = decodeURIComponent(href.split(/[?#]/, 1)[0])
+  } catch {
+    return undefined
+  }
+  const directory = path.startsWith('/')
+    ? ''
+    : selectedFile.slice(0, selectedFile.lastIndexOf('/') + 1)
+  const parts = (directory + path).split('/')
   const normalized: string[] = []
   for (const part of parts) {
     if (!part || part === '.') {
@@ -71,6 +76,8 @@ export function FileWorkspace({
   selectedFile,
   onSelectFile,
   editable = false,
+  fixedPath,
+  validatePath,
   onFilesChange,
   modifiedFiles = new Set<string>(),
   fileMarkers = {},
@@ -83,6 +90,8 @@ export function FileWorkspace({
   selectedFile: string
   onSelectFile: (path: string) => void
   editable?: boolean
+  fixedPath?: string
+  validatePath?: (path: string) => string | undefined
   onFilesChange?: (files: Record<string, string>) => void
   modifiedFiles?: ReadonlySet<string>
   fileMarkers?: Readonly<Record<string, { label: string; color: string }>>
@@ -101,6 +110,7 @@ export function FileWorkspace({
     () => [...new Set([...Object.keys(files), ...Object.keys(unpreviewableFiles)])],
     [files, unpreviewableFiles]
   )
+  const fixed = selectedFile === fixedPath
   const isMarkdown = selectedFile.endsWith('.md')
   const isJson = selectedFile.endsWith('.json')
   const isJsonLines = selectedFile.endsWith('.jsonl')
@@ -132,8 +142,14 @@ export function FileWorkspace({
       setOperation(undefined)
       return
     }
-    if (!validFilePath(nextPath) || Object.hasOwn(files, nextPath)) {
-      setPathError(t('workspaceInvalidFilename'))
+    const error = validatePath?.(nextPath)
+    const conflict = paths.some(
+      (path) =>
+        !(operation === 'rename' && path === selectedFile) &&
+        (path === nextPath || path.startsWith(nextPath + '/') || nextPath.startsWith(path + '/'))
+    )
+    if (error || !validFilePath(nextPath) || conflict) {
+      setPathError(error ?? t('workspaceInvalidFilename'))
       return
     }
     const nextFiles = { ...files }
@@ -204,7 +220,7 @@ export function FileWorkspace({
                   <ActionIcon
                     variant="subtle"
                     aria-label={t('renameFile')}
-                    disabled={!selectedFile}
+                    disabled={fixed || !selectedFile}
                     onClick={() => openOperation('rename')}
                   >
                     <IconPencil size={ICON_SIZE.md} />
@@ -215,7 +231,7 @@ export function FileWorkspace({
                     variant="subtle"
                     color="red"
                     aria-label={t('deleteFile')}
-                    disabled={Object.keys(files).length <= 1}
+                    disabled={fixed || Object.keys(files).length <= 1}
                     onClick={() => setDeleteOpen(true)}
                   >
                     <IconTrash size={ICON_SIZE.md} />

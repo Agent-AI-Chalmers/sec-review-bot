@@ -68,7 +68,7 @@ export function MemoryHeader({
           <Button
             variant="default"
             leftSection={<IconEdit size={ICON_SIZE.md} />}
-            disabled={activeVersion === undefined || treeLoading}
+            disabled={activeVersion === undefined || treeLoading || busy}
             onClick={onEdit}
           >
             {t('editMemoryTree')}

@@ -77,6 +77,7 @@ test.each([
     await userEvent.click(edit)
     if (delayedLoad) {
       await waitFor(() => expect(releaseContent).toBeDefined())
+      expect(edit).toBeDisabled()
       currentVersion = 3
       const readsBefore = treeReads
       await act(async () => {

@@ -118,6 +118,18 @@ test('TypeScript memory tree builder rejects content outside the contract', asyn
   ).rejects.toThrow(/requires MEMORY.md/)
 })
 
+test('file and directory names cannot overlap in a memory tree', async () => {
+  await expect(
+    buildMemoryTreeArtifact(
+      new Map([
+        ['MEMORY.md', '# Index'],
+        ['topics/data.md', 'notes'],
+        ['topics/data.md/chapter.md', 'chapter']
+      ])
+    )
+  ).rejects.toThrow(/Invalid memory tree content path/)
+})
+
 test('TypeScript memory tree entry limit includes parent directories', async () => {
   const content = new Map<string, string>([['MEMORY.md', '# Index\n']])
   for (let index = 0; index < 4999; index += 1) {

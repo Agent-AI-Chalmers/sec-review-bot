@@ -1,6 +1,7 @@
 import { Alert, Button, Group, Modal } from '@mantine/core'
 import React from 'react'
 
+import { isMemoryContentPath } from '../../../shared/memory-tree-path.js'
 import { useMessages } from '../../shared/i18n.js'
 import { FileWorkspace } from '../workspace/FileWorkspace.js'
 
@@ -38,6 +39,9 @@ export function MemoryEditorDialog({
   )
 
   const requestClose = (): void => {
+    if (busy) {
+      return
+    }
     if (dirty) {
       setDiscardOpen(true)
     } else {
@@ -50,26 +54,33 @@ export function MemoryEditorDialog({
       <Modal
         opened
         onClose={requestClose}
+        withCloseButton={!busy}
         title={t('editMemoryTreeTitle')}
         size="calc(100vw - 64px)"
         classNames={{ body: 'file-workspace-editor-modal' }}
       >
-        <FileWorkspace
-          files={files}
-          selectedFile={selectedFile}
-          onSelectFile={setSelectedFile}
-          editable
-          onFilesChange={onFilesChange}
-          modifiedFiles={modifiedFiles}
-          className="file-workspace-editor"
-        />
+        <div inert={busy}>
+          <FileWorkspace
+            files={files}
+            selectedFile={selectedFile}
+            onSelectFile={setSelectedFile}
+            editable
+            fixedPath="MEMORY.md"
+            validatePath={(path) =>
+              isMemoryContentPath(path) ? undefined : t('memoryInvalidTopicPath')
+            }
+            onFilesChange={onFilesChange}
+            modifiedFiles={modifiedFiles}
+            className="file-workspace-editor"
+          />
+        </div>
         {error && (
           <Alert color="red" mb="md">
             {error}
           </Alert>
         )}
         <Group justify="end" className="file-workspace-editor-actions">
-          <Button variant="default" onClick={requestClose}>
+          <Button variant="default" disabled={busy} onClick={requestClose}>
             {t('cancel')}
           </Button>
           <Button loading={busy} disabled={!dirty} onClick={onCommit}>
@@ -112,7 +123,7 @@ export function MemoryRestoreDialog({
 }: {
   version: number | undefined
   busy: boolean
-  error: string
+  error: 'memoryRestoreConflict' | 'memoryRestoreFailed' | undefined
   onClose: () => void
   onConfirm: () => void
 }): React.JSX.Element {
@@ -121,23 +132,26 @@ export function MemoryRestoreDialog({
   return (
     <Modal
       opened={version !== undefined}
+      withCloseButton={!busy}
+      closeOnEscape={!busy}
+      closeOnClickOutside={!busy}
       onClose={onClose}
       title={t('restoreVersionTitle', { version: String(version ?? '') })}
       centered
     >
       {error && (
         <Alert color="red" mb="md">
-          {error}
+          {t(error)}
         </Alert>
       )}
       <Alert color="yellow" mb="md">
         {t('restoreVersionWarning', { version: String(version ?? '') })}
       </Alert>
       <Group justify="end" mt="md">
-        <Button variant="default" onClick={onClose}>
+        <Button variant="default" disabled={busy} onClick={onClose}>
           {t('cancel')}
         </Button>
-        <Button loading={busy} onClick={onConfirm}>
+        <Button loading={busy} disabled={error === 'memoryRestoreConflict'} onClick={onConfirm}>
           {t('confirmRestore')}
         </Button>
       </Group>

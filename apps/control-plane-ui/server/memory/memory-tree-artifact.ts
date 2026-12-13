@@ -4,6 +4,7 @@ import { zstdCompressSync } from 'node:zlib'
 
 import tar from 'tar-stream'
 
+import { isMemoryContentPath } from '../../shared/memory-tree-path.js'
 import { decompressRestrictedPaxArchive } from '../artifacts/tar-zstd.js'
 
 export const MEMORY_TREE_MEDIA_TYPE = 'application/tar+zstd'
@@ -29,15 +30,7 @@ export interface BuiltMemoryTreeArtifact {
 }
 
 function validateContentPath(name: string): void {
-  if (name === 'MEMORY.md') {
-    return
-  }
-  if (
-    !name.startsWith('topics/') ||
-    !name.endsWith('.md') ||
-    name.includes('\\') ||
-    name.split('/').some((part) => part === '' || part === '.' || part === '..')
-  ) {
+  if (!isMemoryContentPath(name)) {
     throw new Error(`Invalid memory tree content path: ${name}`)
   }
 }
@@ -176,10 +169,13 @@ export async function buildMemoryTreeArtifact(
   const directories = new Set<string>(['memory/topics/'])
   for (const [name] of files) {
     const parts = name.split('/').slice(0, -1)
-    let current = 'memory/'
+    let parent = ''
     for (const part of parts) {
-      current += `${part}/`
-      directories.add(current)
+      parent = parent ? `${parent}/${part}` : part
+      if (content.has(parent)) {
+        throw new Error(`Invalid memory tree content path: ${parent} is also a directory`)
+      }
+      directories.add(`memory/${parent}/`)
     }
   }
   const orderedEntries = [
