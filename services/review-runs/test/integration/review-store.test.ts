@@ -601,7 +601,10 @@ test('keyset cursors do not skip rows that share a millisecond', async () => {
       cursor
     })
     expect(secondPage).toHaveLength(1)
-    expect([firstPage[0]?.run_id, secondPage[0]?.run_id].sort()).toStrictEqual([...runIds].sort())
+    expect(firstPage[0]?.run_id).toBe(runIds[1])
+    expect(secondPage[0]?.run_id).toBe(runIds[0])
+    expect(firstPage[0]?.created_at).toBe('2026-01-01T00:00:00.111Z')
+    expect(secondPage[0]?.created_at).toBe(firstPage[0]?.created_at)
   } finally {
     await observer.end()
     await store.close()
