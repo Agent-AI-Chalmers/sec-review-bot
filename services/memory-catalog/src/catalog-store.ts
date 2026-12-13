@@ -239,85 +239,25 @@ export class PostgresMemoryCatalogStore implements MemoryCatalogStore {
       await client.query(`SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, [
         `extraction:${input.extraction_id}`
       ])
-      const selected = await client.query(
-        `SELECT 1 FROM extraction_publications
-        WHERE extraction_id = $1 AND status = 'selected' AND intent->'registration' <> $2::jsonb`,
-        [input.extraction_id, input]
-      )
-      if (selected.rows[0]) {
-        throw new ExtractionConflictError('A different extraction publication is already selected.')
+      await selectExtractionPublication(client, input)
+      const inserted = await insertOrReplayExtraction(client, input)
+      if (!inserted) {
+        return false
       }
-      const publication = await client.query<{ digest: string }>(
-        `SELECT digest FROM extraction_publications WHERE extraction_id = $1
-         AND intent->'registration' = $2::jsonb AND status IN ('present', 'selected') FOR UPDATE`,
-        [input.extraction_id, input]
-      )
-      if (!publication.rows[0]) {
-        throw new ExtractionConflictError('A confirmed extraction publication is required.')
-      }
-      await client.query(
-        `UPDATE extraction_publications SET status = 'selected'
-        WHERE extraction_id = $1 AND digest = $2`,
-        [input.extraction_id, publication.rows[0].digest]
-      )
-      const inserted = await client.query(
-        `INSERT INTO extractions (
-           extraction_id, source_workflow, source_run_id, source_unit_id,
-           execution_archive_digest, trajectory_reference
-         ) VALUES ($1, $2, $3, $4, $5, $6)
-         ON CONFLICT (extraction_id) DO NOTHING`,
-        [
-          input.extraction_id,
-          input.source_workflow,
-          input.source_run_id,
-          input.source_unit_id,
-          input.execution_archive_digest,
-          input.trajectory_reference
-        ]
-      )
-      if (inserted.rowCount === 1) {
-        for (const observation of input.observations) {
-          const insertedObservation = await client.query(
-            `INSERT INTO observations (observation_id, extraction_id, body_markdown)
-             VALUES ($1, $2, $3) ON CONFLICT (observation_id) DO NOTHING`,
-            [observation.observation_id, input.extraction_id, observation.body_markdown]
-          )
-          if (insertedObservation.rowCount !== 1) {
-            throw new ExtractionConflictError(
-              `Observation ID is already occupied: ${observation.observation_id}`
-            )
-          }
-        }
-        return true
-      }
-      const existing = await client.query<{ identical: boolean }>(
-        `SELECT source_workflow = $2 AND source_run_id = $3 AND
-                source_unit_id = $4 AND execution_archive_digest = $5 AND
-                trajectory_reference = $6::jsonb AND
-                ARRAY(
-                  SELECT jsonb_build_object('observation_id', observation_id, 'body_markdown', body_markdown)
-                  FROM observations WHERE extraction_id = $1 ORDER BY observation_id
-                ) = ARRAY(
-                  SELECT value FROM jsonb_array_elements($7::jsonb) ORDER BY value->>'observation_id'
-                ) AS identical
-         FROM extractions extraction
-         WHERE extraction.extraction_id = $1`,
-        [
-          input.extraction_id,
-          input.source_workflow,
-          input.source_run_id,
-          input.source_unit_id,
-          input.execution_archive_digest,
-          JSON.stringify(input.trajectory_reference),
-          JSON.stringify(input.observations)
-        ]
-      )
-      if (existing.rows[0]?.identical !== true) {
-        throw new ExtractionConflictError(
-          `Extraction id already exists with different content: ${input.extraction_id}`
+
+      for (const observation of input.observations) {
+        const insertedObservation = await client.query(
+          `INSERT INTO observations (observation_id, extraction_id, body_markdown)
+           VALUES ($1, $2, $3) ON CONFLICT (observation_id) DO NOTHING`,
+          [observation.observation_id, input.extraction_id, observation.body_markdown]
         )
+        if (insertedObservation.rowCount !== 1) {
+          throw new ExtractionConflictError(
+            `Observation ID is already occupied: ${observation.observation_id}`
+          )
+        }
       }
-      return false
+      return true
     })
   }
 
@@ -623,6 +563,83 @@ export class PostgresMemoryCatalogStore implements MemoryCatalogStore {
       }
     })
   }
+}
+
+async function selectExtractionPublication(
+  client: PoolClient,
+  input: ExtractionRegistration
+): Promise<void> {
+  const selected = await client.query(
+    `SELECT 1 FROM extraction_publications
+    WHERE extraction_id = $1 AND status = 'selected' AND intent->'registration' <> $2::jsonb`,
+    [input.extraction_id, input]
+  )
+  if (selected.rows[0]) {
+    throw new ExtractionConflictError('A different extraction publication is already selected.')
+  }
+  const publication = await client.query<{ digest: string }>(
+    `SELECT digest FROM extraction_publications WHERE extraction_id = $1
+     AND intent->'registration' = $2::jsonb AND status IN ('present', 'selected') FOR UPDATE`,
+    [input.extraction_id, input]
+  )
+  if (!publication.rows[0]) {
+    throw new ExtractionConflictError('A confirmed extraction publication is required.')
+  }
+  await client.query(
+    `UPDATE extraction_publications SET status = 'selected'
+    WHERE extraction_id = $1 AND digest = $2`,
+    [input.extraction_id, publication.rows[0].digest]
+  )
+}
+
+const EXTRACTION_FIELDS = [
+  'source_workflow',
+  'source_run_id',
+  'source_unit_id',
+  'execution_archive_digest',
+  'trajectory_reference'
+] as const satisfies readonly (keyof Omit<
+  ExtractionRegistration,
+  'extraction_id' | 'observations'
+>)[]
+const EXTRACTION_COLUMNS = EXTRACTION_FIELDS.join(', ')
+const EXTRACTION_PARAMS = EXTRACTION_FIELDS.map((_, index) => `$${index + 2}`).join(', ')
+
+async function insertOrReplayExtraction(
+  client: PoolClient,
+  input: ExtractionRegistration
+): Promise<boolean> {
+  const values = [input.extraction_id, ...EXTRACTION_FIELDS.map((field) => input[field])]
+  const inserted = await client.query(
+    `INSERT INTO extractions (extraction_id, ${EXTRACTION_COLUMNS})
+     VALUES ($1, ${EXTRACTION_PARAMS})
+     ON CONFLICT (extraction_id) DO NOTHING`,
+    values
+  )
+  if (inserted.rowCount === 1) {
+    return true
+  }
+
+  const observationsParam = `$${values.length + 1}`
+  const existing = await client.query<{ identical: boolean }>(
+    `SELECT (${EXTRACTION_COLUMNS}) = (${EXTRACTION_PARAMS}) AND
+            ARRAY(
+              SELECT jsonb_build_object('observation_id', observation_id, 'body_markdown', body_markdown)
+              FROM observations WHERE extraction_id = $1 ORDER BY observation_id
+            ) = ARRAY(
+              SELECT value FROM jsonb_array_elements(${observationsParam}::jsonb)
+              ORDER BY value->>'observation_id'
+            ) AS identical
+     FROM extractions extraction
+     WHERE extraction.extraction_id = $1`,
+    [...values, JSON.stringify(input.observations)]
+  )
+  if (existing.rows[0]?.identical !== true) {
+    throw new ExtractionConflictError(
+      `Extraction id already exists with different content: ${input.extraction_id}`
+    )
+  }
+  return false
 }
 
 // The operation lock serializes competing selections. Preserve the distinction between a

@@ -536,6 +536,33 @@ test('overview counts distinct units in UTC days and months even outside UTC', a
   }
 })
 
+test('extraction replay checks stored provenance even when the selected intent matches', async ({
+  catalog: { store, pool }
+}) => {
+  const intent = { registration: extraction, summary: 'Provenance check.' }
+  await store.reserveExtractionPublication(intent)
+  await store.confirmExtractionPublication(intent)
+  expect(await store.registerExtraction(extraction)).toBe(true)
+
+  await pool.query(
+    'UPDATE extractions SET source_run_id = source_unit_id, source_unit_id = source_run_id WHERE extraction_id = $1',
+    [extraction.extraction_id]
+  )
+  await expect(store.registerExtraction(extraction)).rejects.toThrow(ExtractionConflictError)
+
+  await pool.query(
+    `UPDATE extractions SET source_run_id = $2, source_unit_id = $3, trajectory_reference = $4
+     WHERE extraction_id = $1`,
+    [
+      extraction.extraction_id,
+      extraction.source_run_id,
+      extraction.source_unit_id,
+      { ...extraction.trajectory_reference, size_bytes: 99 }
+    ]
+  )
+  await expect(store.registerExtraction(extraction)).rejects.toThrow(ExtractionConflictError)
+})
+
 test('identical extraction retries compare complete observations across collations', async ({
   catalog: { store, pool }
 }) => {
