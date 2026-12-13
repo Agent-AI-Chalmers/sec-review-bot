@@ -570,7 +570,8 @@ COMMENT ON COLUMN execution_statistics.reconciliation_deadline_at IS
   'End of the observation-settling window, established when this run is first claimed. Backlog time before the first Langfuse read does not consume the window.';
 
 CREATE INDEX execution_statistics_claimable_idx
-  ON execution_statistics (status, next_attempt_at, claimed_at);
+  ON execution_statistics (next_attempt_at, run_id)
+  WHERE status IN ('pending', 'reconciling');
 
 CREATE TABLE execution_statistics_groups (
   group_id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
