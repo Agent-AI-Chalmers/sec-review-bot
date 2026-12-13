@@ -56,8 +56,8 @@ test('statistics settle only after two identical reads and persist relational gr
         output_tokens: 2,
         total_tokens: 12,
         cache_read_input_tokens: 4,
-        cache_creation_input_tokens: 0,
-        reasoning_tokens: 0
+        cache_creation_input_tokens: 3,
+        reasoning_tokens: 1
       },
       groups: [
         {
@@ -77,8 +77,8 @@ test('statistics settle only after two identical reads and persist relational gr
             output_tokens: 2,
             total_tokens: 12,
             cache_read_input_tokens: 4,
-            cache_creation_input_tokens: 0,
-            reasoning_tokens: 0
+            cache_creation_input_tokens: 3,
+            reasoning_tokens: 1
           }
         }
       ]
@@ -170,8 +170,8 @@ test('statistics settle only after two identical reads and persist relational gr
         output_tokens: 2,
         total_tokens: 12,
         cache_read_input_tokens: 4,
-        cache_creation_input_tokens: 0,
-        reasoning_tokens: 0
+        cache_creation_input_tokens: 3,
+        reasoning_tokens: 1
       },
       groups: [
         {
@@ -191,8 +191,8 @@ test('statistics settle only after two identical reads and persist relational gr
             output_tokens: 2,
             total_tokens: 12,
             cache_read_input_tokens: 4,
-            cache_creation_input_tokens: 0,
-            reasoning_tokens: 0
+            cache_creation_input_tokens: 3,
+            reasoning_tokens: 1
           }
         }
       ],
