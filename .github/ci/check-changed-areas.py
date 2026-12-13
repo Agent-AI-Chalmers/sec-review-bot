@@ -1,4 +1,5 @@
 import json
+import os
 import re
 import subprocess
 import sys
@@ -19,30 +20,19 @@ UNCOVERED = (
 )
 
 
-def parse_changed_areas(text: str) -> dict[str, list[str]]:
-    areas: dict[str, list[str]] = {}
-    current: str | None = None
-    for raw in text.splitlines():
-        line = raw.strip()
-        if not line or line.startswith("#"):
-            continue
-        area_match = re.fullmatch(r"([a-z0-9-]+):", line)
-        if area_match:
-            current = area_match.group(1)
-            areas[current] = []
-            continue
-        glob_match = re.fullmatch(
-            r"-\s*(?:'([^']+)'|\"([^\"]+)\"|([^#\s][^#]*?))", line
-        )
-        if glob_match:
-            if current is None:
-                raise AssertionError(f"a glob appears outside any area: {raw}")
-            areas[current].append(
-                next(value for value in glob_match.groups() if value).strip()
-            )
-            continue
-        raise AssertionError(f"unparsable line in changed-areas.yml: {raw}")
-    return areas
+def read_yaml(path: Path) -> dict:
+    # Use the same YAML reader as the other CI validators on the hosted runner.
+    result = subprocess.check_output(
+        [
+            "ruby",
+            "-ryaml",
+            "-rjson",
+            "-e",
+            "puts JSON.generate(YAML.safe_load_file(ARGV.fetch(0)))",
+            path,
+        ]
+    )
+    return json.loads(result)
 
 
 def glob_to_pattern(glob: str) -> re.Pattern[str]:
@@ -52,28 +42,11 @@ def glob_to_pattern(glob: str) -> re.Pattern[str]:
     escaped = escaped.replace("*", "[^/]*")
     escaped = escaped.replace("\ue000", "(?:.*/)?")
     escaped = escaped.replace("\ue001", ".*")
-    return re.compile(f"^{escaped}$")
+    return re.compile(f"^{escaped}$", re.DOTALL)
 
 
 def covers(globs: list[str], candidate: str) -> bool:
     return any(glob_to_pattern(glob).fullmatch(candidate) for glob in globs)
-
-
-def areas_referenced_by_workflow(source: str) -> set[str]:
-    return set(re.findall(r"needs\.changes\.outputs\.([a-z0-9-]+) == 'true'", source))
-
-
-def declared_change_outputs(source: str) -> set[str]:
-    block = re.search(r"^    outputs:\n((?:^      [\w-]+:.*\n)+)", source, re.MULTILINE)
-    if block is None:
-        raise AssertionError("could not find the `changes` job outputs block")
-    return set(
-        re.findall(
-            r"^      ([\w-]+): \$\{\{ steps\.filter\.outputs\.",
-            block.group(1),
-            re.MULTILINE,
-        )
-    )
 
 
 def contract_tool_directories(tracked_files: list[str]) -> list[str]:
@@ -84,19 +57,18 @@ def contract_tool_directories(tracked_files: list[str]) -> list[str]:
     )
 
 
-def contract_tool_directories_in_workflow(source: str) -> list[str]:
-    return sorted(
-        re.findall(
-            r"^\s+tools_directory:\s+(contracts/(?:\S+/tools|codegen))$",
-            source,
-            re.MULTILINE,
-        )
-    )
-
-
-def check_area_references(areas: dict[str, list[str]], workflow: str) -> None:
+def check_area_references(areas: dict[str, list[str]], jobs: dict) -> None:
     declared = set(areas)
-    referenced = areas_referenced_by_workflow(workflow)
+    referenced = set()
+    for name, job in jobs.items():
+        condition = job.get("if")
+        gates = re.findall(
+            r"needs\.changes\.outputs\.([a-z0-9-]+)\s*==\s*'true'",
+            condition if isinstance(condition, str) else "",
+        )
+        if name in areas and name not in gates:
+            raise AssertionError(f"job `{name}` must gate on its own area")
+        referenced.update(gates)
     undeclared = sorted(referenced - declared)
     unused = sorted(declared - referenced)
     if undeclared:
@@ -107,20 +79,40 @@ def check_area_references(areas: dict[str, list[str]], workflow: str) -> None:
         )
 
 
-def check_change_outputs(areas: dict[str, list[str]], workflow: str) -> None:
-    actual = sorted(declared_change_outputs(workflow))
+def check_change_outputs(areas: dict[str, list[str]], jobs: dict) -> None:
+    changes = jobs["changes"]
+    filters = [
+        step["with"]["filters"]
+        for step in changes["steps"]
+        if step.get("id") == "filter"
+    ]
+    path = FILTERS_PATH.relative_to(REPO_ROOT).as_posix()
+    if filters != [path]:
+        raise AssertionError(f"changes must read its filters from {path}")
+    outputs = changes["outputs"]
+    actual = sorted(outputs)
     expected = sorted(areas)
     if actual != expected:
         raise AssertionError(
             f"changes outputs differ: expected {expected}, got {actual}"
         )
 
+    for name, expression in outputs.items():
+        match = re.fullmatch(
+            r"\$\{\{\s*steps\.filter\.outputs\.([\w-]+)\s*\}\}", expression
+        )
+        if not match or match[1] != name:
+            raise AssertionError(f"changes output `{name}` must expose its own filter")
+
 
 def check_generated_artifacts(
-    areas: dict[str, list[str]], contract_workflow: str, tracked_files: list[str]
+    areas: dict[str, list[str]], contract_workflow: dict, tracked_files: list[str]
 ) -> None:
     tool_directories = contract_tool_directories(tracked_files)
-    workflow_directories = contract_tool_directories_in_workflow(contract_workflow)
+    matrix = contract_workflow["jobs"]["contract-tools"]["strategy"]["matrix"]
+    workflow_directories = sorted(
+        entry["tools_directory"] for entry in matrix["include"]
+    )
     if workflow_directories != tool_directories:
         raise AssertionError(
             "the contract-tools matrix must run every tracked contract tool exactly once"
@@ -176,25 +168,24 @@ def check_tracked_files(areas: dict[str, list[str]], tracked_files: list[str]) -
         )
 
 
+def git_tracked_files(root: Path) -> list[str]:
+    output = subprocess.check_output(["git", "ls-files", "-z"], cwd=root)
+    return [path for path in os.fsdecode(output).split("\0") if path]
+
+
 def main() -> int:
-    areas = parse_changed_areas(FILTERS_PATH.read_text(encoding="utf-8"))
-    workflow = WORKFLOW_PATH.read_text(encoding="utf-8")
-    tracked_files = subprocess.run(
-        ["git", "ls-files"],
-        cwd=REPO_ROOT,
-        check=True,
-        capture_output=True,
-        text=True,
-    ).stdout.splitlines()
+    areas = read_yaml(FILTERS_PATH)
+    jobs = read_yaml(WORKFLOW_PATH)["jobs"]
+    tracked_files = git_tracked_files(REPO_ROOT)
 
     checks = (
-        ("area references", lambda: check_area_references(areas, workflow)),
-        ("change outputs", lambda: check_change_outputs(areas, workflow)),
+        ("area references", lambda: check_area_references(areas, jobs)),
+        ("change outputs", lambda: check_change_outputs(areas, jobs)),
         (
             "generated artifacts",
             lambda: check_generated_artifacts(
                 areas,
-                CONTRACT_WORKFLOW_PATH.read_text(encoding="utf-8"),
+                read_yaml(CONTRACT_WORKFLOW_PATH),
                 tracked_files,
             ),
         ),

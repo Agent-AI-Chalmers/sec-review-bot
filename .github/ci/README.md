@@ -93,7 +93,9 @@ Run `python3 .github/ci/test_ci.py` from the repository root. The automation job
 
 ## Changed-Area Model
 
-CI does not run every job on every change. The `changes` job decides which areas changed, and each area job runs only when its area did.
+<!-- doc-default: ci.changes; source=.github/workflows/ci.yml -->
+
+On pull requests, the `changes` job checks file coverage before selecting which area jobs to run. An uncovered file fails CI Status even if no filter matches the pull request. Merge queue candidates run every area job.
 
 That decision lives in **`changed-areas.yml`**:
 
@@ -102,7 +104,9 @@ That decision lives in **`changed-areas.yml`**:
 - `ci.yml` reads the file **directly** (`filters: .github/ci/changed-areas.yml`);
 - each job gates on its area with `needs.changes.outputs.<area> == 'true'`.
 
-GitHub Actions requires a static `outputs:` map on the `changes` job, so the workflow restates the area names once. `check-changed-areas.py` checks that list against the model, along with facts the model cannot state about itself.
+<!-- doc-default: ci.check-area-references; source=.github/ci/check-changed-areas.py -->
+
+GitHub Actions requires a static `outputs:` map on the `changes` job. `check-changed-areas.py` verifies that each output reads the matching filter and that each job named after an area checks its own output. Multiple jobs can use the same area.
 
 ## Why the couplings are written down
 
@@ -110,8 +114,6 @@ CI cannot see a cross-package dependency in an import graph, so the couplings ar
 
 - **Shared contract.** `contracts/**` is read by every consumer of a contract family, so it is listed under `contract-tools`, `review-runs`, `github-integration`, `control-plane-ui`, and `agents`.
 - **Generated artifacts.** A contract tool renders a projection into another package, so `contract-tools` lists each one. The checker derives that set from the tools' `generated-artifacts.json` manifests, so a new projection cannot be added without wiring it up.
-
-If a path is missed, a change to it runs **no job at all**, and CI reports green. An empty-200 response once broke the client this way: the job that would have caught it was not wired to the file that changed.
 
 ## What the checker does — and does not do
 
@@ -134,13 +136,15 @@ It does not second-guess the model's own contents, since there is no rendered co
 
 ## Editing
 
-Edit `changed-areas.yml`, then run `python3 .github/ci/check-changed-areas.py`.
+<!-- doc-default: ci.changed-areas-yaml; source=.github/ci/check-changed-areas.py -->
 
-The checker runs in CI's `automation-config` job (whose filter includes `.github/ci/**`) and fails when:
+Edit `changed-areas.yml`, then run `python3 .github/ci/check-changed-areas.py`. The checker uses Ruby's standard YAML library to read the filters and workflows.
 
-- a job gates on an area the model does not declare, or the model declares an area no job uses;
-- the `changes` job's `outputs:` map does not expose exactly the model's areas;
-- a contract tool's generated artifact is not covered by the `contract-tools` area;
-- a tracked file is covered by neither an area nor the `UNCOVERED` allow-list in the checker.
+Each of these conditions fails the check.
+
+- A job uses an undeclared area, or an area has no consumers.
+- The `changes` job reads the wrong filter file, omits an area, or maps an output to a different filter.
+- The `contract-tools` area misses a generated artifact.
+- A tracked file falls outside both the area filters and the `UNCOVERED` allow-list.
 
 A tracked file the model does not cover has to be added to an area, or to `UNCOVERED` with a reason. `UNCOVERED` is a short constant (report data, binary assets, root metadata) kept beside the check, so leaving a path uncovered is a deliberate choice that shows up in review.
