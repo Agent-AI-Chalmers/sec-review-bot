@@ -52,35 +52,33 @@ async function syncPublicationStatusFromSteps(
     from_status: string
     to_status: string
   }>(
-    `
-    WITH previous AS (
-      SELECT run_id, status FROM publications
-      WHERE run_id = $1 AND connector_id = $2
-        AND status = ANY($3::text[])
-      FOR UPDATE
-    ),
-    derived AS (
-      SELECT p.run_id, p.status AS from_status,
-             CASE
-               WHEN EXISTS (SELECT 1 FROM publication_steps s
-                            WHERE s.run_id = p.run_id AND s.connector_id = p.connector_id
-                              AND s.status = 'disconnected') THEN 'disconnected'
-               WHEN EXISTS (SELECT 1 FROM publication_steps s
-                            WHERE s.run_id = p.run_id AND s.connector_id = p.connector_id
-                              AND s.status = 'uncertain') THEN 'uncertain'
-               WHEN p.status IN ('uncertain', 'disconnected') THEN 'publishing'
-               ELSE p.status
-             END AS to_status
-      FROM publications p
-      JOIN previous ON previous.run_id = p.run_id
-    )
-    UPDATE publications p
-    SET status = derived.to_status, updated_at = clock_timestamp()
-    FROM derived
-    WHERE p.run_id = derived.run_id
-      AND derived.from_status <> derived.to_status
-    RETURNING derived.from_status, p.status AS to_status
-  `,
+    `WITH previous AS (
+       SELECT run_id, status FROM publications
+       WHERE run_id = $1 AND connector_id = $2
+         AND status = ANY($3::text[])
+       FOR UPDATE
+     ),
+     derived AS (
+       SELECT p.run_id, p.status AS from_status,
+              CASE
+                WHEN EXISTS (SELECT 1 FROM publication_steps s
+                             WHERE s.run_id = p.run_id AND s.connector_id = p.connector_id
+                               AND s.status = 'disconnected') THEN 'disconnected'
+                WHEN EXISTS (SELECT 1 FROM publication_steps s
+                             WHERE s.run_id = p.run_id AND s.connector_id = p.connector_id
+                               AND s.status = 'uncertain') THEN 'uncertain'
+                WHEN p.status IN ('uncertain', 'disconnected') THEN 'publishing'
+                ELSE p.status
+              END AS to_status
+       FROM publications p
+       JOIN previous ON previous.run_id = p.run_id
+     )
+     UPDATE publications p
+     SET status = derived.to_status, updated_at = clock_timestamp()
+     FROM derived
+     WHERE p.run_id = derived.run_id
+       AND derived.from_status <> derived.to_status
+     RETURNING derived.from_status, p.status AS to_status`,
     [runId, connectorId, OWNED_PUBLICATION_STATUSES]
   )
   const changed = result.rows[0]
@@ -132,7 +130,7 @@ export class PublicationStore {
     const result = await this.pool.query(
       `UPDATE publications SET claimed_at = clock_timestamp(), updated_at = clock_timestamp()
        WHERE run_id = $1 AND connector_id = $2
-           AND status = ANY($4::text[]) AND claim_token = $3`,
+         AND status = ANY($4::text[]) AND claim_token = $3`,
       [runId, this.connectorId, token, OWNED_PUBLICATION_STATUSES]
     )
     return result.rowCount === 1
@@ -244,10 +242,11 @@ export class PublicationStore {
       // Only CONCLUDABLE_PUBLICATION_STATUSES may conclude; a refused `disconnected` axis returns
       // false, which the caller already treats as nothing committed.
       const result = await client.query<{ from_status: string }>(
-        `UPDATE publications p SET status = $4, claim_token = NULL, claimed_at = NULL, failure_code = $5,
-           failure_message = $6,
-           finished_at = CASE WHEN $4 = 'failed' THEN clock_timestamp() ELSE NULL END,
-           updated_at = clock_timestamp()
+        `UPDATE publications p
+         SET status = $4, claim_token = NULL, claimed_at = NULL,
+             failure_code = $5, failure_message = $6,
+             finished_at = CASE WHEN $4 = 'failed' THEN clock_timestamp() ELSE NULL END,
+             updated_at = clock_timestamp()
          WHERE run_id = $1 AND connector_id = $2
            AND status = ANY($7::text[]) AND claim_token = $3
          RETURNING OLD.status AS from_status`,
@@ -303,20 +302,16 @@ export class PublicationStore {
     }
     const owned = await this.withOwnedPublication(runId, token, async (client) => {
       const existing = await client.query<{ step_key: string }>(
-        `
-        SELECT step_key FROM publication_steps
-        WHERE run_id = $1 AND connector_id = $2
-        ORDER BY step_key
-      `,
+        `SELECT step_key FROM publication_steps
+         WHERE run_id = $1 AND connector_id = $2
+         ORDER BY step_key`,
         [runId, this.connectorId]
       )
       if (existing.rowCount === 0) {
         for (const stepKey of uniqueKeys) {
           await client.query(
-            `
-            INSERT INTO publication_steps (connector_id, run_id, step_key, status)
-            VALUES ($1, $2, $3, 'pending')
-          `,
+            `INSERT INTO publication_steps (connector_id, run_id, step_key, status)
+             VALUES ($1, $2, $3, 'pending')`,
             [this.connectorId, runId, stepKey]
           )
           // A step's creation is recorded like an axis' admission: `null -> pending`, so the log
@@ -328,11 +323,8 @@ export class PublicationStore {
         }
         return true
       }
-      // The stored set is the run's step set: it was fixed by the claim that created it, and every
-      // later pass over this run - a takeover after an expired lease, an operator resume - is a
-      // repeat of the same publication, not a fresh one. It must derive the same set: adding a
-      // step would publish an unrecorded side effect, while omitting one would leave stored work
-      // that this publisher never attempts and can never complete.
+      // Takeover and operator resume must preserve every original step. An added step
+      // risks a new side effect, and an omitted step can block completion.
       const persisted = existing.rows.map((row) => row.step_key).sort()
       if (JSON.stringify(persisted) !== JSON.stringify(uniqueKeys)) {
         throw new DeterministicReviewRunError(
@@ -353,13 +345,11 @@ export class PublicationStore {
         last_attempt_at: Date | null
       }
     >(
-      `
-      SELECT step_key, status, attempt_count, last_attempt_at, unresolved_recovery_count,
-             remote_object_id, remote_object_url, failure_code, failure_message
-      FROM publication_steps
-      WHERE run_id = $1 AND connector_id = $2
-      ORDER BY step_key
-    `,
+      `SELECT step_key, status, attempt_count, last_attempt_at, unresolved_recovery_count,
+              remote_object_id, remote_object_url, failure_code, failure_message
+       FROM publication_steps
+       WHERE run_id = $1 AND connector_id = $2
+       ORDER BY step_key`,
       [runId, this.connectorId]
     )
     // `last_attempt_at` is a timestamptz, which node-pg hands back as a Date; the contract
@@ -397,9 +387,6 @@ export class PublicationStore {
       const owner = await client.query(
         `SELECT 1 FROM publications
          WHERE run_id = $1 AND connector_id = $2
-           -- Ownership is the token. uncertain and disconnected describe what a step is doing,
-           -- not who may act: the publisher holding the claim must still be able to settle the
-           -- very step that put the axis in that state.
            AND status = ANY($4::text[]) AND claim_token = $3
          FOR UPDATE`,
         [runId, this.connectorId, token, OWNED_PUBLICATION_STATUSES]
@@ -420,16 +407,14 @@ export class PublicationStore {
     // reconcile the previous owner's remote effect before issuing a new one.
     return await this.withOwnedPublication(runId, token, async (client) => {
       const result = await client.query<{ from_status: PublicationStepRecord['status'] }>(
-        `
-        UPDATE publication_steps s
-        SET status = 'running', claimed_by = $3, attempt_count = s.attempt_count+1,
-            last_attempt_at = clock_timestamp(), updated_at = clock_timestamp()
-        WHERE s.run_id = $1 AND s.connector_id = $2 AND s.step_key = $4
-          AND s.attempt_count + 1 <= $5
-          AND (s.status IN ('pending', 'failed')
-            OR (s.status = 'running' AND s.claimed_by IS DISTINCT FROM $3::uuid))
-        RETURNING OLD.status AS from_status
-      `,
+        `UPDATE publication_steps s
+         SET status = 'running', claimed_by = $3, attempt_count = s.attempt_count + 1,
+             last_attempt_at = clock_timestamp(), updated_at = clock_timestamp()
+         WHERE s.run_id = $1 AND s.connector_id = $2 AND s.step_key = $4
+           AND s.attempt_count + 1 <= $5
+           AND (s.status IN ('pending', 'failed')
+             OR (s.status = 'running' AND s.claimed_by IS DISTINCT FROM $3::uuid))
+         RETURNING OLD.status AS from_status`,
         [runId, this.connectorId, token, stepKey, MAX_PUBLICATION_STEP_ATTEMPTS]
       )
       const claimed = result.rows[0]
@@ -501,17 +486,9 @@ export class PublicationStore {
     return existing.rowCount === 1
   }
 
-  /** Conclude an exhausted step after the connector has checked the remote system.
-   *
-   * `published` records the side effect the connector found: the step becomes `succeeded` with
-   * the same remote reference a live completion would have written, so the publication can still
-   * finish. `absent` records that the connector looked and found nothing; only then does the step
-   * become `terminal_failed`.
-   *
-   * Both answers are writes because both end the step, and both are fenced the same way: the
-   * caller must still own the publication and the step must still be exhausted and un-terminated.
-   * Replacing the publication token on takeover prevents the previous owner from concluding
-   * a step the new owner is reconciling; lease expiry alone does not invalidate the token. */
+  /** Record the remote check under the current claim. A confirmed side effect succeeds
+   * with its remote reference. Only confirmed absence makes the step terminal_failed.
+   * Takeover replaces the token and fences the previous owner even during reconciliation. */
   async settleExhaustedPublicationStep(
     runId: string,
     token: string,
@@ -519,28 +496,22 @@ export class PublicationStore {
     outcome: { found: true; remote: { id?: string | null; url?: string | null } } | { found: false }
   ): Promise<boolean> {
     return await this.withOwnedPublication(runId, token, async (client) => {
-      // Both answers share one guard and one parameter prefix: $1-$3 name the step and $4 is the
-      // attempt ceiling, so the two statements cannot drift apart on what "still exhausted" means.
       const exhaustedStep = `WHERE run_id = $1 AND connector_id = $2 AND step_key = $3
-              AND status = 'uncertain' AND attempt_count >= $4`
+               AND status = 'uncertain' AND attempt_count >= $4`
       const stepParams = [runId, this.connectorId, stepKey, MAX_PUBLICATION_STEP_ATTEMPTS]
       const result = outcome.found
         ? await client.query(
-            `
-            UPDATE publication_steps
-            SET status = 'succeeded', claimed_by = NULL, remote_object_id = $5,
-                remote_object_url = $6, failure_code = NULL, failure_message = NULL,
-                updated_at = clock_timestamp()
-            ${exhaustedStep}
-          `,
+            `UPDATE publication_steps
+             SET status = 'succeeded', claimed_by = NULL, remote_object_id = $5,
+                 remote_object_url = $6, failure_code = NULL, failure_message = NULL,
+                 updated_at = clock_timestamp()
+             ${exhaustedStep}`,
             [...stepParams, outcome.remote.id ?? null, outcome.remote.url ?? null]
           )
         : await client.query(
-            `
-            UPDATE publication_steps
-            SET status = 'terminal_failed', claimed_by = NULL, updated_at = clock_timestamp()
-            ${exhaustedStep}
-          `,
+            `UPDATE publication_steps
+             SET status = 'terminal_failed', claimed_by = NULL, updated_at = clock_timestamp()
+             ${exhaustedStep}`,
             stepParams
           )
       if (result.rowCount !== 1) {
@@ -565,13 +536,11 @@ export class PublicationStore {
     // record remote data after takeover or release.
     return await this.withOwnedPublication(runId, token, async (client) => {
       const result = await client.query(
-        `
-        UPDATE publication_steps s
-        SET status = 'succeeded', claimed_by = NULL,
-            remote_object_id = $4, remote_object_url = $5,
-            failure_code = NULL, failure_message = NULL, updated_at = clock_timestamp()
-        WHERE s.run_id = $1 AND s.connector_id = $2 AND s.step_key = $3 AND s.status = 'running'
-      `,
+        `UPDATE publication_steps s
+         SET status = 'succeeded', claimed_by = NULL,
+             remote_object_id = $4, remote_object_url = $5,
+             failure_code = NULL, failure_message = NULL, updated_at = clock_timestamp()
+         WHERE s.run_id = $1 AND s.connector_id = $2 AND s.step_key = $3 AND s.status = 'running'`,
         [runId, this.connectorId, stepKey, remote.id ?? null, remote.url ?? null]
       )
       if (result.rowCount !== 1) {
