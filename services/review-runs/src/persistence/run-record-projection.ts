@@ -5,6 +5,7 @@ import {
   type ExecutionStatus,
   type ObservedRun,
   type PublicationStatus,
+  type PreparationStatus,
   type ReviewRunRecord
 } from '../shapes.js'
 
@@ -45,7 +46,7 @@ export interface ReviewRunRow {
     workflow_result: unknown
   }
   publication: AxisRowColumns<PublicationStatus>
-  preparation: AxisRowColumns<'pending' | 'preparing' | 'submitted' | 'failed' | null> & {
+  preparation: AxisRowColumns<PreparationStatus | null> & {
     missing: boolean
     attempt_count: number | null
     disconnect_reason: string | null
