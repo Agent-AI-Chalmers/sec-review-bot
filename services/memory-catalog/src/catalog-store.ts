@@ -146,8 +146,10 @@ export class PostgresMemoryCatalogStore implements MemoryCatalogStore {
     intent: ExtractionPublicationIntent
   ): Promise<ExtractionPublication> {
     const result = await this.#pool.query<ExtractionPublication>(
-      `UPDATE extraction_publications SET status = CASE WHEN status = 'selected' THEN status ELSE 'present' END
-       WHERE extraction_id = $1 AND digest = $2 AND intent = $3::jsonb RETURNING intent, status`,
+      `UPDATE extraction_publications
+       SET status = CASE WHEN status = 'selected' THEN status ELSE 'present' END
+       WHERE extraction_id = $1 AND digest = $2 AND intent = $3::jsonb
+       RETURNING intent, status`,
       [intent.registration.extraction_id, intent.registration.trajectory_reference.digest, intent]
     )
     if (!result.rows[0]) {
@@ -192,9 +194,11 @@ export class PostgresMemoryCatalogStore implements MemoryCatalogStore {
     const result = await this.#pool.query<VersionPublicationRow>(
       `UPDATE memory_version_publications
        -- Both CASEs read the row before this UPDATE, so only a reserved -> present move counts.
-       SET status_changed_at = CASE WHEN status = 'reserved' THEN clock_timestamp() ELSE status_changed_at END,
+       SET status_changed_at = CASE WHEN status = 'reserved' THEN clock_timestamp()
+                                    ELSE status_changed_at END,
            status = CASE WHEN status IN ('selected', 'abandoned') THEN status ELSE 'present' END
-       WHERE source_kind = $1 AND operation_id = $2 AND tree_digest = $3 AND trajectory_digest = $4 AND intent = $5::jsonb
+       WHERE source_kind = $1 AND operation_id = $2
+         AND tree_digest = $3 AND trajectory_digest = $4 AND intent = $5::jsonb
        RETURNING intent, status`,
       [...versionPublicationIdentity(intent), intent]
     )
@@ -211,7 +215,8 @@ export class PostgresMemoryCatalogStore implements MemoryCatalogStore {
     ownerId: string
   ): Promise<VersionPublication[]> {
     const result = await this.#pool.query<VersionPublicationRow>(
-      `SELECT intent, status FROM memory_version_publications WHERE source_kind = $1 AND operation_id = $2
+      `SELECT intent, status FROM memory_version_publications
+       WHERE source_kind = $1 AND operation_id = $2
        ORDER BY (status = 'selected') DESC, created_at, tree_digest, trajectory_digest`,
       [kind, ownerId]
     )
@@ -473,7 +478,7 @@ async function selectExtractionPublication(
 ): Promise<void> {
   const selected = await client.query(
     `SELECT 1 FROM extraction_publications
-    WHERE extraction_id = $1 AND status = 'selected' AND intent->'registration' <> $2::jsonb`,
+     WHERE extraction_id = $1 AND status = 'selected' AND intent->'registration' <> $2::jsonb`,
     [input.extraction_id, input]
   )
   if (selected.rows[0]) {
@@ -489,7 +494,7 @@ async function selectExtractionPublication(
   }
   await client.query(
     `UPDATE extraction_publications SET status = 'selected'
-    WHERE extraction_id = $1 AND digest = $2`,
+     WHERE extraction_id = $1 AND digest = $2`,
     [input.extraction_id, publication.rows[0].digest]
   )
 }
@@ -526,7 +531,9 @@ async function insertOrReplayExtraction(
   const existing = await client.query<{ identical: boolean }>(
     `SELECT (${EXTRACTION_COLUMNS}) = (${EXTRACTION_PARAMS}) AND
             ARRAY(
-              SELECT jsonb_build_object('observation_id', observation_id, 'body_markdown', body_markdown)
+              SELECT jsonb_build_object(
+                'observation_id', observation_id, 'body_markdown', body_markdown
+              )
               FROM observations WHERE extraction_id = $1 ORDER BY observation_id
             ) = ARRAY(
               SELECT value FROM jsonb_array_elements(${observationsParam}::jsonb)
@@ -558,7 +565,7 @@ async function lockConfirmedVersionPublication(
 ): Promise<void> {
   const selected = await client.query(
     `SELECT 1 FROM memory_version_publications
-    WHERE operation_id = $1 AND status = 'selected' AND intent <> $2::jsonb`,
+     WHERE operation_id = $1 AND status = 'selected' AND intent <> $2::jsonb`,
     [input.source.operation_id, input]
   )
   if (selected.rows[0]) {
@@ -576,9 +583,10 @@ async function lockConfirmedVersionPublication(
     throw new PublicationAbandonedError('Version publication has been abandoned.')
   }
   const publication = await client.query(
-    `SELECT 1 FROM memory_version_publications WHERE source_kind = $1 AND operation_id = $2
-     AND tree_digest = $3 AND trajectory_digest = $4 AND intent = $5::jsonb
-     AND status IN ('present', 'selected') FOR UPDATE`,
+    `SELECT 1 FROM memory_version_publications
+     WHERE source_kind = $1 AND operation_id = $2
+       AND tree_digest = $3 AND trajectory_digest = $4 AND intent = $5::jsonb
+       AND status IN ('present', 'selected') FOR UPDATE`,
     [...versionPublicationIdentity(input), input]
   )
   if (!publication.rows[0]) {
