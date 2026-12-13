@@ -12,7 +12,6 @@ export type { ArtifactStorage, ParkedRun, PublicationStep, Run, RunEvent }
 export {
   ApiError,
   api,
-  isAbortError,
   isUnauthorizedApiError,
   throwIfUnauthorized
 } from '../../shared/api-client.js'

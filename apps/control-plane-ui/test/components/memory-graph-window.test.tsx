@@ -4,7 +4,7 @@ import { afterEach, expect, test, vi } from 'vitest'
 import { useMemoryResources } from '../../browser/features/memory/useMemoryResources.js'
 import { api } from '../../browser/shared/api-client.js'
 
-vi.mock('../../browser/shared/api-client.js', () => ({ api: vi.fn(), isAbortError: () => false }))
+vi.mock('../../browser/shared/api-client.js', () => ({ api: vi.fn() }))
 afterEach(() => vi.clearAllMocks())
 
 test.each([

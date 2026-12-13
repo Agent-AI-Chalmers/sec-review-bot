@@ -1,18 +1,19 @@
-import { ActionIcon, Alert, Group, Modal, SegmentedControl, Text, Tooltip } from '@mantine/core'
+import { ActionIcon, Alert, Button, Group, Modal, SegmentedControl, Tooltip } from '@mantine/core'
 import { IconExternalLink } from '@tabler/icons-react'
 import React from 'react'
 
 import type { MemoryTreeContentResponse } from '../../../shared/artifact-content.js'
-import { api, isAbortError, throwIfUnauthorized } from '../../shared/api-client.js'
+import { api, throwIfUnauthorized } from '../../shared/api-client.js'
 import { ICON_SIZE } from '../../shared/design.js'
 import { type Language, type Translator, useLanguage, useMessages } from '../../shared/i18n.js'
+import { useResource } from '../../shared/resource.js'
+import { ResourceLoadError } from '../../shared/ResourceLoadError.js'
+import { LoadingState } from '../../shared/StateMessage.js'
 import { DiffEditor } from '../workspace/DiffEditor.js'
 import { FileWorkspace } from '../workspace/FileWorkspace.js'
 import type { MemoryTreeVersion } from './api-types.generated.js'
 
 type ChangeKind = 'added' | 'modified' | 'deleted'
-
-type VersionRecord = MemoryTreeVersion
 
 function versionDiffTitleParts(
   version: number,
@@ -78,64 +79,96 @@ function changedFiles(
   return result
 }
 
-export function MemoryVersionDiffContent({
-  version,
-  predecessorVersion,
-  fullPage = false
+export function MemoryDiffLoadError({
+  loading,
+  reload
 }: {
+  loading: boolean
+  reload: () => Promise<void>
+}): React.JSX.Element {
+  const t = useMessages()
+  return (
+    <div className="memory-diff-state">
+      <ResourceLoadError
+        message={t('memoryDiffLoadFailed')}
+        actions={
+          <Button variant="default" loading={loading} onClick={() => void reload()}>
+            {t('retry')}
+          </Button>
+        }
+      />
+    </div>
+  )
+}
+
+interface DiffProps {
   version: number
   predecessorVersion: number | null
   fullPage?: boolean
+}
+
+export function MemoryVersionDiffContent(props: DiffProps): React.JSX.Element {
+  return <VersionDiff key={`${props.version}:${props.predecessorVersion}`} {...props} />
+}
+
+function useVersionFiles(version: number | null) {
+  return useResource(async (signal) => {
+    if (version === null) {
+      return {}
+    }
+    const content = await api<MemoryTreeContentResponse>(`/memory/versions/${version}/content`, {
+      signal
+    })
+    return content.files
+  })
+}
+
+function VersionDiff(props: DiffProps): React.JSX.Element {
+  const { version, predecessorVersion } = props
+  const t = useMessages()
+  // After a restore, the recorded parent may be older than version - 1.
+  const before = useVersionFiles(predecessorVersion)
+  const after = useVersionFiles(version)
+  React.useEffect(() => {
+    void before.reload()
+    void after.reload()
+  }, [before.reload, after.reload])
+  // A failed read on one side must not hide a later session expiry on the other.
+  throwIfUnauthorized(before.error)
+  throwIfUnauthorized(after.error)
+  if (before.error !== undefined || after.error !== undefined) {
+    const retryable = [before, after].filter((side) => side.error !== undefined && !side.loading)
+    const retry = async () => {
+      await Promise.all(retryable.map((side) => side.reload()))
+    }
+    return <MemoryDiffLoadError loading={retryable.length === 0} reload={retry} />
+  }
+  if (before.data === undefined || after.data === undefined) {
+    return (
+      <div className="memory-diff-state">
+        <LoadingState message={t('loading')} />
+      </div>
+    )
+  }
+  return <DiffWorkspace before={before.data} after={after.data} {...props} />
+}
+
+function DiffWorkspace({
+  before,
+  after,
+  version,
+  predecessorVersion,
+  fullPage
+}: DiffProps & {
+  before: Record<string, string>
+  after: Record<string, string>
 }): React.JSX.Element {
   const t = useMessages()
-  const [before, setBefore] = React.useState<Record<string, string>>({})
-  const [after, setAfter] = React.useState<Record<string, string>>({})
-  const [selectedFile, setSelectedFile] = React.useState('')
-  const [mode, setMode] = React.useState<'side-by-side' | 'unified'>('side-by-side')
-  const [error, setError] = React.useState<unknown>()
-
-  React.useEffect(() => {
-    const controller = new AbortController()
-    setBefore({})
-    setAfter({})
-    setSelectedFile('')
-    setError(undefined)
-    // Version numbers are allocation order, not ancestry. Always fetch the predecessor recorded
-    // on the version so a branch created after a restore compares against its actual parent.
-    const previous =
-      predecessorVersion === null
-        ? Promise.resolve<MemoryTreeContentResponse>({ files: {} })
-        : api<MemoryTreeContentResponse>(`/memory/versions/${predecessorVersion}/content`, {
-            signal: controller.signal
-          })
-    void Promise.all([
-      previous,
-      api<MemoryTreeContentResponse>(`/memory/versions/${version}/content`, {
-        signal: controller.signal
-      })
-    ])
-      .then(([previousBody, currentBody]) => {
-        if (controller.signal.aborted) {
-          return
-        }
-        setBefore(previousBody.files)
-        setAfter(currentBody.files)
-        const changes = changedFiles(previousBody.files, currentBody.files)
-        setSelectedFile(
-          changes.has('MEMORY.md') ? 'MEMORY.md' : ([...changes.keys()].sort()[0] ?? '')
-        )
-      })
-      .catch((failure: unknown) => {
-        if (!controller.signal.aborted && !isAbortError(failure)) {
-          setError(failure)
-        }
-      })
-    return (): void => controller.abort()
-  }, [predecessorVersion, version])
-
-  throwIfUnauthorized(error)
-
   const changes = React.useMemo(() => changedFiles(before, after), [after, before])
+  const [selectedFile, setSelectedFile] = React.useState(() =>
+    changes.has('MEMORY.md') ? 'MEMORY.md' : ([...changes.keys()].sort()[0] ?? '')
+  )
+  const [mode, setMode] = React.useState<'side-by-side' | 'unified'>('side-by-side')
   // Deleted files must remain selectable even though they no longer exist in the new archive.
   const files = React.useMemo(
     () => Object.fromEntries([...changes.keys()].map((path) => [path, after[path] ?? ''])),
@@ -162,20 +195,6 @@ export function MemoryVersionDiffContent({
       : t('versionReference', { version: String(predecessorVersion) })
   const versionLabel = t('versionReference', { version: String(version) })
 
-  if (error !== undefined) {
-    return (
-      <div className="memory-diff-state">
-        <Alert color="red">{t('memoryDiffLoadFailed')}</Alert>
-      </div>
-    )
-  }
-  if (Object.keys(after).length === 0) {
-    return (
-      <div className="memory-diff-state">
-        <Text>{t('loading')}</Text>
-      </div>
-    )
-  }
   if (changes.size === 0) {
     return (
       <div className="memory-diff-state">
@@ -239,7 +258,7 @@ export function MemoryVersionDiffViewer({
   target,
   onClose
 }: {
-  target: VersionRecord | undefined
+  target: MemoryTreeVersion | undefined
   onClose: () => void
 }): React.JSX.Element {
   return (
@@ -265,11 +284,4 @@ export function MemoryVersionDiffViewer({
       )}
     </Modal>
   )
-}
-
-export async function loadVersionRecord(
-  version: number,
-  signal?: AbortSignal
-): Promise<VersionRecord> {
-  return api<VersionRecord>(`/memory/versions/${version}`, { signal })
 }

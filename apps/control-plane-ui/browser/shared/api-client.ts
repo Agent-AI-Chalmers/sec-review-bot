@@ -15,15 +15,6 @@ export function isUnauthorizedApiError(error: unknown): error is ApiError {
   return error instanceof ApiError && error.status === 401
 }
 
-/** Fetch rejects cancellation with a DOMException, but the exception may originate in another
- * browser realm where `instanceof DOMException` is false. Match the platform error shape instead
- * so cancellation during route and component lifecycle changes never becomes resource error UI. */
-export function isAbortError(error: unknown): boolean {
-  return (
-    typeof error === 'object' && error !== null && 'name' in error && error.name === 'AbortError'
-  )
-}
-
 /** React error boundaries only catch errors thrown while rendering. Query effects therefore keep
  * the original failure in state and call this during render instead of throwing from a rejected
  * promise, which would become an unhandled rejection. */

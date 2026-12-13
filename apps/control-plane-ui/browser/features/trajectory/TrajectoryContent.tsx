@@ -1,62 +1,53 @@
+import { Button } from '@mantine/core'
 import React from 'react'
 
 import type { TrajectoryContentResponse } from '../../../shared/artifact-content.js'
-import { api, isAbortError, throwIfUnauthorized } from '../../shared/api-client.js'
+import { api, throwIfUnauthorized } from '../../shared/api-client.js'
 import { useMessages } from '../../shared/i18n.js'
-import { LatestRequestGuard } from '../../shared/latest-request.js'
+import { useResource } from '../../shared/resource.js'
 import { ResourceLoadError } from '../../shared/ResourceLoadError.js'
 import { LoadingState } from '../../shared/StateMessage.js'
-import type { TrajectoryEvent } from './trajectory-model.js'
 import type { MinimapPlacement } from './TrajectoryMinimap.js'
 import { TrajectoryTimeline } from './TrajectoryTimeline.js'
 
-export function TrajectoryContent({
-  contentHref,
-  minimapPlacement = 'viewport'
-}: {
+interface TrajectoryContentProps {
   contentHref: string
   minimapPlacement?: MinimapPlacement
-}): React.JSX.Element {
+}
+
+export function TrajectoryContent(props: TrajectoryContentProps): React.JSX.Element {
+  // Changing the address starts a new resource and clears the previous timeline's search.
+  return <RemoteTimeline key={props.contentHref} {...props} />
+}
+
+function RemoteTimeline({
+  contentHref,
+  minimapPlacement = 'viewport'
+}: TrajectoryContentProps): React.JSX.Element {
   const t = useMessages()
-  const [events, setEvents] = React.useState<TrajectoryEvent[]>([])
-  const [error, setError] = React.useState<unknown>()
-  const [loading, setLoading] = React.useState(false)
-  const requests = React.useRef(new LatestRequestGuard())
+  const { reload, data, error, loading } = useResource((signal) =>
+    api<TrajectoryContentResponse>(contentHref, { signal })
+  )
   React.useEffect(() => {
-    const request = requests.current.begin()
-    setEvents([])
-    setLoading(true)
-    setError(undefined)
-    void api<TrajectoryContentResponse>(contentHref, {
-      signal: request.signal
-    })
-      .then((body) => {
-        if (request.isCurrent()) {
-          setEvents(body.events)
-        }
-      })
-      .catch((failure: unknown) => {
-        if (request.isCurrent() && !isAbortError(failure)) {
-          setError(failure)
-        }
-      })
-      .finally(() => {
-        if (request.isCurrent()) {
-          setLoading(false)
-        }
-      })
-    return request.cancel
-  }, [contentHref])
+    void reload()
+  }, [reload])
   throwIfUnauthorized(error)
   if (error !== undefined) {
     return (
       <div className="content-load-state">
-        <ResourceLoadError message={t('trajectoryLoadFailed')} />
+        <ResourceLoadError
+          message={t('trajectoryLoadFailed')}
+          actions={
+            <Button variant="default" loading={loading} onClick={() => void reload()}>
+              {t('retry')}
+            </Button>
+          }
+        />
       </div>
     )
   }
-  if (loading) {
+  if (data === undefined) {
     return <LoadingState message={t('loading')} />
   }
-  return <TrajectoryTimeline events={events} minimapPlacement={minimapPlacement} />
+  return <TrajectoryTimeline events={data.events} minimapPlacement={minimapPlacement} />
 }

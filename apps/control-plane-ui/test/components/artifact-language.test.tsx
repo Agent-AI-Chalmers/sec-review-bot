@@ -11,6 +11,12 @@ import { renderComponent } from './render.js'
 
 afterEach(() => vi.unstubAllGlobals())
 
+test('an interrupted version comparison stops loading and displays an error', async () => {
+  vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new DOMException('interrupted', 'AbortError')))
+  renderComponent(<MemoryVersionDiffContent version={1} predecessorVersion={null} />)
+  expect(await screen.findByText(messages.en.memoryDiffLoadFailed)).toBeVisible()
+})
+
 test('switching language keeps the loaded trajectory and current search', async () => {
   const fetch = vi.fn(async () =>
     Response.json({

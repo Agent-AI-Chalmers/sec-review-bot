@@ -39,24 +39,26 @@ test('a newer resource reload aborts and supersedes the previous attempt', async
   expect(result.current.loading).toBe(false)
 })
 
-test('a failed reload retains the latest successful resource value', async () => {
-  const failure = new Error('unavailable')
-  const load = vi
-    .fn<(signal: AbortSignal) => Promise<string>>()
-    .mockResolvedValueOnce('ready')
-    .mockRejectedValueOnce(failure)
-  const { result } = renderHook(() => useResource(load))
+test.each([new Error('unavailable'), new DOMException('interrupted', 'AbortError')])(
+  'an active request that rejects with %s settles and retains the last value',
+  async (failure) => {
+    const load = vi
+      .fn<(signal: AbortSignal) => Promise<string>>()
+      .mockResolvedValueOnce('ready')
+      .mockRejectedValueOnce(failure)
+    const { result } = renderHook(() => useResource(load))
 
-  await act(async () => {
-    await result.current.reload()
-  })
-  expect(result.current.data).toBe('ready')
+    await act(async () => {
+      await result.current.reload()
+    })
+    expect(result.current.data).toBe('ready')
 
-  await act(async () => {
-    await result.current.reload()
-  })
-  await waitFor(() => expect(result.current.loading).toBe(false))
+    await act(async () => {
+      await result.current.reload()
+    })
+    await waitFor(() => expect(result.current.loading).toBe(false))
 
-  expect(result.current.data).toBe('ready')
-  expect(result.current.error).toBe(failure)
-})
+    expect(result.current.data).toBe('ready')
+    expect(result.current.error).toBe(failure)
+  }
+)

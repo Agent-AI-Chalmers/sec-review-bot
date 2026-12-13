@@ -27,8 +27,13 @@ test('the application root opens the run list', async () => {
   expect(window.location.pathname).toBe('/runs')
 })
 
-test('unknown routes preserve the URL and render a not-found page', async () => {
-  window.history.replaceState(null, '', '/unknown')
+test.each([
+  '/unknown',
+  '/memory/versions/0/tree',
+  '/memory/versions/latest/diff',
+  '/memory/versions/9007199254740992/trajectory'
+])('an invalid route preserves %s and renders a not-found page', async (path) => {
+  window.history.replaceState(null, '', path)
 
   renderComponent(
     <BrowserRouter>
@@ -39,5 +44,5 @@ test('unknown routes preserve the URL and render a not-found page', async () => 
   expect(await screen.findByRole('heading', { name: '404' })).toBeInTheDocument()
   expect(screen.getByText('The requested page does not exist.')).toBeVisible()
   expect(screen.getByRole('link', { name: 'Back to runs' })).toHaveAttribute('href', '/runs')
-  expect(window.location.pathname).toBe('/unknown')
+  expect(window.location.pathname).toBe(path)
 })
