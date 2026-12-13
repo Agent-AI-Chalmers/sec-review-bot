@@ -23,6 +23,18 @@ function check(source, dependency = {}) {
 
 test('allows package-local imports and contract tools using codegen', () => {
   assert.deepEqual(check("import './local.js'"), [])
+  assert.deepEqual(check("import '../../../services/api-v2'"), [])
+})
+
+test('smoke tests and services cannot import or depend on one another', () => {
+  const files = {
+    'smoke-tests/package.json': '{"name":"@test/smoke","devDependencies":{"@test/api":"*"}}',
+    'services/api/package.json': '{"name":"@test/api","dependencies":{"@test/smoke":"*"}}',
+    'smoke-tests/probe.ts': "import '../services/api/src/server.js'",
+    'services/api/src/main.ts': "import '@test/smoke/probe'"
+  }
+  const errors = checkBoundaries(Object.keys(files), (file) => files[file])
+  assert.deepEqual(errors.map((error) => error.split(':')[0]).sort(), Object.keys(files).sort())
 })
 
 test('rejects dependencies on another application or service regardless of version protocol', () => {
@@ -38,6 +50,8 @@ test('rejects static, type-only, re-export, dynamic, require and URL references 
     "import type { Server } from '../../../services/api/src/server.js'",
     "export * from '@test/api/internal'",
     "import('../../../services/api/src/server.js')",
+    "require('../../../services/api')",
+    "require('../../../services/api/')",
     "require('../../../services/api/src/server.ts')",
     "new URL('../../../services/api/src/server.js', import.meta.url)",
     "type Server = import('@test/api').Server",
