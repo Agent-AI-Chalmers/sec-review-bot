@@ -54,6 +54,33 @@ def test_shorter_embedded_fence_does_not_close_a_longer_fence(tmp_path):
     )
 
 
+def test_inline_backticks_and_indented_closing_examples_are_not_fences(tmp_path):
+    assert not check_pair(
+        tmp_path,
+        "```sample```\n```md\n    ```\n# Hidden\n```\n## Next\n",
+        "```示例```\n```md\n    ```\n## 隐藏\n```\n## 下节\n",
+    )
+
+
+def test_heading_level_changes_with_up_to_three_leading_spaces_are_reported(tmp_path):
+    assert check_pair(tmp_path, "   # One\n", "   ## 一\n")
+
+
+@pytest.mark.parametrize(
+    "example",
+    [
+        "- Step\n\n    ```sh\n    tool --mode old\n    ```\n",
+        "- ~~~bash\n  tool --mode old\n  ~~~\n",
+        '```shell title="example"\ntool --mode old\n```\n',
+    ],
+)
+def test_shell_commands_in_lists_and_annotated_examples_are_checked(tmp_path, example):
+    assert not check_pair(tmp_path, example, example)
+    failures = check_pair(tmp_path, example, example.replace("old", "new"))
+    assert len(failures) == 1
+    assert "shell examples differ" in failures[0]
+
+
 @pytest.mark.parametrize(
     "translated_command",
     ["", "tool --mode learning", "tool --mode reorganization --limit 2"],

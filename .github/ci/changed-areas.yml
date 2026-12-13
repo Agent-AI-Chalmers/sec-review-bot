@@ -163,6 +163,7 @@ agents:
 
 scripts:
   - '.github/actions/setup-python/**'
+  - '.github/ci/validate-pr-description.py'
   - 'scripts/**'
   # Script tests import agents and install its locked development environment.
   - 'agents/.python-version'
