@@ -4404,10 +4404,7 @@ test('a step claim is refused once another path has concluded the publication', 
 })
 
 test('a step failure records its code and message on the right fields', async () => {
-  // `failPublicationStep` binds five positional values, two of them connector-supplied strings
-  // (`error.code` and `error.message`). A reordering that swapped those two would still pass a
-  // test that only checked the step left `running`, so this pins the actual fields rather than
-  // the write happening at all.
+  // Both fields accept text, so a status assertion alone would miss swapped bindings.
   const store = await createStore()
   try {
     const runId = await createSuccessfulRun(store)
@@ -4777,9 +4774,18 @@ test('a reconciliation failure reported twice against one count spends the budge
         { retry: true }
       )
     }
-    await expect(
-      store.publications.requirePublicationStepClaim(runId, token, step)
-    ).rejects.toSatisfy(() => true)
+    // The connector may lose the first refusal. Repeating it must still request a
+    // lookup, without recording a second transition into uncertainty.
+    for (let attempt = 0; attempt < 2; attempt++) {
+      await expect(
+        store.publications.requirePublicationStepClaim(runId, token, step)
+      ).rejects.toMatchObject({ code: 'PUBLICATION_STEP_RETRY_EXHAUSTED' })
+    }
+    const transitions = (await store.queries.listEvents(runId)).filter(
+      (event) => event.step_key === step && event.to_status === 'uncertain'
+    )
+    expect(transitions).toHaveLength(1)
+    expect(transitions[0]?.from_status).toBe('failed')
     const recoveryCount = async () =>
       (await store.publications.listPublicationSteps(runId))[0]?.unresolved_recovery_count
     const report = async (expected: number) =>

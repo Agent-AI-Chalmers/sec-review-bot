@@ -41,11 +41,6 @@ const MAX_PUBLICATION_STEP_ATTEMPTS = 3
 /** Failed remote lookups that leave a step unresolved; operator resume resets this budget. */
 const MAX_PUBLICATION_STEP_UNRESOLVED_RECOVERIES = 3
 
-/** Whether the step has spent its write-attempt budget. */
-function isStepExhausted(step: PublicationStepRecord) {
-  return step.attempt_count >= MAX_PUBLICATION_STEP_ATTEMPTS
-}
-
 /** Project the strongest step state onto an owned publication: disconnected, uncertain,
  * otherwise publishing. Preserve the token so its owner can continue permitted step work.
  * Overall completion and failure are separate owner decisions.
@@ -306,6 +301,7 @@ export class PublicationStore {
       return true
     })
   }
+
   async initializePublicationSteps(
     runId: string,
     token: string,
@@ -363,17 +359,9 @@ export class PublicationStore {
       throw new Error(`Publication claim was lost before steps were initialized: ${runId}`)
     }
   }
-  async listPublicationSteps(runId: string): Promise<PublicationStepRecord[]> {
-    return await this.listPublicationStepsWith(this.pool, runId)
-  }
 
-  /** The same read on a caller-provided client, so a locked publication can be inspected and
-   * classified inside the transaction that holds the lock. */
-  private async listPublicationStepsWith(
-    client: Pick<PoolClient, 'query'>,
-    runId: string
-  ): Promise<PublicationStepRecord[]> {
-    const result = await client.query<
+  async listPublicationSteps(runId: string): Promise<PublicationStepRecord[]> {
+    const result = await this.pool.query<
       Omit<PublicationStepRecord, 'last_attempt_at'> & {
         last_attempt_at: Date | null
       }
@@ -394,6 +382,7 @@ export class PublicationStore {
       last_attempt_at: row.last_attempt_at?.toISOString() ?? null
     }))
   }
+
   /** Record one publication step transition on this connector's audit trail. */
   private async appendStepEvent(
     client: PoolClient,
@@ -439,40 +428,24 @@ export class PublicationStore {
       return await write(client)
     })
   }
+
   private async claimPublicationStep(
     runId: string,
     token: string,
     stepKey: string
   ): Promise<boolean> {
-    // A `running` step may belong to a publisher that died mid-effect. This update reclaims it
-    // under the new publication token but deliberately does NOT decide whether the side effect
-    // already happened: it cannot know. Instead it records that a new attempt started, so the
-    // caller can see `attempt_count > 1` and reconcile against the remote object before issuing
-    // another call. Assuming a reclaim means "nothing happened yet" is what would duplicate a
-    // comment or a pull request.
+    // Reclaiming a running step starts another attempt. The connector still has to
+    // reconcile the previous owner's remote effect before issuing a new one.
     return await this.withOwnedPublication(runId, token, false, async (client) => {
-      // `previous` reads the row before this UPDATE, so the event names the state the claim left.
-      const result = await client.query<{ from_status: string }>(
+      const result = await client.query<{ from_status: PublicationStepRecord['status'] }>(
         `
         UPDATE publication_steps s
         SET status = 'running', claimed_by = $3, attempt_count = s.attempt_count+1,
             last_attempt_at = clock_timestamp(), updated_at = clock_timestamp()
         WHERE s.run_id = $1 AND s.connector_id = $2 AND s.step_key = $4
-          -- Every claimable state shares one condition: the budget is checked on the effective
-          -- attempt number, which is the stored count plus the claim about to happen. Testing
-          -- the current count would let a step reach MAX+1 attempts before being refused, and
-          -- treating "pending" or a crashed "running" step as free would exempt exactly the
-          -- attempts that never reported back.
           AND s.attempt_count + 1 <= $5
-          AND (
-            s.status = 'pending'
-            -- A step left running belongs to an owner that may have died mid-effect. Only a
-            -- different token may take it over: the same owner claiming its own running step
-            -- would start a second attempt for one side effect, which is precisely what the
-            -- attempt count is supposed to make visible rather than corrupt.
-            OR (s.status = 'running' AND s.claimed_by IS DISTINCT FROM $3::uuid)
-            OR s.status = 'failed'
-          )
+          AND (s.status IN ('pending', 'failed')
+            OR (s.status = 'running' AND s.claimed_by IS DISTINCT FROM $3::uuid))
         RETURNING OLD.status AS from_status
       `,
         [runId, this.connectorId, token, stepKey, MAX_PUBLICATION_STEP_ATTEMPTS]
@@ -488,59 +461,20 @@ export class PublicationStore {
       return true
     })
   }
+
   async requirePublicationStepClaim(runId: string, token: string, stepKey: string): Promise<void> {
     if (await this.claimPublicationStep(runId, token, stepKey)) {
       return
     }
 
-    // A token that no longer owns the publication gets `not_claimable` below: there is nothing
-    // left for it to reconcile.
+    // Recheck ownership after the failed claim. Commit any uncertainty and its audit
+    // event before reporting exhaustion to the connector for remote reconciliation.
     const exhausted = await this.withOwnedPublication(runId, token, false, async (client) => {
-      const steps = await this.listPublicationStepsWith(client, runId)
-      const current = steps.find((item) => item.step_key === stepKey)
-      const needsReconciliation =
-        current !== undefined &&
-        isStepExhausted(current) &&
-        // A step that already reached a terminal outcome is not re-tested: only the live states
-        // can still be waiting for the reconciliation below.
-        (current.status === 'failed' ||
-          current.status === 'running' ||
-          current.status === 'uncertain')
-      if (needsReconciliation && current.status !== 'uncertain') {
-        const moved = await client.query(
-          `UPDATE publication_steps SET status = 'uncertain', claimed_by = NULL,
-             updated_at = clock_timestamp()
-           WHERE run_id = $1 AND connector_id = $2 AND step_key = $3
-             AND status IN ('failed', 'running') AND attempt_count >= $4`,
-          [runId, this.connectorId, stepKey, MAX_PUBLICATION_STEP_ATTEMPTS]
-        )
-        // `current` was read under the publication lock, so it is the status this UPDATE left.
-        if (moved.rowCount === 1) {
-          await this.appendStepEvent(client, runId, stepKey, {
-            fromStatus: current.status,
-            toStatus: 'uncertain'
-          })
-        }
-      }
+      const needsReconciliation = await this.markExhaustedStepUncertain(client, runId, stepKey)
       await derivePublicationStatus(client, this.connectorId, runId)
       return needsReconciliation
     })
-    // A `disconnected` step never reaches here: an operator resume returns it to `pending`, and
-    // every other route into `disconnected` parks the publication itself, which excludes it from
-    // every claim. So the only reason a step is refused below is a spent attempt budget, and
-    // reconciliation is always what is offered.
     if (exhausted) {
-      // Exhaustion alone is NOT a conclusion. A `running` step means an owner started the side
-      // effect and may have completed it on the remote system before dying, and a `failed` step's
-      // last attempt may also have taken effect before its response was lost. Both are invisible
-      // here: Review Runs cannot see GitHub, so it must not decide that nothing was published.
-      //
-      // The answer is to hand the step back for a read-only reconciliation instead of terminating
-      // it. The connector knows what its own side effect looks like (a branch, a review marker, a
-      // comment marker), so it can ask the remote whether the effect exists; only that answer may
-      // end the step as `terminal_failed`, and `settleExhaustedPublicationStep` is the single write
-      // path for it. `retry_exhausted` therefore no longer means "the step failed" — it means "no
-      // attempt is left, reconcile before concluding".
       throw new DeterministicReviewRunError(
         `Publication step ${stepKey} has no attempts left; reconcile the remote effect before concluding it.`,
         PUBLICATION_STEP_ERROR_CODES.retry_exhausted
@@ -551,6 +485,40 @@ export class PublicationStore {
       PUBLICATION_STEP_ERROR_CODES.not_claimable
     )
   }
+
+  private async markExhaustedStepUncertain(
+    client: PoolClient,
+    runId: string,
+    stepKey: string
+  ): Promise<boolean> {
+    const params = [runId, this.connectorId, stepKey, MAX_PUBLICATION_STEP_ATTEMPTS]
+    const moved = await client.query<{ from_status: 'running' | 'failed' }>(
+      `UPDATE publication_steps
+       SET status = 'uncertain', claimed_by = NULL, updated_at = clock_timestamp()
+       WHERE run_id = $1 AND connector_id = $2 AND step_key = $3
+         AND status IN ('failed', 'running') AND attempt_count >= $4
+       RETURNING OLD.status AS from_status`,
+      params
+    )
+    const transition = moved.rows[0]
+    if (transition) {
+      await this.appendStepEvent(client, runId, stepKey, {
+        fromStatus: transition.from_status,
+        toStatus: 'uncertain'
+      })
+      return true
+    }
+
+    // A repeated claim still needs reconciliation, but must not log the same transition twice.
+    const existing = await client.query(
+      `SELECT 1 FROM publication_steps
+       WHERE run_id = $1 AND connector_id = $2 AND step_key = $3
+         AND status = 'uncertain' AND attempt_count >= $4`,
+      params
+    )
+    return existing.rowCount === 1
+  }
+
   /** Conclude an exhausted step after the connector has checked the remote system.
    *
    * `published` records the side effect the connector found: the step becomes `succeeded` with
@@ -605,6 +573,7 @@ export class PublicationStore {
       return true
     })
   }
+
   async completePublicationStep(
     runId: string,
     token: string,
@@ -634,6 +603,7 @@ export class PublicationStore {
       return true
     })
   }
+
   async failPublicationStep(
     runId: string,
     token: string,
@@ -641,85 +611,77 @@ export class PublicationStore {
     error: { code?: string | null; message: string },
     options: { retry?: boolean; expectedUnresolvedRecoveryCount?: number } = {}
   ): Promise<boolean> {
-    const terminal = options.retry === false
-    const expected = options.expectedUnresolvedRecoveryCount ?? null
+    const expected = options.expectedUnresolvedRecoveryCount
     return await this.withOwnedPublication(runId, token, false, async (client) => {
-      // A reconciliation failure names the count it was reported against, the way an activity
-      // failure carries its attempt number. If the count has already moved past it, this exact
-      // failure was recorded by an earlier call whose response was lost: answer that it is
-      // recorded instead of spending the budget again. The step may have parked since, so this is
-      // decided before the status guard below, which would refuse a `disconnected` step.
-      if (expected !== null) {
-        const current = await client.query<{
-          unresolved_recovery_count: number
-        }>(
-          `SELECT unresolved_recovery_count FROM publication_steps
-           WHERE run_id = $1 AND connector_id = $2 AND step_key = $3`,
-          [runId, this.connectorId, stepKey]
+      // A lost response may be retried after the step has already parked. Check the
+      // reported count before applying the status guard so retries spend no extra budget.
+      if (expected !== undefined) {
+        const recorded = await client.query(
+          `SELECT 1 FROM publication_steps
+           WHERE run_id = $1 AND connector_id = $2 AND step_key = $3
+             AND unresolved_recovery_count > $4`,
+          [runId, this.connectorId, stepKey, expected]
         )
-        const stored = current.rows[0]?.unresolved_recovery_count
-        if (stored !== undefined && stored > expected) {
+        if (recorded.rowCount === 1) {
           return true
         }
       }
-      // Placeholders are ordered by type, not by the call's argument list: $1/$2 are the
-      // identity, $3/$4 the connector-supplied strings, $5 the status, $6 the step, $7-$9 the
-      // retry flag, the recovery budget, and the count this failure was reported against. Swapping
-      // $3 and $4 would silently store the message as the code (both are text), which no
-      // status-only assertion would catch.
-      const result = await client.query<{
-        from_status: string
-        to_status: string
-      }>(
-        `
-        UPDATE publication_steps s
-        SET status = CASE
-              WHEN s.status = 'uncertain' AND $7::boolean
-                AND s.unresolved_recovery_count+1 >= $8 THEN 'disconnected'
-              WHEN s.status = 'uncertain' AND $7::boolean THEN 'uncertain'
-              ELSE $5
-            END,
-            claimed_by = NULL,
-            unresolved_recovery_count = CASE
-              WHEN s.status = 'uncertain' AND $7::boolean
-                THEN s.unresolved_recovery_count+1
-              ELSE s.unresolved_recovery_count
-            END,
-            failure_code = $3, failure_message = $4, updated_at = clock_timestamp()
-        WHERE s.run_id = $1 AND s.connector_id = $2 AND s.step_key = $6
-          AND s.status IN ('running', 'uncertain')
-          AND ($9::integer IS NULL OR s.unresolved_recovery_count = $9)
-        RETURNING OLD.status AS from_status, NEW.status AS to_status
-      `,
-        [
-          runId,
-          this.connectorId,
-          error.code ?? null,
-          error.message,
-          terminal ? 'terminal_failed' : 'failed',
-          stepKey,
-          options.retry === true,
-          MAX_PUBLICATION_STEP_UNRESOLVED_RECOVERIES,
-          expected
-        ]
-      )
-      const moved = result.rows[0]
-      if (moved === undefined) {
+
+      const moved = await this.recordStepFailure(client, runId, stepKey, error, options)
+      if (!moved) {
         return false
       }
+
       await this.appendStepEvent(client, runId, stepKey, {
         fromStatus: moved.from_status,
         toStatus: moved.to_status,
         reasonCode: error.code ?? null
       })
-      // A reconciliation that could not reach an answer moves the step to `disconnected`; the
-      // axis reports that so the run surfaces in the operator queue instead of looking active.
-      // A terminal step failure ends only that step. Whether the publication goes on is the
-      // connector's decision: it may publish its other steps and then conclude through `complete`
-      // (refused while any step has not succeeded) or `fail`. Concluding the publication here
-      // would take the claim away from steps the connector still means to publish.
+      // A disconnected step parks the axis. Terminal failure ends only this step.
       await derivePublicationStatus(client, this.connectorId, runId)
       return true
     })
+  }
+
+  private async recordStepFailure(
+    client: PoolClient,
+    runId: string,
+    stepKey: string,
+    error: { code?: string | null; message: string },
+    options: { retry?: boolean; expectedUnresolvedRecoveryCount?: number }
+  ) {
+    // Only an explicit retry of an uncertain step spends a remote lookup attempt.
+    // An omitted retry flag records a normal failure. Explicit false ends the step.
+    const result = await client.query<{
+      from_status: PublicationStepRecord['status']
+      to_status: PublicationStepRecord['status']
+    }>(
+      `UPDATE publication_steps
+       SET failure_code = $4, failure_message = $5, claimed_by = NULL,
+           status = CASE
+             WHEN status = 'uncertain' AND $6 IS TRUE THEN
+               CASE WHEN unresolved_recovery_count + 1 >= $7 THEN 'disconnected' ELSE 'uncertain' END
+             WHEN $6 IS FALSE THEN 'terminal_failed'
+             ELSE 'failed'
+           END,
+           unresolved_recovery_count = unresolved_recovery_count +
+             CASE WHEN status = 'uncertain' AND $6 IS TRUE THEN 1 ELSE 0 END,
+           updated_at = clock_timestamp()
+       WHERE run_id = $1 AND connector_id = $2 AND step_key = $3
+         AND status IN ('running', 'uncertain')
+         AND ($8::integer IS NULL OR unresolved_recovery_count = $8)
+       RETURNING OLD.status AS from_status, NEW.status AS to_status`,
+      [
+        runId,
+        this.connectorId,
+        stepKey,
+        error.code ?? null,
+        error.message,
+        options.retry ?? null,
+        MAX_PUBLICATION_STEP_UNRESOLVED_RECOVERIES,
+        options.expectedUnresolvedRecoveryCount ?? null
+      ]
+    )
+    return result.rows[0]
   }
 }
