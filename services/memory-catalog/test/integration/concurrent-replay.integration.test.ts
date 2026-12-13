@@ -2,9 +2,8 @@
 // attempt. A client that times out and retries while its first request is still committing would
 // otherwise see 409 for an operation that actually succeeded.
 //
-// The overlap is forced, not hoped for: a second session holds the singleton row the operation
-// locks, both attempts start and block behind it, and only then is the lock released. That is the
-// window in which both attempts have already looked for a replay and found none.
+// Hold the singleton row until both attempts are waiting. A retry that checks for replay
+// before taking the lock would miss the first attempt's uncommitted operation.
 import crypto from 'node:crypto'
 import { expect, test } from 'vitest'
 
@@ -129,46 +128,50 @@ test('an overlapping retry of an automation change replays instead of conflictin
   })
 })
 
-test('an overlapping retry of a restore replays instead of conflicting', async () => {
-  await withStore(async (store, pool) => {
-    // Version 1 must exist to be restored to; it is inserted directly so the test depends only on
-    // the restore path.
-    await pool.query(
-      `insert into memory_tree_versions (
-         version, predecessor_version, memory_tree_reference, source_kind, operation_id, actor
-       ) values (1, null, $1, 'manual', 'seed', $2)`,
-      [
-        {
-          uri: 's3://sec-review/memory/trees/seed.tar.zst',
-          digest: `sha256:${'a'.repeat(64)}`,
-          media_type: 'application/zstd',
-          size_bytes: 42
-        },
+test.each([1, 2])(
+  'overlapping restores from version 2 to %i create once and replay',
+  async (target) => {
+    await withStore(async (store, pool) => {
+      await pool.query(
+        `INSERT INTO memory_tree_versions (
+           version, predecessor_version, memory_tree_reference, source_kind, operation_id, actor
+         ) VALUES (1, NULL, $1, 'manual', 'first', $2),
+                  (2, 1, $1, 'manual', 'second', $2)`,
+        [
+          {
+            uri: 's3://sec-review/memory/trees/seed.tar.zst',
+            digest: `sha256:${'a'.repeat(64)}`,
+            media_type: 'application/zstd',
+            size_bytes: 42
+          },
+          actor
+        ]
+      )
+      await pool.query('UPDATE memory_tree_state SET active_version = 2 WHERE singleton = TRUE')
+      const restore = {
+        operation_id: 'restore-1',
+        expected_active_version: 2,
+        restored_version: target,
         actor
-      ]
-    )
-    await pool.query('update memory_tree_state set active_version=1 where singleton=true')
-    const restore = {
-      operation_id: 'restore-1',
-      expected_active_version: 1,
-      restored_version: 1,
-      actor
-    }
-    const results = await overlapBehindLock(
-      pool,
-      'select 1 from memory_tree_state where singleton=true for update',
-      [() => store.restoreMemoryTree(restore), () => store.restoreMemoryTree(restore)]
-    )
-    expect(
-      results.map((result) => result.status),
-      'neither attempt may fail'
-    ).toStrictEqual(['fulfilled', 'fulfilled'])
-    const created = results.map(
-      (result) => (result as PromiseFulfilledResult<{ created: boolean }>).value.created
-    )
-    expect(created.toSorted()).toStrictEqual([false, true])
-  })
-})
+      }
+      const results = await overlapBehindLock(
+        pool,
+        'SELECT 1 FROM memory_tree_state WHERE singleton = TRUE FOR UPDATE',
+        [() => store.restoreMemoryTree(restore), () => store.restoreMemoryTree(restore)]
+      )
+      const expected = { operation_id: restore.operation_id, active_version: target }
+      expect(results).toEqual(
+        expect.arrayContaining(
+          [true, false].map((created) => ({
+            status: 'fulfilled',
+            value: { ...expected, created }
+          }))
+        )
+      )
+      expect((await store.queries.getMemoryTree()).version).toBe(target)
+    })
+  }
+)
 
 test('overlapping version commits select one candidate and replay the same immutable version', async () => {
   await withStore(async (store, pool) => {

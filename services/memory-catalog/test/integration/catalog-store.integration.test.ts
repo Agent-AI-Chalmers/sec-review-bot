@@ -194,6 +194,52 @@ test('extractions are idempotent and learning consumes observations atomically',
   ).rejects.toThrow(MemoryTreeVersionConflictError)
 })
 
+test('a restore records only a valid pointer change and rejects reuse with different intent', async ({
+  catalog: { store, pool }
+}) => {
+  const actor = { kind: 'user' as const, id: 'operator' }
+  await pool.query(
+    `INSERT INTO memory_tree_versions (
+       version, memory_tree_reference, source_kind, operation_id, actor
+     ) VALUES (1, $1, 'manual', 'first', $2), (2, $1, 'manual', 'second', $2)`,
+    [artifact('seed', 'a'), actor]
+  )
+  await pool.query('UPDATE memory_tree_state SET active_version = 2')
+  const restore = {
+    operation_id: 'restore',
+    expected_active_version: 2,
+    restored_version: 1,
+    actor
+  }
+
+  await expect(store.restoreMemoryTree({ ...restore, restored_version: 3 })).rejects.toThrow(
+    MemoryTreeVersionConflictError
+  )
+  await expect(store.restoreMemoryTree({ ...restore, expected_active_version: 1 })).rejects.toThrow(
+    MemoryTreeVersionConflictError
+  )
+  expect((await store.queries.getMemoryTree()).version).toBe(2)
+  expect((await store.restoreMemoryTree(restore)).created).toBe(true)
+
+  for (const change of [
+    { expected_active_version: 1 },
+    { restored_version: 2 },
+    { actor: { ...actor, id: 'other' } }
+  ]) {
+    await expect(store.restoreMemoryTree({ ...restore, ...change })).rejects.toThrow(
+      MemoryTreeVersionConflictError
+    )
+  }
+  expect((await store.queries.getMemoryTree()).version).toBe(1)
+  const audit = await pool.query(
+    `SELECT operation_id, expected_active_version, restored_version, actor
+     FROM memory_tree_restore_operations`
+  )
+  expect(audit.rows).toStrictEqual([
+    { operation_id: 'restore', expected_active_version: '2', restored_version: '1', actor }
+  ])
+})
+
 test('version creation and replay preserve bigint predecessors after a restore', async ({
   catalog: { store, pool }
 }) => {
