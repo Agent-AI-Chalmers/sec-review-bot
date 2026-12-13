@@ -403,8 +403,8 @@ export class PublicationStore {
     token: string,
     stepKey: string
   ): Promise<boolean> {
-    // Reclaiming a running step starts another attempt. The connector still has to
-    // reconcile the previous owner's remote effect before issuing a new one.
+    // Reusing the same token on a running step would count one remote effect as two attempts.
+    // A new owner must reconcile the previous attempt before repeating the effect.
     return await this.withOwnedPublication(runId, token, async (client) => {
       const result = await client.query<{ from_status: PublicationStepRecord['status'] }>(
         `UPDATE publication_steps s
