@@ -1,6 +1,6 @@
 import os
 import tomllib
-from dataclasses import dataclass
+from dataclasses import dataclass, fields
 from pathlib import Path
 from typing import Any
 
@@ -146,6 +146,10 @@ def _require_positive_int(mapping: dict[str, Any], key: str, *, ctx: str) -> int
     return parsed
 
 
+_DEPLOYMENT_KEYS = frozenset(field.name for field in fields(ChatDeploymentConfig)) - {
+    "deployment_name",
+    "model_id",
+} | {"name", "model"}
 _PROFILE_ADAPTER = TypeAdapter(ModelProfile)
 
 
@@ -153,9 +157,6 @@ def _deployment_profile(item: dict[str, Any], *, ctx: str) -> ModelProfile:
     raw = item.get("profile", {})
     if not isinstance(raw, dict):
         raise ValueError(f"{ctx}.profile must be a table")
-    for key in ("max_input_tokens", "max_output_tokens"):
-        if key in item:
-            raise ValueError(f"{ctx}.{key} belongs under [deployments.profile]")
     try:
         profile = _PROFILE_ADAPTER.validate_python(raw, strict=True, extra="forbid")
     except ValidationError as error:
@@ -220,6 +221,12 @@ def _build_chat_deployments_from_payload(
         if not isinstance(item, dict):
             raise ValueError(f"deployments[{index}] must be a table")
 
+        unknown = item.keys() - _DEPLOYMENT_KEYS
+        if unknown:
+            raise ValueError(
+                f"deployments[{index}] has unknown fields: {', '.join(sorted(unknown))}"
+            )
+
         deployment_name = _require_string(item, "name", ctx=f"deployments[{index}]")
         model_id = _require_string(item, "model", ctx=f"deployments[{index}]")
         _validate_supported_provider(model_id, ctx=f"deployments[{index}]")
@@ -281,10 +288,6 @@ def _build_chat_deployments_from_payload(
             raise ValueError(
                 f"deployments[{index}].thinking_budget_tokens is required when "
                 "thinking_mode is enabled for Anthropic deployments"
-            )
-        if "anthropic_effort" in item:
-            raise ValueError(
-                f"deployments[{index}]: use reasoning_effort instead of anthropic_effort"
             )
         reasoning_effort = _optional_choice(
             item,

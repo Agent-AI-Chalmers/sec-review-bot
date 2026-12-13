@@ -372,7 +372,6 @@ def test_anthropic_effort_preserves_explicit_wire_format(tmp_path: Path) -> None
 @pytest.mark.parametrize(
     ("provider", "extra", "expected"),
     [
-        ("anthropic", 'anthropic_effort = "high"', "use reasoning_effort"),
         (
             "anthropic",
             'profile.reasoning_effort_levels = ["low"]',
@@ -413,11 +412,34 @@ def test_effort_must_match_provider_and_declared_levels(
 
 
 @pytest.mark.parametrize(
+    "key", ["streamng", "model_id", "deployment_name", "max_output_tokens"]
+)
+def test_unknown_deployment_field_reports_location_without_value(
+    tmp_path: Path, key: str
+) -> None:
+    config = _base_toml().replace(
+        'name = "anthropic_strong"',
+        f'name = "anthropic_strong"\n{key} = "private-value"',
+    )
+    with (
+        patch.dict(
+            os.environ,
+            {"MODEL_PROVIDERS_CONFIG_TOML": _write_toml(tmp_path, config)},
+            clear=True,
+        ),
+        pytest.raises(ValueError) as exc,
+    ):
+        build_chat_deployments()
+    assert "deployments[1]" in str(exc.value)
+    assert key in str(exc.value)
+    assert "private-value" not in str(exc.value)
+
+
+@pytest.mark.parametrize(
     ("field", "value", "expected"),
     [
         ("thinking_mode", "sometimes", "thinking_mode must be one of"),
         ("reasoning_effort", "extreme", "reasoning_effort must be one of"),
-        ("anthropic_effort", "high", "use reasoning_effort"),
     ],
 )
 def test_deployment_config_rejects_unknown_reasoning_options(
@@ -777,8 +799,6 @@ def test_deployment_profile_overrides_native_fields_independently_of_streaming(
         ("profile.streaming = true", "profile.streaming"),
         ('profile.tool_calling = "true"', "profile.tool_calling"),
         ("profile.cache.implicit.min_tokens = false", "profile.cache"),
-        ("max_input_tokens = 100", "belongs under"),
-        ("max_output_tokens = 100", "belongs under"),
     ],
 )
 def test_invalid_deployment_profile(tmp_path: Path, fields: str, expected: str) -> None:
