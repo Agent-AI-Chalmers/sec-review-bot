@@ -96,6 +96,21 @@ test('statistics settle only after two identical reads and persist relational gr
     expect(deadline.rows[0]?.future).toBe(true)
     const second = await statistics.claimNext()
     expect.assert(second)
+    // A duplicate group fails after the old groups have been deleted. Both the previous
+    // snapshot and this claim must survive the rollback.
+    await expect(
+      statistics.recordSnapshot(
+        second,
+        {
+          ...snapshot,
+          groups: [...snapshot.groups, ...snapshot.groups]
+        },
+        0
+      )
+    ).rejects.toMatchObject({ code: '23505' })
+    const retained = (await reviewStore.queries.getExecutionStatistics([runId])).get(runId)
+    expect(retained?.groups).toHaveLength(1)
+    expect(retained?.reconciliation_status).toBe('reconciling')
     expect(await statistics.recordRateLimit(second, 0)).toBe('pending')
     const third = await statistics.claimNext()
     expect.assert(third)

@@ -18,9 +18,12 @@ interface ClaimedRow {
   execution_finished_at: string
 }
 
-// Both writes bind twelve fixed parameters followed by the same ordered token counts.
+// The summary binds twelve fixed parameters before the token counts.
 const TOKEN_COLUMNS = TOKEN_FIELDS.join(', ')
 const TOKEN_PARAMETERS = TOKEN_FIELDS.map((_, index) => `$${13 + index}`).join(', ')
+
+const GROUP_COLUMNS = `agent_name, case_id, delivery_id, agent_phase, feedback_retry_index,
+  batch_index, chunk_id, provider, model, model_call_count, usage_reported_call_count, ${TOKEN_COLUMNS}`
 
 /** Durable queue and relational snapshot for terminal execution statistics. */
 export class ExecutionStatisticsStore {
@@ -197,28 +200,26 @@ export class ExecutionStatisticsStore {
         ]
       )
       await client.query('DELETE FROM execution_statistics_groups WHERE run_id = $1', [work.runId])
-      for (const group of snapshot.groups) {
+      if (snapshot.groups.length > 0) {
+        const groups = snapshot.groups.map((group) => ({
+          agent_name: group.agentName,
+          case_id: group.caseId,
+          delivery_id: group.deliveryId,
+          agent_phase: group.agentPhase,
+          feedback_retry_index: group.feedbackRetryIndex,
+          batch_index: group.batchIndex,
+          chunk_id: group.chunkId,
+          provider: group.provider,
+          model: group.model,
+          model_call_count: group.modelCallCount,
+          usage_reported_call_count: group.usageReportedCallCount,
+          ...group.tokenUsage
+        }))
         await client.query(
-          `INSERT INTO execution_statistics_groups
-             (run_id, agent_name, case_id, delivery_id, agent_phase, feedback_retry_index, batch_index,
-              chunk_id, provider, model, model_call_count,
-              usage_reported_call_count, ${TOKEN_COLUMNS})
-           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, ${TOKEN_PARAMETERS})`,
-          [
-            work.runId,
-            group.agentName,
-            group.caseId,
-            group.deliveryId,
-            group.agentPhase,
-            group.feedbackRetryIndex,
-            group.batchIndex,
-            group.chunkId,
-            group.provider,
-            group.model,
-            group.modelCallCount,
-            group.usageReportedCallCount,
-            ...TOKEN_FIELDS.map((field) => group.tokenUsage[field])
-          ]
+          `INSERT INTO execution_statistics_groups (run_id, ${GROUP_COLUMNS})
+           SELECT $1, ${GROUP_COLUMNS}
+           FROM jsonb_populate_recordset(NULL::execution_statistics_groups, $2::jsonb)`,
+          [work.runId, JSON.stringify(groups)]
         )
       }
       return result
