@@ -1,7 +1,7 @@
 import crypto from 'node:crypto'
 import { expect, test as base } from 'vitest'
 
-import { Pool } from 'pg'
+import { Client, Pool } from 'pg'
 
 import { PostgresMemoryCatalogQueries } from '../../src/catalog-queries.js'
 
@@ -443,4 +443,95 @@ test('one extraction publishes multiple observations that paginate and consume i
   expect(overview.totals.completed_extraction_count).toBe(1)
   expect(overview.totals.extracted_unit_count).toBe(1)
   expect(overview.totals.observation_count).toBe(2)
+})
+
+test('overview counts distinct units in UTC days and months even outside UTC', async ({
+  catalog: { pool }
+}) => {
+  // The overview runs three queries concurrently on the same transaction snapshot.
+  const client = new Client({
+    connectionString: databaseUrl,
+    options: pool.options.options,
+    pipeline: true
+  })
+  await client.connect()
+  try {
+    // Keep CURRENT_TIMESTAMP fixed across all reads, even when the test crosses midnight.
+    await client.query('BEGIN')
+    await client.query("SET LOCAL TIME ZONE 'America/Los_Angeles'")
+    const queries = new PostgresMemoryCatalogQueries(client)
+    const now = (await client.query<{ now: Date }>('SELECT CURRENT_TIMESTAMP AS now')).rows[0]!.now
+    const day = (offset: number) =>
+      new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + offset))
+    const month = (offset: number) =>
+      new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + offset, 1))
+    const point = (date: Date, units = 0, observed = 0) => ({
+      period_start: date.toISOString().slice(0, 10),
+      extracted_unit_count: units,
+      units_with_observation_count: observed
+    })
+
+    expect((await queries.getCatalogOverview('all')).trend_points).toStrictEqual([point(month(0))])
+    await client.query(
+      `INSERT INTO extractions (extraction_id, source_workflow, source_run_id, source_unit_id,
+         execution_archive_digest, trajectory_reference, created_at)
+       SELECT id, 'issue-review', 'run', unit_id, 'digest', '{}'::jsonb, created_at
+       FROM (VALUES
+         ('before', 'one', $1::timestamptz - INTERVAL '1 second'),
+         ('after', 'two', $1::timestamptz),
+         ('retry', 'two', $1::timestamptz),
+         ('older', 'three', $2::timestamptz)
+       ) AS samples(id, unit_id, created_at)`,
+      [day(-1), day(-30)]
+    )
+    await client.query(`INSERT INTO observations (observation_id, extraction_id, body_markdown)
+                        VALUES ('observed', 'after', 'body')`)
+    for (const range of ['30d', '90d'] as const) {
+      const overview = await queries.getCatalogOverview(range)
+      const length = range === '30d' ? 30 : 90
+      expect(overview.trend_granularity).toBe('day')
+      expect(overview.trend_points).toHaveLength(length)
+      expect(overview.trend_points[0]).toStrictEqual(point(day(1 - length)))
+      expect(overview.trend_points.slice(-3)).toStrictEqual([
+        point(day(-2), 1),
+        point(day(-1), 1, 1),
+        point(day(0))
+      ])
+      if (range === '90d') {
+        expect(overview.trend_points.at(-31)).toStrictEqual(point(day(-30), 1))
+      }
+      expect(overview.totals).toStrictEqual({
+        completed_extraction_count: 4,
+        extracted_unit_count: 3,
+        units_with_observation_count: 1,
+        units_without_observation_count: 2,
+        observation_count: 1,
+        pending_observation_count: 1,
+        consumed_observation_count: 0
+      })
+      expect(overview.workflows).toStrictEqual([
+        {
+          source_workflow: 'issue-review',
+          extracted_unit_count: 3,
+          units_with_observation_count: 1,
+          units_without_observation_count: 2
+        }
+      ])
+    }
+    await client.query(
+      `UPDATE extractions SET created_at = CASE WHEN extraction_id = 'before'
+         THEN $1::timestamptz - INTERVAL '1 second' ELSE $1::timestamptz END`,
+      [month(-2)]
+    )
+    const monthly = await queries.getCatalogOverview('all')
+    expect(monthly.trend_granularity).toBe('month')
+    expect(monthly.trend_points).toStrictEqual([
+      point(month(-3), 1),
+      point(month(-2), 2, 1),
+      point(month(-1)),
+      point(month(0))
+    ])
+  } finally {
+    await client.end()
+  }
 })
