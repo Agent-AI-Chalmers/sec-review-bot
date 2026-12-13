@@ -489,77 +489,7 @@ export class PostgresMemoryCatalogStore implements MemoryCatalogStore {
       if (!publication.rows[0]) {
         throw new MemoryTreeVersionConflictError('A confirmed version publication is required.')
       }
-      let existing: { version: string; identical: boolean } | undefined
-      if (source.kind === 'learning') {
-        const replay = await client.query<{
-          version: string
-          identical: boolean
-        }>(
-          `select version.version,
-                  version.predecessor_version is not distinct from nullif($2, 0) and
-                  version.memory_tree_reference=$3::jsonb and
-                  version.trajectory_reference=$4::jsonb and
-                  version.maintenance_report=$6::jsonb and
-                  coalesce(array_agg(observation.observation_id order by observation.observation_id)
-                    filter (where observation.observation_id is not null), '{}')=$5::text[]
-                    as identical
-           from memory_tree_versions version
-           left join observations observation
-             on observation.consumed_version=version.version
-           where version.source_kind='learning' and version.operation_id=$1
-           group by version.version`,
-          [
-            source.operation_id,
-            input.expected_active_version,
-            JSON.stringify(input.memory_tree_reference),
-            JSON.stringify(source.trajectory_reference),
-            source.observation_ids.toSorted(),
-            JSON.stringify(source.maintenance_report)
-          ]
-        )
-        existing = replay.rows[0]
-      } else if (source.kind === 'reorganization') {
-        const replay = await client.query<{
-          version: string
-          identical: boolean
-        }>(
-          `select version.version,
-                  version.predecessor_version is not distinct from nullif($2, 0) and
-                  version.memory_tree_reference=$3::jsonb and
-                  version.trajectory_reference=$4::jsonb and
-                  version.maintenance_report=$5::jsonb
-                    as identical
-           from memory_tree_versions version
-           where version.source_kind='reorganization' and version.operation_id=$1`,
-          [
-            source.operation_id,
-            input.expected_active_version,
-            JSON.stringify(input.memory_tree_reference),
-            JSON.stringify(source.trajectory_reference),
-            JSON.stringify(source.maintenance_report)
-          ]
-        )
-        existing = replay.rows[0]
-      } else {
-        const replay = await client.query<{
-          version: string
-          identical: boolean
-        }>(
-          `select version.version,
-                  version.predecessor_version is not distinct from nullif($2, 0) and
-                  version.memory_tree_reference=$3::jsonb and
-                  version.actor=$4::jsonb as identical
-           from memory_tree_versions version
-           where version.source_kind='manual' and version.operation_id=$1`,
-          [
-            source.operation_id,
-            input.expected_active_version,
-            JSON.stringify(input.memory_tree_reference),
-            JSON.stringify(source.actor)
-          ]
-        )
-        existing = replay.rows[0]
-      }
+      const existing = await findVersionReplay(client, input)
       if (existing !== undefined) {
         if (!existing.identical) {
           throw new MemoryTreeVersionConflictError(
@@ -742,6 +672,81 @@ export class PostgresMemoryCatalogStore implements MemoryCatalogStore {
 }
 
 /** A `memory_version_publications` row as the store reads it back. */
+interface VersionReplay {
+  version: string
+  identical: boolean
+}
+
+// Check the stored version under the operation lock before applying today's automation
+// or active-version constraints. A successful retry can outlive either precondition.
+async function findVersionReplay(
+  client: PoolClient,
+  input: AuthenticatedMemoryTreeVersionCreation
+): Promise<VersionReplay | undefined> {
+  const { source } = input
+  if (source.kind === 'learning') {
+    const replay = await client.query<VersionReplay>(
+      `select version.version,
+              version.predecessor_version is not distinct from nullif($2, 0) and
+              version.memory_tree_reference=$3::jsonb and
+              version.trajectory_reference=$4::jsonb and
+              version.maintenance_report=$6::jsonb and
+              coalesce(array_agg(observation.observation_id order by observation.observation_id)
+                filter (where observation.observation_id is not null), '{}')=$5::text[]
+                as identical
+       from memory_tree_versions version
+       left join observations observation
+         on observation.consumed_version=version.version
+       where version.source_kind='learning' and version.operation_id=$1
+       group by version.version`,
+      [
+        source.operation_id,
+        input.expected_active_version,
+        JSON.stringify(input.memory_tree_reference),
+        JSON.stringify(source.trajectory_reference),
+        source.observation_ids.toSorted(),
+        JSON.stringify(source.maintenance_report)
+      ]
+    )
+    return replay.rows[0]
+  } else if (source.kind === 'reorganization') {
+    const replay = await client.query<VersionReplay>(
+      `select version.version,
+              version.predecessor_version is not distinct from nullif($2, 0) and
+              version.memory_tree_reference=$3::jsonb and
+              version.trajectory_reference=$4::jsonb and
+              version.maintenance_report=$5::jsonb
+                as identical
+       from memory_tree_versions version
+       where version.source_kind='reorganization' and version.operation_id=$1`,
+      [
+        source.operation_id,
+        input.expected_active_version,
+        JSON.stringify(input.memory_tree_reference),
+        JSON.stringify(source.trajectory_reference),
+        JSON.stringify(source.maintenance_report)
+      ]
+    )
+    return replay.rows[0]
+  } else {
+    const replay = await client.query<VersionReplay>(
+      `select version.version,
+              version.predecessor_version is not distinct from nullif($2, 0) and
+              version.memory_tree_reference=$3::jsonb and
+              version.actor=$4::jsonb as identical
+       from memory_tree_versions version
+       where version.source_kind='manual' and version.operation_id=$1`,
+      [
+        source.operation_id,
+        input.expected_active_version,
+        JSON.stringify(input.memory_tree_reference),
+        JSON.stringify(source.actor)
+      ]
+    )
+    return replay.rows[0]
+  }
+}
+
 type VersionPublicationRow = {
   intent: AuthenticatedMemoryTreeVersionCreation
   status: VersionPublication['status']
@@ -778,7 +783,9 @@ async function abandonUnselectedVersionPublications(
   return result.rows
 }
 
-function versionPublicationIdentity(input: AuthenticatedMemoryTreeVersionCreation): string[] {
+function versionPublicationIdentity(
+  input: AuthenticatedMemoryTreeVersionCreation
+): [sourceKind: string, operationId: string, treeDigest: string, trajectoryDigest: string] {
   return [
     input.source.kind,
     input.source.operation_id,
