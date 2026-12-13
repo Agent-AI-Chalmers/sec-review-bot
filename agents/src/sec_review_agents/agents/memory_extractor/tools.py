@@ -196,10 +196,10 @@ def build_trajectory_tools(trajectory_root: Path) -> list[StructuredTool]:
     ) -> dict[str, Any]:
         """Locate messages in one trajectory before reading selected evidence.
 
-        Returns previews, original seq addresses, role/source/branch labels, tool
-        call IDs and argument names, and tool-result IDs/status. Previews are
-        shortened navigation aids, not full evidence. Match requests and results
-        by tool-call ID within the same execution branch.
+        Each entry has seq, role and preview. Agent, source, name, tool calls
+        (IDs, names and argument names) and result IDs/status appear when available.
+        Match requests to results by tool-call ID. Check run_id and parent_ids
+        in read_trajectory_message before pairing ambiguous branches.
 
         Continue with next_offset until it is null when more messages are needed;
         offsets count messages, not JSONL lines or seq values. execution_status is
@@ -222,38 +222,33 @@ def build_trajectory_tools(trajectory_root: Path) -> list[StructuredTool]:
             message = event.get("message")
             if not isinstance(message, dict):
                 continue
-            messages.append(
+            item = {
+                "seq": event["seq"],
+                "role": message["role"],
+                "preview": _content_preview(message.get("content")),
+                "agent": event.get("agent"),
+                "source": event.get("source"),
+                "name": message.get("name"),
+                "tool_call_id": message.get("tool_call_id"),
+                "tool_status": message.get("status"),
+            }
+            calls = [
                 {
-                    "seq": event.get("seq"),
-                    "id": message.get("id"),
-                    "call_id": event.get("call_id"),
-                    "run_id": event.get("run_id"),
-                    "parent_ids": event.get("parent_ids", []),
-                    "agent": event.get("agent"),
-                    "source": event.get("source"),
-                    "role": message["role"],
-                    "name": message.get("name"),
-                    "preview": _content_preview(message.get("content")),
-                    "tool_calls": [
-                        {
-                            "id": call.get("id"),
-                            "name": call.get("name"),
-                            "argument_names": (
-                                list(call["args"])
-                                if isinstance(call.get("args"), dict)
-                                else []
-                            ),
-                        }
-                        for call in [
-                            *message.get("tool_calls", []),
-                            *message.get("invalid_tool_calls", []),
-                        ]
-                        if isinstance(call, dict)
-                    ],
-                    "tool_call_id": message.get("tool_call_id"),
-                    "tool_status": message.get("status"),
+                    "id": call.get("id"),
+                    "name": call.get("name"),
+                    "argument_names": (
+                        list(call["args"]) if isinstance(call.get("args"), dict) else []
+                    ),
                 }
-            )
+                for call in [
+                    *message.get("tool_calls", []),
+                    *message.get("invalid_tool_calls", []),
+                ]
+                if isinstance(call, dict)
+            ]
+            if calls:
+                item["tool_calls"] = calls
+            messages.append({k: v for k, v in item.items() if v is not None})
         next_offset = offset + len(messages)
         return {
             "ok": True,
@@ -282,7 +277,8 @@ def build_trajectory_tools(trajectory_root: Path) -> list[StructuredTool]:
         Select part first. For tool_calls, narrow to a tool_call_id and optionally
         one argument when that is all you need. tool_result reads the result
         message, not the request; its status must be considered with its body.
-        Usage accounting and provider transport metadata are omitted.
+        Use id, call_id, run_id and parent_ids here to check message identity and
+        execution ancestry. Usage accounting and provider transport metadata are omitted.
 
         The selected value is returned in value. For long text, continue with
         next_offset while keeping the same file, seq, part and selectors. A null
@@ -336,6 +332,7 @@ def build_trajectory_tools(trajectory_root: Path) -> list[StructuredTool]:
                 return {
                     "ok": True,
                     "seq": seq,
+                    "id": event["message"]["id"],
                     "part": part,
                     "value": value[offset:end] if is_text else value,
                     "role": event["message"]["role"],

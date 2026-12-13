@@ -97,6 +97,7 @@ async def test_maintainer_uses_retryable_tool_strategy(tmp_path: Path) -> None:
     """ProviderStrategy raises on validator errors; ToolStrategy returns them for retry."""
     with (
         patch.object(maintainer_agent, "create_filesystem_middleware"),
+        patch.object(maintainer_agent, "create_summarization_middleware"),
         patch.object(
             maintainer_agent, "build_agent_runtime_graph", AsyncMock()
         ) as build,
@@ -158,6 +159,7 @@ async def test_maintainer_validation_retry_budget(
 
     with (
         patch.object(maintainer_agent, "create_filesystem_middleware"),
+        patch.object(maintainer_agent, "create_summarization_middleware"),
         patch.object(maintainer_agent, "build_agent_runtime_graph", build_graph),
         patch.object(maintainer_agent, "invoke_agent_runtime_graph", invoke_graph),
     ):

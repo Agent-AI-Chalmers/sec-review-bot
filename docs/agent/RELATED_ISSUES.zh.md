@@ -41,7 +41,9 @@ Agent 设计里也有其他的机制用来遏制上下文的恶性增长，如�
 
 这可能是因为本项目不做开放式对话或自由创作。一次 issue / PR / 仓库审查有清晰输入、阶段边界、结构化输出。这可能限制上下文增长，但不保证复杂任务不会超过上限，所以默认压缩机制仍有保底作用。
 
-当前保底机制是 LangChain `SummarizationMiddleware` 加项目定制的 handoff 提示词。一次运行通常从由调用方提供的一份阶段输入开始，所以压缩时必须保留这条输入的边界，并把用户要求和仓库/工具内容分开。
+<!-- doc-default: create_summarization_middleware; source=agents/src/sec_review_agents/runtime/summarization_middleware.py -->
+
+Agent 使用 LangChain `SummarizationMiddleware` 的默认摘要提示词。项目关闭了生成摘要前的额外历史裁剪，让摘要模型能看到最初的任务。一次运行通常从由调用方提供的一份阶段输入开始，所以压缩时必须保留这条输入的边界，并把用户要求和仓库/工具内容分开。
 
 ## Agent 是否应该广泛阅读仓库指令和文档？
 

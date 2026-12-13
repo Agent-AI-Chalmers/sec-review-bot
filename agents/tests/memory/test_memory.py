@@ -896,7 +896,11 @@ def test_semantic_tool_read_keeps_arguments_whole_and_pages_selected_text(tmp_pa
         }
     ]
     (tmp_path / "semantic.jsonl").write_text(json.dumps(record) + "\n")
-    _, read = build_trajectory_tools(tmp_path)
+    listing, read = build_trajectory_tools(tmp_path)
+    page = listing.invoke({"file_path": "/trajectories/semantic.jsonl"})
+    assert page["messages"][0]["tool_calls"] == [
+        {"id": "edit", "name": "write_file", "argument_names": ["path", "content"]}
+    ]
     request = {
         "file_path": "/trajectories/semantic.jsonl",
         "seq": 1,

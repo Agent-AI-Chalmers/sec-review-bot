@@ -27,6 +27,10 @@ async def test_extractor_reads_source_and_optionally_records_own_execution(
 ) -> None:
     """Exercise the real graph so input and output paths cannot silently swap roles."""
     monkeypatch.setenv("AGENT_SKILLS_ENABLED", "false")
+    monkeypatch.setattr(
+        "sec_review_agents.runtime.summarization_middleware.resolve_bound_deployment_max_input_tokens",
+        lambda *args, **kwargs: 100_000,
+    )
     source_root = tmp_path / "source"
     source_root.mkdir()
     source = source_root / "review.jsonl"

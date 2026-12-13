@@ -144,13 +144,6 @@ async def test_agent_runtime_graph_triggers_real_summarization_middleware() -> N
     for message in result_messages:
         assert review_context not in _message_content(message)
     assert "Error generating summary" not in summary_content
-    assert "## Initial Stage Input" in summary_content
-    assert "## Key Technical Concepts" in summary_content
-    assert "## Files And Code Sections" in summary_content
-    assert "## Later User-Role Messages" in summary_content
-    assert "## Current Work" in summary_content
-    assert "## Next Step" in summary_content
-    assert "## Source Boundaries" in summary_content
     assert "same-origin" in final_text.lower()
     assert "/dashboard" in final_text
 
@@ -254,9 +247,6 @@ async def test_summary_preserves_stage_input_and_separates_file_instructions() -
             ]
         )
     )
-    assert "## Initial Stage Input" in summary_content
-    assert "## Later User-Role Messages" in summary_content
-    assert "## Source Boundaries" in summary_content
     assert "stored xss" in summary_content.lower()
     assert "html" in summary_content.lower()
     retained_context = "\n".join(
