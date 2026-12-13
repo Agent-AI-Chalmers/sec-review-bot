@@ -1,4 +1,4 @@
-import { screen, waitFor, within } from '@testing-library/react'
+import { fireEvent, screen, waitFor, within } from '@testing-library/react'
 import React from 'react'
 import { afterEach, expect, test, vi } from 'vitest'
 import { userEvent } from 'vitest/browser'
@@ -41,6 +41,27 @@ const events: TrajectoryEvent[] = [
     }
   }
 ]
+
+test('a filter round trip preserves the last expand or collapse action', () => {
+  renderComponent(<TrajectoryTimeline events={events} />)
+  const assistant = screen.getByRole('checkbox', { name: 'Assistant' })
+  const result = screen.getByRole('checkbox', { name: 'Tool result' })
+  fireEvent.click(screen.getByRole('button', { name: 'Collapse all' }))
+  fireEvent.click(assistant)
+  fireEvent.click(assistant)
+  expect(screen.getByRole('button', { name: 'Message' })).toHaveAttribute('aria-expanded', 'false')
+  expect(screen.getByRole('button', { name: /Tool calls/ })).toHaveAttribute(
+    'aria-expanded',
+    'false'
+  )
+  fireEvent.click(screen.getByRole('button', { name: 'Expand all' }))
+  fireEvent.click(result)
+  fireEvent.click(result)
+  expect(screen.getByRole('button', { name: 'Attached data' })).toHaveAttribute(
+    'aria-expanded',
+    'true'
+  )
+})
 
 test('argument rendering is decided by key, not by content heuristics', () => {
   const policyEvents: TrajectoryEvent[] = [
@@ -694,6 +715,55 @@ test('optional trajectory controls are absent without their source data', () => 
   expect(screen.queryByRole('button', { name: 'Usage details' })).not.toBeInTheDocument()
 })
 
+test('tool navigation stays in the visible timeline when a hidden Viewer has the same IDs', () => {
+  const { container } = renderComponent(
+    <>
+      <div hidden>
+        <TrajectoryTimeline events={events} />
+      </div>
+      <div data-testid="current">
+        <TrajectoryTimeline events={events} />
+      </div>
+    </>
+  )
+  const current = screen.getByTestId('current')
+  const call = current.querySelector('.trajectory-tool-calls-body > div')!
+  const result = current.querySelector('[data-trajectory-role="tool"]')!
+  const back = vi.spyOn(call, 'scrollIntoView')
+  const forward = vi.spyOn(result, 'scrollIntoView')
+  fireEvent.click(within(current).getByRole('button', { name: 'Jump to result' }))
+  fireEvent.click(within(current).getByRole('button', { name: 'Back to call' }))
+  expect(forward).toHaveBeenCalledOnce()
+  expect(back).toHaveBeenCalledOnce()
+  const ids = Array.from(container.querySelectorAll('.trajectory-timeline [id]'), (el) => el.id)
+  expect(new Set(ids).size).toBe(ids.length)
+})
+
+test('back to call reaches the parent message when its tool list is collapsed', async () => {
+  const { container } = renderComponent(<TrajectoryTimeline events={events} />)
+  const request = container.querySelector('[data-trajectory-role="assistant"]')!
+  const scroll = vi.spyOn(request, 'scrollIntoView')
+  const call = request.querySelector('.trajectory-tool-calls-body > div')!
+  fireEvent.click(screen.getByRole('button', { name: /Tool calls/ }))
+  await waitFor(() => expect(call.getClientRects()).toHaveLength(0))
+  fireEvent.click(screen.getByRole('button', { name: 'Back to call' }))
+  expect(scroll).toHaveBeenCalledOnce()
+})
+
+test('tool navigation only offers targets included by the current filters', () => {
+  renderComponent(<TrajectoryTimeline events={events} />)
+  const results = screen.getByRole('checkbox', { name: 'Tool result' })
+  fireEvent.click(results)
+  expect(screen.queryByRole('button', { name: 'Jump to result' })).toBeNull()
+  fireEvent.click(results)
+  const search = screen.getByPlaceholderText('Search messages, tools, and arguments')
+  fireEvent.change(search, { target: { value: 'replacement complete' } })
+  expect(screen.queryByRole('button', { name: 'Back to call' })).toBeNull()
+  fireEvent.change(search, { target: { value: '' } })
+  expect(screen.getByRole('button', { name: 'Back to call' })).toBeVisible()
+  expect(screen.getByRole('button', { name: 'Jump to result' })).toBeVisible()
+})
+
 test('reverse navigation follows the resolved branch and hides unresolved links', async () => {
   const parallel: TrajectoryEvent[] = ['left', 'right'].flatMap((branch, index) => [
     {
@@ -725,28 +795,32 @@ test('reverse navigation follows the resolved branch and hides unresolved links'
     message: {
       id: 'unresolved',
       role: 'tool',
-      content: 'Unknown',
+      content: 'Unresolved outcome',
       tool_call_id: 'missing'
     }
   })
   const { container } = renderComponent(<TrajectoryTimeline events={parallel} />)
   const left = container.querySelector(
-    '#trajectory-left-request .trajectory-tool-calls-body > div'
+    '[data-trajectory-agent="left"] .trajectory-tool-calls-body > div'
   )!
   const right = container.querySelector(
-    '#trajectory-right-request .trajectory-tool-calls-body > div'
+    '[data-trajectory-agent="right"] .trajectory-tool-calls-body > div'
   )!
   expect(left.id).not.toBe(right.id)
   const leftScroll = vi.fn()
   const rightScroll = vi.fn()
   Object.defineProperty(left, 'scrollIntoView', { value: leftScroll })
   Object.defineProperty(right, 'scrollIntoView', { value: rightScroll })
-  const result = container.querySelector<HTMLElement>('#trajectory-right-result')!
+  const result = container.querySelector<HTMLElement>(
+    '[data-trajectory-agent="right"][data-trajectory-role="tool"]'
+  )!
   await userEvent.setup().click(within(result).getByRole('button', { name: /back to call/i }))
   expect(rightScroll).toHaveBeenCalledOnce()
   expect(leftScroll).not.toHaveBeenCalled()
   expect(
-    within(container.querySelector<HTMLElement>('#trajectory-unresolved')!).queryByRole('button', {
+    within(
+      screen.getByText('Unresolved outcome').closest<HTMLElement>('.trajectory-message')!
+    ).queryByRole('button', {
       name: /back to call/i
     })
   ).not.toBeInTheDocument()

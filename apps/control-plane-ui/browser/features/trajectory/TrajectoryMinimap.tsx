@@ -13,7 +13,11 @@ import {
   type MinimapSegment
 } from './trajectory-minimap.js'
 import type { TrajectoryMessageView } from './trajectory-model.js'
-import { messageKey, scrollToTrajectoryElement } from './trajectory-navigation.js'
+import {
+  messageKey,
+  scrollToTrajectoryElement,
+  type TimelineAnchors
+} from './trajectory-navigation.js'
 import { rolePresentation } from './trajectory-roles.js'
 
 export type MinimapPlacement = 'viewport' | 'container'
@@ -61,11 +65,13 @@ export function TrajectoryMinimap({
   messages,
   timelineRef,
   timelineId,
+  anchors,
   placement
 }: {
   messages: TrajectoryMessageView[]
   timelineRef: React.RefObject<HTMLDivElement | null>
   timelineId: string
+  anchors: TimelineAnchors
   placement: MinimapPlacement
 }): React.JSX.Element {
   const t = useMessages()
@@ -204,7 +210,10 @@ export function TrajectoryMinimap({
     // The rail is a direct ordering control: jump instantly and let the scroll
     // listener derive the current message. A smooth scroll would keep firing
     // scroll events while a second key press still uses the old index.
-    scrollToTrajectoryElement(`trajectory-${message.id}`, 'auto')
+    const target = anchors.messages.get(message.id)
+    if (target) {
+      scrollToTrajectoryElement(target, 'auto')
+    }
   }
 
   return (

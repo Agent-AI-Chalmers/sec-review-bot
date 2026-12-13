@@ -6,7 +6,11 @@ import { ICON_SIZE } from '../../shared/design.js'
 import { useMessages } from '../../shared/i18n.js'
 import { TokenUsagePopover } from './TokenUsagePopover.js'
 import type { TrajectoryMessageView } from './trajectory-model.js'
-import { messageKey, scrollToTrajectoryElement } from './trajectory-navigation.js'
+import {
+  messageKey,
+  scrollToTrajectoryElement,
+  type TimelineAnchors
+} from './trajectory-navigation.js'
 import { rolePresentation } from './trajectory-roles.js'
 import { TrajectorySection } from './TrajectorySection.js'
 import { HighlightText } from './TrajectoryText.js'
@@ -14,10 +18,12 @@ import { TrajectoryToolCalls } from './TrajectoryToolCalls.js'
 
 export function TrajectoryMessage({
   message,
+  anchors,
   force,
   query
 }: {
   message: TrajectoryMessageView
+  anchors: TimelineAnchors
   force: number
   query: string
 }): React.JSX.Element {
@@ -28,15 +34,11 @@ export function TrajectoryMessage({
     [message.agent, message.source, message.role === 'assistant' ? modelLabel : message.name]
       .filter(Boolean)
       .join(' · ') || undefined
-  const jumpToCall = (): void => {
-    if (!message.requestAnchorId) {
-      return
-    }
-    scrollToTrajectoryElement(message.requestAnchorId)
-  }
+  const request = message.requestAnchorId && anchors.calls.get(message.requestAnchorId)
+  const original = message.repeatedSystemId && anchors.messages.get(message.repeatedSystemId)
   return (
     <Paper
-      id={`trajectory-${message.id}`}
+      id={anchors.messages.get(message.id)}
       data-trajectory-message-key={messageKey(message)}
       data-trajectory-role={message.role}
       data-trajectory-agent={message.agent}
@@ -64,15 +66,15 @@ export function TrajectoryMessage({
             </Badge>
           )}
         </Group>
-        {(message.requestAnchorId || message.usage) && (
+        {(request || message.usage) && (
           <Group gap="xs" wrap="wrap">
-            {message.requestAnchorId && (
+            {request && (
               <Button
                 variant="subtle"
                 size="compact-xs"
                 data-trajectory-action="back-to-call"
                 leftSection={<IconArrowUp size={ICON_SIZE.sm} />}
-                onClick={jumpToCall}
+                onClick={() => scrollToTrajectoryElement(request)}
               >
                 {t('trajectoryJumpCall')}
               </Button>
@@ -96,16 +98,16 @@ export function TrajectoryMessage({
             query={query}
           />
         )}
-        {message.repeatedSystemId && (
+        {original && (
           <Button
             variant="subtle"
             size="compact-xs"
-            onClick={() => scrollToTrajectoryElement(`trajectory-${message.repeatedSystemId}`)}
+            onClick={() => scrollToTrajectoryElement(original)}
           >
             {t('trajectoryRepeatedSystem')}
           </Button>
         )}
-        {message.content && !message.repeatedSystemId && (
+        {message.content && !original && (
           <TrajectorySection
             kind={message.role === 'tool' ? 'result' : 'message'}
             title={message.role === 'tool' ? t('trajectoryResult') : t('trajectoryContent')}
@@ -123,7 +125,12 @@ export function TrajectoryMessage({
           </TrajectorySection>
         )}
         {message.toolCalls.length > 0 && (
-          <TrajectoryToolCalls calls={message.toolCalls} force={force} query={query} />
+          <TrajectoryToolCalls
+            calls={message.toolCalls}
+            anchors={anchors}
+            force={force}
+            query={query}
+          />
         )}
         {message.artifact !== undefined && message.artifact !== null && (
           <TrajectorySection
