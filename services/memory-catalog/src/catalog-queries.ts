@@ -6,7 +6,6 @@ import type {
   MaintenanceReport,
   CatalogOverview,
   ExtractionList,
-  ExtractionObservation,
   ExtractionRecord,
   MemoryTreeAutomation,
   MemoryTree,
@@ -61,6 +60,26 @@ interface CatalogCursor {
   rowId: string
 }
 
+type ExtractionRow = Omit<ExtractionRecord, 'created_at'> & { created_at: Date }
+
+const EXTRACTION_COLUMNS = `extraction.extraction_id, extraction.source_workflow,
+  extraction.source_run_id, extraction.source_unit_id,
+  extraction.execution_archive_digest, extraction.trajectory_reference,
+  coalesce((select jsonb_agg(jsonb_build_object('observation_id', observation_id,
+    'body_markdown', body_markdown) order by observation_id)
+    from observations where extraction_id=extraction.extraction_id), '[]'::jsonb) as observations,
+  extraction.created_at`
+
+const VERSION_SELECT = `select version.version, version.predecessor_version, version.source_kind,
+       version.operation_id, version.trajectory_reference,
+       version.maintenance_report, version.actor,
+       coalesce(array_agg(observation.observation_id order by observation.observation_id)
+         filter (where observation.observation_id is not null), '{}') as observation_ids,
+       version.memory_tree_reference, version.created_at
+from memory_tree_versions version
+left join observations observation
+  on observation.consumed_version=version.version`
+
 interface VersionRow {
   version: string
   predecessor_version: string | null
@@ -111,40 +130,14 @@ export class PostgresMemoryCatalogQueries implements MemoryCatalogQueries {
   constructor(private readonly pool: Pick<Pool, 'query'>) {}
 
   async getExtraction(extractionId: string): Promise<ExtractionRecord | undefined> {
-    const result = await this.pool.query<{
-      extraction_id: string
-      source_workflow: string
-      source_run_id: string
-      source_unit_id: string
-      execution_archive_digest: string
-      trajectory_reference: ArtifactReference
-      observations: ExtractionObservation[]
-      created_at: Date
-    }>(
-      `select extraction.extraction_id, extraction.source_workflow,
-              extraction.source_run_id, extraction.source_unit_id,
-              extraction.execution_archive_digest, extraction.trajectory_reference,
-              coalesce((select jsonb_agg(jsonb_build_object('observation_id', observation_id,
-                'body_markdown', body_markdown) order by observation_id)
-                from observations where extraction_id=extraction.extraction_id), '[]'::jsonb) as observations,
-              extraction.created_at
+    const result = await this.pool.query<ExtractionRow>(
+      `select ${EXTRACTION_COLUMNS}
        from extractions extraction
        where extraction.extraction_id=$1`,
       [extractionId]
     )
     const row = result.rows[0]
-    return row
-      ? {
-          extraction_id: row.extraction_id,
-          source_workflow: row.source_workflow,
-          source_run_id: row.source_run_id,
-          source_unit_id: row.source_unit_id,
-          execution_archive_digest: row.execution_archive_digest,
-          trajectory_reference: row.trajectory_reference,
-          observations: row.observations,
-          created_at: row.created_at.toISOString()
-        }
-      : undefined
+    return row ? projectExtraction(row) : undefined
   }
 
   async listExtractions(
@@ -153,24 +146,8 @@ export class PostgresMemoryCatalogQueries implements MemoryCatalogQueries {
     filters: ExtractionListFilters
   ): Promise<ExtractionList> {
     const cursor = decodeCursor(cursorValue)
-    const result = await this.pool.query<{
-      extraction_id: string
-      source_workflow: string
-      source_run_id: string
-      source_unit_id: string
-      execution_archive_digest: string
-      trajectory_reference: ArtifactReference
-      observations: ExtractionObservation[]
-      created_at: Date
-      cursor_created_at: string
-    }>(
-      `select extraction.extraction_id, extraction.source_workflow,
-              extraction.source_run_id, extraction.source_unit_id,
-              extraction.execution_archive_digest, extraction.trajectory_reference,
-              coalesce((select jsonb_agg(jsonb_build_object('observation_id', observation_id,
-                'body_markdown', body_markdown) order by observation_id)
-                from observations where extraction_id=extraction.extraction_id), '[]'::jsonb) as observations,
-              extraction.created_at, extraction.created_at::text as cursor_created_at
+    const result = await this.pool.query<ExtractionRow & { cursor_created_at: string }>(
+      `select ${EXTRACTION_COLUMNS}, extraction.created_at::text as cursor_created_at
        from extractions extraction
        where ($1::timestamptz is null or
                 (extraction.created_at, extraction.extraction_id) < ($1, $2))
@@ -466,15 +443,7 @@ export class PostgresMemoryCatalogQueries implements MemoryCatalogQueries {
 
   async getMemoryTreeVersion(version: number): Promise<MemoryTreeVersion | undefined> {
     const result = await this.pool.query<VersionRow>(
-      `select version.version, version.predecessor_version, version.source_kind,
-              version.operation_id, version.trajectory_reference,
-              version.maintenance_report, version.actor,
-              coalesce(array_agg(observation.observation_id order by observation.observation_id)
-                filter (where observation.observation_id is not null), '{}') as observation_ids,
-              version.memory_tree_reference, version.created_at
-       from memory_tree_versions version
-       left join observations observation
-         on observation.consumed_version=version.version
+      `${VERSION_SELECT}
        where version.version=$1
        group by version.version`,
       [version]
@@ -488,15 +457,7 @@ export class PostgresMemoryCatalogQueries implements MemoryCatalogQueries {
     limit: number
   ): Promise<MemoryTreeVersionList> {
     const result = await this.pool.query<VersionRow>(
-      `select version.version, version.predecessor_version, version.source_kind,
-              version.operation_id, version.trajectory_reference,
-              version.maintenance_report, version.actor,
-              coalesce(array_agg(observation.observation_id order by observation.observation_id)
-                filter (where observation.observation_id is not null), '{}') as observation_ids,
-              version.memory_tree_reference, version.created_at
-       from memory_tree_versions version
-       left join observations observation
-         on observation.consumed_version=version.version
+      `${VERSION_SELECT}
        where ($1::bigint is null or version.version < $1)
        group by version.version
        order by version.version desc limit $2`,
@@ -512,16 +473,7 @@ export class PostgresMemoryCatalogQueries implements MemoryCatalogQueries {
   }
 }
 
-function projectExtraction(row: {
-  extraction_id: string
-  source_workflow: string
-  source_run_id: string
-  source_unit_id: string
-  execution_archive_digest: string
-  trajectory_reference: ArtifactReference
-  observations: ExtractionObservation[]
-  created_at: Date
-}): ExtractionRecord {
+function projectExtraction(row: ExtractionRow): ExtractionRecord {
   return {
     extraction_id: row.extraction_id,
     source_workflow: row.source_workflow,

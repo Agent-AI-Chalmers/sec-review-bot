@@ -115,8 +115,7 @@ test('extractions are idempotent and learning consumes observations atomically',
   ).rejects.toThrow(ExtractionConflictError)
 
   const stored = await store.queries.getExtraction(extraction.extraction_id)
-  expect(stored?.observations[0]?.body_markdown).toBe(extraction.observations[0]?.body_markdown)
-  expect(stored?.trajectory_reference).toStrictEqual(extraction.trajectory_reference)
+  expect(stored).toStrictEqual({ ...extraction, created_at: expect.any(String) as unknown })
 
   const extractionPage = await store.queries.listExtractions(undefined, 10, {
     sourceRunId: extraction.source_run_id,
@@ -156,10 +155,17 @@ test('extractions are idempotent and learning consumes observations atomically',
 
   expect((await store.queries.getObservationBacklog()).pending_count).toBe(0)
   expect((await store.queries.getMemoryTree()).version).toBe(1)
-  expect((await store.queries.getMemoryTreeVersion(1))?.predecessor_version).toBe(null)
+  const version = await store.queries.getMemoryTreeVersion(1)
+  expect(version).toStrictEqual({
+    version: 1,
+    predecessor_version: null,
+    memory_tree_reference: versionInput.memory_tree_reference,
+    source: versionInput.source,
+    created_at: expect.any(String) as unknown
+  })
 
   const history = await store.queries.listMemoryTreeVersions(undefined, 10)
-  expect(history.versions).toStrictEqual([await store.queries.getMemoryTreeVersion(1)])
+  expect(history.versions).toStrictEqual([version])
   expect(history.next_before_version).toBe(null)
   const consumed = await store.queries.listObservations(undefined, 10, {
     status: 'consumed',
