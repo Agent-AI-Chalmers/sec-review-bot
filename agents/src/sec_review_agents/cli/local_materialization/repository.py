@@ -40,37 +40,39 @@ def _is_ancestor_commit(repo_path: Path, base_ref: str, head_ref: str) -> bool:
     return process.returncode == 0
 
 
+def _decode_git_path(path: bytes) -> str:
+    # Filesystem surrogates cannot round-trip through the execution input model.
+    try:
+        return path.decode("utf-8")
+    except UnicodeDecodeError:
+        raise ValueError(
+            f"Incremental scans require UTF-8 Git paths. Unsupported path {path!r}."
+        ) from None
+
+
 def _build_changed_files(repo_path: Path, base_ref: str, head_ref: str) -> list[dict]:
     output = subprocess.run(
-        ["git", "diff", "--name-status", "-M", f"{base_ref}..{head_ref}"],
+        ["git", "diff", "--name-status", "-z", "-M", f"{base_ref}..{head_ref}"],
         cwd=repo_path,
         check=True,
         capture_output=True,
-        text=True,
-    ).stdout.strip()
+    ).stdout
+    # Git's NUL format keeps path bytes literal, including tabs and line endings.
+    fields = iter(output.removesuffix(b"\0").split(b"\0") if output else [])
     files: list[dict] = []
-    for line in output.splitlines():
-        if not line.strip():
-            continue
-        parts = line.split("\t")
-        status_raw = (parts[0] if len(parts) > 0 else "").strip()
-        if not status_raw:
-            continue
-        previous_path: str | None = None
-        current_path = (parts[1] if len(parts) > 1 else "").strip()
-        if status_raw.startswith(("R", "C")):
-            previous_path = (parts[1] if len(parts) > 1 else "").strip() or None
-            current_path = (parts[2] if len(parts) > 2 else "").strip()
-        if not current_path:
-            continue
+    for status_field in fields:
+        status_raw = status_field.decode("ascii")
         status = _GIT_STATUS_TO_CHANGE.get(status_raw[0])
         if status is None:
             raise ValueError(
                 f"git reported status {status_raw!r}, which has no scan-scope meaning."
             )
+        previous_path = (
+            _decode_git_path(next(fields)) if status in {"renamed", "copied"} else None
+        )
         files.append(
             {
-                "path": current_path,
+                "path": _decode_git_path(next(fields)),
                 "status": status,
                 "previous_path": previous_path,
             }
@@ -148,10 +150,6 @@ def build_local_repository_security_bundle(
         local_root_path=output_dir / run_id,
     )
 
-    if bundle.local_root_path.exists():
-        shutil.rmtree(bundle.local_root_path)
-
-    bundle.local_root_path.mkdir(parents=True)
     with TemporaryDirectory(prefix="sec-review-preparation-") as temporary_directory:
         preparation_root = Path(temporary_directory)
         input_root = preparation_root / "input"
@@ -188,7 +186,7 @@ def build_local_repository_security_bundle(
                             head_ref=resolved_ref,
                         )
                     )
-                except Exception as error:
+                except (OSError, subprocess.CalledProcessError) as error:
                     raise RuntimeError(
                         "Incremental scan requested but the incremental window could not be read. "
                         "Refusing to silently downgrade to full scan."
@@ -211,16 +209,12 @@ def build_local_repository_security_bundle(
 
         scan_scope = {
             "paths_ignore": resolved_paths_ignore,
-            "incremental_changed_files": [
-                {
-                    "path": item.get("path"),
-                    "status": item.get("status"),
-                    "previous_path": item.get("previous_path"),
-                }
-                for item in changed_files_for_manifest
-            ],
+            "incremental_changed_files": changed_files_for_manifest,
         }
 
+        if bundle.local_root_path.exists():
+            shutil.rmtree(bundle.local_root_path)
+        bundle.local_root_path.mkdir(parents=True)
         input_bundle = pack_input_bundle(bundle, input_root=input_root)
     input_data = {
         "api_version": EXECUTION_API_VERSION,

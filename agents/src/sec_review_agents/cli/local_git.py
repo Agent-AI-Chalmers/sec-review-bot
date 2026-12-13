@@ -5,42 +5,47 @@ from pathlib import Path
 GIT_SHA_RE = r"^[a-f0-9]{7,40}$"
 
 
-def resolve_git_ref(repo_path: Path, git_ref: str) -> str:
-    """Resolve a local replay ref, falling back to the caller's ref spelling."""
+def _resolve_commit(repo_path: Path, git_ref: str) -> str | None:
     process = subprocess.run(
-        ["git", "rev-parse", git_ref],
+        ["git", "rev-parse", "--verify", "--end-of-options", f"{git_ref}^{{commit}}"],
         cwd=repo_path,
         check=False,
         capture_output=True,
         text=True,
     )
-    if process.returncode != 0:
-        return git_ref.strip()
-    return (process.stdout.strip() or git_ref).strip()
+    return process.stdout.strip() if process.returncode == 0 else None
+
+
+def resolve_git_ref(repo_path: Path, git_ref: str) -> str:
+    """Resolve a local replay ref, falling back to the caller's ref spelling."""
+    return _resolve_commit(repo_path, git_ref) or git_ref.strip()
 
 
 def git_ref_exists(repo_path: Path, ref: str) -> bool:
-    """Return whether ref resolves to a commit for local CLI validation."""
-    process = subprocess.run(
-        ["git", "rev-parse", "--verify", f"{ref}^{{commit}}"],
-        cwd=repo_path,
-        check=False,
-        capture_output=True,
-        text=True,
-    )
-    return process.returncode == 0
+    return _resolve_commit(repo_path, ref) is not None
 
 
-def git_commit_exists(repo_path: Path, sha: str) -> bool:
-    """Return whether sha names a commit object for local CLI validation."""
-    process = subprocess.run(
-        ["git", "cat-file", "-e", f"{sha}^{{commit}}"],
-        cwd=repo_path,
-        check=False,
-        capture_output=True,
-        text=True,
-    )
-    return process.returncode == 0
+def require_commit_sha(repo_path: Path, option: str, value: str) -> str:
+    """Expand CLI abbreviations before comparing the ends of a review window."""
+    sha = value.strip()
+    if not is_likely_git_sha(sha):
+        raise SystemExit(f"{option} must be a valid commit SHA (7-40 hex chars).")
+    commit = _resolve_commit(repo_path, sha)
+    if commit is not None:
+        return commit
+    if len(sha) < 40:
+        # Ask Git for the candidates instead of matching its localized error text.
+        candidates = subprocess.run(
+            ["git", "rev-parse", f"--disambiguate={sha}"],
+            cwd=repo_path,
+            check=False,
+            capture_output=True,
+        )
+        if len(candidates.stdout.splitlines()) > 1:
+            raise SystemExit(
+                f"{option} ambiguous commit prefix {sha}. Use a longer SHA."
+            )
+    raise SystemExit(f"{option} commit does not exist in repo: {sha}")
 
 
 def is_likely_git_sha(value: str) -> bool:
@@ -51,15 +56,17 @@ def is_likely_git_sha(value: str) -> bool:
 def repo_default_branch(repo_path: Path) -> str:
     """Return the likely default branch for a local repository replay."""
     origin_head = subprocess.run(
-        ["git", "symbolic-ref", "--short", "refs/remotes/origin/HEAD"],
+        ["git", "symbolic-ref", "refs/remotes/origin/HEAD"],
         cwd=repo_path,
         check=False,
         capture_output=True,
         text=True,
     )
     origin_head_value = origin_head.stdout.strip()
-    if origin_head.returncode == 0 and "/" in origin_head_value:
-        return origin_head_value.rsplit("/", 1)[-1]
+    if origin_head.returncode == 0 and origin_head_value.startswith(
+        "refs/remotes/origin/"
+    ):
+        return origin_head_value.removeprefix("refs/remotes/origin/")
 
     current_branch = subprocess.run(
         ["git", "branch", "--show-current"],
@@ -74,14 +81,7 @@ def repo_default_branch(repo_path: Path) -> str:
 
 def repo_head_sha(repo_path: Path) -> str:
     """Return HEAD's SHA or a stable local fallback when HEAD cannot be read."""
-    process = subprocess.run(
-        ["git", "rev-parse", "HEAD"],
-        cwd=repo_path,
-        check=False,
-        capture_output=True,
-        text=True,
-    )
-    return process.stdout.strip() or "local-worktree"
+    return _resolve_commit(repo_path, "HEAD") or "local-worktree"
 
 
 def repo_full_name(repo_path: Path, explicit: str | None) -> str:

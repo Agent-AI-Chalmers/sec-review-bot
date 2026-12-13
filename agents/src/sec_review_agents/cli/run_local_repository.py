@@ -1,14 +1,13 @@
 import argparse
 import json
-import subprocess
 from pathlib import Path
 
 from sec_review_agents.cli.local_direct import run_local_direct_workflow
 from sec_review_agents.cli.local_git import (
-    git_commit_exists,
     git_ref_exists,
-    is_likely_git_sha,
     repo_default_branch,
+    require_commit_sha,
+    resolve_git_ref,
 )
 from sec_review_agents.cli.local_materialization.common import (
     load_setup_declaration_content,
@@ -111,27 +110,14 @@ def _resolve_incremental_refs(
     base_sha = (base_sha_arg or "").strip()
     if not base_sha:
         raise SystemExit("--base-sha is required when --scan-mode=incremental.")
-    if not is_likely_git_sha(base_sha):
-        raise SystemExit("--base-sha must be a valid commit SHA (7-40 hex chars).")
-    if not git_commit_exists(repo_path, base_sha):
-        raise SystemExit(f"--base-sha commit does not exist in repo: {base_sha}")
+    base_sha = require_commit_sha(repo_path, "--base-sha", base_sha)
+    head_sha = (
+        require_commit_sha(repo_path, "--head-sha", head_sha_arg)
+        if head_sha_arg and head_sha_arg.strip()
+        else resolve_git_ref(repo_path, target_branch)
+    )
 
-    head_sha = (head_sha_arg or "").strip()
-    if head_sha:
-        if not is_likely_git_sha(head_sha):
-            raise SystemExit("--head-sha must be a valid commit SHA (7-40 hex chars).")
-        if not git_commit_exists(repo_path, head_sha):
-            raise SystemExit(f"--head-sha commit does not exist in repo: {head_sha}")
-    else:
-        head_sha = subprocess.run(
-            ["git", "rev-parse", target_branch],
-            cwd=repo_path,
-            check=True,
-            capture_output=True,
-            text=True,
-        ).stdout.strip()
-
-    if base_sha.lower() == head_sha.lower():
+    if base_sha == head_sha:
         raise SystemExit("incremental scan requires base-sha != head-sha.")
     return base_sha, head_sha
 
@@ -173,17 +159,20 @@ def main() -> None:
     output_dir = Path(args.output_dir).resolve()
     output_dir.mkdir(parents=True, exist_ok=True)
 
-    bundle = build_local_repository_security_bundle(
-        repo_path=repo_path,
-        output_dir=output_dir,
-        ref=review_ref,
-        target_branch=target_branch,
-        scan_mode=scan_mode,
-        baseline_ref=base_sha,
-        paths_ignore=args.paths_ignore,
-        test_changes=args.test_changes,
-        setup_declaration_content=setup_declaration_content,
-    )
+    try:
+        bundle = build_local_repository_security_bundle(
+            repo_path=repo_path,
+            output_dir=output_dir,
+            ref=review_ref,
+            target_branch=target_branch,
+            scan_mode=scan_mode,
+            baseline_ref=base_sha,
+            paths_ignore=args.paths_ignore,
+            test_changes=args.test_changes,
+            setup_declaration_content=setup_declaration_content,
+        )
+    except ValueError as error:
+        raise SystemExit(str(error)) from None
 
     print(f"LOCAL_ROOT={bundle.local_root_path}")
 
