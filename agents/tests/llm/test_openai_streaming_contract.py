@@ -40,7 +40,7 @@ async def test_deployment_finish_signal_detects_interrupted_stream(
         [[deployments]]
         name = "probe"
         model = "openai/example"
-        max_input_tokens = 1000
+        profile.max_input_tokens = 1000
         api_key = "test"
         streaming = true
         require_finish_signal = {str(required).lower()}
@@ -255,13 +255,8 @@ async def test_streaming_deployment_compacts_context_on_stream_only_endpoint(
                 http_client=sync_client,
                 http_async_client=async_client,
             )
-            with patch(
-                "sec_review_agents.runtime.summarization_middleware.resolve_bound_deployment_max_input_tokens",
-                return_value=500,
-            ):
-                middleware = create_summarization_middleware(
-                    agent_name="stream-only-summary-probe", model=model
-                )
+            model.profile = {**(model.profile or {}), "max_input_tokens": 500}
+            middleware = create_summarization_middleware(model=model)
             state: AgentState = {
                 "messages": [
                     HumanMessage(content="redirect evidence " * 800),

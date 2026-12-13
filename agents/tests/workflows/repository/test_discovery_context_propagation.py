@@ -1,5 +1,6 @@
 import json
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 from unittest.mock import AsyncMock, patch
 
@@ -255,8 +256,8 @@ async def test_scan_chunk_uses_current_trace_context(tmp_path: Path) -> None:
 
 def test_discovery_chunk_token_limits_use_bound_deployment_context() -> None:
     with patch(
-        "sec_review_agents.scan_stages.discovery.stage.resolve_bound_deployment_max_input_tokens",
-        return_value=200_001,
+        "sec_review_agents.scan_stages.discovery.stage.resolve_chat_deployment_for_agent",
+        return_value=SimpleNamespace(profile={"max_input_tokens": 200_001}),
     ) as resolve_limit:
         deployment_limit_tokens, target_tokens, hard_limit_tokens = (
             discovery_stage.discovery_chunk_token_limits()
@@ -336,8 +337,8 @@ def test_discovery_chunk_token_budget_rejects_limit_below_system_prompt() -> Non
     """Reject a deployment limit that would silently skip every source file."""
     with (
         patch(
-            "sec_review_agents.scan_stages.discovery.stage.resolve_bound_deployment_max_input_tokens",
-            return_value=10,
+            "sec_review_agents.scan_stages.discovery.stage.resolve_chat_deployment_for_agent",
+            return_value=SimpleNamespace(profile={"max_input_tokens": 10}),
         ),
         pytest.raises(ValueError, match="exceed the discovery system prompt size"),
     ):
@@ -346,8 +347,8 @@ def test_discovery_chunk_token_budget_rejects_limit_below_system_prompt() -> Non
 
 def test_discovery_chunk_token_limits_accept_experiment_ratio() -> None:
     with patch(
-        "sec_review_agents.scan_stages.discovery.stage.resolve_bound_deployment_max_input_tokens",
-        return_value=300_000,
+        "sec_review_agents.scan_stages.discovery.stage.resolve_chat_deployment_for_agent",
+        return_value=SimpleNamespace(profile={"max_input_tokens": 300_000}),
     ):
         deployment_limit, target, hard_limit = (
             discovery_stage.discovery_chunk_token_limits((1, 3))

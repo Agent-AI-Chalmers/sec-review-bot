@@ -88,12 +88,7 @@ async def run_mitigation_agent(
             system_prompt=filesystem_system_prompt,
         )
     )
-    agent_middleware.append(
-        create_summarization_middleware(
-            agent_name=agent_name,
-            model=model,
-        )
-    )
+    agent_middleware.append(create_summarization_middleware(model=model))
     agent_middleware.append(PatchToolCallsMiddleware())
     agent_middleware.append(TodoListMiddleware())
     if model_turn_diagnostics_enabled():

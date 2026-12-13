@@ -208,7 +208,6 @@ async def _generate_memory_observation(
         async with amanaged_backend(backend):
             structured_result = await run_memory_extractor_agent(
                 model=model,
-                deployment_override=deployment,
                 backend=backend,
                 user_prompt=build_extractor_prompt(staged_trajectories),
                 source_trajectory_root=staged_trajectory_root,

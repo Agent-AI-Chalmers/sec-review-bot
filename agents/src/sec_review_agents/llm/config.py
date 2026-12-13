@@ -4,7 +4,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from pydantic import SecretStr
+from langchain_core.language_models import ModelProfile
+from pydantic import SecretStr, TypeAdapter, ValidationError
 
 from sec_review_agents.utils.package_paths import default_model_providers_config_path
 
@@ -21,7 +22,7 @@ SUPPORTED_ANTHROPIC_EFFORTS = frozenset({"low", "medium", "high", "xhigh", "max"
 class ChatDeploymentConfig:
     deployment_name: str
     model_id: str
-    max_input_tokens: int
+    profile: ModelProfile
     api_key: SecretStr
     api_base: str | None
     api_version: str | None
@@ -30,7 +31,6 @@ class ChatDeploymentConfig:
     thinking_mode: str | None  # enabled disabled
     thinking_budget_tokens: int | None
     reasoning_effort: str | None  # none minimal low medium high xhigh max ultra
-    anthropic_effort: str | None  # low medium high xhigh max
     use_responses_api: bool | None
     # None omits temperature so the provider default applies; reasoning endpoints
     # may reject or ignore an explicit value.
@@ -146,6 +146,31 @@ def _require_positive_int(mapping: dict[str, Any], key: str, *, ctx: str) -> int
     return parsed
 
 
+_PROFILE_ADAPTER = TypeAdapter(ModelProfile)
+
+
+def _deployment_profile(item: dict[str, Any], *, ctx: str) -> ModelProfile:
+    raw = item.get("profile", {})
+    if not isinstance(raw, dict):
+        raise ValueError(f"{ctx}.profile must be a table")
+    for key in ("max_input_tokens", "max_output_tokens"):
+        if key in item:
+            raise ValueError(f"{ctx}.{key} belongs under [deployments.profile]")
+    try:
+        profile = _PROFILE_ADAPTER.validate_python(raw, strict=True, extra="forbid")
+    except ValidationError as error:
+        problem = error.errors(include_input=False)[0]
+        path = ".".join(map(str, problem["loc"]))
+        raise ValueError(f"{ctx}.profile.{path}: {problem['msg']}") from None
+    if "max_input_tokens" not in profile:
+        raise ValueError(f"{ctx}.profile.max_input_tokens is required")
+    if profile["max_input_tokens"] <= 0:
+        raise ValueError(f"{ctx}.profile.max_input_tokens must be > 0")
+    if "max_output_tokens" in profile and profile["max_output_tokens"] <= 0:
+        raise ValueError(f"{ctx}.profile.max_output_tokens must be > 0")
+    return profile
+
+
 def _optional_choice(
     mapping: dict[str, Any],
     key: str,
@@ -198,9 +223,7 @@ def _build_chat_deployments_from_payload(
         deployment_name = _require_string(item, "name", ctx=f"deployments[{index}]")
         model_id = _require_string(item, "model", ctx=f"deployments[{index}]")
         _validate_supported_provider(model_id, ctx=f"deployments[{index}]")
-        max_input_tokens = _require_positive_int(
-            item, "max_input_tokens", ctx=f"deployments[{index}]"
-        )
+        profile = _deployment_profile(item, ctx=f"deployments[{index}]")
         api_key = _require_string(item, "api_key", ctx=f"deployments[{index}]")
         api_base = str(item.get("api_base") or "").strip() or None
         api_version = str(item.get("api_version") or "").strip() or None
@@ -259,18 +282,28 @@ def _build_chat_deployments_from_payload(
                 f"deployments[{index}].thinking_budget_tokens is required when "
                 "thinking_mode is enabled for Anthropic deployments"
             )
+        if "anthropic_effort" in item:
+            raise ValueError(
+                f"deployments[{index}]: use reasoning_effort instead of anthropic_effort"
+            )
         reasoning_effort = _optional_choice(
             item,
             "reasoning_effort",
             ctx=f"deployments[{index}]",
-            allowed=SUPPORTED_REASONING_EFFORTS,
+            allowed=SUPPORTED_ANTHROPIC_EFFORTS
+            if provider == "anthropic"
+            else SUPPORTED_REASONING_EFFORTS,
         )
-        anthropic_effort = _optional_choice(
-            item,
-            "anthropic_effort",
-            ctx=f"deployments[{index}]",
-            allowed=SUPPORTED_ANTHROPIC_EFFORTS,
-        )
+        if reasoning_effort is not None:
+            if provider == "google":
+                raise ValueError(
+                    f"deployments[{index}].reasoning_effort is unsupported for Google deployments"
+                )
+            levels = profile.get("reasoning_effort_levels")
+            if levels is not None and reasoning_effort not in levels:
+                raise ValueError(
+                    f"deployments[{index}].reasoning_effort must be listed in profile.reasoning_effort_levels"
+                )
         temperature = _optional_temperature(
             item, "temperature", ctx=f"deployments[{index}]"
         )
@@ -293,7 +326,7 @@ def _build_chat_deployments_from_payload(
             ChatDeploymentConfig(
                 deployment_name=deployment_name,
                 model_id=model_id,
-                max_input_tokens=max_input_tokens,
+                profile=profile,
                 api_key=SecretStr(api_key),
                 api_base=api_base,
                 api_version=api_version,
@@ -302,7 +335,6 @@ def _build_chat_deployments_from_payload(
                 thinking_mode=thinking_mode,
                 thinking_budget_tokens=thinking_budget_tokens,
                 reasoning_effort=reasoning_effort,
-                anthropic_effort=anthropic_effort,
                 use_responses_api=use_responses_api,
                 temperature=temperature,
                 streaming=streaming,

@@ -42,7 +42,13 @@ cp agents/config/model-providers.sample.toml agents/config/model-providers.toml
 
 `[agent_deployment_bindings]` 用来把具体 Agent 显式绑定到某个模型部署。所有运行到的 Agent 都必须显式声明；未声明的 Agent 会 fail fast，不会继承默认模型。
 
-每个 `[[deployments]]` 都必须显式声明 `max_input_tokens`。Execution Worker 不会从 LangChain 模型能力描述或模型服务商名字推断上下文窗口；上下文上限行为以这个模型部署 contract 为准。
+<!-- doc-default: profile.max_input_tokens; source=agents/src/sec_review_agents/llm/config.py -->
+
+每个 `[[deployments]]` 先写连接和调用参数，再用 `[deployments.profile]` 声明模型能力。必填的 `max_input_tokens` 是正整数，用于分块和自动压缩。其他字段遵循 LangChain 的 `ModelProfile`，按字段覆盖原生能力信息。OpenAI 和 Anthropic 部署都用 `reasoning_effort` 选择推理强度。如果配置了 `profile.reasoning_effort_levels`，所选强度必须在列表中。
+
+<!-- doc-default: DEFAULT_ANTHROPIC_MAX_TOKENS; source=agents/src/sec_review_agents/llm/factory.py -->
+
+可选的 `profile.max_output_tokens` 描述模型的输出容量。Anthropic 兼容部署将该值作为请求的 `max_tokens`，省略时使用 128,000 tokens。OpenAI 和 Google 部署沿用客户端默认行为。
 
 ## 本地运行
 

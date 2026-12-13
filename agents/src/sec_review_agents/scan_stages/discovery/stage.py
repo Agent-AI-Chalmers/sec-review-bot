@@ -14,9 +14,7 @@ from sec_review_agents.agents.discovery.prompts import (
     build_repository_discovery_system_prompt,
     build_repository_discovery_user_prompt,
 )
-from sec_review_agents.runtime.deployment_limits import (
-    resolve_bound_deployment_max_input_tokens,
-)
+from sec_review_agents.llm.config import resolve_chat_deployment_for_agent
 from sec_review_agents.scan_stages.discovery.execution import (
     run_repository_discovery_agent,
 )
@@ -510,9 +508,9 @@ def discovery_chunk_token_limits(
     # Limit the initial repository payload to 20% of the model input window.
     # The remaining context absorbs tokenizer error, runtime-added schemas and
     # skill guidance, tool turns, and the attention loss seen in very long inputs.
-    deployment_limit_tokens = resolve_bound_deployment_max_input_tokens(
+    deployment_limit_tokens = resolve_chat_deployment_for_agent(
         "repository-discovery"
-    )
+    ).profile["max_input_tokens"]
     numerator, denominator = target_ratio
     if numerator <= 0 or denominator <= 0 or numerator * 5 > denominator * 4:
         raise ValueError("Discovery chunk target ratio must be between 0 and 4/5.")

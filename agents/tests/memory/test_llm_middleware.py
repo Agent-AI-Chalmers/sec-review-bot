@@ -102,10 +102,7 @@ async def test_llm_uses_memory_index_to_read_relevant_topic(tmp_path: Path) -> N
             backend=backend,
             system_prompt=filesystem_middleware_prompt,
         ),
-        create_summarization_middleware(
-            agent_name="memory-middleware-probe",
-            model=model,
-        ),
+        create_summarization_middleware(model=model),
         PatchToolCallsMiddleware(),
     ]
     system_prompt = (

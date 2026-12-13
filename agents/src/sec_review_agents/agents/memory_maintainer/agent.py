@@ -37,7 +37,6 @@ async def run_memory_maintainer_agent(
     worktree_root: Path,
     user_prompt: str,
     observation_ids: Sequence[str],
-    deployment_override: str | None = None,
     trajectory_paths: tuple[Path, ...] = (),
 ) -> MemoryMaintenanceOutput:
     response_format = memory_maintenance_output_model(observation_ids)
@@ -53,11 +52,7 @@ async def run_memory_maintainer_agent(
                 max_retries=missing_structured_response_max_retries(),
             ),
             create_filesystem_middleware(backend=backend),
-            create_summarization_middleware(
-                agent_name=MEMORY_MAINTAINER_AGENT_NAME,
-                model=model,
-                deployment_override=deployment_override,
-            ),
+            create_summarization_middleware(model=model),
         ],
     )
     return await invoke_agent_runtime_graph(

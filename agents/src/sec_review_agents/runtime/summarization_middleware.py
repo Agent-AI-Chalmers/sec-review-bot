@@ -1,10 +1,6 @@
 from langchain.agents.middleware import SummarizationMiddleware
 from langchain_core.language_models import BaseChatModel
 
-from sec_review_agents.runtime.deployment_limits import (
-    resolve_bound_deployment_max_input_tokens,
-)
-
 SUMMARIZATION_TRIGGER_FRACTION = 0.80
 SUMMARIZATION_TRIGGER_CAP = 200_000
 SUMMARIZATION_KEEP_FRACTION = 0.20
@@ -12,14 +8,13 @@ SUMMARIZATION_KEEP_FRACTION = 0.20
 
 def create_summarization_middleware(
     *,
-    agent_name: str,
     model: BaseChatModel,
-    deployment_override: str | None = None,
 ) -> SummarizationMiddleware:
-    max_input_tokens = resolve_bound_deployment_max_input_tokens(
-        agent_name,
-        deployment_override=deployment_override,
-    )
+    max_input_tokens = (model.profile or {}).get("max_input_tokens")
+    if type(max_input_tokens) is not int or max_input_tokens <= 0:
+        raise ValueError(
+            "model.profile['max_input_tokens'] must be a positive integer."
+        )
     trigger_tokens = min(
         max(1, int(max_input_tokens * SUMMARIZATION_TRIGGER_FRACTION)),
         SUMMARIZATION_TRIGGER_CAP,

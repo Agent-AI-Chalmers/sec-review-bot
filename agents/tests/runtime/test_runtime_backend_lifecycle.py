@@ -1,6 +1,7 @@
 import asyncio
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Any
 from unittest.mock import AsyncMock, Mock, patch
 
 import pytest
@@ -253,26 +254,22 @@ def test_summarization_uses_deployment_window_and_keeps_a_fraction_of_capped_tri
     window: int, trigger: int, keep: int
 ) -> None:
     model = FakeMessagesListChatModel(
-        responses=[], profile={"max_input_tokens": 64_000}
+        responses=[], profile={"max_input_tokens": window}
     )
-    with patch(
-        "sec_review_agents.runtime.summarization_middleware.resolve_bound_deployment_max_input_tokens",
-        return_value=window,
-    ) as resolve_max_input_tokens:
-        middleware = create_summarization_middleware(
-            agent_name="issue-analyzer",
-            model=model,
-            deployment_override="test-deployment",
-        )
-
-    resolve_max_input_tokens.assert_called_once_with(
-        "issue-analyzer",
-        deployment_override="test-deployment",
-    )
+    middleware = create_summarization_middleware(model=model)
     assert middleware.trigger == ("tokens", trigger)
     assert middleware.keep == ("tokens", keep)
     assert middleware.summary_prompt == DEFAULT_SUMMARY_PROMPT
     assert middleware.trim_tokens_to_summarize is None
+
+
+@pytest.mark.parametrize("window", [None, 0, -1, True, "1000"])
+def test_summarization_requires_valid_model_window(window: Any) -> None:
+    model = FakeMessagesListChatModel(responses=[])
+    if window is not None:
+        model.profile = {"max_input_tokens": window}
+    with pytest.raises(ValueError, match="max_input_tokens"):
+        create_summarization_middleware(model=model)
 
 
 def test_repository_analyzer_backend_creates_docker_backend_without_pooling(

@@ -40,7 +40,13 @@ Local run commands and the development launcher automatically load `agents/.env`
 
 `[agent_deployment_bindings]` explicitly binds agents to deployments. Every agent that can run must be declared; undeclared agents fail fast and do not inherit a default model.
 
-Each `[[deployments]]` entry must explicitly declare `max_input_tokens`. The Execution Worker does not infer context-window size from LangChain model profiles or provider names; this deployment contract is the source of truth for context-limit behavior.
+<!-- doc-default: profile.max_input_tokens; source=agents/src/sec_review_agents/llm/config.py -->
+
+Put connection and request settings first in each `[[deployments]]` entry, followed by `[deployments.profile]`. Set `max_input_tokens` to a positive integer for chunking and summarization. Other fields follow LangChain’s `ModelProfile` and override native capabilities by key. OpenAI and Anthropic deployments use `reasoning_effort` to select a level. If you declare `profile.reasoning_effort_levels`, the selected level must appear in that list.
+
+<!-- doc-default: DEFAULT_ANTHROPIC_MAX_TOKENS; source=agents/src/sec_review_agents/llm/factory.py -->
+
+The optional `profile.max_output_tokens` describes output capacity. Anthropic-compatible deployments send this value as `max_tokens`, defaulting to 128,000 when omitted. OpenAI and Google deployments use their client defaults.
 
 ## Local Runs
 

@@ -23,11 +23,6 @@ async def test_memory_compaction_preserves_the_latest_tool_pair_and_finishes(
 ) -> None:
     """Two pages together cross the small deployment's threshold. Either alone fits."""
     monkeypatch.setenv("AGENT_SKILLS_ENABLED", "false")
-    resolve = Mock(return_value=4000)
-    monkeypatch.setattr(
-        "sec_review_agents.runtime.summarization_middleware.resolve_bound_deployment_max_input_tokens",
-        resolve,
-    )
     trajectory = tmp_path / "agent.jsonl"
     text = ("a" * 99 + "\n") * 150
     if extract:
@@ -65,6 +60,7 @@ async def test_memory_compaction_preserves_the_latest_tool_pair_and_finishes(
             },
         )
     model = RecordingToolCallingFakeMessagesListChatModel(
+        profile={"max_input_tokens": 4000},
         responses=[
             AIMessage(
                 content="",
@@ -78,12 +74,13 @@ async def test_memory_compaction_preserves_the_latest_tool_pair_and_finishes(
             )
             for i, offset in enumerate((0, args["limit"]))
         ]
-        + [AIMessage(content="Handoff"), final]
+        + [AIMessage(content="Handoff"), final],
     )
+    factory = Mock(return_value=model)
     monkeypatch.setattr(
         extractor if extract else maintainer,
         "create_chat_model",
-        Mock(return_value=model),
+        factory,
     )
     if extract:
         preview = await extractor.preview_memory_observation_from_paths(
@@ -99,8 +96,8 @@ async def test_memory_compaction_preserves_the_latest_tool_pair_and_finishes(
             deployment="small",
         )
         assert result.output.observation_decisions[0].observation_id == "obs-a"
-    resolve.assert_called_once_with(
-        "memory-extractor" if extract else "memory-maintainer",
+    factory.assert_called_once_with(
+        agent_name="memory-extractor" if extract else "memory-maintainer",
         deployment_override="small",
     )
     _, before, summary_call, resumed = model.message_batches

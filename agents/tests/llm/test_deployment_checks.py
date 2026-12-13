@@ -13,7 +13,7 @@ def _deployment() -> ChatDeploymentConfig:
     return ChatDeploymentConfig(
         deployment_name="google_gemini",
         model_id="google/gemini-2.5-pro",
-        max_input_tokens=1048576,
+        profile={"max_input_tokens": 1048576},
         api_key=SecretStr("key"),
         api_base=None,
         api_version=None,
@@ -22,7 +22,6 @@ def _deployment() -> ChatDeploymentConfig:
         thinking_mode=None,
         thinking_budget_tokens=None,
         reasoning_effort=None,
-        anthropic_effort=None,
         use_responses_api=None,
         temperature=None,
     )

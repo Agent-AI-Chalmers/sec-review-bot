@@ -56,12 +56,7 @@ async def run_repository_triage_agent(
     if agent_skills_enabled():
         agent_middleware.append(SkillsMiddleware(backend=backend, sources=["/skills/"]))
     agent_middleware.append(create_filesystem_middleware(backend=backend))
-    agent_middleware.append(
-        create_summarization_middleware(
-            agent_name=REPOSITORY_TRIAGER_AGENT_NAME,
-            model=model,
-        )
-    )
+    agent_middleware.append(create_summarization_middleware(model=model))
     agent_middleware.append(PatchToolCallsMiddleware())
     if model_turn_diagnostics_enabled():
         agent_middleware.append(

@@ -54,10 +54,7 @@ async def run_delivery_planning_agent(
             backend=backend,
             system_prompt=filesystem_system_prompt,
         ),
-        create_summarization_middleware(
-            agent_name=DELIVERY_PLANNING_AGENT_NAME,
-            model=model,
-        ),
+        create_summarization_middleware(model=model),
         PatchToolCallsMiddleware(),
     ]
     if model_turn_diagnostics_enabled():

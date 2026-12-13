@@ -133,11 +133,7 @@ async def _create_case_agent(
                     "Use read_file when source or skill context is needed."
                 ),
             ),
-            create_summarization_middleware(
-                agent_name="skill-case-probe",
-                model=model,
-                deployment_override=deployment,
-            ),
+            create_summarization_middleware(model=model),
             PatchToolCallsMiddleware(),
         ]
     )

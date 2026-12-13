@@ -35,7 +35,6 @@ async def run_memory_extractor_agent(
     backend: BackendProtocol,
     user_prompt: str,
     source_trajectory_root: Path,
-    deployment_override: str | None = None,
     extractor_trajectory_path: Path | None = None,
 ) -> MemoryObservationOutput:
     """Read staged review trajectories and optionally record the extractor itself.
@@ -53,13 +52,7 @@ async def run_memory_extractor_agent(
         # supplies their catalog and read-on-demand instructions to the model.
         agent_middleware.append(SkillsMiddleware(backend=backend, sources=["/skills/"]))
     agent_middleware.append(create_filesystem_middleware(backend=backend))
-    agent_middleware.append(
-        create_summarization_middleware(
-            agent_name=MEMORY_EXTRACTOR_AGENT_NAME,
-            model=model,
-            deployment_override=deployment_override,
-        )
-    )
+    agent_middleware.append(create_summarization_middleware(model=model))
     return await run_agent_runtime_graph(
         user_prompt=user_prompt,
         trajectory_paths=(

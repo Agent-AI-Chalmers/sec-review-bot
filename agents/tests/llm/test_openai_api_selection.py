@@ -18,7 +18,7 @@ def _config(tmp_path: Path, model: str, option: str) -> str:
         [[deployments]]
         name = "probe"
         model = "{model}"
-        max_input_tokens = 1000
+        profile.max_input_tokens = 1000
         api_key = "local-dummy-key"
         api_base = "https://routing.invalid/v1"
         max_retries = 0

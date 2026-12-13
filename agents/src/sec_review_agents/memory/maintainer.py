@@ -108,7 +108,6 @@ async def maintain_memory_tree(
     async with amanaged_backend(backend):
         output = await run_memory_maintainer_agent(
             model=model,
-            deployment_override=deployment,
             backend=backend,
             worktree_root=worktree_root,
             user_prompt=build_maintenance_prompt(

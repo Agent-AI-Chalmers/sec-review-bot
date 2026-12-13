@@ -80,7 +80,7 @@ async def test_workflow_cancellation_reaches_model_and_removes_sandbox(
             finally:
                 model_stopped.set()
 
-    model = WaitingModel(responses=[])
+    model = WaitingModel(responses=[], profile={"max_input_tokens": 100_000})
     backend = create_backend_with_path_views(
         container_name_prefix="temporal-cancel",
         backend_kind="docker",
@@ -109,7 +109,7 @@ async def test_workflow_cancellation_reaches_model_and_removes_sandbox(
     config = tmp_path / "models.toml"
     config.write_text(
         '[[deployments]]\nname="fake"\nmodel="openai/fake"\napi_key="fake"\n'
-        'max_input_tokens=100000\n[agent_deployment_bindings]\nrepository-discovery="fake"\n'
+        'profile.max_input_tokens=100000\n[agent_deployment_bindings]\nrepository-discovery="fake"\n'
     )
     monkeypatch.setenv("MODEL_PROVIDERS_CONFIG_TOML", str(config))
     (tmp_path / "probe.py").write_text('print("probe")\n')
