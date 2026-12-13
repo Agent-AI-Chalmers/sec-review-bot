@@ -13,6 +13,7 @@ import React from 'react'
 
 import { ICON_SIZE } from '../../../shared/design.js'
 import { formatDate, useLanguage, useMessages } from '../../../shared/i18n.js'
+import { readPreference, writePreference } from '../../../shared/local-preferences.js'
 import { useNow } from '../../../shared/useNow.js'
 import type { Run, RunEvent } from '../api.js'
 import { failureCodeLabel, formatDuration } from '../format.js'
@@ -29,14 +30,6 @@ import {
 } from './transitions.js'
 
 const FIT_PREFERENCE_KEY = 'state-machine-fit'
-
-function initialFit(): boolean {
-  try {
-    return localStorage.getItem(FIT_PREFERENCE_KEY) !== 'actual'
-  } catch {
-    return true
-  }
-}
 
 function TransitionReason({ code }: { code: string }): React.JSX.Element {
   const t = useMessages()
@@ -79,7 +72,7 @@ export function RunTransitions({
   const [opened, setOpened] = React.useState(false)
   const [axis, setAxis] = React.useState<CoordinationAxis>(() => latestTransitionAxis(events))
   const [page, setPage] = React.useState(1)
-  const [fit, setFit] = React.useState(initialFit)
+  const [fit, setFit] = React.useState(() => readPreference(FIT_PREFERENCE_KEY) !== 'actual')
   const now = useNow()
   const machines = STATE_MACHINES_BY_LANGUAGE[language]
   const machine = machines.find((candidate) => candidate.axis === axis) ?? machines[0]
@@ -163,11 +156,7 @@ export function RunTransitions({
               onChange={(value) => {
                 const next = value === 'fit'
                 setFit(next)
-                try {
-                  localStorage.setItem(FIT_PREFERENCE_KEY, next ? 'fit' : 'actual')
-                } catch {
-                  // Storage can be unavailable in privacy-restricted contexts.
-                }
+                writePreference(FIT_PREFERENCE_KEY, next ? 'fit' : 'actual')
               }}
               data={[
                 { value: 'fit', label: t('stateMachineFit') },

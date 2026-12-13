@@ -1,4 +1,4 @@
-import { screen, waitFor, within } from '@testing-library/react'
+import { fireEvent, screen, waitFor, within } from '@testing-library/react'
 import React from 'react'
 import { expect, test, vi } from 'vitest'
 import { userEvent } from 'vitest/browser'
@@ -51,4 +51,46 @@ test('file navigation exposes current file and directory expansion', async () =>
   expect(directory).toHaveAttribute('aria-expanded', 'true')
   await userEvent.click(directory)
   expect(directory).toHaveAttribute('aria-expanded', 'false')
+})
+
+test('a fresh workspace starts at the same width as a splitter reset', () => {
+  renderComponent(
+    <div style={{ width: 900 }}>
+      <FileWorkspace
+        files={{ 'notes.md': 'Notes' }}
+        selectedFile="notes.md"
+        onSelectFile={vi.fn()}
+      />
+    </div>
+  )
+  const splitter = screen.getByRole('separator', { hidden: true })
+  const initial = splitter.getAttribute('aria-valuenow')
+  fireEvent.doubleClick(splitter)
+  expect(splitter.getAttribute('aria-valuenow')).toBe(initial)
+})
+
+test.each(['pointercancel', 'lostpointercapture'])('%s ends a file tree resize', (event) => {
+  renderComponent(
+    <div style={{ width: 900 }}>
+      <FileWorkspace
+        files={{ 'notes.md': 'Notes' }}
+        selectedFile="notes.md"
+        onSelectFile={vi.fn()}
+      />
+    </div>
+  )
+  const splitter = screen.getByRole('separator', { hidden: true })
+  const width = splitter.getAttribute('aria-valuenow')
+  vi.spyOn(splitter, 'setPointerCapture')
+    .mockImplementationOnce(() => {
+      throw new DOMException('Inactive pointer', 'NotFoundError')
+    })
+    .mockImplementation(() => {})
+  fireEvent.pointerDown(splitter, { pointerId: 1, clientX: 200 })
+  fireEvent.pointerDown(splitter, { pointerId: 2, clientX: 200 })
+  fireEvent.pointerMove(splitter, { pointerId: 2, clientX: 240 })
+  expect(splitter.getAttribute('aria-valuenow')).not.toBe(width)
+  fireEvent(splitter, new PointerEvent(event, { bubbles: true, pointerId: 2 }))
+  fireEvent.pointerMove(splitter, { pointerId: 2, clientX: 300 })
+  expect(splitter.getAttribute('aria-valuenow')).toBe(width)
 })

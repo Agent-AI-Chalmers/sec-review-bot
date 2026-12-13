@@ -4,6 +4,7 @@ import React from 'react'
 
 import { ICON_SIZE } from '../shared/design.js'
 import { useLanguage, useMessages } from '../shared/i18n.js'
+import { readPreference, writePreference } from '../shared/local-preferences.js'
 import { logout } from './session-api.js'
 import { mantineTheme } from './theme.js'
 
@@ -49,22 +50,25 @@ export function Preferences({ children }: { children: React.ReactNode }): React.
   // Keep browser preferences local to this console; they are presentation state,
   // not Review Runs account settings.
   const hasAppliedTheme = React.useRef(false)
-  const [theme, setTheme] = React.useState<Theme>(
-    () =>
-      (localStorage.getItem('ui-theme') as Theme) ||
-      (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light')
-  )
+  const [theme, setTheme] = React.useState<Theme>(() => {
+    const saved = readPreference('ui-theme')
+    return saved === 'dark' || saved === 'light'
+      ? saved
+      : matchMedia('(prefers-color-scheme: dark)').matches
+        ? 'dark'
+        : 'light'
+  })
   const [autoRefresh, setAutoRefresh] = React.useState(
-    () => localStorage.getItem('ui-auto-refresh') !== 'false'
+    () => readPreference('ui-auto-refresh') !== 'false'
   )
   const [refreshInterval, setRefreshInterval] = React.useState<RefreshInterval>(() => {
-    const stored = Number(localStorage.getItem('ui-refresh-interval'))
+    const stored = Number(readPreference('ui-refresh-interval'))
     return refreshIntervals.includes(stored as RefreshInterval)
       ? (stored as RefreshInterval)
       : 15000
   })
   React.useEffect(() => {
-    localStorage.setItem('ui-theme', theme)
+    writePreference('ui-theme', theme)
     const root = document.documentElement
     // The first run is the stored theme being applied on mount, not a switch the reader
     // made: adding the transition here would fade the console up from the default theme.
@@ -91,10 +95,10 @@ export function Preferences({ children }: { children: React.ReactNode }): React.
     }
   }, [theme])
   React.useEffect(() => {
-    localStorage.setItem('ui-auto-refresh', String(autoRefresh))
+    writePreference('ui-auto-refresh', String(autoRefresh))
   }, [autoRefresh])
   React.useEffect(() => {
-    localStorage.setItem('ui-refresh-interval', String(refreshInterval))
+    writePreference('ui-refresh-interval', String(refreshInterval))
   }, [refreshInterval])
   return (
     <PreferencesContext.Provider

@@ -1,5 +1,7 @@
 import React from 'react'
 
+import { readPreference, writePreference } from './local-preferences.js'
+
 export type Language = 'en' | 'zh'
 
 export const messages = {
@@ -912,13 +914,16 @@ const LanguageContext = React.createContext<{
 export function LanguageProvider({ children }: { children: React.ReactNode }): React.JSX.Element {
   // Keep the selected UI language local to this console; it is presentation
   // state, not Review Runs account settings.
-  const [language, setLanguage] = React.useState<Language>(
-    () =>
-      (localStorage.getItem('ui-language') as Language) ||
-      (navigator.language.startsWith('zh') ? 'zh' : 'en')
-  )
+  const [language, setLanguage] = React.useState<Language>(() => {
+    const saved = readPreference('ui-language')
+    return saved === 'zh' || saved === 'en'
+      ? saved
+      : navigator.language.startsWith('zh')
+        ? 'zh'
+        : 'en'
+  })
   React.useEffect(() => {
-    localStorage.setItem('ui-language', language)
+    writePreference('ui-language', language)
     document.documentElement.lang = language
   }, [language])
   return (
