@@ -11,13 +11,12 @@ from sec_review_agents.scan_stages.discovery.result import DiscoveryResult
 from sec_review_agents.scan_stages.triage.stage import run_repository_triage_stage
 from sec_review_agents.utils.env import bootstrap_agents_env
 
-from scripts.replay.input_bundle import materialize_replay_input, read_json
-
-
-def _default_input_path_from_run_artifacts(run_artifacts_path: Path) -> Path:
-    # run_artifacts_path: <workspace-root>/artifacts/run-...
-    # input_path:         <workspace-root>/repository-review-input.json
-    return run_artifacts_path.parent.parent / "repository-review-input.json"
+from scripts.replay.input_bundle import (
+    default_replay_input_path,
+    materialize_replay_input,
+    read_json,
+    replay_run_id,
+)
 
 
 def _default_discovery_path_from_run_artifacts(run_artifacts_path: Path) -> Path:
@@ -34,8 +33,16 @@ def _parse_args() -> argparse.Namespace:
         "--run-artifacts-path",
         default=None,
         help=(
-            "Path to artifacts/run-... directory. If provided, defaults are inferred for "
+            "Path to <run-id>/artifacts or artifacts/<run-id>. Defaults are inferred for "
             "--input-path and --discovery-path."
+        ),
+    )
+    parser.add_argument(
+        "--staging-root",
+        type=Path,
+        help=(
+            "Write temporary artifacts here and leave the final summary to the "
+            "caller that publishes them."
         ),
     )
     parser.add_argument(
@@ -83,7 +90,7 @@ def _resolve_paths(args: argparse.Namespace) -> tuple[Path, Path, Path | None]:
     if args.input_path:
         input_path = Path(args.input_path).resolve()
     elif run_artifacts_path is not None:
-        input_path = _default_input_path_from_run_artifacts(run_artifacts_path)
+        input_path = default_replay_input_path(run_artifacts_path)
     else:
         raise ValueError("Missing --input-path (or provide --run-artifacts-path).")
 
@@ -118,7 +125,7 @@ async def main() -> None:
     replay_input = materialize_replay_input(
         public_input,
         input_root=input_path.parent / "input",
-        artifact_root=run_artifacts_path,
+        artifact_root=args.staging_root or run_artifacts_path,
     )
 
     triage_result = await run_repository_triage_stage(
@@ -128,15 +135,19 @@ async def main() -> None:
         max_batch_size=args.batch_size,
     )
 
+    if args.staging_root is not None:
+        return
+
     triage_artifacts_path = Path(replay_input.triage_artifacts_path).resolve()
     triage_result_path = triage_artifacts_path / "triage-result.json"
+    triage_input_path = triage_artifacts_path / "triage-input.json"
     triage_counts = triage_result.counts
 
     print(
         json.dumps(
             {
                 "ok": True,
-                "run_id": run_artifacts_path.name,
+                "run_id": replay_run_id(run_artifacts_path),
                 "triage_status": triage_result.status,
                 "triage_mode": args.triage_mode,
                 "batch_size": (
@@ -146,7 +157,9 @@ async def main() -> None:
                 "case_count": triage_counts.case_count,
                 "suppressed_candidate_count": triage_counts.suppressed_candidate_count,
                 "triage_result_path": str(triage_result_path),
-                "triage_input_path": str(triage_artifacts_path / "triage-input.json"),
+                "triage_input_path": str(triage_input_path)
+                if triage_input_path.is_file()
+                else None,
             },
             ensure_ascii=False,
         )

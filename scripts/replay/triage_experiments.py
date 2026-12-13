@@ -1,18 +1,27 @@
 import argparse
+import fcntl
 import json
 import os
 import re
+import shlex
 import shutil
 import subprocess
 import sys
 import tempfile
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
+from uuid import uuid4
 
 from sec_review_agents.llm.config import resolve_config_toml_path
 from sec_review_agents.utils.env import bootstrap_agents_env
 
-from scripts.replay.input_bundle import read_json
+from scripts.replay.input_bundle import (
+    default_replay_input_path,
+    read_json,
+    replay_run_id,
+)
 
 DEFAULT_EXPERIMENTS = (
     "batch-pro:batched:deepseek_v4_pro",
@@ -45,15 +54,16 @@ def _parse_experiment(value: str) -> Experiment:
 def _parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         description=(
-            "Run a repository triage experiment matrix. Each experiment rewrites only "
-            "the temporary model config, replays triage, captures output, and renames "
-            "triage to triage-<name>."
+            "Run a repository triage experiment matrix. Each experiment writes its "
+            "results and log to triage-<name> without modifying the original triage. "
+            "Retrying an interrupted experiment recovers its previous result and "
+            "clears its unfinished draft."
         )
     )
     parser.add_argument(
         "--run-artifacts-path",
         required=True,
-        help="Path to artifacts/run-... directory.",
+        help="Path to <run-id>/artifacts or artifacts/<run-id>.",
     )
     parser.add_argument(
         "--input-path",
@@ -87,7 +97,7 @@ def _parse_args() -> argparse.Namespace:
     parser.add_argument(
         "--overwrite",
         action="store_true",
-        help="Delete existing triage-<name> directories before running.",
+        help="Replace existing triage-<name> directories after a successful experiment.",
     )
     return parser.parse_args()
 
@@ -95,7 +105,7 @@ def _parse_args() -> argparse.Namespace:
 def _resolve_input_path(run_artifacts: Path, input_path: str | None) -> Path:
     if input_path:
         return Path(input_path).expanduser().resolve()
-    return run_artifacts.parent.parent / "repository-review-input.json"
+    return default_replay_input_path(run_artifacts)
 
 
 def _resolve_discovery_path(run_artifacts: Path, discovery_path: str | None) -> Path:
@@ -140,12 +150,86 @@ def _write_experiment_model_config(
     return target
 
 
-def _prepare_live_triage_dir(*, run_artifacts: Path) -> Path:
-    live_dir = run_artifacts / "triage"
-    if live_dir.exists():
-        shutil.rmtree(live_dir)
-    live_dir.mkdir(parents=True, exist_ok=True)
-    return live_dir
+def _experiment_report(staged: Path, destination: Path, summary: dict) -> dict:
+    # Check staged files now, but record where readers will find them after publication.
+    report = {**summary, "path": str(destination)}
+    for kind in ("input", "result"):
+        filename = f"triage-{kind}.json"
+        report[f"triage_{kind}_path"] = (
+            str(destination / filename) if (staged / filename).is_file() else None
+        )
+    return report
+
+
+def _write_log(
+    staged: Path, completed: subprocess.CompletedProcess[str], report: dict
+) -> None:
+    with (staged / "output").open("w", encoding="utf-8") as log:
+        print("$", shlex.join(completed.args), file=log)
+        log.write(completed.stdout)
+        if completed.stdout and not completed.stdout.endswith("\n"):
+            log.write("\n")
+        print(json.dumps(report, ensure_ascii=False), file=log)
+
+
+@contextmanager
+def _experiment_staging(
+    destination: Path, *, overwrite: bool
+) -> Iterator[tuple[Path, int]]:
+    """Recover a killed run before checking whether its result can be replaced."""
+    staging = destination.with_name(f".{destination.name}.staging")
+    staging.mkdir(mode=0o700, exist_ok=True)
+    lock = os.open(staging, os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError as error:
+            raise RuntimeError(f"Experiment already running: {destination}") from error
+        if not os.path.samefile(lock, staging):
+            raise RuntimeError(f"Experiment staging directory changed: {staging}")
+
+        previous = staging / "previous"
+        if previous.is_symlink() or (previous.exists() and not previous.is_dir()):
+            raise NotADirectoryError(previous)
+        if previous.exists():
+            if destination.exists():
+                # Publication finished but cleanup did not. Keep both results.
+                previous.rename(
+                    destination.with_name(f"{destination.name}-previous-{uuid4().hex}")
+                )
+            else:
+                previous.rename(destination)
+        staged = staging / "triage"
+        if staged.exists():
+            shutil.rmtree(staged)
+        try:
+            if destination.exists() and not overwrite:
+                raise FileExistsError(
+                    f"Experiment destination already exists: {destination}. "
+                    "Pass --overwrite to replace it."
+                )
+            yield staging, lock
+        finally:
+            if staged.exists():
+                shutil.rmtree(staged)
+            if not any(staging.iterdir()):
+                staging.rmdir()
+    finally:
+        os.close(lock)
+
+
+def _publish_output(staged: Path, destination: Path, *, overwrite: bool) -> None:
+    if not overwrite or not destination.exists():
+        staged.rename(destination)
+        return
+
+    previous = destination.rename(staged.parent / "previous")
+    try:
+        staged.rename(destination)
+    except BaseException:
+        previous.rename(destination)
+        raise
+    shutil.rmtree(previous)
 
 
 def _run_one(
@@ -160,72 +244,79 @@ def _run_one(
     tempdir: Path,
 ) -> dict:
     destination = run_artifacts / f"triage-{experiment.name}"
-    if destination.exists():
-        if not overwrite:
-            raise FileExistsError(
-                f"Experiment destination already exists: {destination}. "
-                "Pass --overwrite to replace it."
-            )
-        shutil.rmtree(destination)
+    if destination.parent != run_artifacts:
+        raise ValueError(f"Invalid experiment name: {experiment.name}")
+    if destination.is_symlink() or (destination.exists() and not destination.is_dir()):
+        raise NotADirectoryError(destination)
 
-    live_dir = _prepare_live_triage_dir(run_artifacts=run_artifacts)
-    model_config = _write_experiment_model_config(
-        source_config=source_model_config,
-        deployment=experiment.deployment,
-        tempdir=tempdir,
-    )
-
-    cmd = [
-        sys.executable,
-        "-m",
-        "scripts.replay.repository_triage",
-        "--run-artifacts-path",
-        str(run_artifacts),
-        "--input-path",
-        str(input_path),
-        "--discovery-path",
-        str(discovery_path),
-        "--triage-mode",
-        experiment.triage_mode,
-        "--batch-size",
-        str(batch_size),
-    ]
-    env = dict(os.environ)
-    env["MODEL_PROVIDERS_CONFIG_TOML"] = str(model_config)
-
-    completed = subprocess.run(
-        cmd,
-        env=env,
-        text=True,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.STDOUT,
-        check=False,
-    )
-
-    output_text = "$ " + " ".join(cmd) + "\n" + completed.stdout
-    (live_dir / "output").write_text(output_text, encoding="utf-8")
-
-    if completed.returncode != 0:
-        failed_destination = run_artifacts / f"triage-{experiment.name}-failed"
-        if failed_destination.exists():
-            shutil.rmtree(failed_destination)
-        live_dir.rename(failed_destination)
-        raise RuntimeError(
-            f"Experiment {experiment.name} failed with exit code "
-            f"{completed.returncode}; artifacts moved to {failed_destination}"
+    with _experiment_staging(destination, overwrite=overwrite) as (staging, lock):
+        model_config = _write_experiment_model_config(
+            source_config=source_model_config,
+            deployment=experiment.deployment,
+            tempdir=tempdir,
+        )
+        staged = staging / "triage"
+        staged.mkdir()
+        cmd = [
+            sys.executable,
+            "-m",
+            "scripts.replay.repository_triage",
+            "--run-artifacts-path",
+            str(run_artifacts),
+            "--staging-root",
+            str(staging),
+            "--input-path",
+            str(input_path),
+            "--discovery-path",
+            str(discovery_path),
+            "--triage-mode",
+            experiment.triage_mode,
+            "--batch-size",
+            str(batch_size),
+        ]
+        completed = subprocess.run(
+            cmd,
+            # A surviving child must keep its draft locked if the parent dies.
+            pass_fds=(lock,),
+            env={**os.environ, "MODEL_PROVIDERS_CONFIG_TOML": str(model_config)},
+            text=True,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            check=False,
         )
 
-    live_dir.rename(destination)
-    summary = _experiment_summary(destination)
-    summary.update(
-        {
+        summary = {
+            "ok": False,
+            "run_id": replay_run_id(run_artifacts),
             "name": experiment.name,
             "triage_mode": experiment.triage_mode,
+            "batch_size": batch_size if experiment.triage_mode == "batched" else None,
             "deployment": experiment.deployment,
-            "path": str(destination),
         }
-    )
-    return summary
+
+        try:
+            if completed.returncode != 0:
+                raise RuntimeError(
+                    f"Experiment {experiment.name} failed with exit code "
+                    f"{completed.returncode}"
+                )
+            summary.update(_experiment_summary(staged))
+            if not summary["ok"]:
+                raise RuntimeError(f"Experiment {experiment.name} did not complete.")
+        except Exception as error:
+            failed = destination.with_name(f"{destination.name}-failed")
+            if failed.exists():
+                failed = failed.with_name(f"{failed.name}-{uuid4().hex}")
+            report = _experiment_report(staged, failed, summary)
+            _write_log(staged, completed, report)
+            staged.rename(failed)
+            error.add_note(f"Experiment artifacts saved to {failed}")
+            raise
+
+        report = _experiment_report(staged, destination, summary)
+        _write_log(staged, completed, report)
+        _publish_output(staged, destination, overwrite=overwrite)
+        return report
 
 
 def _experiment_summary(path: Path) -> dict:
@@ -236,6 +327,7 @@ def _experiment_summary(path: Path) -> dict:
     metadata = result.get("metadata") or {}
     return {
         "ok": result.get("status") == "completed",
+        "triage_status": result.get("status"),
         "input_candidate_count": counts.get("input_candidate_count"),
         "case_count": counts.get("case_count"),
         "suppressed_candidate_count": counts.get("suppressed_candidate_count"),

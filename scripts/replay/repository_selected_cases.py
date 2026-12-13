@@ -332,7 +332,7 @@ def _repository_result_from_replay(
     }
 
 
-async def main() -> None:
+async def main() -> int:
     bootstrap_agents_env()
     args = _parse_args()
     run_root = Path(args.run_root).resolve()
@@ -405,7 +405,7 @@ async def main() -> None:
                 indent=2,
             )
         )
-        return
+        return 0
 
     backup_path = (
         None
@@ -458,23 +458,21 @@ async def main() -> None:
 
         replay_summary.append(_summary_from_replayed(case_id, replayed))
 
-    replayed_result = _repository_result_from_replay(
-        result=result,
-        case_results=case_results,
-        replayed_case_ids=set(replayed_by_case_id),
-    )
-
-    for path in result_paths:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(
-            json.dumps(replayed_result, ensure_ascii=False, indent=2) + "\n",
-            encoding="utf-8",
+    if replayed_by_case_id:
+        replayed_result = _repository_result_from_replay(
+            result=result,
+            case_results=case_results,
+            replayed_case_ids=set(replayed_by_case_id),
         )
+        content = json.dumps(replayed_result, ensure_ascii=False, indent=2) + "\n"
+        for path in result_paths:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(content, encoding="utf-8")
 
     print(
         json.dumps(
             {
-                "ok": True,
+                "ok": not failed_cases,
                 "dry_run": False,
                 "jobs": max_workers,
                 "backup_path": str(backup_path) if backup_path else None,
@@ -485,7 +483,8 @@ async def main() -> None:
             indent=2,
         )
     )
+    return 1 if failed_cases else 0
 
 
 if __name__ == "__main__":
-    asyncio.run(main())
+    raise SystemExit(asyncio.run(main()))
