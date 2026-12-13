@@ -40,7 +40,7 @@ export async function adminRunAction(
 }
 
 /** Read runs whose automatic coordination has stopped retrying. */
-export async function parkedRuns(): Promise<ParkedRun[]> {
-  const body = await api<OperationResponseById['listParkedRuns']>('/runs/parked')
+export async function parkedRuns(signal: AbortSignal): Promise<ParkedRun[]> {
+  const body = await api<OperationResponseById['listParkedRuns']>('/runs/parked', { signal })
   return body.blocks
 }

@@ -7,7 +7,8 @@ import { RunProgress } from '../../browser/features/runs/detail/RunProgress.js'
 import { createRunFixtures } from '../../mock-api/runs/generate.js'
 import { renderComponent } from './render.js'
 
-const { runs } = createRunFixtures(Date.parse('2026-11-12T12:00:00Z'))
+const now = Date.parse('2026-11-12T12:00:00Z')
+const { runs } = createRunFixtures(now)
 
 test('publication attempts render from the read response even without failure details', () => {
   const run = runs.find((value) => value.publication.status === 'uncertain')!
@@ -30,6 +31,7 @@ test('publication attempts render from the read response even without failure de
       run={{ ...run, source_platform: 'github' }}
       steps={response.publication_steps}
       events={[]}
+      now={now}
     />
   )
 

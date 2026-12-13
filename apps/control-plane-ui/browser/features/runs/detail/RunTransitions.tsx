@@ -14,7 +14,6 @@ import React from 'react'
 import { ICON_SIZE } from '../../../shared/design.js'
 import { formatDate, useLanguage, useMessages } from '../../../shared/i18n.js'
 import { readPreference, writePreference } from '../../../shared/local-preferences.js'
-import { useNow } from '../../../shared/useNow.js'
 import type { Run, RunEvent } from '../api.js'
 import { failureCodeLabel, formatDuration } from '../format.js'
 import { STATE_MACHINES_BY_LANGUAGE, type CoordinationAxis } from '../state-machines.generated.js'
@@ -62,10 +61,12 @@ function TransitionReason({ code }: { code: string }): React.JSX.Element {
  */
 export function RunTransitions({
   run,
-  events
+  events,
+  now
 }: {
   run: Run
   events: RunEvent[]
+  now: number
 }): React.JSX.Element | null {
   const t = useMessages()
   const { language } = useLanguage()
@@ -73,7 +74,6 @@ export function RunTransitions({
   const [axis, setAxis] = React.useState<CoordinationAxis>(() => latestTransitionAxis(events))
   const [page, setPage] = React.useState(1)
   const [fit, setFit] = React.useState(() => readPreference(FIT_PREFERENCE_KEY) !== 'actual')
-  const now = useNow()
   const machines = STATE_MACHINES_BY_LANGUAGE[language]
   const machine = machines.find((candidate) => candidate.axis === axis) ?? machines[0]
   if (machine === undefined) {

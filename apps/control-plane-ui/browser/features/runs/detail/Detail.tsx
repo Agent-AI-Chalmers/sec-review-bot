@@ -17,7 +17,6 @@ import { useRunDetail } from './useRunDetail.js'
 
 export function Detail(): React.JSX.Element {
   const t = useMessages()
-  const now = useNow()
   const { runId = '' } = useParams()
   const location = useLocation()
   // Restore the list's filters and cursor when the reader came from it. A reload or
@@ -25,14 +24,7 @@ export function Detail(): React.JSX.Element {
   const listSearch = (location.state as { listSearch?: string } | null)?.listSearch
   const backTo = listSearch ? `/runs?${listSearch}` : '/runs'
   const { run, steps, events, error, load, terminal } = useRunDetail(runId)
-  const [, setClockTick] = React.useState(0)
-  React.useEffect(() => {
-    if (terminal) {
-      return
-    }
-    const timer = window.setInterval(() => setClockTick((tick) => tick + 1), 10_000)
-    return (): void => window.clearInterval(timer)
-  }, [terminal])
+  const now = useNow(run === undefined || terminal ? null : 10_000)
   const titleRunId = run?.run_id
   React.useEffect(() => {
     if (titleRunId === undefined) {
@@ -100,7 +92,7 @@ export function Detail(): React.JSX.Element {
               </Text>
             )}
             <RunDecisions run={run} events={events} now={now} onDone={load} />
-            <RunProgress run={run} steps={steps} events={events} />
+            <RunProgress run={run} steps={steps} events={events} now={now} />
           </Stack>
         </>
       )}

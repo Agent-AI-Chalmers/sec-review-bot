@@ -33,29 +33,39 @@ export function useRunDetail(runId: string): RunDetailData {
   const steps = loaded?.runId === runId ? loaded.steps : []
   const events = loaded?.runId === runId ? loaded.events : []
   const error = failure?.runId === runId ? failure.error : undefined
-  const load = React.useCallback(async (): Promise<void> => {
-    try {
-      const [runValue, stepValue, eventValue] = await Promise.all([
-        api<OperationResponseById['getRun']>(`/runs/${encodeURIComponent(runId)}`),
-        api<OperationResponseById['listRunPublicationSteps']>(
-          `/runs/${encodeURIComponent(runId)}/publication-steps`
-        ),
-        api<OperationResponseById['listRunEvents']>(`/runs/${encodeURIComponent(runId)}/events`)
-      ])
-      setLoaded({
-        runId,
-        run: runValue.run,
-        steps: stepValue.publication_steps,
-        events: eventValue.events
-      })
-      setFailure(undefined)
-    } catch (value) {
-      setFailure({ runId, error: value })
-    }
-  }, [runId])
+  const load = React.useCallback(
+    async (signal: AbortSignal): Promise<void> => {
+      try {
+        const path = `/runs/${encodeURIComponent(runId)}`
+        const [runValue, stepValue, eventValue] = await Promise.all([
+          api<OperationResponseById['getRun']>(path, { signal }),
+          api<OperationResponseById['listRunPublicationSteps']>(`${path}/publication-steps`, {
+            signal
+          }),
+          api<OperationResponseById['listRunEvents']>(`${path}/events`, { signal })
+        ])
+        if (signal.aborted) {
+          return
+        }
+        setLoaded({
+          runId,
+          run: runValue.run,
+          steps: stepValue.publication_steps,
+          events: eventValue.events
+        })
+        setFailure(undefined)
+      } catch (value) {
+        if (!signal.aborted) {
+          setFailure({ runId, error: value })
+        }
+      }
+    },
+    [runId]
+  )
   const terminal = run ? isRunTerminal(run) : false
   // Polls while the run is active. The detail page renders no refresh chrome, so
   // the hook's display state (refreshing / lastChecked) is intentionally unused.
-  useRefresh(load, !terminal)
-  return { run, steps, events, error, load, terminal }
+  // Queue the post-decision read behind any poll already in flight.
+  const { refresh } = useRefresh(load, !terminal)
+  return { run, steps, events, error, load: refresh, terminal }
 }

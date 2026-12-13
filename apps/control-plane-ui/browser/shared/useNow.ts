@@ -1,12 +1,20 @@
 import React from 'react'
 
-/** A low-frequency clock for durations that stay on screen while the data is unchanged. */
-export function useNow(intervalMs = 30_000): number {
+/** A low-frequency clock for elapsed times. Pass null to pause it. */
+export function useNow(intervalMs: number | null = 30_000): number {
   const [now, setNow] = React.useState(() => Date.now())
+  const wasPaused = React.useRef(false)
   React.useEffect(() => {
-    const interval = window.setInterval((): void => {
-      setNow(Date.now())
-    }, intervalMs)
+    if (intervalMs === null) {
+      wasPaused.current = true
+      return
+    }
+    const tick = (): void => setNow(Date.now())
+    if (wasPaused.current) {
+      wasPaused.current = false
+      tick()
+    }
+    const interval = window.setInterval(tick, intervalMs)
     return (): void => {
       window.clearInterval(interval)
     }

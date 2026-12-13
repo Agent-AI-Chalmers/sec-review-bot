@@ -20,7 +20,7 @@
 
 <!-- doc-default: control-plane-ui.runs-query-state; source=apps/control-plane-ui/browser/features/runs/overview/useRunsData.ts -->
 
-切换查询时，结果区域显示加载状态，避免将上一查询的记录和分页误认为当前结果。查询失败后仍可调整筛选或点击“重试”。刷新同一查询时保留上次结果，并明确提示刷新失败。
+切换筛选条件或翻页时，结果区域显示加载状态。请求失败后仍可调整筛选条件或点击“重试”。刷新当前页时，即使相对时间范围随时间推移，列表也会保留上次结果。刷新失败的提示会保留到请求成功为止。
 
 ### Memory
 

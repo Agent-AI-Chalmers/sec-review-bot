@@ -18,7 +18,7 @@ Filter runs by workflow, platform, lifecycle stage, or time range. On mobile, op
 
 <!-- doc-default: control-plane-ui.runs-query-state; source=apps/control-plane-ui/browser/features/runs/overview/useRunsData.ts -->
 
-Changing a query replaces the result region with loading feedback, so rows and pagination from the previous query cannot be mistaken for matches. A failed query keeps the filters available and offers **Retry**. Refreshing the same query preserves its last results and reports refresh failures explicitly.
+Changing filters or pages replaces the results with a loading indicator. If the request fails, the filters and **Retry** remain available. Refreshing the same selection keeps the last results visible, even as a relative time range advances. A refresh error stays visible until a request succeeds.
 
 ### Memory
 
