@@ -321,7 +321,22 @@ test('pausing blocks new automatic commits but permits replays, manual edits and
   }
   await store.reserveVersionPublication(manual)
   await store.confirmVersionPublication(manual)
-  expect((await store.createMemoryTreeVersion(manual)).version).toBe(3)
+  const created = await store.createMemoryTreeVersion(manual)
+  expect(created.version).toBe(3)
+  expect(await store.createMemoryTreeVersion(manual)).toStrictEqual({ ...created, created: false })
+  await expect(
+    store.createMemoryTreeVersion({
+      ...manual,
+      source: { ...manual.source, actor: { ...actor, id: 'different-user' } }
+    })
+  ).rejects.toThrow(MemoryTreeVersionConflictError)
+  expect(await store.queries.getMemoryTreeVersion(3)).toStrictEqual({
+    version: 3,
+    predecessor_version: 2,
+    memory_tree_reference: manual.memory_tree_reference,
+    source: manual.source,
+    created_at: expect.any(String) as unknown
+  })
   expect((await store.queries.getObservationBacklog()).pending_count).toBe(1)
   expect(
     (
@@ -333,6 +348,10 @@ test('pausing blocks new automatic commits but permits replays, manual edits and
       })
     ).active_version
   ).toBe(1)
+  expect((await store.queries.getMemoryTree()).version).toBe(1)
+  expect(
+    (await store.queries.listMemoryTreeVersions(undefined, 10)).versions.map((item) => item.version)
+  ).toStrictEqual([3, 2, 1])
   const resumed = await store.changeMemoryTreeAutomation('enabled', {
     operation_id: 'resume-automation',
     expected_version: 1,
