@@ -38,7 +38,7 @@ export function MemoryVersionHistory({
   graphVersions: Version[]
   graphLoading: boolean
   graphError: string
-  /** True when older versions exist beyond the graph window. */
+  /** Version used to center the loaded graph window, if any. */
   graphTarget?: number | undefined
   onShowLatest?: () => void
   /** One page of version history for the list view. */
@@ -103,7 +103,7 @@ export function MemoryVersionHistory({
           onCompare={onCompare}
           onSetCurrent={onSetCurrent}
           focusVersion={graphTarget}
-          highlightedVersion={highlightedVersion}
+          highlightedVersion={highlightedVersion === graphTarget ? highlightedVersion : undefined}
           onHighlightEnd={onHighlightEnd}
         />
       ) : (

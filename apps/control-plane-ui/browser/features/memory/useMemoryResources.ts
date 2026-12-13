@@ -33,36 +33,29 @@ interface MemoryResources extends RefreshState {
 
 /** Read catalog panels in one refresh cycle; range changes reload only the overview. */
 export function useMemoryResources(): MemoryResources {
-  // The selected range lives in a ref as well as in state: a reload has to read the range
-  // the reader picked, not the one this render closed over.
+  // A retry uses the requested range, while visible data keeps its last successful range.
   const overviewRangeRef = React.useRef<OverviewRange>('30d')
-  const [overviewRange, setOverviewRange] = React.useState<OverviewRange>('30d')
   const automation = useResource((signal) =>
     api<MemoryTreeAutomation>('/memory/tree/automation', { signal })
   )
   const tree = useResource((signal) => api<MemoryTree>('/memory/tree', { signal }))
   const graphTargetRef = React.useRef<number | undefined>(undefined)
-  const [graphTarget, setGraphTarget] = React.useState<number>()
   const graphVersions = useResource(async (signal) => {
     const target = graphTargetRef.current
-    if (target === undefined) {
-      return api<MemoryTreeVersionList>(`/memory/versions?limit=${GRAPH_VERSION_WINDOW}`, {
-        signal
-      })
+    const query = new URLSearchParams({ limit: String(GRAPH_VERSION_WINDOW) })
+    if (target !== undefined) {
+      const latest = await api<MemoryTreeVersionList>('/memory/versions?limit=1', { signal })
+      const newest = latest.versions[0]?.version ?? 0
+      // Catalog assigns contiguous versions with max(version) + 1 and retains history.
+      // Prefer 25 newer and 24 older neighbors; transfer unused space at either end.
+      const upper = Math.min(newest, Math.max(GRAPH_VERSION_WINDOW, target + 25))
+      query.set('before_version', String(upper + 1))
     }
-    const latest = await api<MemoryTreeVersionList>('/memory/versions?limit=1', { signal })
-    const newest = latest.versions[0]?.version ?? 0
-    // Catalog assigns contiguous versions with max(version) + 1 and retains history.
-    // Prefer 25 newer and 24 older neighbors; transfer unused space at either end.
-    const upper = Math.min(newest, Math.max(GRAPH_VERSION_WINDOW, target + 25))
-    return api<MemoryTreeVersionList>(
-      `/memory/versions?limit=${GRAPH_VERSION_WINDOW}&before_version=${upper + 1}`,
-      { signal }
-    )
+    const page = await api<MemoryTreeVersionList>(`/memory/versions?${query}`, { signal })
+    return { page, target }
   })
   const showGraph = async (target?: number): Promise<void> => {
     graphTargetRef.current = target
-    setGraphTarget(target)
     await graphVersions.reload()
   }
   const versionPages = usePagedResource<null, number, MemoryTreeVersionList>(
@@ -92,11 +85,11 @@ export function useMemoryResources(): MemoryResources {
       return api<ObservationList>(`/memory/observations?${query}`, { signal })
     }
   )
-  const overview = useResource((signal) =>
-    api<CatalogOverview>(`/memory/overview?range=${overviewRangeRef.current}`, {
-      signal
-    })
-  )
+  const overview = useResource(async (signal) => {
+    const range = overviewRangeRef.current
+    const summary = await api<CatalogOverview>(`/memory/overview?range=${range}`, { signal })
+    return { summary, range }
+  })
   const load = React.useCallback(async (): Promise<void> => {
     await Promise.all([
       automation.reload(),
@@ -117,7 +110,6 @@ export function useMemoryResources(): MemoryResources {
   const { refresh, refreshing, lastChecked } = useRefresh(load)
 
   const changeOverviewRange = async (range: OverviewRange): Promise<void> => {
-    setOverviewRange(range)
     overviewRangeRef.current = range
     await overview.reload()
   }
@@ -125,13 +117,13 @@ export function useMemoryResources(): MemoryResources {
   return {
     automation,
     tree,
-    graphVersions,
-    graphTarget,
+    graphVersions: { ...graphVersions, data: graphVersions.data?.page },
+    graphTarget: graphVersions.data?.target,
     showGraph,
     versionPages,
     observationPages,
-    overview,
-    overviewRange,
+    overview: { ...overview, data: overview.data?.summary },
+    overviewRange: overview.data?.range ?? overviewRangeRef.current,
     changeOverviewRange,
     refresh,
     refreshing,

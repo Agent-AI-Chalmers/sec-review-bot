@@ -123,11 +123,18 @@ export function VersionGraph({
   const [panning, setPanning] = React.useState(false)
   const scrollRef = React.useRef<HTMLDivElement>(null)
   const panStart = React.useRef<{
+    pointerId: number
     pointerX: number
     pointerY: number
     scrollLeft: number
     scrollTop: number
   } | null>(null)
+  const stopPanning = (event: React.PointerEvent<HTMLDivElement>): void => {
+    if (panStart.current?.pointerId === event.pointerId) {
+      panStart.current = null
+      setPanning(false)
+    }
+  }
   React.useEffect(() => {
     if (activeVersion !== undefined) {
       setSelectedVersion(activeVersion)
@@ -146,25 +153,32 @@ export function VersionGraph({
   }
   const selected = nodes.get(selectedVersion) ?? layout.nodes[0]
 
-  const positioned = React.useRef<string | undefined>(undefined)
+  const positioned = React.useRef<{ version: number | undefined; highlighted: boolean } | null>(
+    null
+  )
   const navigationTarget = highlightedVersion ?? focusVersion
-  const requestedPosition =
-    navigationTarget === undefined ? 'latest' : `version:${navigationTarget}`
   React.useLayoutEffect(() => {
     const viewport = scrollRef.current
     if (!viewport || layout.nodes.length === 0) {
       return
     }
-    // Refreshes replace the rows, but only an explicit navigation changes the
-    // requested position. Preserve the reader's pan/scroll through data updates.
-    if (positioned.current === requestedPosition) {
+    // A fresh highlight is an explicit visit, even to the same version. Refreshes
+    // and the end of a highlight must preserve the reader's pan and scroll.
+    const highlighted = highlightedVersion !== undefined
+    const previous = positioned.current
+    if (
+      previous &&
+      previous.version === navigationTarget &&
+      (!highlighted || previous.highlighted)
+    ) {
+      previous.highlighted = highlighted
       return
     }
     const target = layout.nodes.find((item) => item.version === navigationTarget)
     if (navigationTarget !== undefined && !target) {
       return
     }
-    positioned.current = requestedPosition
+    positioned.current = { version: navigationTarget, highlighted }
     const current = target ?? layout.nodes.find((item) => item.version === activeVersion)
     viewport.scrollLeft = Math.max(
       0,
@@ -181,7 +195,7 @@ export function VersionGraph({
         .querySelector<HTMLElement>(`[data-version-node="${target.version}"]`)
         ?.focus({ preventScroll: true })
     }
-  }, [requestedPosition, navigationTarget, layout.nodes, activeVersion])
+  }, [highlightedVersion, navigationTarget, layout.nodes, activeVersion])
 
   const versionNumbers = versions.map((item) => item.version)
   const rangeStart = versionNumbers.length ? String(Math.min(...versionNumbers)) : '—'
@@ -227,6 +241,7 @@ export function VersionGraph({
               return
             }
             panStart.current = {
+              pointerId: event.pointerId,
               pointerX: event.clientX,
               pointerY: event.clientY,
               scrollLeft: event.currentTarget.scrollLeft,
@@ -236,7 +251,7 @@ export function VersionGraph({
             event.currentTarget.setPointerCapture(event.pointerId)
           }}
           onPointerMove={(event) => {
-            if (!panStart.current) {
+            if (panStart.current?.pointerId !== event.pointerId) {
               return
             }
             event.currentTarget.scrollLeft =
@@ -244,14 +259,9 @@ export function VersionGraph({
             event.currentTarget.scrollTop =
               panStart.current.scrollTop + panStart.current.pointerY - event.clientY
           }}
-          onPointerUp={(event) => {
-            if (!panStart.current) {
-              return
-            }
-            panStart.current = null
-            setPanning(false)
-            event.currentTarget.releasePointerCapture(event.pointerId)
-          }}
+          onPointerUp={stopPanning}
+          onPointerCancel={stopPanning}
+          onLostPointerCapture={stopPanning}
         >
           <div className="version-graph" style={{ width: layout.width, height: layout.height }}>
             <svg
