@@ -252,152 +252,132 @@ export class PostgresMemoryCatalogQueries implements MemoryCatalogQueries {
   }
 
   async getCatalogOverview(range: CatalogOverviewRange): Promise<CatalogOverview> {
-    const boundedTrend = `WITH bounds AS (
-             SELECT (CURRENT_TIMESTAMP AT TIME ZONE 'UTC')::date AS current_period
-           ), periods AS (
-             SELECT generate_series(
-               bounds.current_period - ($1::integer * INTERVAL '1 day'),
-               bounds.current_period, INTERVAL '1 day'
-             )::date AS period
-             FROM bounds
-           ), unit_outcomes AS (
-             SELECT (extraction.created_at AT TIME ZONE 'UTC')::date AS period,
-                    extraction.source_run_id, extraction.source_unit_id,
-                    bool_or(observation.extraction_id IS NOT NULL) AS has_observation
-             FROM extractions extraction
-             LEFT JOIN observations observation USING (extraction_id)
-             CROSS JOIN bounds
-             WHERE extraction.created_at >=
-                   (bounds.current_period::timestamp AT TIME ZONE 'UTC') -
-                   ($1::integer * INTERVAL '1 day')
-             GROUP BY (extraction.created_at AT TIME ZONE 'UTC')::date,
-                      extraction.source_run_id, extraction.source_unit_id
-           )
-           SELECT periods.period::text AS period_start,
-                  count(unit_outcomes.source_unit_id) AS extracted_unit_count,
-                  count(unit_outcomes.source_unit_id)
-                    FILTER (WHERE unit_outcomes.has_observation)
-                    AS units_with_observation_count
-           FROM periods
-           LEFT JOIN unit_outcomes ON unit_outcomes.period = periods.period
-           GROUP BY periods.period ORDER BY periods.period`
-    const allTimeTrend = `WITH bounds AS (
-             SELECT coalesce(
-                      date_trunc('month', min(created_at) AT TIME ZONE 'UTC'),
-                      date_trunc('month', CURRENT_TIMESTAMP AT TIME ZONE 'UTC')
-                    )::date AS first_period,
-                    date_trunc(
-                      'month', CURRENT_TIMESTAMP AT TIME ZONE 'UTC'
-                    )::date AS current_period
-             FROM extractions
-           ), periods AS (
-             SELECT generate_series(
-               bounds.first_period, bounds.current_period, INTERVAL '1 month'
-             )::date AS period
-             FROM bounds
-           ), unit_outcomes AS (
-             SELECT date_trunc(
-                      'month', extraction.created_at AT TIME ZONE 'UTC'
-                    )::date AS period,
-                    extraction.source_run_id, extraction.source_unit_id,
-                    bool_or(observation.extraction_id IS NOT NULL) AS has_observation
-             FROM extractions extraction
-             LEFT JOIN observations observation USING (extraction_id)
-             GROUP BY date_trunc(
-                        'month', extraction.created_at AT TIME ZONE 'UTC'
-                      )::date,
-                      extraction.source_run_id, extraction.source_unit_id
-           )
-           SELECT periods.period::text AS period_start,
-                  count(unit_outcomes.source_unit_id) AS extracted_unit_count,
-                  count(unit_outcomes.source_unit_id)
-                    FILTER (WHERE unit_outcomes.has_observation)
-                    AS units_with_observation_count
-           FROM periods
-           LEFT JOIN unit_outcomes ON unit_outcomes.period = periods.period
-           GROUP BY periods.period ORDER BY periods.period`
-    const [totalsResult, trendResult, workflowsResult] = await Promise.all([
-      this.pool.query<{
-        completed_extraction_count: string
-        extracted_unit_count: string
-        units_with_observation_count: string
-        units_without_observation_count: string
-        observation_count: string
-        pending_observation_count: string
-        consumed_observation_count: string
-      }>(`WITH unit_outcomes AS (
-             SELECT extraction.source_run_id, extraction.source_unit_id,
-                    bool_or(observation.extraction_id IS NOT NULL) AS has_observation
-             FROM extractions extraction
-             LEFT JOIN observations observation USING (extraction_id)
-             GROUP BY extraction.source_run_id, extraction.source_unit_id
-           )
-           SELECT (SELECT count(*) FROM extractions) AS completed_extraction_count,
-                  count(*) AS extracted_unit_count,
-                  count(*) FILTER (WHERE has_observation) AS units_with_observation_count,
-                  count(*) FILTER (WHERE NOT has_observation) AS units_without_observation_count,
-                  (SELECT count(*) FROM observations) AS observation_count,
-                  (SELECT count(*) FROM observations WHERE consumed_version IS NULL)
-                    AS pending_observation_count,
-                  (SELECT count(*) FROM observations WHERE consumed_version IS NOT NULL)
-                    AS consumed_observation_count
-           FROM unit_outcomes`),
-      this.pool.query<{
-        period_start: string
-        extracted_unit_count: string
-        units_with_observation_count: string
-      }>(
-        range === 'all' ? allTimeTrend : boundedTrend,
-        range === 'all' ? [] : [range === '30d' ? 29 : 89]
-      ),
-      this.pool.query<{
-        source_workflow: string
-        extracted_unit_count: string
-        units_with_observation_count: string
-        units_without_observation_count: string
-      }>(`WITH unit_outcomes AS (
-             SELECT extraction.source_workflow, extraction.source_run_id,
-                    extraction.source_unit_id,
-                    bool_or(observation.extraction_id IS NOT NULL) AS has_observation
-             FROM extractions extraction
-             LEFT JOIN observations observation USING (extraction_id)
-             GROUP BY extraction.source_workflow, extraction.source_run_id,
-                      extraction.source_unit_id
-           )
-           SELECT source_workflow,
-                  count(*) AS extracted_unit_count,
-                  count(*) FILTER (WHERE has_observation)
-                    AS units_with_observation_count,
-                  count(*) FILTER (WHERE NOT has_observation)
-                    AS units_without_observation_count
-           FROM unit_outcomes GROUP BY source_workflow
-           ORDER BY extracted_unit_count DESC, source_workflow`)
+    // Totals and workflow counts cover all history. Only the trend uses the requested range.
+    const [totals, workflows, trend] = await Promise.all([
+      this.overviewTotals(),
+      this.overviewWorkflows(),
+      this.overviewTrend(range)
     ])
-    const totals = totalsResult.rows[0]
-    if (totals === undefined) {
+    return { totals, workflows, ...trend }
+  }
+
+  private async overviewTotals(): Promise<CatalogOverview['totals']> {
+    const result = await this.pool.query<{
+      completed_extraction_count: string
+      extracted_unit_count: string
+      units_with_observation_count: string
+      units_without_observation_count: string
+      observation_count: string
+      pending_observation_count: string
+      consumed_observation_count: string
+    }>(
+      `WITH unit_outcomes AS (
+         SELECT extraction.source_run_id, extraction.source_unit_id,
+                bool_or(observation.extraction_id IS NOT NULL) AS has_observation
+         FROM extractions extraction
+         LEFT JOIN observations observation USING (extraction_id)
+         GROUP BY extraction.source_run_id, extraction.source_unit_id
+       )
+       SELECT (SELECT count(*) FROM extractions) AS completed_extraction_count,
+              count(*) AS extracted_unit_count,
+              count(*) FILTER (WHERE has_observation) AS units_with_observation_count,
+              count(*) FILTER (WHERE NOT has_observation) AS units_without_observation_count,
+              (SELECT count(*) FROM observations) AS observation_count,
+              (SELECT count(*) FROM observations WHERE consumed_version IS NULL) AS pending_observation_count,
+              (SELECT count(*) FROM observations WHERE consumed_version IS NOT NULL) AS consumed_observation_count
+       FROM unit_outcomes`
+    )
+    const totals = result.rows[0]
+    if (!totals) {
       throw new Error('Catalog overview totals query returned no row.')
     }
     return {
-      totals: {
-        completed_extraction_count: Number(totals.completed_extraction_count),
-        extracted_unit_count: Number(totals.extracted_unit_count),
-        units_with_observation_count: Number(totals.units_with_observation_count),
-        units_without_observation_count: Number(totals.units_without_observation_count),
-        observation_count: Number(totals.observation_count),
-        pending_observation_count: Number(totals.pending_observation_count),
-        consumed_observation_count: Number(totals.consumed_observation_count)
-      },
-      trend_granularity: range === 'all' ? 'month' : 'day',
-      trend_points: trendResult.rows.map((row) => ({
+      completed_extraction_count: Number(totals.completed_extraction_count),
+      extracted_unit_count: Number(totals.extracted_unit_count),
+      units_with_observation_count: Number(totals.units_with_observation_count),
+      units_without_observation_count: Number(totals.units_without_observation_count),
+      observation_count: Number(totals.observation_count),
+      pending_observation_count: Number(totals.pending_observation_count),
+      consumed_observation_count: Number(totals.consumed_observation_count)
+    }
+  }
+
+  private async overviewWorkflows(): Promise<CatalogOverview['workflows']> {
+    const result = await this.pool.query<{
+      source_workflow: string
+      extracted_unit_count: string
+      units_with_observation_count: string
+      units_without_observation_count: string
+    }>(
+      `WITH unit_outcomes AS (
+         SELECT extraction.source_workflow, extraction.source_run_id, extraction.source_unit_id,
+                bool_or(observation.extraction_id IS NOT NULL) AS has_observation
+         FROM extractions extraction
+         LEFT JOIN observations observation USING (extraction_id)
+         GROUP BY extraction.source_workflow, extraction.source_run_id, extraction.source_unit_id
+       )
+       SELECT source_workflow,
+              count(*) AS extracted_unit_count,
+              count(*) FILTER (WHERE has_observation) AS units_with_observation_count,
+              count(*) FILTER (WHERE NOT has_observation) AS units_without_observation_count
+       FROM unit_outcomes GROUP BY source_workflow
+       ORDER BY extracted_unit_count DESC, source_workflow`
+    )
+    return result.rows.map((row) => ({
+      source_workflow: row.source_workflow,
+      extracted_unit_count: Number(row.extracted_unit_count),
+      units_with_observation_count: Number(row.units_with_observation_count),
+      units_without_observation_count: Number(row.units_without_observation_count)
+    }))
+  }
+
+  private async overviewTrend(
+    range: CatalogOverviewRange
+  ): Promise<Pick<CatalogOverview, 'trend_granularity' | 'trend_points'>> {
+    const granularity = range === 'all' ? 'month' : 'day'
+    // Both endpoints count. A null lookback starts at the first extraction's UTC month.
+    const lookbackDays = range === 'all' ? null : range === '30d' ? 29 : 89
+    const result = await this.pool.query<{
+      period_start: string
+      extracted_unit_count: string
+      units_with_observation_count: string
+    }>(
+      `WITH calendar AS (
+         SELECT date_trunc($1, CURRENT_TIMESTAMP AT TIME ZONE 'UTC') AS current_period
+       ), bounds AS (
+         SELECT current_period,
+                coalesce(current_period - $2::integer * INTERVAL '1 day',
+                         (SELECT date_trunc('month', min(created_at) AT TIME ZONE 'UTC') FROM extractions),
+                         current_period) AS first_period
+         FROM calendar
+       ), periods AS (
+         SELECT generate_series(first_period, current_period,
+                  CASE WHEN $1 = 'day' THEN INTERVAL '1 day' ELSE INTERVAL '1 month' END) AS period
+         FROM bounds
+       ), unit_outcomes AS (
+         SELECT date_trunc($1, extraction.created_at AT TIME ZONE 'UTC') AS period,
+                extraction.source_run_id, extraction.source_unit_id,
+                bool_or(observation.extraction_id IS NOT NULL) AS has_observation
+         FROM extractions extraction
+         LEFT JOIN observations observation USING (extraction_id)
+         CROSS JOIN bounds
+         WHERE extraction.created_at >= (bounds.first_period AT TIME ZONE 'UTC')
+         GROUP BY period, extraction.source_run_id, extraction.source_unit_id
+       )
+       SELECT periods.period::date::text AS period_start,
+              count(unit_outcomes.source_unit_id) AS extracted_unit_count,
+              count(*) FILTER (WHERE has_observation) AS units_with_observation_count
+       FROM periods
+       LEFT JOIN unit_outcomes USING (period)
+       GROUP BY periods.period ORDER BY periods.period`,
+      [granularity, lookbackDays]
+    )
+    return {
+      trend_granularity: granularity,
+      trend_points: result.rows.map((row) => ({
         period_start: row.period_start,
         extracted_unit_count: Number(row.extracted_unit_count),
         units_with_observation_count: Number(row.units_with_observation_count)
-      })),
-      workflows: workflowsResult.rows.map((row) => ({
-        source_workflow: row.source_workflow,
-        extracted_unit_count: Number(row.extracted_unit_count),
-        units_with_observation_count: Number(row.units_with_observation_count),
-        units_without_observation_count: Number(row.units_without_observation_count)
       }))
     }
   }
