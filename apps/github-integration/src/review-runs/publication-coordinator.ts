@@ -1,21 +1,22 @@
 import { clearImmediate, clearInterval } from 'node:timers'
+
 import type { App } from 'octokit'
 
+import { installationOctokitForRepo } from '../github/installation-client.js'
 import { handleIssueReviewRun } from '../reviews/issues/publish.js'
 import { handlePullRequestReviewRun } from '../reviews/pull-requests/publish.js'
 import { handleRepositoryReviewRun } from '../reviews/repositories/publish.js'
 import { integerEnv } from '../utils/env.js'
-import { logError, logInfo, logWarn } from '../utils/logger.js'
 import { asErrorMessage, errorCode } from '../utils/error-utils.js'
-import { classifyPublicationFailure } from './publication-failure.js'
-import { isPublicationClaimLostError, PublicationClaimLostError } from './publication-claim.js'
+import { logError, logInfo, logWarn } from '../utils/logger.js'
 import {
   reviewRunsClient,
   type PublicationCoordinatorStore,
   type PublicationHeartbeatStore,
   type PublicationWork
 } from './client.js'
-import { installationOctokitForRepo } from '../github/installation-client.js'
+import { isPublicationClaimLostError, PublicationClaimLostError } from './publication-claim.js'
+import { classifyPublicationFailure } from './publication-failure.js'
 
 export interface PublicationCoordinator {
   stop: () => Promise<void>

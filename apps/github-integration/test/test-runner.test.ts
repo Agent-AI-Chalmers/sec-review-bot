@@ -2,9 +2,10 @@ import { execFile } from 'node:child_process'
 import fs from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
-import { test } from 'vitest'
 import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
+
+import { test } from 'vitest'
 
 const execFileAsync = promisify(execFile)
 const packageRoot = fileURLToPath(new URL('../', import.meta.url))

@@ -1,3 +1,10 @@
+import type { Octokit } from 'octokit'
+
+import { resolveTrustedDefaultBranch } from '../../github/default-branch-service.js'
+import type { FileChange, FileMode } from '../file-change.js'
+import type { ReviewRecord } from '../review-record.js'
+import { sanitizeBranchSegment } from '../shared/branch-name.js'
+import { publishDraftPullRequest } from '../shared/draft-pull-request.js'
 import { displayText } from '../view-utils.js'
 import {
   buildDraftPullRequestBodyFromReviewRecord,
@@ -5,12 +12,6 @@ import {
   hasReviewRecordPatchReadyForPromotion,
   normalizePromotionFilePath
 } from './renderer.js'
-import type { Octokit } from 'octokit'
-import type { ReviewRecord } from '../review-record.js'
-import type { FileChange, FileMode } from '../file-change.js'
-import { sanitizeBranchSegment } from '../shared/branch-name.js'
-import { resolveTrustedDefaultBranch } from '../../github/default-branch-service.js'
-import { publishDraftPullRequest } from '../shared/draft-pull-request.js'
 
 interface IssueContext {
   issue_number: number

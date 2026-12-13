@@ -1,13 +1,12 @@
 import { expect, test } from 'vitest'
-
 // These tests exercise the publication side effects, not attribution: the app must be able to
 // recognize its own bot so the shared check can answer. The one test that needs missing metadata
 // (`an unattributable PR author is never approved`) clears it itself.
 
-import { handlePullRequestReviewRun } from '../../../src/reviews/pull-requests/publish.js'
+import { EXECUTION_API_VERSION } from '../../../src/execution/execution-api-version.js'
 import { setGitHubAppMetadata } from '../../../src/github/github-app-metadata-service.js'
 import type { PublicationStepStore } from '../../../src/review-runs/client.js'
-import { EXECUTION_API_VERSION } from '../../../src/execution/execution-api-version.js'
+import { handlePullRequestReviewRun } from '../../../src/reviews/pull-requests/publish.js'
 import { fakeGitHub, githubJson } from '../../github-client.js'
 
 // Publish paths now share the fail-closed attribution check, so the app must know its own bot

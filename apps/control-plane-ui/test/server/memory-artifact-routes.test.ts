@@ -1,11 +1,12 @@
 import crypto from 'node:crypto'
 import { createServer } from 'node:http'
 import { Readable } from 'node:stream'
-import { expect, test, type TestContext } from 'vitest'
 import { zstdCompressSync } from 'node:zlib'
 
-import { buildMemoryTreeArtifact } from '../../server/memory/memory-tree-artifact.js'
+import { expect, test, type TestContext } from 'vitest'
+
 import { createControlPlaneUiBffServer } from '../../server/create-bff.js'
+import { buildMemoryTreeArtifact } from '../../server/memory/memory-tree-artifact.js'
 import { loginCookie } from './support.js'
 
 test('BFF verifies and strictly parses memory trajectories for the viewer', async () => {

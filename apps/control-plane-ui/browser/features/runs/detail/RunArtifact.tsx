@@ -1,13 +1,14 @@
-import React from 'react'
 import { Badge, Button, Text, UnstyledButton } from '@mantine/core'
 import { IconChevronDown, IconChevronUp, IconFiles } from '@tabler/icons-react'
-import type { ArtifactStorage } from '../api.js'
-import { useMessages } from '../../../shared/i18n.js'
-import { ICON_SIZE } from '../../../shared/design.js'
+import React from 'react'
+
 import { CopyAction } from '../../../shared/CopyAction.js'
-import { RunFilesViewer } from './RunFilesViewer.js'
-import { artifactStatusColor, artifactStatusLabel } from '../status.js'
+import { ICON_SIZE } from '../../../shared/design.js'
+import { useMessages } from '../../../shared/i18n.js'
+import type { ArtifactStorage } from '../api.js'
 import { abbreviateDigest, formatBytes, isDownloadableArtifact } from '../format.js'
+import { artifactStatusColor, artifactStatusLabel } from '../status.js'
+import { RunFilesViewer } from './RunFilesViewer.js'
 
 export function RunArtifact({
   storage,

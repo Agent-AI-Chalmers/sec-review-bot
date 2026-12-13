@@ -1,7 +1,8 @@
-import type React from 'react'
 import { Anchor, Text } from '@mantine/core'
-import type { Run } from '../api.js'
+import type React from 'react'
+
 import { useMessages } from '../../../shared/i18n.js'
+import type { Run } from '../api.js'
 
 /** What the requester was told about this phase, shown inside that phase.
  *

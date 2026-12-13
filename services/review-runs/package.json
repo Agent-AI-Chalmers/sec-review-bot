@@ -1,12 +1,9 @@
 {
   "name": "@sec-review-bot/review-runs",
-  "private": true,
   "version": "0.0.1",
+  "private": true,
   "license": "Apache-2.0",
   "type": "module",
-  "engines": {
-    "node": ">=26.15.0 <27"
-  },
   "scripts": {
     "clean": "rm -rf dist",
     "copy:schema": "mkdir -p dist/database && cp -R src/database/schema-versions dist/database/",
@@ -40,5 +37,8 @@
     "typescript": "catalog:",
     "vitest": "catalog:",
     "yaml": "^2.9.1"
+  },
+  "engines": {
+    "node": ">=26.15.0 <27"
   }
 }

@@ -1,12 +1,9 @@
 {
   "name": "@sec-review-bot/github-integration",
-  "private": true,
   "version": "0.0.1",
+  "private": true,
   "license": "Apache-2.0",
   "type": "module",
-  "engines": {
-    "node": ">=26.15.0 <27"
-  },
   "scripts": {
     "clean": "rm -rf dist",
     "build": "pnpm run clean && tsc -p tsconfig.build.json",
@@ -39,5 +36,8 @@
     "tsx": "catalog:",
     "typescript": "catalog:",
     "vitest": "catalog:"
+  },
+  "engines": {
+    "node": ">=26.15.0 <27"
   }
 }

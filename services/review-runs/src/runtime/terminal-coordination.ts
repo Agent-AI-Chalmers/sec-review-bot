@@ -1,6 +1,6 @@
 import type { ExecutionArtifactStorage } from '../contracts.js'
-import type { ReviewRunRecord } from '../persistence/review-run-store.js'
 import type { ExecutionRunStatus } from '../execution-client.js'
+import type { ReviewRunRecord } from '../persistence/review-run-store.js'
 
 interface ObservationStore {
   executions: {

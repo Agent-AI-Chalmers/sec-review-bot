@@ -2,10 +2,10 @@ import crypto from 'node:crypto'
 import fs from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
-import { expect, test } from 'vitest'
 import { pathToFileURL } from 'node:url'
 
 import { DeleteObjectCommand, S3Client } from '@aws-sdk/client-s3'
+import { expect, test } from 'vitest'
 
 const endpoint = process.env['SEC_REVIEW_TEST_S3_ENDPOINT']
 const bucket = process.env['SEC_REVIEW_TEST_S3_BUCKET']

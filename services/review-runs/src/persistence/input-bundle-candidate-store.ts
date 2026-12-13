@@ -1,8 +1,9 @@
 // Owns input-publication intent. Every mutation locks the same preparation row as takeover;
 // external object reads/writes happen in the connector, outside this transaction.
 import type { PoolClient } from 'pg'
-import type { Database } from '../database/database.js'
+
 import type { InputBundleCandidate } from '../contract-types.generated.js'
+import type { Database } from '../database/database.js'
 import { transaction } from '../database/transaction.js'
 
 export async function requirePreparationClaim(

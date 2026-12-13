@@ -1,11 +1,11 @@
-import React from 'react'
 import { ActionIcon, Alert, Button, Group, Paper, Switch, Tooltip } from '@mantine/core'
 import { IconEdit, IconInfoCircle } from '@tabler/icons-react'
+import React from 'react'
 
-import { useMessages } from '../../shared/i18n.js'
-import type { MemoryTreeAutomation } from './api-types.generated.js'
-import { RefreshControls } from '../../shared/refresh.js'
 import { ICON_SIZE } from '../../shared/design.js'
+import { useMessages } from '../../shared/i18n.js'
+import { RefreshControls } from '../../shared/refresh.js'
+import type { MemoryTreeAutomation } from './api-types.generated.js'
 
 export function MemoryHeader({
   automation,

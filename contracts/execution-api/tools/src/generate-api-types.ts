@@ -12,8 +12,8 @@
 import { readFileSync } from 'node:fs'
 import path from 'node:path'
 
-import { compile } from 'json-schema-to-typescript'
 import { formatGenerated } from '@sec-review-bot/contract-codegen'
+import { compile } from 'json-schema-to-typescript'
 
 import type { GeneratedArtifact } from './generated-artifact.js'
 import { REPO_ROOT } from './repo-root.js'

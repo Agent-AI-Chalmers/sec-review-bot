@@ -1,13 +1,14 @@
-import { createServer } from 'node:http'
 import { channel } from 'node:diagnostics_channel'
-import type { FastifyInstance } from 'fastify'
 import { once } from 'node:events'
+import { createServer } from 'node:http'
+
+import type { FastifyInstance } from 'fastify'
 import { expect, vi, test, type TestContext } from 'vitest'
 
-import { ExecutionStatisticsStore } from '../src/statistics/execution-statistics-store.js'
 import { PreparationStore } from '../src/persistence/preparation-store.js'
 import { ReviewRunQueries } from '../src/persistence/review-run-queries.js'
 import { ReviewRunStore } from '../src/persistence/review-run-store.js'
+import { ExecutionStatisticsStore } from '../src/statistics/execution-statistics-store.js'
 process.env.NODE_ENV = 'test'
 const { startReviewRunsServer } = await import('../src/runtime/server-runtime.js')
 

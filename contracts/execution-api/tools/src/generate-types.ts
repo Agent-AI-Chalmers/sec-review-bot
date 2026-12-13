@@ -9,8 +9,8 @@ import path from 'node:path'
 
 import { formatGenerated, renderOpenApiTypes } from '@sec-review-bot/contract-codegen'
 
-import type { GeneratedArtifact } from './generated-artifact.js'
 import { renderWorkflowInputDeclarations } from './generate-api-types.js'
+import type { GeneratedArtifact } from './generated-artifact.js'
 import { REPO_ROOT } from './repo-root.js'
 
 export { REPO_ROOT }

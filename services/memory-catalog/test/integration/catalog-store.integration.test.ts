@@ -1,10 +1,9 @@
 import crypto from 'node:crypto'
-import { expect, test as base } from 'vitest'
 
 import { Client, Pool } from 'pg'
+import { expect, test as base } from 'vitest'
 
 import { PostgresMemoryCatalogQueries } from '../../src/catalog-queries.js'
-
 import {
   ExtractionConflictError,
   AutomationPausedError,

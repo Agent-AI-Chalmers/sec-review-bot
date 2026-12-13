@@ -1,5 +1,5 @@
-import React from 'react'
 import { act, screen, waitFor } from '@testing-library/react'
+import React from 'react'
 import { afterEach, expect, test, vi } from 'vitest'
 
 import { TrajectoryContent } from '../../browser/features/trajectory/TrajectoryContent.js'

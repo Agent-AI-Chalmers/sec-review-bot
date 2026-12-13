@@ -1,19 +1,20 @@
 import { clearInterval } from 'node:timers'
+
 import type { App } from 'octokit'
 
 import { installationOctokitForRepo } from '../github/installation-client.js'
 import { repositoryFullName } from '../github/repository-service.js'
-import { isRecord } from '../utils/error-utils.js'
 import { integerEnv } from '../utils/env.js'
+import { isRecord } from '../utils/error-utils.js'
 import { logError, logInfo } from '../utils/logger.js'
 import { reviewRunsClient, type RunNoticeCoordinatorStore } from './client.js'
 import { classifyPreparationFailure } from './preparation-failure.js'
-import { sendRunNoticeReply } from './run-notice-reply.js'
 import {
   RunNoticeClaimLostError,
   startRunNoticeClaimHeartbeat,
   type RunNoticeClaimHeartbeat
 } from './run-notice-claim.js'
+import { sendRunNoticeReply } from './run-notice-reply.js'
 
 export interface RunNoticeCoordinator {
   stop: () => Promise<void>

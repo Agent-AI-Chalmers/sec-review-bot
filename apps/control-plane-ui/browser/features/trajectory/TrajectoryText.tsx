@@ -1,8 +1,9 @@
+import { Code } from '@mantine/core'
 import React from 'react'
 import ReactMarkdown from 'react-markdown'
-import { Code } from '@mantine/core'
-import { markdownWithoutXmlTags } from './markdown-xml.js'
 import remarkGfm from 'remark-gfm'
+
+import { markdownWithoutXmlTags } from './markdown-xml.js'
 
 export function HighlightText({
   value,

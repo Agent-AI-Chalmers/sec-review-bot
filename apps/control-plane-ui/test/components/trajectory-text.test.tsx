@@ -1,11 +1,11 @@
-import React from 'react'
 import { screen } from '@testing-library/react'
-import { userEvent, page } from 'vitest/browser'
+import React from 'react'
 import { expect, test, vi } from 'vitest'
+import { userEvent, page } from 'vitest/browser'
 
 import { TrajectorySection } from '../../browser/features/trajectory/TrajectorySection.js'
-import { TrajectoryTimeline } from '../../browser/features/trajectory/TrajectoryTimeline.js'
 import { HighlightedMarkdown } from '../../browser/features/trajectory/TrajectoryText.js'
+import { TrajectoryTimeline } from '../../browser/features/trajectory/TrajectoryTimeline.js'
 import { renderComponent } from './render.js'
 
 const source =

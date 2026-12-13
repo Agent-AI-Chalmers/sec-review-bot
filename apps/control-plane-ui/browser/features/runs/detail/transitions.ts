@@ -1,10 +1,10 @@
+import type { Language } from '../../../shared/i18n.js'
 import type { Run, RunEvent } from '../api.js'
 import {
   machineForEvent,
   type CoordinationAxis,
   type MachineBody
 } from '../state-machines.generated.js'
-import type { Language } from '../../../shared/i18n.js'
 
 export const TRANSITIONS_PAGE_SIZE = 12
 

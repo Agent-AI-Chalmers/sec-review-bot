@@ -1,5 +1,6 @@
 // Durable user-visible consequences of coordination events.
 import crypto from 'node:crypto'
+
 import type { Pool, PoolClient } from 'pg'
 
 import type { Database } from '../database/database.js'

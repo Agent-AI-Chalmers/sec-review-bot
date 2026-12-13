@@ -1,5 +1,6 @@
-import type { ReviewRunWorkflow, ExecutionArtifactStorage } from '../contracts.js'
 import type { Pool, PoolClient } from 'pg'
+
+import type { ReviewRunWorkflow, ExecutionArtifactStorage } from '../contracts.js'
 import {
   normalizeArtifactStorage,
   type ExecutionStatus,

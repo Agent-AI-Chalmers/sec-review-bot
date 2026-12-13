@@ -5,9 +5,9 @@
 // check each other rather than each being trusted alone.
 import { readFileSync } from 'node:fs'
 import path from 'node:path'
-import { expect, test } from 'vitest'
 
 import { parseSync } from 'oxc-parser'
+import { expect, test } from 'vitest'
 import { parse } from 'yaml'
 
 import { staleGeneratedArtifacts } from '../src/check.js'

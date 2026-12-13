@@ -1,5 +1,5 @@
-import React from 'react'
 import { Loader, Stack, Text } from '@mantine/core'
+import React from 'react'
 
 /**
  * Shared loading/empty presentation. These states are not errors and do not

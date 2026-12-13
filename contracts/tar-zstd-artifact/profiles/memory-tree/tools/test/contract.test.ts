@@ -1,8 +1,8 @@
 import { readFileSync, readdirSync } from 'node:fs'
 import path from 'node:path'
-import { expect, test } from 'vitest'
 
 import { Ajv2020 } from 'ajv/dist/2020.js'
+import { expect, test } from 'vitest'
 
 import { MEDIA_TYPE, sha256, validateArchive } from '../src/archive.js'
 import { FIXTURE_ROOT, CONTRACT_ROOT } from '../src/paths.js'

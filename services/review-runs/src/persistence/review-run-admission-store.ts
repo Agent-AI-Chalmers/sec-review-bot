@@ -1,9 +1,10 @@
 // Owns admission of a durable run aggregate: the trunk, all three lifecycle axes, the initial
 // preparation claim, initial events, and ingress-key idempotency.
 import crypto from 'node:crypto'
-import type { Pool, PoolClient } from 'pg'
-import type { Database } from '../database/database.js'
 
+import type { Pool, PoolClient } from 'pg'
+
+import type { Database } from '../database/database.js'
 import { transaction } from '../database/transaction.js'
 import type { CreateReviewRunArgs, ReviewRunAdmission, ReviewRunRecord } from '../shapes.js'
 import { appendEvent } from './review-run-events.js'

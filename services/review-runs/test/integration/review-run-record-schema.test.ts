@@ -1,16 +1,16 @@
-import { readFileSync } from 'node:fs'
 import { randomUUID } from 'node:crypto'
+import { readFileSync } from 'node:fs'
 import path from 'node:path'
-import { expect, test } from 'vitest'
 
-import { Ajv2020, type AnySchemaObject, type ValidateFunction } from 'ajv/dist/2020.js'
 // Same shape as the unit suite's check: `ajv-formats` is CommonJS with an `export default`
 // declaration, and TypeScript types the module object rather than the plugin under this
 // package's compiler options.
 import * as ajvFormats from 'ajv-formats'
+import { Ajv2020, type AnySchemaObject, type ValidateFunction } from 'ajv/dist/2020.js'
+import { expect, test } from 'vitest'
 
-import { REPO_ROOT } from '../generated-paths.js'
 import { ReviewRunStore } from '../../src/persistence/review-run-store.js'
+import { REPO_ROOT } from '../generated-paths.js'
 
 // The record contract's value-level check.
 //

@@ -4,8 +4,8 @@ import type {
   OperationResponseById,
   RunEvent
 } from '../../browser/features/runs/api-types.generated.js'
-import type { RunArtifactContentResponse } from '../../shared/artifact-content.js'
 import type { ParkedRun } from '../../browser/features/runs/api.js'
+import type { RunArtifactContentResponse } from '../../shared/artifact-content.js'
 import artifactContent from '../data/artifact-content.json' with { type: 'json' }
 import {
   DECLARED_QUERY_PARAMS,

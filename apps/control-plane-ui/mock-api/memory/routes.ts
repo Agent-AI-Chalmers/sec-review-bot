@@ -1,19 +1,19 @@
 import type { IncomingMessage, ServerResponse } from 'node:http'
 
 import type {
-  MemoryTreeContentResponse,
-  TrajectoryContentResponse
-} from '../../shared/artifact-content.js'
-import historySamples from '../data/memory-history-samples.json' with { type: 'json' }
-import memoryTrajectory from '../data/memory-trajectory.json' with { type: 'json' }
-import { validateTrajectoryEvent } from '../../shared/trajectory-events.js'
-import type {
   CatalogOverviewWorkflow,
   ExtractionRecord,
   ObservationRecord,
   MemoryTreeAutomation,
   MemoryTreeAutomationOperationResult
 } from '../../browser/features/memory/api-types.generated.js'
+import type {
+  MemoryTreeContentResponse,
+  TrajectoryContentResponse
+} from '../../shared/artifact-content.js'
+import { validateTrajectoryEvent } from '../../shared/trajectory-events.js'
+import historySamples from '../data/memory-history-samples.json' with { type: 'json' }
+import memoryTrajectory from '../data/memory-trajectory.json' with { type: 'json' }
 
 const trajectoryContent: TrajectoryContentResponse = {
   events: memoryTrajectory.events.map(validateTrajectoryEvent)

@@ -1,8 +1,8 @@
 import { isBuiltin } from 'node:module'
 import { fileURLToPath } from 'node:url'
 
-import { expect, test } from 'vitest'
 import { build } from 'vite'
+import { expect, test } from 'vitest'
 
 test('scenario generation and validation have a browser-compatible dependency graph', async () => {
   // Preserve entry exports so unused paths cannot hide a forbidden dependency.

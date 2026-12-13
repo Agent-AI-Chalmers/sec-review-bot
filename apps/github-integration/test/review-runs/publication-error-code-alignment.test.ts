@@ -8,13 +8,13 @@
 // does not couple the two packages' source layouts.
 import { readFileSync } from 'node:fs'
 import path from 'node:path'
-import { expect, test } from 'vitest'
 
+import { expect, test } from 'vitest'
 import { parse as parseYaml } from 'yaml'
 
-import { REPOSITORY_ROOT } from '../project-paths.js'
-import { classifyPublicationFailure } from '../../src/review-runs/publication-failure.js'
 import { EXECUTION_PUBLISH_ERROR_CODES } from '../../src/execution/publish-error-code.js'
+import { classifyPublicationFailure } from '../../src/review-runs/publication-failure.js'
+import { REPOSITORY_ROOT } from '../project-paths.js'
 
 /** The `PUBLICATION_STEP_*` members of the contract's `ErrorResponse.code` enum. The
  * contract is the single source of truth for the vocabulary Review Runs emits. */

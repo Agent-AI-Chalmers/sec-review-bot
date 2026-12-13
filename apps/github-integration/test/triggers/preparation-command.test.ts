@@ -1,11 +1,11 @@
-import { inputBundlePublicationStore } from '../input-bundle-publication-store.js'
 import { expect, test } from 'vitest'
 
+import { PreparationClaimLostError } from '../../src/review-runs/preparation-claim.js'
 import {
   runPreparationCommand,
   type PreparationCommandStore
 } from '../../src/triggers/preparation-command.js'
-import { PreparationClaimLostError } from '../../src/review-runs/preparation-claim.js'
+import { inputBundlePublicationStore } from '../input-bundle-publication-store.js'
 
 const admission = {
   workflow: 'issue-review' as const,

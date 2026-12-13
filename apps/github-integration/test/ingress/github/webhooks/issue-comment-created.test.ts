@@ -1,12 +1,12 @@
 import { expect, test, vi } from 'vitest'
 
 import { setGitHubAppMetadata } from '../../../../src/github/github-app-metadata-service.js'
-import type { ManualCommandAuthorizationDecision } from '../../../../src/github/manual-command-authorization.js'
 import type { IssueContext } from '../../../../src/github/issue-service.js'
+import type { ManualCommandAuthorizationDecision } from '../../../../src/github/manual-command-authorization.js'
 import type { PullRequestContext } from '../../../../src/github/pull-request-service.js'
+import { handleIssueCommentCreatedWithDeps } from '../../../../src/ingress/github/webhooks/issue-comment-created.js'
 import type { PreparedIssueReviewRun } from '../../../../src/reviews/issues/prepare-review.js'
 import type { PreparedPullRequestReviewRun } from '../../../../src/reviews/pull-requests/prepare-review.js'
-import { handleIssueCommentCreatedWithDeps } from '../../../../src/ingress/github/webhooks/issue-comment-created.js'
 import { createLogThrottle } from '../../../../src/utils/log-throttle.js'
 import { unusedGitHub } from '../../../github-client.js'
 

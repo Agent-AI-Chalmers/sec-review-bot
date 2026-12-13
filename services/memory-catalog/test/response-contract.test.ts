@@ -1,14 +1,14 @@
-import { CATALOG_CONTRACT_ROOT } from './contract-fixtures.js'
 import { readFileSync } from 'node:fs'
 import path from 'node:path'
-import { expect, test } from 'vitest'
 
 import Fastify from 'fastify'
+import { expect, test } from 'vitest'
 import { parse } from 'yaml'
 
+import type { MemoryCatalogStore } from '../src/catalog-store.js'
 import { registerResponseValidation } from '../src/response-validation.js'
 import { createApp } from '../src/server.js'
-import type { MemoryCatalogStore } from '../src/catalog-store.js'
+import { CATALOG_CONTRACT_ROOT } from './contract-fixtures.js'
 import {
   contractFixture,
   contractFixtureManifest,

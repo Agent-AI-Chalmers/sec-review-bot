@@ -1,9 +1,9 @@
-import React from 'react'
 import { screen } from '@testing-library/react'
+import React from 'react'
 import { expect, test } from 'vitest'
 
-import { RunProgress } from '../../browser/features/runs/detail/RunProgress.js'
 import type { OperationResponseById } from '../../browser/features/runs/api-types.generated.js'
+import { RunProgress } from '../../browser/features/runs/detail/RunProgress.js'
 import { createRunFixtures } from '../../mock-api/runs/generate.js'
 import { renderComponent } from './render.js'
 

@@ -4,9 +4,9 @@
 // two operator conclusions of a disconnected preparation, in every language.
 import { expect, test } from 'vitest'
 
+import { edgeLabel } from '../../browser/features/runs/detail/transitions.js'
 import { STATE_MACHINES_BY_LANGUAGE } from '../../browser/features/runs/state-machines.generated.js'
 import type { Language } from '../../browser/shared/i18n.js'
-import { edgeLabel } from '../../browser/features/runs/detail/transitions.js'
 
 test('transitions sharing a state pair retain distinct explanations in every language', () => {
   for (const language of ['en', 'zh'] as const satisfies Language[]) {

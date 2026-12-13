@@ -1,16 +1,17 @@
 import fs from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
-import { expect, test } from 'vitest'
 
 import type { Octokit } from 'octokit'
+import { expect, test } from 'vitest'
+
+import { MAX_WORKFLOW_INPUT_BYTES } from '../../../src/execution/input.js'
 import {
   archiveInputBundle,
   archiveInputBundleAndBuildInput,
   assertWorkflowInputFits,
   readSetupDeclaration
 } from '../../../src/reviews/shared/input-bundle.js'
-import { MAX_WORKFLOW_INPUT_BYTES } from '../../../src/execution/input.js'
 import { fakeGitHub, githubFile, githubJson } from '../../github-client.js'
 
 /**

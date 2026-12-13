@@ -2,10 +2,11 @@ import { execFile } from 'node:child_process'
 import fs from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
-import { expect, test } from 'vitest'
 import { promisify } from 'node:util'
 
 import type { Octokit } from 'octokit'
+import { expect, test } from 'vitest'
+
 import type { IssueContext } from '../../src/github/issue-service.js'
 import type { PullRequestContext } from '../../src/github/pull-request-service.js'
 import { fakeGitHub, githubFile, githubJson } from '../github-client.js'

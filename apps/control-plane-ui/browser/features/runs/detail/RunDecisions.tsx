@@ -1,11 +1,12 @@
-import React from 'react'
 import { Alert, Button, Group, Stack, Text } from '@mantine/core'
 import { IconAlertTriangle } from '@tabler/icons-react'
-import type { Run, RunEvent } from '../api.js'
-import { useMessages } from '../../../shared/i18n.js'
+import React from 'react'
+
 import { ICON_SIZE } from '../../../shared/design.js'
-import { AdminRunActionDialog } from './AdminRunActionDialog.js'
+import { useMessages } from '../../../shared/i18n.js'
+import type { Run, RunEvent } from '../api.js'
 import { canResumeRun, failureCodeLabel, formatDuration, parkedSince } from '../format.js'
+import { AdminRunActionDialog } from './AdminRunActionDialog.js'
 
 export function RunDecisions({
   run,

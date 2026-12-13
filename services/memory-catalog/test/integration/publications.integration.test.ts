@@ -1,6 +1,8 @@
 import crypto from 'node:crypto'
-import { expect, test } from 'vitest'
+
 import { Pool } from 'pg'
+import { expect, test } from 'vitest'
+
 import {
   AutomationPausedError,
   PublicationAbandonedError,

@@ -1,17 +1,18 @@
+import fs from 'fs/promises'
 import { execFile } from 'node:child_process'
 import crypto from 'node:crypto'
-import fs from 'fs/promises'
+import { fileURLToPath } from 'node:url'
+import { promisify } from 'node:util'
 import os from 'os'
 import path from 'path'
-import { expect, afterAll, beforeAll, test } from 'vitest'
-import { promisify } from 'node:util'
-import { fileURLToPath } from 'node:url'
 
 import type { Octokit } from 'octokit'
-import type { IssueContext } from '../../../src/github/issue-service.js'
-import type { PullRequestContext } from '../../../src/github/pull-request-service.js'
+import { expect, afterAll, beforeAll, test } from 'vitest'
+
 import { WORKSPACE_SNAPSHOT_TAR_NAME } from '../../../src/artifacts/git-workspace.js'
 import { EXECUTION_API_VERSION } from '../../../src/execution/execution-api-version.js'
+import type { IssueContext } from '../../../src/github/issue-service.js'
+import type { PullRequestContext } from '../../../src/github/pull-request-service.js'
 import { fakeGitHub, githubJson } from '../../github-client.js'
 
 const execFileAsync = promisify(execFile)

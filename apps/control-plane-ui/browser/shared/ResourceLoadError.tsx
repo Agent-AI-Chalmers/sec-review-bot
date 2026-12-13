@@ -1,9 +1,9 @@
-import React from 'react'
 import { Stack, Text, ThemeIcon, Title } from '@mantine/core'
 import { IconAlertTriangle } from '@tabler/icons-react'
+import React from 'react'
 
-import { useMessages } from './i18n.js'
 import { ICON_SIZE } from './design.js'
+import { useMessages } from './i18n.js'
 
 export function ResourceLoadError({
   message,

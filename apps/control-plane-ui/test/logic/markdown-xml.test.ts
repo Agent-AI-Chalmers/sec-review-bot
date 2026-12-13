@@ -1,6 +1,7 @@
-import { trajectoryCorpus } from '../support/contract-fixtures.js'
 import { expect, test } from 'vitest'
+
 import { markdownWithoutXmlTags } from '../../browser/features/trajectory/markdown-xml.js'
+import { trajectoryCorpus } from '../support/contract-fixtures.js'
 
 for (const [name, source, expected] of [
   [

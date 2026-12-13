@@ -1,15 +1,15 @@
-import React from 'react'
 import { Alert, Button, Group, SegmentedControl, Table } from '@mantine/core'
 import { IconArrowsDiff, IconEye, IconHistory } from '@tabler/icons-react'
+import React from 'react'
 
+import { CursorPagination } from '../../shared/CursorPagination.js'
+import { ICON_SIZE } from '../../shared/design.js'
 import { formatDate, useLanguage, useMessages } from '../../shared/i18n.js'
 import { EmptyState, LoadingState } from '../../shared/StateMessage.js'
 import type { MemoryTreeVersion } from './api-types.generated.js'
-import { CursorPagination } from '../../shared/CursorPagination.js'
-import { GRAPH_VERSION_WINDOW } from './useMemoryResources.js'
 import { MaintenanceReportButton } from './MaintenanceReport.js'
+import { GRAPH_VERSION_WINDOW } from './useMemoryResources.js'
 import { VersionGraph } from './VersionGraph.js'
-import { ICON_SIZE } from '../../shared/design.js'
 
 type Version = MemoryTreeVersion
 

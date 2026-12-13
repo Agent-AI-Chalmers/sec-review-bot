@@ -1,9 +1,9 @@
 // Owns the Review Runs read model: connector-fenced record projection, list filtering and
 // pagination, coordination queues, parked work, events, and execution statistics.
 import type { Pool } from 'pg'
-import type { Database } from '../database/database.js'
 
 import type { ReviewRunWorkflow } from '../contracts.js'
+import type { Database } from '../database/database.js'
 import type {
   ExecutionStatisticsSummary,
   ExecutionStatus,

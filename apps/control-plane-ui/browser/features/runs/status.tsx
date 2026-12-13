@@ -1,4 +1,3 @@
-import React from 'react'
 import {
   IconAlertTriangle,
   IconCheck,
@@ -6,6 +5,10 @@ import {
   IconMinus,
   IconPlayerPlay
 } from '@tabler/icons-react'
+import React from 'react'
+
+import { ICON_SIZE } from '../../shared/design.js'
+import { useLanguage, useMessages, type Language } from '../../shared/i18n.js'
 import { type ArtifactStorage, type PublicationStep, type Run, type RunEvent } from './api.js'
 import {
   STATE_MACHINES,
@@ -13,8 +16,6 @@ import {
   type CoordinationAxis,
   type Language as StateMachineLanguage
 } from './state-machines.generated.js'
-import { useLanguage, useMessages, type Language } from '../../shared/i18n.js'
-import { ICON_SIZE } from '../../shared/design.js'
 
 export type PublicationStepStatus = PublicationStep['status']
 

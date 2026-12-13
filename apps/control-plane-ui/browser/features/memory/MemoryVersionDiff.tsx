@@ -1,14 +1,14 @@
-import React from 'react'
 import { ActionIcon, Alert, Group, Modal, SegmentedControl, Text, Tooltip } from '@mantine/core'
 import { IconExternalLink } from '@tabler/icons-react'
+import React from 'react'
 
 import type { MemoryTreeContentResponse } from '../../../shared/artifact-content.js'
 import { api, isAbortError, throwIfUnauthorized } from '../../shared/api-client.js'
+import { ICON_SIZE } from '../../shared/design.js'
+import { type Language, type Translator, useLanguage, useMessages } from '../../shared/i18n.js'
 import { DiffEditor } from '../workspace/DiffEditor.js'
 import { FileWorkspace } from '../workspace/FileWorkspace.js'
-import { type Language, type Translator, useLanguage, useMessages } from '../../shared/i18n.js'
 import type { MemoryTreeVersion } from './api-types.generated.js'
-import { ICON_SIZE } from '../../shared/design.js'
 
 type ChangeKind = 'added' | 'modified' | 'deleted'
 

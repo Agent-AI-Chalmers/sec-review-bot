@@ -4,9 +4,9 @@
 // and passes HTTP tests while the in-process value is still a Date. This file reads each surface
 // through the store itself and checks the runtime value, which is where that drift shows up.
 import crypto from 'node:crypto'
-import { expect, test } from 'vitest'
 
 import { Pool } from 'pg'
+import { expect, test } from 'vitest'
 
 import { PostgresMemoryCatalogStore } from '../../src/catalog-store.js'
 import type {

@@ -5,9 +5,9 @@
 // this wrong turns every single-line suggestion into a failed review.
 import { expect, test } from 'vitest'
 
+import { setGitHubAppMetadata } from '../../../src/github/github-app-metadata-service.js'
 import { publishPullRequestSuggestionReview } from '../../../src/reviews/pull-requests/suggestion-comments.js'
 import { fakeGitHub, githubJson } from '../../github-client.js'
-import { setGitHubAppMetadata } from '../../../src/github/github-app-metadata-service.js'
 
 // Attribution requires the app to know its own bot login; without it a marker lookup fails closed.
 setGitHubAppMetadata({ slug: 'sec-review-bot' })

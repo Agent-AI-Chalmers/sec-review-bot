@@ -1,7 +1,8 @@
 import { readdir, readFile } from 'node:fs/promises'
 import path from 'node:path'
-import { expect, test } from 'vitest'
+
 import { parseSync, Visitor } from 'oxc-parser'
+import { expect, test } from 'vitest'
 
 const sourceRoot = path.resolve(import.meta.dirname, '../../browser')
 

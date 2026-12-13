@@ -12,8 +12,8 @@
 // both branches still failed with the same "does not match schema definition" error. Keeping two
 // explicit schemas and holding them together with this test is what was verified to work.
 import { readFileSync } from 'node:fs'
-import { expect, test } from 'vitest'
 
+import { expect, test } from 'vitest'
 import { parse as parseYaml } from 'yaml'
 
 import { REVIEW_RUNS_API_SPEC_PATH as SPEC_PATH } from './generated-paths.js'

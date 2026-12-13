@@ -17,9 +17,9 @@ import {
   type AuthenticatedMemoryTreeVersionCreation,
   type MemoryCatalogStore
 } from './catalog-store.js'
-import type { PathParameters, QueryParameters, RequestBody } from './route-types.js'
 import { integerEnv } from './env.js'
 import { registerResponseValidation } from './response-validation.js'
+import type { PathParameters, QueryParameters, RequestBody } from './route-types.js'
 
 function requiredEnv(name: string): string {
   const value = process.env[name]?.trim()

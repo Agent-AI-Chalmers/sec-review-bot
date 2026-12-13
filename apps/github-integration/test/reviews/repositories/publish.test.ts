@@ -1,13 +1,12 @@
 import { expect, test } from 'vitest'
 
-import { ensureSummaryIssueNumber } from '../../../src/reviews/repositories/publish.js'
-import { REPOSITORY_SECURITY_SUMMARY_ISSUE_TITLE } from '../../../src/reviews/repositories/renderer.js'
-
-import { publishDeliveryDraftPrs } from '../../../src/reviews/repositories/publish.js'
 import type {
   PublicationStepRecord,
   PublicationStepStore
 } from '../../../src/review-runs/client.js'
+import { ensureSummaryIssueNumber } from '../../../src/reviews/repositories/publish.js'
+import { publishDeliveryDraftPrs } from '../../../src/reviews/repositories/publish.js'
+import { REPOSITORY_SECURITY_SUMMARY_ISSUE_TITLE } from '../../../src/reviews/repositories/renderer.js'
 import type { RepositoryDelivery } from '../../../src/reviews/repositories/result.js'
 import { fakeGitHub, githubJson, unusedGitHub } from '../../github-client.js'
 

@@ -1,5 +1,5 @@
-import Ajv2020 from 'ajv/dist/2020.js'
 import addFormats from 'ajv-formats'
+import Ajv2020 from 'ajv/dist/2020.js'
 import type { FastifyInstance, preSerializationHookHandler } from 'fastify'
 
 /** Check response objects before Fastify serializes or projects their fields. */

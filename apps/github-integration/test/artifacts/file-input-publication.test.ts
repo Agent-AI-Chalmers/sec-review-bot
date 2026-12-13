@@ -2,11 +2,13 @@ import { createHash, randomUUID } from 'node:crypto'
 import fs from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
-import { expect, afterAll, test } from 'vitest'
 import { fileURLToPath, pathToFileURL } from 'node:url'
-import type { InputBundleCandidate } from '../../src/review-runs/review-runs-api.generated.js'
+
+import { expect, afterAll, test } from 'vitest'
+
 import type { InputBundlePublicationStore } from '../../src/artifacts/input-bundle-publication.js'
 import type { PublishContext } from '../../src/review-runs/publish-context.js'
+import type { InputBundleCandidate } from '../../src/review-runs/review-runs-api.generated.js'
 
 const root = await fs.mkdtemp(path.join(os.tmpdir(), 'file-input-publication-'))
 process.env.SEC_REVIEW_ARTIFACT_STORE = 'file'

@@ -1,12 +1,13 @@
+import type { Octokit } from 'octokit'
+
 // Sends the connector-facing acknowledgement that a run failed. Any axis can produce this: the
 // review may never have started, may have started and not finished, or may have finished with a
 // result that could not be delivered. The wording follows `axis` so the reply says how
 // far the run actually got instead of always claiming it never started.
 import { createIssueCommentUnlessMarkerExists } from '../github/comment-service.js'
-import type { Octokit } from 'octokit'
-import { isRecord } from '../utils/error-utils.js'
-import { ensureSummaryIssueNumber } from '../reviews/repositories/publish.js'
 import { repositoryFullName } from '../github/repository-service.js'
+import { ensureSummaryIssueNumber } from '../reviews/repositories/publish.js'
+import { isRecord } from '../utils/error-utils.js'
 
 function replyTarget(input: Record<string, unknown>): {
   owner_login: string

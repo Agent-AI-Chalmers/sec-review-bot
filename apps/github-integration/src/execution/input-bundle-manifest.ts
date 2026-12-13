@@ -1,9 +1,9 @@
-import { EXECUTION_API_VERSION } from './execution-api-version.js'
 import fs from 'fs/promises'
 import path from 'path'
 
 import { WORKSPACE_SNAPSHOT_TAR_NAME } from '../artifacts/git-workspace.js'
 import { assertInputBundleManifest } from './execution-api-schema.js'
+import { EXECUTION_API_VERSION } from './execution-api-version.js'
 
 export const INPUT_BUNDLE_MANIFEST_NAME = 'manifest.json'
 

@@ -1,7 +1,8 @@
-import { createServer } from 'node:http'
 import { channel } from 'node:diagnostics_channel'
-import type { FastifyInstance } from 'fastify'
 import { once } from 'node:events'
+import { createServer } from 'node:http'
+
+import type { FastifyInstance } from 'fastify'
 import { expect, vi, test, type TestContext } from 'vitest'
 
 import { TemporalExecutionClient } from '../src/temporal-execution-client.js'

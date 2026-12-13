@@ -1,19 +1,20 @@
-import { expect, test, vi } from 'vitest'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
-import type { Plugin } from 'vite'
 
-import { mockApi } from '../../mock-api/index.js'
-import type {
-  OperationResponseById,
-  Run,
-  RunEvent
-} from '../../browser/features/runs/api-types.generated.js'
+import type { Plugin } from 'vite'
+import { expect, test, vi } from 'vitest'
+
 import type {
   ExtractionList,
   ObservationList,
   CatalogOverview,
   MemoryTreeVersionList
 } from '../../browser/features/memory/api-types.generated.js'
+import type {
+  OperationResponseById,
+  Run,
+  RunEvent
+} from '../../browser/features/runs/api-types.generated.js'
+import { mockApi } from '../../mock-api/index.js'
 
 /**
  * The fixture plugin registers one connect-style middleware. Capturing it lets a real

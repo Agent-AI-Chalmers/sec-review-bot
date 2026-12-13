@@ -1,4 +1,5 @@
 import type { Octokit } from 'octokit'
+
 import { isRecord } from '../utils/error-utils.js'
 import { splitRepoFullName } from './repository-service.js'
 

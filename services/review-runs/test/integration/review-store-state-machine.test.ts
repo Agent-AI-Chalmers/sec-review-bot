@@ -1,18 +1,19 @@
 // Exercises the PostgreSQL-backed coordination state machines, including their
 // claim fencing and cross-connector ownership rules.
 import { randomUUID } from 'node:crypto'
-import { expect, afterEach, test } from 'vitest'
-import { Pool } from 'pg'
 
+import { Pool } from 'pg'
+import { expect, afterEach, test } from 'vitest'
+
+import type { ExecutionArtifactStorage } from '../../src/contracts.js'
+import { ExecutionSubmissionUncertainError } from '../../src/execution-client.js'
+import { ReviewRunStore } from '../../src/persistence/review-run-store.js'
+import { coordinateReviewRunsOnce } from '../../src/runtime/coordinator.js'
+import { submitPreparedRun } from '../../src/runtime/prepared-submission.js'
 import {
   MAX_UNRESOLVED_SUBMISSION_RECOVERIES,
   recoverReviewRunSubmission
 } from '../../src/runtime/submission-recovery.js'
-import { coordinateReviewRunsOnce } from '../../src/runtime/coordinator.js'
-import { submitPreparedRun } from '../../src/runtime/prepared-submission.js'
-import { ReviewRunStore } from '../../src/persistence/review-run-store.js'
-import type { ExecutionArtifactStorage } from '../../src/contracts.js'
-import { ExecutionSubmissionUncertainError } from '../../src/execution-client.js'
 import { assertPublicationAxesFollowSteps } from './publication-invariants.js'
 
 const connectionString = process.env.TEST_DATABASE_URL ?? process.env.DATABASE_URL

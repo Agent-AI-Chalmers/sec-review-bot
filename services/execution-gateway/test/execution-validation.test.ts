@@ -2,6 +2,7 @@ import { readFileSync, readdirSync } from 'node:fs'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
+
 import { expect, test } from 'vitest'
 
 import {
@@ -15,7 +16,6 @@ import {
   validateExecutionSubmission,
   validateExecutionWorkflowInput
 } from '../src/execution-workflow-validation.js'
-
 import { REPOSITORY_ROOT as REPO_ROOT } from './project-paths.js'
 
 function contractFixture(name: string): unknown {

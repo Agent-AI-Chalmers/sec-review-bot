@@ -1,3 +1,5 @@
+import crypto from 'node:crypto'
+
 // A real GitHub App for tests.
 //
 // The App is the SDK's own class, so `app.octokit` is a real client and the installation lookup
@@ -5,7 +7,6 @@
 // request and returns the HTTP response, exactly like a real GitHub call would. A test therefore
 // never hands production code a hand-made object, and never casts one into the App type.
 import { App, Octokit } from 'octokit'
-import crypto from 'node:crypto'
 
 import { githubJson, type RecordedRequest } from './github-client.js'
 

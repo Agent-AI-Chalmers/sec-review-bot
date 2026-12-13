@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 
-import { request as sendRequest, type RequestOptions } from './http.js'
 import { uiAccessToken } from './credentials.js'
+import { request as sendRequest, type RequestOptions } from './http.js'
 
 const ui = 'http://control-plane-ui:8091'
 

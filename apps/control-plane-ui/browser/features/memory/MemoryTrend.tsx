@@ -1,4 +1,5 @@
 import React from 'react'
+
 import { useLanguage, useMessages } from '../../shared/i18n.js'
 import type { CatalogOverview } from './api-types.generated.js'
 

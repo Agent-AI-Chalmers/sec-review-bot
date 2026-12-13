@@ -1,9 +1,10 @@
+import { spawn } from 'node:child_process'
 // Runs PostgreSQL-backed integration tests against an explicitly supplied disposable database
 // or a short-lived local Docker PostgreSQL instance, then always removes any instance it owns.
 import crypto from 'node:crypto'
 import { readFile } from 'node:fs/promises'
-import { spawn } from 'node:child_process'
 import path from 'node:path'
+
 import { parse } from 'yaml'
 
 const scriptDirectory = import.meta.dirname

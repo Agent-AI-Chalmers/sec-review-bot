@@ -1,25 +1,26 @@
-import crypto from 'crypto'
 import { execFile } from 'child_process'
+import crypto from 'crypto'
 import { createReadStream, createWriteStream } from 'fs'
 import fs from 'fs/promises'
 import path from 'path'
 import { pipeline } from 'stream/promises'
-import { promisify } from 'util'
 import { pathToFileURL } from 'url'
+import { promisify } from 'util'
 import { createZstdCompress } from 'zlib'
 
-import {
-  INPUT_BUNDLE_MEDIA_TYPE,
-  MAX_WORKFLOW_INPUT_BYTES,
-  type InputBundleArtifactRef
-} from '../../execution/input.js'
+import type { Octokit } from 'octokit'
 
 import {
   WORKSPACE_SNAPSHOT_TAR_NAME,
   createWorkspaceSnapshotTar
 } from '../../artifacts/git-workspace.js'
-import type { Octokit } from 'octokit'
+import { input_bundle_staging_root } from '../../config.js'
 import { writeInputBundleManifest } from '../../execution/input-bundle-manifest.js'
+import {
+  INPUT_BUNDLE_MEDIA_TYPE,
+  MAX_WORKFLOW_INPUT_BYTES,
+  type InputBundleArtifactRef
+} from '../../execution/input.js'
 import {
   MAX_SETUP_DECLARATION_BYTES,
   SetupDeclarationError,
@@ -27,7 +28,6 @@ import {
   parseSetupDeclaration
 } from '../../github/setup-declaration.js'
 import { asErrorWithResponse, isRecord } from '../../utils/error-utils.js'
-import { input_bundle_staging_root } from '../../config.js'
 
 const execFileAsync = promisify(execFile)
 

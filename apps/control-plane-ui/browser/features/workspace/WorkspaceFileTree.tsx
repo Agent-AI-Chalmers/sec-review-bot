@@ -1,4 +1,3 @@
-import React from 'react'
 import { Badge, Collapse, ScrollArea, UnstyledButton } from '@mantine/core'
 import {
   IconChevronDown,
@@ -7,6 +6,8 @@ import {
   IconFileText,
   IconFolder
 } from '@tabler/icons-react'
+import React from 'react'
+
 import { ICON_SIZE } from '../../shared/design.js'
 
 interface FileTreeNode {

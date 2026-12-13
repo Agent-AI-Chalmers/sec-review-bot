@@ -1,10 +1,10 @@
-import React from 'react'
 import { act, screen } from '@testing-library/react'
+import React from 'react'
 import { expect, test, vi } from 'vitest'
 import { userEvent } from 'vitest/browser'
 
-import { CopyAction } from '../../browser/shared/CopyAction.js'
 import { TrajectorySection } from '../../browser/features/trajectory/TrajectorySection.js'
+import { CopyAction } from '../../browser/shared/CopyAction.js'
 import { renderComponent } from './render.js'
 
 const cases = [

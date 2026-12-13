@@ -1,3 +1,5 @@
+import { fileChangePaths } from '../file-change.js'
+import type { ReviewRecord } from '../review-record.js'
 import {
   displayText,
   cvssSeverityRank,
@@ -8,8 +10,6 @@ import {
   renderReviewStatusLines,
   renderVerificationSummaryLines
 } from '../view-utils.js'
-import { fileChangePaths } from '../file-change.js'
-import type { ReviewRecord } from '../review-record.js'
 import type {
   RepositoryCaseResult,
   RepositoryDelivery,

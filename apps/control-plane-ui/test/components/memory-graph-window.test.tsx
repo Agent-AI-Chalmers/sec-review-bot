@@ -1,7 +1,8 @@
 import { act, renderHook, waitFor } from '@testing-library/react'
 import { afterEach, expect, test, vi } from 'vitest'
-import { api } from '../../browser/shared/api-client.js'
+
 import { useMemoryResources } from '../../browser/features/memory/useMemoryResources.js'
+import { api } from '../../browser/shared/api-client.js'
 
 vi.mock('../../browser/shared/api-client.js', () => ({ api: vi.fn() }))
 afterEach(() => vi.clearAllMocks())

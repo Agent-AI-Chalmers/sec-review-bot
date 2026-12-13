@@ -1,10 +1,11 @@
+import type { Octokit } from 'octokit'
+
 import {
   createPullRequestReviewUnlessMarkerExists,
   type PullRequestReviewEvent,
   type ReviewCommentSide
 } from '../../github/comment-service.js'
 import type { PersistedPullRequest } from '../../review-runs/publish-context.js'
-import type { Octokit } from 'octokit'
 
 interface SuggestionCandidate {
   path: string

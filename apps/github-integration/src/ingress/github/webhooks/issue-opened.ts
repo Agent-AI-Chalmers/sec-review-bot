@@ -1,22 +1,22 @@
 import type { EmitterWebhookEvent } from '@octokit/webhooks'
+import type { Octokit } from 'octokit'
 
-import { startIssueReviewCommand } from '../../../triggers/issue-review.js'
+import type { TrustedDefaultBranch } from '../../../github/default-branch-service.js'
 import { extractIssueContext, type IssueContext } from '../../../github/issue-service.js'
 import {
   fetchTrustedRepositoryTriggerConfig,
   isAutomaticTriggerModeEnabled,
   isRepositoryTriggerConfigError
 } from '../../../github/repo-config-service.js'
-import type { Octokit } from 'octokit'
-import type { TrustedDefaultBranch } from '../../../github/default-branch-service.js'
 import {
   isSelfOriginatedWebhookEvent,
   logSkippedSelfOriginatedEvent
 } from '../../../github/webhook-origin-guard.js'
+import { backgroundPreparations } from '../../../reviews/background-preparations.js'
+import { startIssueReviewCommand } from '../../../triggers/issue-review.js'
+import { asErrorWithResponse } from '../../../utils/error-utils.js'
 import { logIssuePayload } from '../../../utils/log-issue.js'
 import { logError, logInfo } from '../../../utils/logger.js'
-import { asErrorWithResponse } from '../../../utils/error-utils.js'
-import { backgroundPreparations } from '../../../reviews/background-preparations.js'
 import { type TriggerConfigHandlerDeps, type WebhookHandlerArgs } from './handler-deps.js'
 
 type IssueOpenedWebhookEvent = Pick<EmitterWebhookEvent<'issues.opened'>, 'id' | 'payload'> & {

@@ -1,4 +1,3 @@
-import { MAX_UNRESOLVED_SUBMISSION_RECOVERIES } from '../../src/runtime/submission-recovery.js'
 // The contract's `x-state-machines` block claims to describe the transitions the write paths
 // perform. These tests compare that claim with the transitions the stores actually *record*
 // into the audit log, in both directions:
@@ -12,16 +11,17 @@ import { MAX_UNRESOLVED_SUBMISSION_RECOVERIES } from '../../src/runtime/submissi
 // itself: it passed while a renamed transition (`delivering->skipped` becoming
 // `delivering->failed`) had gone stale in the very list it was asserting on.
 import { randomUUID } from 'node:crypto'
+
+import { Pool } from 'pg'
 import { expect, test } from 'vitest'
 
+import { ReviewRunStore } from '../../src/persistence/review-run-store.js'
+import { MAX_UNRESOLVED_SUBMISSION_RECOVERIES } from '../../src/runtime/submission-recovery.js'
 import {
   STATE_MACHINES,
   type CoordinationAxis,
   type MachineBody
 } from '../../src/state-machines.generated.js'
-import { Pool } from 'pg'
-
-import { ReviewRunStore } from '../../src/persistence/review-run-store.js'
 import { assertPublicationAxesFollowSteps } from './publication-invariants.js'
 
 const connectionString = process.env.TEST_DATABASE_URL ?? process.env.DATABASE_URL

@@ -1,8 +1,9 @@
 import React from 'react'
-import { api, type PublicationStep, type Run, type RunEvent } from '../api.js'
-import type { OperationResponseById } from '../api-types.generated.js'
-import { isRunTerminal } from '../format.js'
+
 import { useRefresh } from '../../../shared/refresh.js'
+import type { OperationResponseById } from '../api-types.generated.js'
+import { api, type PublicationStep, type Run, type RunEvent } from '../api.js'
+import { isRunTerminal } from '../format.js'
 
 interface RunDetailData {
   run: Run | undefined

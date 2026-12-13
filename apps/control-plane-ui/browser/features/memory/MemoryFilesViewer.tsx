@@ -1,5 +1,5 @@
-import React from 'react'
 import { Modal } from '@mantine/core'
+import React from 'react'
 
 import type { MemoryTreeContentResponse } from '../../../shared/artifact-content.js'
 import { api } from '../../shared/api-client.js'

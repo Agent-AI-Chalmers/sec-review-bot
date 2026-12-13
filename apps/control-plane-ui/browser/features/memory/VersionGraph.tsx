@@ -1,4 +1,3 @@
-import React from 'react'
 import { Button, Group, Paper, Text, Tooltip, ActionIcon } from '@mantine/core'
 import {
   IconArrowsDiff,
@@ -7,11 +6,12 @@ import {
   IconInfoCircle,
   IconArrowUp
 } from '@tabler/icons-react'
+import React from 'react'
 
+import { BREAKPOINTS, ICON_SIZE } from '../../shared/design.js'
 import { formatDate, useLanguage, useMessages } from '../../shared/i18n.js'
 import type { MemoryTreeVersion } from './api-types.generated.js'
 import { MaintenanceReportButton } from './MaintenanceReport.js'
-import { BREAKPOINTS, ICON_SIZE } from '../../shared/design.js'
 
 export type VersionGraphItem = MemoryTreeVersion
 

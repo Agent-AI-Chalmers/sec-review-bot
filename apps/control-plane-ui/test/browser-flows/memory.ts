@@ -1,8 +1,9 @@
-import type { Page, BrowserContext } from '@playwright/test'
-import type { PreviewServer } from 'vite'
 import assert from 'node:assert/strict'
 import { setTimeout as delay } from 'node:timers/promises'
+
+import type { Page, BrowserContext } from '@playwright/test'
 import { expect } from '@playwright/test'
+import type { PreviewServer } from 'vite'
 
 async function waitForCondition(predicate: () => boolean | Promise<boolean>, message: string) {
   const deadline = Date.now() + 5_000

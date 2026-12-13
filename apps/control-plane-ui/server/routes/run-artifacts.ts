@@ -10,10 +10,10 @@ import {
   withVerifiedArtifactFile
 } from '../artifacts/verified-artifact.js'
 import { PROXIED_CONTENT_TYPE, sendJson } from '../http.js'
-import type { ReviewRunsClient } from '../upstream/review-runs-client.js'
-import { UpstreamRequestError } from '../upstream/request.js'
 import { publishedExecutionArchive, type PublishedRunArtifact } from '../run/artifact-reference.js'
 import { readExecutionArchive } from '../run/execution-archive.js'
+import { UpstreamRequestError } from '../upstream/request.js'
+import type { ReviewRunsClient } from '../upstream/review-runs-client.js'
 
 function decodeRunId(raw: string | undefined): string | null {
   let runId: string

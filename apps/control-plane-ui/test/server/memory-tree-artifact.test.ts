@@ -1,9 +1,9 @@
 import { readFile } from 'node:fs/promises'
-import { expect, test, vi } from 'vitest'
 import path from 'node:path'
 import { zstdCompressSync } from 'node:zlib'
 
 import tar from 'tar-stream'
+import { expect, test, vi } from 'vitest'
 
 import {
   buildMemoryTreeArtifact,

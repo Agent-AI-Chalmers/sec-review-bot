@@ -2,7 +2,6 @@ import { readFileSync, readdirSync } from 'node:fs'
 import path from 'node:path'
 
 import { EXECUTION_API_VERSION } from '../src/execution/execution-api-version.js'
-
 import { CONTRACTS_ROOT } from './project-paths.js'
 
 export { CONTRACTS_ROOT } from './project-paths.js'

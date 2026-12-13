@@ -1,10 +1,10 @@
 import fs from 'node:fs'
 import path from 'node:path'
-import { expect, test } from 'vitest'
 import { zstdDecompressSync } from 'node:zlib'
 
-import { validateRestrictedPaxTar } from '../../server/artifacts/tar-zstd.js'
+import { expect, test } from 'vitest'
 
+import { validateRestrictedPaxTar } from '../../server/artifacts/tar-zstd.js'
 import { TAR_ZSTD_CORPUS_ROOT as corpus } from '../support/contract-fixtures.js'
 
 test('restricted PAX reader matches the shared corpus', () => {

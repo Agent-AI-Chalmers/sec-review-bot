@@ -1,16 +1,16 @@
-import type React from 'react'
-import { MemoryTrend } from './MemoryTrend.js'
 import { SegmentedControl, Table, Tooltip } from '@mantine/core'
 import { IconInfoCircle } from '@tabler/icons-react'
+import type React from 'react'
 
-import { workflowLabel } from '../../shared/format.js'
 import { ICON_SIZE } from '../../shared/design.js'
+import { workflowLabel } from '../../shared/format.js'
 import { useMessages } from '../../shared/i18n.js'
 import { EmptyState } from '../../shared/StateMessage.js'
 import type {
   CatalogOverview as CatalogOverviewContract,
   GetCatalogOverviewQuery
 } from './api-types.generated.js'
+import { MemoryTrend } from './MemoryTrend.js'
 
 export type CatalogOverview = CatalogOverviewContract
 

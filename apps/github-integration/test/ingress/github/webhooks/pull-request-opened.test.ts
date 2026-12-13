@@ -1,8 +1,8 @@
 import { expect, test } from 'vitest'
 
-import { handlePullRequestOpenedWithDeps } from '../../../../src/ingress/github/webhooks/pull-request-opened.js'
 import { setGitHubAppMetadata } from '../../../../src/github/github-app-metadata-service.js'
 import { RepositoryTriggerConfigError } from '../../../../src/github/repo-config-service.js'
+import { handlePullRequestOpenedWithDeps } from '../../../../src/ingress/github/webhooks/pull-request-opened.js'
 import { unusedGitHub } from '../../../github-client.js'
 
 function automaticConfig() {

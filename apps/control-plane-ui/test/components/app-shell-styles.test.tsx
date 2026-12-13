@@ -1,6 +1,6 @@
-import React from 'react'
 import { AppShell } from '@mantine/core'
 import { screen } from '@testing-library/react'
+import React from 'react'
 import { expect, test } from 'vitest'
 
 import { renderComponent } from './render.js'

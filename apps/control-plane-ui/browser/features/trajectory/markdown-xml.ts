@@ -1,5 +1,5 @@
-import { fromMarkdown } from 'mdast-util-from-markdown'
 import type { Nodes } from 'mdast'
+import { fromMarkdown } from 'mdast-util-from-markdown'
 
 const XML_TAG = /<\/?[A-Za-z_][\w.:-]*(?:\s+(?:[^<>"']|"[^"]*"|'[^']*')*)?\s*\/?>/g
 

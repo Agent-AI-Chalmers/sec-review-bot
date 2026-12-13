@@ -1,8 +1,8 @@
 import React from 'react'
+
 import { api } from '../../shared/api-client.js'
-import { useResource, type Resource } from '../../shared/resource.js'
 import { useRefresh, type RefreshState } from '../../shared/refresh.js'
-import { usePagedResource, type PagedResource } from './usePagedResource.js'
+import { useResource, type Resource } from '../../shared/resource.js'
 import type {
   MemoryTreeAutomation,
   MemoryTree,
@@ -11,6 +11,7 @@ import type {
   CatalogOverview,
   GetCatalogOverviewQuery
 } from './api-types.generated.js'
+import { usePagedResource, type PagedResource } from './usePagedResource.js'
 
 type OverviewRange = NonNullable<GetCatalogOverviewQuery['range']>
 

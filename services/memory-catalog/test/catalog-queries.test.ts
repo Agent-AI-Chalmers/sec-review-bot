@@ -1,6 +1,5 @@
-import { expect, test } from 'vitest'
-
 import type { Pool } from 'pg'
+import { expect, test } from 'vitest'
 
 import { InvalidCatalogCursorError, PostgresMemoryCatalogQueries } from '../src/catalog-queries.js'
 import { learningReport, reorganizationReport } from './maintenance-report.js'

@@ -1,8 +1,8 @@
-import React from 'react'
-import { basicSetup, EditorView } from 'codemirror'
 import { json } from '@codemirror/lang-json'
 import { markdown } from '@codemirror/lang-markdown'
 import { Annotation, EditorState, Transaction, type Extension } from '@codemirror/state'
+import { basicSetup, EditorView } from 'codemirror'
+import React from 'react'
 
 const parentValueSync = Annotation.define<boolean>()
 

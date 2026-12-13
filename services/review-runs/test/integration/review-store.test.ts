@@ -1,10 +1,11 @@
 import { randomUUID } from 'node:crypto'
-import { expect, test } from 'vitest'
+
 import Fastify from 'fastify'
 import { Pool } from 'pg'
+import { expect, test } from 'vitest'
 
-import type { RunNoticeWork } from '../../src/shapes.js'
 import { ReviewRunStore } from '../../src/persistence/review-run-store.js'
+import type { RunNoticeWork } from '../../src/shapes.js'
 
 process.env.NODE_ENV = 'test'
 const { REVIEW_RUNS_FASTIFY_OPTIONS, registerReviewRunsRoutes } = (await import(

@@ -1,9 +1,9 @@
-import { contractsRoot } from './contract-paths.js'
 import { readFileSync, readdirSync } from 'node:fs'
 import path from 'node:path'
 
 import Ajv2020Module, { type AnySchemaObject } from 'ajv/dist/2020.js'
 
+import { contractsRoot } from './contract-paths.js'
 import type {
   ExecutionError,
   ExecutionWorkflow,

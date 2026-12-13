@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto'
-import { expect, test } from 'vitest'
+
 import { Pool } from 'pg'
+import { expect, test } from 'vitest'
 
 import { ReviewRunStore } from '../../src/persistence/review-run-store.js'
 

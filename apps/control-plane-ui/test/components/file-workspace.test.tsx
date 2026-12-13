@@ -1,7 +1,8 @@
-import { userEvent } from 'vitest/browser'
-import React from 'react'
 import { screen, waitFor, within } from '@testing-library/react'
+import React from 'react'
 import { expect, test, vi } from 'vitest'
+import { userEvent } from 'vitest/browser'
+
 import { FileWorkspace } from '../../browser/features/workspace/FileWorkspace.js'
 import { renderComponent } from './render.js'
 

@@ -1,29 +1,29 @@
+// Accepts repository-dispatch reviews, validates their local contract, and
+// prepares a durable Execution submission under a fenced preparation claim.
+import type { App } from 'octokit'
+import type { Octokit } from 'octokit'
+
 import {
   publishAndSubmitInputBundle,
   recoverInputBundlePublication,
   type InputBundlePublicationStore
 } from '../artifacts/input-bundle-publication.js'
-// Accepts repository-dispatch reviews, validates their local contract, and
-// prepares a durable Execution submission under a fenced preparation claim.
-import type { App } from 'octokit'
+import type { TestChangesPolicy } from '../execution/input.js'
+import { installationOctokitForRepo } from '../github/installation-client.js'
+import { getRepositoryRefSha, splitRepoFullName } from '../github/repository-service.js'
+import { isSetupDeclarationError } from '../github/setup-declaration.js'
 import { admitReviewRun } from '../review-runs/admission.js'
+import { reviewRunsClient } from '../review-runs/client.js'
+import { ReviewRunsSubmissionError } from '../review-runs/client.js'
 import {
   PreparationClaimLostError,
   startPreparationClaimHeartbeat
 } from '../review-runs/preparation-claim.js'
-
-import type { Octokit } from 'octokit'
-import { getRepositoryRefSha, splitRepoFullName } from '../github/repository-service.js'
-import { prepareRepositoryReview } from '../reviews/repositories/prepare-review.js'
-import type { TestChangesPolicy } from '../execution/input.js'
-import { repositoryReviewPublishContext } from '../review-runs/publish-context.js'
-import { reviewRunsClient } from '../review-runs/client.js'
-import { isSetupDeclarationError } from '../github/setup-declaration.js'
-import { ReviewRunsSubmissionError } from '../review-runs/client.js'
 import { classifyPreparationFailure } from '../review-runs/preparation-failure.js'
-import { logInfo } from '../utils/logger.js'
+import { repositoryReviewPublishContext } from '../review-runs/publish-context.js'
+import { prepareRepositoryReview } from '../reviews/repositories/prepare-review.js'
 import { asErrorMessage } from '../utils/error-utils.js'
-import { installationOctokitForRepo } from '../github/installation-client.js'
+import { logInfo } from '../utils/logger.js'
 
 export interface RepositoryReviewDispatchPayload {
   repo_full_name?: unknown

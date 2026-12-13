@@ -1,5 +1,3 @@
-import React from 'react'
-import { Link, Navigate, Route, Routes, useLocation, useMatch } from 'react-router-dom'
 import {
   AppShell,
   Button,
@@ -14,12 +12,15 @@ import {
   Title
 } from '@mantine/core'
 import { IconFileText, IconListDetails, IconBrain } from '@tabler/icons-react'
+import React from 'react'
+import { Link, Navigate, Route, Routes, useLocation, useMatch } from 'react-router-dom'
+
 import { ApiError } from '../shared/api-client.js'
-import { login } from './session-api.js'
+import { ICON_SIZE } from '../shared/design.js'
+import { failureReason } from '../shared/format.js'
 import { useMessages } from '../shared/i18n.js'
 import { PreferenceControls } from './preferences.js'
-import { failureReason } from '../shared/format.js'
-import { ICON_SIZE } from '../shared/design.js'
+import { login } from './session-api.js'
 
 const Runs = React.lazy(async () => ({
   default: (await import('../features/runs/overview/Runs.js')).Runs

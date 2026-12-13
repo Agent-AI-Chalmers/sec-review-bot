@@ -1,8 +1,8 @@
 // Owns publication lease renewal, completion, failure, and step progress.
 // PublicationClaimStore selects work across execution and publication axes.
 import { Pool, type PoolClient } from 'pg'
-import type { Database } from '../database/database.js'
 
+import type { Database } from '../database/database.js'
 import { transaction } from '../database/transaction.js'
 import { DeterministicReviewRunError, PUBLICATION_STEP_ERROR_CODES } from '../errors.js'
 import type { PublicationStatus, PublicationStepRecord } from '../shapes.js'

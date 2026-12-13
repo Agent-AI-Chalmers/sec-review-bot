@@ -1,9 +1,9 @@
-import React from 'react'
 import { json } from '@codemirror/lang-json'
 import { markdown } from '@codemirror/lang-markdown'
-import { EditorState, type Extension } from '@codemirror/state'
 import { MergeView, unifiedMergeView } from '@codemirror/merge'
+import { EditorState, type Extension } from '@codemirror/state'
 import { basicSetup, EditorView } from 'codemirror'
+import React from 'react'
 
 function editorExtensions(language: 'markdown' | 'json' | 'text'): Extension[] {
   const languageExtension = language === 'markdown' ? markdown() : language === 'json' ? json() : []

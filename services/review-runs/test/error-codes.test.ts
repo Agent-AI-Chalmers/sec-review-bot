@@ -5,15 +5,15 @@
 // the reverse direction — that every contract code has a key here, and none is missing or
 // extra — has to be asserted at runtime, since the keys are not the code strings.
 import { readFileSync } from 'node:fs'
-import { expect, test } from 'vitest'
 
+import { expect, test } from 'vitest'
 import { parse as parseYaml } from 'yaml'
 
-import { PUBLICATION_STEP_ERROR_CODES } from '../src/errors.js'
 import {
   ERROR_RESPONSE_CODES_FROM_CONTRACT,
   PUBLICATION_STEP_ERROR_CODES_FROM_CONTRACT
 } from '../src/error-codes.generated.js'
+import { PUBLICATION_STEP_ERROR_CODES } from '../src/errors.js'
 import { REVIEW_RUNS_API_SPEC_PATH as SPEC_PATH } from './generated-paths.js'
 
 test('the keyed error-code map covers exactly the contract enum', () => {

@@ -1,11 +1,12 @@
-import { Readable } from 'node:stream'
-import { expect, test } from 'vitest'
 import type { IncomingMessage, ServerResponse } from 'node:http'
-import type { App } from 'octokit'
+import { Readable } from 'node:stream'
 
+import type { App } from 'octokit'
+import { expect, test } from 'vitest'
+
+import { RepositoryReviewDispatchValidationError } from '../../../../src/triggers/repository-review.js'
 import { fakeApp as fakeGitHubApp } from '../../../github-app-stubs.js'
 import { githubJson } from '../../../github-client.js'
-import { RepositoryReviewDispatchValidationError } from '../../../../src/triggers/repository-review.js'
 
 process.env.APP_ID = process.env.APP_ID || '123456'
 process.env.PRIVATE_KEY_PATH = process.env.PRIVATE_KEY_PATH || '/dev/null'

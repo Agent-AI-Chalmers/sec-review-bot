@@ -1,6 +1,7 @@
+import assert from 'node:assert/strict'
+
 import type { Page } from '@playwright/test'
 import type { PreviewServer } from 'vite'
-import assert from 'node:assert/strict'
 
 export async function runRunsFlow({
   name,

@@ -3,6 +3,7 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { createRequire } from 'node:module'
 import os from 'node:os'
 import path from 'node:path'
+
 import { expect, test } from 'vitest'
 
 import { renderOpenApiTypes } from '../src/index.js'

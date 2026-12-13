@@ -1,3 +1,4 @@
+import type { App } from 'octokit'
 // Covers the one place a repository is turned into its installation client.
 //
 // Before this file, the function was only exercised indirectly: the coordinator tests inject
@@ -6,12 +7,10 @@
 // to `getInstallationOctokit`, nor that a missing installation propagates as a 404.
 import { expect, test } from 'vitest'
 
-import type { App } from 'octokit'
-
 import { installationOctokitForRepo } from '../../src/github/installation-client.js'
 import { splitRepoFullName } from '../../src/github/repository-service.js'
-import { fakeGitHub, githubJson } from '../github-client.js'
 import { fakeApp } from '../github-app-stubs.js'
+import { fakeGitHub, githubJson } from '../github-client.js'
 
 /** A minimal App shape: the lookup answer plus a replacement client factory. */
 function appDouble(options: {

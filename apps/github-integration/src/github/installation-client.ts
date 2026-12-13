@@ -6,8 +6,8 @@
 // should be caught. One implementation keeps the ownership rule (`splitRepoFullName`) and the
 // return type together.
 import type { App } from 'octokit'
-
 import type { Octokit } from 'octokit'
+
 import { splitRepoFullName } from './repository-service.js'
 
 /** The installation-scoped client for a repository this app is installed on.

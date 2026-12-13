@@ -1,7 +1,8 @@
-import { userEvent } from 'vitest/browser'
-import React from 'react'
 import { act, screen, waitFor, within } from '@testing-library/react'
+import React from 'react'
 import { afterEach, expect, test, vi } from 'vitest'
+import { userEvent } from 'vitest/browser'
+
 import { Memory } from '../../browser/features/memory/Memory.js'
 import { api, apiPost } from '../../browser/shared/api-client.js'
 import { renderComponent } from './render.js'

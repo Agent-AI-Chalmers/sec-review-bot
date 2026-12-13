@@ -1,10 +1,10 @@
-import React from 'react'
 import { ActionIcon, Button, Group, Popover, TextInput } from '@mantine/core'
 import { IconArrowRight } from '@tabler/icons-react'
+import React from 'react'
 import { useNavigate } from 'react-router-dom'
 
-import { useMessages } from '../../shared/i18n.js'
 import { ICON_SIZE } from '../../shared/design.js'
+import { useMessages } from '../../shared/i18n.js'
 
 /** A compact run-id lookup; the header stays run-agnostic so Memory has no jump control. */
 export function RunJump(): React.JSX.Element {

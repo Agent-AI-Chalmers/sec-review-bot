@@ -1,5 +1,5 @@
-import React from 'react'
 import { Container, Modal, Text } from '@mantine/core'
+import React from 'react'
 import { useParams } from 'react-router-dom'
 
 import type { RunArtifactContentResponse } from '../../../../shared/artifact-content.js'

@@ -1,22 +1,23 @@
 // Reclaims durable preparation work after an integration process exits mid-prepare.
 // It interprets connector-owned input, while Review Runs owns claims and retries.
 import { clearInterval } from 'node:timers'
+
 import type { App } from 'octokit'
 
-import { reviewRunsClient, type PreparationCoordinatorStore } from './client.js'
+import { installationOctokitForRepo } from '../github/installation-client.js'
 import { startIssueReviewCommand } from '../triggers/issue-review.js'
 import { startPullRequestReviewCommand } from '../triggers/pull-request-review.js'
 import { dispatchRepositoryReview } from '../triggers/repository-review.js'
-import { isRecord } from '../utils/error-utils.js'
 import { integerEnv } from '../utils/env.js'
+import { isRecord } from '../utils/error-utils.js'
 import { logError, logInfo } from '../utils/logger.js'
+import { reviewRunsClient, type PreparationCoordinatorStore } from './client.js'
 import { classifyPreparationFailure, InvalidPreparationInputError } from './preparation-failure.js'
 import {
   parseRepositoryPreparationInput,
   parseIssuePreparationInput,
   parsePullRequestPreparationInput
 } from './preparation-input.js'
-import { installationOctokitForRepo } from '../github/installation-client.js'
 
 interface PreparationCoordinator {
   stop: () => Promise<void>

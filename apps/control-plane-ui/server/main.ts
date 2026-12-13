@@ -1,5 +1,5 @@
-import { createControlPlaneUiBffServer } from './create-bff.js'
 import { artifactStoreFromEnvironment } from './artifacts/store.js'
+import { createControlPlaneUiBffServer } from './create-bff.js'
 
 /** Read process configuration, construct the BFF, and bind its listener. */
 export function main(): void {

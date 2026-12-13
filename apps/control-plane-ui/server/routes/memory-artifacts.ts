@@ -4,18 +4,18 @@ import type {
   MemoryTreeContentResponse,
   TrajectoryContentResponse
 } from '../../shared/artifact-content.js'
-import type { ArtifactStore } from '../artifacts/store.js'
 import type { PublishedArtifact } from '../artifacts/published-artifact.js'
+import type { ArtifactStore } from '../artifacts/store.js'
 import {
   ArtifactDownloadTimeoutError,
   readVerifiedArtifactBuffer
 } from '../artifacts/verified-artifact.js'
 import { PROXIED_CONTENT_TYPE, sendJson } from '../http.js'
-import type { MemoryCatalogClient } from '../upstream/memory-catalog-client.js'
-import { UpstreamRequestError } from '../upstream/request.js'
 import { catalogArtifactReference } from '../memory/artifact-reference.js'
 import { readMemoryTreeArtifact } from '../memory/memory-tree-artifact.js'
 import { readTrajectoryArtifact } from '../memory/trajectory-artifact.js'
+import type { MemoryCatalogClient } from '../upstream/memory-catalog-client.js'
+import { UpstreamRequestError } from '../upstream/request.js'
 
 type MemoryArtifactRequest = {
   identity: string

@@ -1,6 +1,7 @@
-import type { Page } from '@playwright/test'
-import { Buffer } from 'node:buffer'
 import assert from 'node:assert/strict'
+import { Buffer } from 'node:buffer'
+
+import type { Page } from '@playwright/test'
 
 export async function runViewerFlow({ page }: { page: Page }) {
   await page.goto('/viewer', { waitUntil: 'domcontentloaded' })

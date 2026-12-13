@@ -1,10 +1,10 @@
+import type { Octokit } from 'octokit'
 import { expect, test } from 'vitest'
 
 import {
   authorizeManualCommentCommand,
   normalizeRepositoryPermission
 } from '../../src/github/manual-command-authorization.js'
-import type { Octokit } from 'octokit'
 import { fakeGitHub, githubJson, unusedGitHub } from '../github-client.js'
 
 function octokitWithPermission(permission: string): Octokit {

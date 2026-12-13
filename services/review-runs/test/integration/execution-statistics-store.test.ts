@@ -1,11 +1,11 @@
 import { randomUUID } from 'node:crypto'
-import { expect, test } from 'vitest'
 
 import { Pool } from 'pg'
+import { expect, test } from 'vitest'
 
 import { ReviewRunStore } from '../../src/persistence/review-run-store.js'
-import { aggregateExecutionStatistics } from '../../src/statistics/execution-statistics.js'
 import { ExecutionStatisticsStore } from '../../src/statistics/execution-statistics-store.js'
+import { aggregateExecutionStatistics } from '../../src/statistics/execution-statistics.js'
 
 function databaseUrl(): string {
   const value = process.env.TEST_DATABASE_URL ?? process.env.DATABASE_URL
