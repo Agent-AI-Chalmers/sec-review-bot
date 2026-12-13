@@ -180,6 +180,9 @@ test('statistics cleanup failure still stops both background loops and closes th
     coordinationPasses += 1
     return { blocked: [], concluded: 0 }
   })
+  vi.spyOn(ExecutionStatisticsStore.prototype, 'admitTerminalExecutions').mockResolvedValue(
+    undefined
+  )
   vi.spyOn(ExecutionStatisticsStore.prototype, 'claimNext').mockImplementation(async () => {
     statisticsPasses += 1
     return null

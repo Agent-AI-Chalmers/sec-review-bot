@@ -20,11 +20,16 @@ const emptyRead = {
 }
 
 test('a statistics pass drains several due runs up to its bound', async () => {
-  const queue = [work(1), work(2), work(3)]
+  const queue: ExecutionStatisticsWork[] = []
+  let admissions = 0
   const recorded: string[] = []
   const processed = await reconcileExecutionStatisticsPass({
     maxItems: 2,
     store: {
+      async admitTerminalExecutions() {
+        admissions += 1
+        queue.push(work(1), work(2), work(3))
+      },
       async claimNext() {
         return queue.shift() ?? null
       },
@@ -53,6 +58,7 @@ test('a statistics pass drains several due runs up to its bound', async () => {
     }
   })
 
+  expect(admissions).toBe(1)
   expect(processed).toBe(2)
   expect(recorded).toStrictEqual(['run-1', 'run-2'])
   expect(queue.map((item) => item.runId)).toStrictEqual(['run-3'])
@@ -64,6 +70,7 @@ test('a persistence failure does not spend the Langfuse failure budget', async (
     reconcileExecutionStatisticsPass({
       maxItems: 1,
       store: {
+        async admitTerminalExecutions() {},
         async claimNext() {
           return work(1)
         },
@@ -102,6 +109,7 @@ test('rate limiting defers work without spending the failure budget', async () =
   const processed = await reconcileExecutionStatisticsPass({
     maxItems: 1,
     store: {
+      async admitTerminalExecutions() {},
       async claimNext() {
         return work(1)
       },
@@ -144,6 +152,7 @@ test('rate limiting reports unavailable once the settlement window is exhausted'
   await reconcileExecutionStatisticsPass({
     maxItems: 1,
     store: {
+      async admitTerminalExecutions() {},
       async claimNext() {
         return work(1)
       },

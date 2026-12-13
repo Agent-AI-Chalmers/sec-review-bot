@@ -58,22 +58,26 @@ export class ExecutionStatisticsStore {
     await this.pool.end()
   }
 
-  /** Admit newly terminal executions and claim one due reconciliation row. */
+  /** Discover work once per pass. Concurrent passes may see the same missing rows. */
+  async admitTerminalExecutions(): Promise<void> {
+    await this.pool.query(
+      `INSERT INTO execution_statistics (run_id, status, next_attempt_at)
+       SELECT e.run_id, 'pending',
+              e.finished_at + ($2::bigint * INTERVAL '1 millisecond')
+       FROM executions e
+       WHERE e.connector_id = $1 AND e.status IN ('succeeded', 'failed')
+         AND e.started_at IS NOT NULL AND e.finished_at IS NOT NULL
+         AND NOT EXISTS (SELECT 1 FROM execution_statistics s WHERE s.run_id = e.run_id)
+       ORDER BY e.run_id
+       ON CONFLICT (run_id) DO NOTHING`,
+      [this.connectorId, this.initialDelayMs]
+    )
+  }
+
+  /** Claim one due row, starting its settlement window on the first claim. */
   async claimNext(): Promise<ExecutionStatisticsWork | null> {
     const token = crypto.randomUUID()
     return await transaction(this.pool, async (client) => {
-      await client.query(
-        `INSERT INTO execution_statistics
-           (run_id, status, next_attempt_at)
-         SELECT e.run_id, 'pending',
-                e.finished_at + ($2::bigint * INTERVAL '1 millisecond')
-         FROM executions e
-         JOIN review_runs r ON r.run_id = e.run_id AND r.connector_id = e.connector_id
-         WHERE r.connector_id = $1 AND e.status IN ('succeeded', 'failed')
-           AND e.started_at IS NOT NULL AND e.finished_at IS NOT NULL
-         ON CONFLICT (run_id) DO NOTHING`,
-        [this.connectorId, this.initialDelayMs]
-      )
       const selected = await client.query<{ run_id: string }>(
         `SELECT s.run_id
          FROM execution_statistics s
