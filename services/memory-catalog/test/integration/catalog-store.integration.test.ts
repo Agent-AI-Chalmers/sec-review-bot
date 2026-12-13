@@ -194,6 +194,35 @@ test('extractions are idempotent and learning consumes observations atomically',
   ).rejects.toThrow(MemoryTreeVersionConflictError)
 })
 
+test('a missing learning observation rolls back candidate selection and leaves the others pending', async ({
+  catalog: { store }
+}) => {
+  const publication = { registration: extraction, summary: 'One pending observation.' }
+  await store.reserveExtractionPublication(publication)
+  await store.confirmExtractionPublication(publication)
+  await store.registerExtraction(extraction)
+  const ids = [...versionInput.source.observation_ids, 'missing']
+  const candidate = {
+    ...versionInput,
+    source: {
+      ...versionInput.source,
+      observation_ids: ids,
+      maintenance_report: learningReport(ids)
+    }
+  }
+  await store.reserveVersionPublication(candidate)
+  await store.confirmVersionPublication(candidate)
+
+  await expect(store.createMemoryTreeVersion(candidate)).rejects.toThrow(
+    MemoryTreeVersionConflictError
+  )
+  const [stored] = await store.listVersionPublications('learning', candidate.source.operation_id)
+  expect(stored?.status).toBe('present')
+  expect((await store.getLearningInput(10))?.observations).toStrictEqual(extraction.observations)
+  expect((await store.queries.getMemoryTree()).version).toBe(0)
+  expect((await store.queries.listMemoryTreeVersions(undefined, 10)).versions).toStrictEqual([])
+})
+
 test('a restore records only a valid pointer change and rejects reuse with different intent', async ({
   catalog: { store, pool }
 }) => {
