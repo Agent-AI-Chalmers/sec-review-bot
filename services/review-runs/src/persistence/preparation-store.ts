@@ -68,9 +68,9 @@ export class PreparationStore {
 
   async renewClaim(runId: string, token: string): Promise<boolean> {
     const result = await this.pool.query(
-      `UPDATE preparations SET claimed_at=clock_timestamp(), updated_at=clock_timestamp()
-       WHERE run_id=$1 AND connector_id=$2 AND status='preparing' AND claim_token=$3
-         AND claimed_at > clock_timestamp()-($4*interval '1 millisecond')`,
+      `UPDATE preparations SET claimed_at = clock_timestamp(), updated_at = clock_timestamp()
+       WHERE run_id = $1 AND connector_id = $2 AND status = 'preparing' AND claim_token = $3
+         AND claimed_at > clock_timestamp()-($4*INTERVAL '1 millisecond')`,
       [runId, this.connectorId, token, this.claimTimeoutMs]
     )
     return result.rowCount === 1
@@ -88,20 +88,20 @@ export class PreparationStore {
         attempt_count: number
         from_status: 'pending' | 'uncertain'
       }>(
-        `SELECT p.run_id,r.workflow,p.input_version,p.input,p.attempt_count,
+        `SELECT p.run_id, r.workflow, p.input_version, p.input, p.attempt_count,
                 p.status AS from_status
          FROM preparations p
-         JOIN review_runs r ON r.run_id=p.run_id AND r.connector_id=p.connector_id
-         JOIN executions e ON e.run_id=p.run_id AND e.connector_id=p.connector_id
+         JOIN review_runs r ON r.run_id = p.run_id AND r.connector_id = p.connector_id
+         JOIN executions e ON e.run_id = p.run_id AND e.connector_id = p.connector_id
          -- uncertain is claimable alongside pending: a pending row has never been worked, while an
          -- uncertain one may already have handed its input over, so a claim on it starts a new
          -- attempt rather than a first one. The difference is Review Runs's own bookkeeping, so
          -- it stays here instead of travelling to the connector.
-         WHERE p.connector_id=$1 AND p.status IN ('pending','uncertain')
+         WHERE p.connector_id = $1 AND p.status IN ('pending', 'uncertain')
            AND p.available_at <= clock_timestamp()
            AND p.input_version IS NOT NULL AND p.input IS NOT NULL
-           AND e.status='pending'
-         ORDER BY p.updated_at,p.run_id FOR UPDATE OF p SKIP LOCKED LIMIT 1`,
+           AND e.status = 'pending'
+         ORDER BY p.updated_at, p.run_id FOR UPDATE OF p SKIP LOCKED LIMIT 1`,
         [this.connectorId]
       )
       const work = candidate.rows[0]
@@ -114,11 +114,11 @@ export class PreparationStore {
       // durable record of what went wrong and are deliberately left alone, so a lease expiry
       // on this attempt can still tell the user the real reason.
       const claimed = await client.query(
-        `UPDATE preparations SET status='preparing', claim_token=$2, claimed_at=clock_timestamp(),
-           attempt_count=attempt_count+1, failure_code=NULL, failure_message=NULL,
-           started_at=COALESCE(started_at, clock_timestamp()),
-           updated_at=clock_timestamp()
-         WHERE run_id=$1 AND connector_id=$3 AND status=$4`,
+        `UPDATE preparations SET status = 'preparing', claim_token = $2, claimed_at = clock_timestamp(),
+           attempt_count = attempt_count+1, failure_code = NULL, failure_message = NULL,
+           started_at = COALESCE(started_at, clock_timestamp()),
+           updated_at = clock_timestamp()
+         WHERE run_id = $1 AND connector_id = $3 AND status = $4`,
         [work.run_id, token, this.connectorId, work.from_status]
       )
       if (claimed.rowCount !== 1) {
@@ -146,8 +146,8 @@ export class PreparationStore {
 
   async checkpointInput(runId: string, token: string, input: JsonObject): Promise<void> {
     const result = await this.pool.query(
-      `UPDATE preparations SET input=$4::jsonb, updated_at=clock_timestamp()
-       WHERE run_id=$1 AND connector_id=$2 AND status='preparing' AND claim_token=$3`,
+      `UPDATE preparations SET input = $4::jsonb, updated_at = clock_timestamp()
+       WHERE run_id = $1 AND connector_id = $2 AND status = 'preparing' AND claim_token = $3`,
       [runId, this.connectorId, token, JSON.stringify(input)]
     )
     if (result.rowCount !== 1) {
@@ -181,8 +181,8 @@ export class PreparationStore {
         attempt_count: number
       }>(
         `SELECT run_id, attempt_count FROM preparations
-         WHERE connector_id=$1 AND status='preparing'
-           AND claimed_at <= clock_timestamp()-($2*interval '1 millisecond')
+         WHERE connector_id = $1 AND status = 'preparing'
+           AND claimed_at <= clock_timestamp()-($2*INTERVAL '1 millisecond')
          ORDER BY updated_at, run_id
          FOR UPDATE SKIP LOCKED`,
         [this.connectorId, this.claimTimeoutMs]
@@ -209,9 +209,9 @@ export class PreparationStore {
           // the same vocabulary the console and the operator queue read.
           const disconnected = await client.query(
             `UPDATE preparations
-             SET status='disconnected', disconnect_reason=$3,
-                 claim_token=NULL, claimed_at=NULL, updated_at=clock_timestamp()
-             WHERE run_id=$1 AND connector_id=$2 AND status='preparing'`,
+             SET status = 'disconnected', disconnect_reason = $3,
+                 claim_token = NULL, claimed_at = NULL, updated_at = clock_timestamp()
+             WHERE run_id = $1 AND connector_id = $2 AND status = 'preparing'`,
             [candidate.run_id, this.connectorId, error.reason]
           )
           if (disconnected.rowCount === 1) {
@@ -270,16 +270,16 @@ export class PreparationStore {
       failure_code: string | null
     }>(
       `UPDATE preparations
-       SET status=CASE WHEN $3::boolean THEN 'failed' ELSE 'uncertain' END,
-           claim_token=NULL, claimed_at=NULL, available_at=clock_timestamp(),
-           failure_code=CASE WHEN $3::boolean THEN
+       SET status = CASE WHEN $3::boolean THEN 'failed' ELSE 'uncertain' END,
+           claim_token = NULL, claimed_at = NULL, available_at = clock_timestamp(),
+           failure_code = CASE WHEN $3::boolean THEN
              COALESCE(last_failure_code, 'PREPARATION_RETRY_EXHAUSTED') ELSE NULL END,
-           failure_message=CASE WHEN $3::boolean THEN
+           failure_message = CASE WHEN $3::boolean THEN
              COALESCE(last_failure_message,
                'Preparation claim lease expired after the retry budget was exhausted.') ELSE NULL END,
-           finished_at=CASE WHEN $3::boolean THEN clock_timestamp() ELSE NULL END,
-           updated_at=clock_timestamp()
-       WHERE run_id=$1 AND connector_id=$2 AND status='preparing'
+           finished_at = CASE WHEN $3::boolean THEN clock_timestamp() ELSE NULL END,
+           updated_at = clock_timestamp()
+       WHERE run_id = $1 AND connector_id = $2 AND status = 'preparing'
        RETURNING run_id, status, failure_code`,
       [runId, this.connectorId, exhausted]
     )
@@ -351,11 +351,11 @@ export class PreparationStore {
           // A retry records the reason on the row (for the operator reading the current
           // state) and in `last_failure_*` (for a later lease expiry, which outlives the claim
           // that clears `failure_code`).
-          `UPDATE preparations SET status='pending', claim_token=NULL, claimed_at=NULL,
-             available_at=clock_timestamp() + ($4::bigint * interval '1 millisecond'),
-             failure_code=$5, failure_message=$6,
-             last_failure_code=$5, last_failure_message=$6, updated_at=clock_timestamp()
-           WHERE run_id=$1 AND connector_id=$2 AND status='preparing' AND claim_token=$3
+          `UPDATE preparations SET status = 'pending', claim_token = NULL, claimed_at = NULL,
+             available_at = clock_timestamp() + ($4::bigint * INTERVAL '1 millisecond'),
+             failure_code = $5, failure_message = $6,
+             last_failure_code = $5, last_failure_message = $6, updated_at = clock_timestamp()
+           WHERE run_id = $1 AND connector_id = $2 AND status = 'preparing' AND claim_token = $3
              AND attempt_count < $7`,
           [
             runId,
@@ -391,11 +391,11 @@ export class PreparationStore {
       // execution write no longer has to repeat the claim EXISTS, and a lost claim aborts before
       // any other axis is touched.
       const prepared = await client.query(
-        `UPDATE preparations SET status='failed', claim_token=NULL, claimed_at=NULL,
-           failure_code=$4, failure_message=$5,
-           last_failure_code=$4, last_failure_message=$5,
-           finished_at=clock_timestamp(), updated_at=clock_timestamp()
-         WHERE run_id=$1 AND connector_id=$2 AND status='preparing' AND claim_token=$3`,
+        `UPDATE preparations SET status = 'failed', claim_token = NULL, claimed_at = NULL,
+           failure_code = $4, failure_message = $5,
+           last_failure_code = $4, last_failure_message = $5,
+           finished_at = clock_timestamp(), updated_at = clock_timestamp()
+         WHERE run_id = $1 AND connector_id = $2 AND status = 'preparing' AND claim_token = $3`,
         [runId, this.connectorId, token, error.code ?? null, error.message]
       )
       if (prepared.rowCount !== 1)
@@ -412,10 +412,10 @@ export class PreparationStore {
       // fills the start once a replay is accepted; do not set it here.
       const result = submissionUncertain
         ? await client.query(
-            `UPDATE executions SET status='uncertain',
-               failure_code=$3, failure_message=$4,
-               observed_at=clock_timestamp(), updated_at=clock_timestamp()
-             WHERE run_id=$1 AND connector_id=$2 AND status='pending'`,
+            `UPDATE executions SET status = 'uncertain',
+               failure_code = $3, failure_message = $4,
+               observed_at = clock_timestamp(), updated_at = clock_timestamp()
+             WHERE run_id = $1 AND connector_id = $2 AND status = 'pending'`,
             [runId, this.connectorId, error.code, error.message]
           )
         : undefined

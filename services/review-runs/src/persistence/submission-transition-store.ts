@@ -28,7 +28,7 @@ export class SubmissionTransitionStore {
   private async findWorkflow(client: PoolClient, runId: string): Promise<ReviewRunWorkflow | null> {
     const result = await client.query<{ workflow: ReviewRunWorkflow }>(
       `SELECT workflow FROM review_runs
-       WHERE run_id=$1 AND connector_id=$2`,
+       WHERE run_id = $1 AND connector_id = $2`,
       [runId, this.connectorId]
     )
     return result.rows[0]?.workflow ?? null
@@ -45,13 +45,13 @@ export class SubmissionTransitionStore {
       // Match the complete persisted intent, not just its digest. A response-loss replay
       // may repeat a selection, but cannot rewrite the input under an already chosen object.
       const candidate = await client.query(
-        `UPDATE input_bundle_candidates c SET status='selected',
-           updated_at=CASE WHEN status='selected' THEN updated_at ELSE clock_timestamp() END
-         WHERE run_id=$1 AND connector_id=$2 AND reference=$3::jsonb
-           AND input=$4::jsonb AND publish_context=$5::jsonb
-           AND status IN ('present','selected')
+        `UPDATE input_bundle_candidates c SET status = 'selected',
+           updated_at = CASE WHEN status = 'selected' THEN updated_at ELSE clock_timestamp() END
+         WHERE run_id = $1 AND connector_id = $2 AND reference = $3::jsonb
+           AND input = $4::jsonb AND publish_context = $5::jsonb
+           AND status IN ('present', 'selected')
            AND NOT EXISTS (SELECT 1 FROM input_bundle_candidates other
-             WHERE other.run_id=c.run_id AND other.status='selected' AND other.digest<>c.digest)
+             WHERE other.run_id = c.run_id AND other.status = 'selected' AND other.digest <> c.digest)
          RETURNING digest`,
         [
           runId,
@@ -65,22 +65,22 @@ export class SubmissionTransitionStore {
         throw new Error('Prepared input has no matching published candidate.')
       }
       const execution = await client.query(
-        `UPDATE executions SET input=$3::jsonb, updated_at=clock_timestamp()
-         WHERE run_id=$1 AND connector_id=$2 AND status='pending'
-           AND (input IS NULL OR input=$3::jsonb)`,
+        `UPDATE executions SET input = $3::jsonb, updated_at = clock_timestamp()
+         WHERE run_id = $1 AND connector_id = $2 AND status = 'pending'
+           AND (input IS NULL OR input = $3::jsonb)`,
         [runId, this.connectorId, JSON.stringify(input)]
       )
       const publication = await client.query(
-        `UPDATE publications SET input=$3::jsonb, updated_at=clock_timestamp()
-         WHERE run_id=$1 AND connector_id=$2 AND status='pending'`,
+        `UPDATE publications SET input = $3::jsonb, updated_at = clock_timestamp()
+         WHERE run_id = $1 AND connector_id = $2 AND status = 'pending'`,
         [runId, this.connectorId, JSON.stringify(context)]
       )
       if (execution.rowCount !== 1 || publication.rowCount !== 1) {
         throw new Error('Run cannot save prepared submission outside pending.')
       }
       await client.query(
-        `UPDATE input_bundle_candidates SET status='abandoned', updated_at=clock_timestamp()
-         WHERE run_id=$1 AND connector_id=$2 AND status IN ('reserved','present')`,
+        `UPDATE input_bundle_candidates SET status = 'abandoned', updated_at = clock_timestamp()
+         WHERE run_id = $1 AND connector_id = $2 AND status IN ('reserved', 'present')`,
         [runId, this.connectorId]
       )
     })
@@ -96,29 +96,29 @@ export class SubmissionTransitionStore {
       }
       // Execution may have accepted the saved request just as the lease elapsed. Finish
       // recording that acknowledgement only if no expiry/takeover has replaced this owner.
-      await client.query(`SELECT run_id FROM preparations WHERE run_id=$1 FOR UPDATE`, [runId])
+      await client.query(`SELECT run_id FROM preparations WHERE run_id = $1 FOR UPDATE`, [runId])
       const publication = await client.query(
         `UPDATE publications
-         SET input=$2::jsonb, updated_at=clock_timestamp()
-         WHERE run_id=$1 AND connector_id=$3
-           AND status='pending'
+         SET input = $2::jsonb, updated_at = clock_timestamp()
+         WHERE run_id = $1 AND connector_id = $3
+           AND status = 'pending'
            AND EXISTS (
              SELECT 1 FROM review_runs r
-             WHERE r.run_id=publications.run_id AND r.connector_id=$3 AND r.workflow=$4
+             WHERE r.run_id = publications.run_id AND r.connector_id = $3 AND r.workflow = $4
            )`,
         [runId, JSON.stringify(context), this.connectorId, workflow]
       )
       const execution = await client.query(
         `UPDATE executions
-         SET status='queued', started_at=COALESCE(started_at, clock_timestamp()),
-             failure_code=NULL, failure_message=NULL,
-             observed_at=clock_timestamp(), updated_at=clock_timestamp()
-         WHERE run_id=$1 AND connector_id=$3
-           AND status='pending' AND EXISTS (
+         SET status = 'queued', started_at = COALESCE(started_at, clock_timestamp()),
+             failure_code = NULL, failure_message = NULL,
+             observed_at = clock_timestamp(), updated_at = clock_timestamp()
+         WHERE run_id = $1 AND connector_id = $3
+           AND status = 'pending' AND EXISTS (
              SELECT 1 FROM preparations
-             WHERE preparations.run_id=executions.run_id
-               AND preparations.connector_id=$3 AND preparations.status='preparing'
-               AND preparations.claim_token=$2
+             WHERE preparations.run_id = executions.run_id
+               AND preparations.connector_id = $3 AND preparations.status = 'preparing'
+               AND preparations.claim_token = $2
            )`,
         [runId, token, this.connectorId]
       )
@@ -127,10 +127,10 @@ export class SubmissionTransitionStore {
       }
       const preparation = await client.query(
         `UPDATE preparations
-         SET status='submitted', claim_token=NULL, claimed_at=NULL,
-             finished_at=clock_timestamp(), updated_at=clock_timestamp()
-         WHERE run_id=$1 AND connector_id=$2 AND status='preparing'
-           AND claim_token=$3`,
+         SET status = 'submitted', claim_token = NULL, claimed_at = NULL,
+             finished_at = clock_timestamp(), updated_at = clock_timestamp()
+         WHERE run_id = $1 AND connector_id = $2 AND status = 'preparing'
+           AND claim_token = $3`,
         [runId, this.connectorId, token]
       )
       if (preparation.rowCount !== 1) {
@@ -159,16 +159,16 @@ export class SubmissionTransitionStore {
     return await transaction(this.pool, async (client) => {
       const result = await client.query(
         `UPDATE executions
-         SET status='queued', claim_token=NULL, claimed_at=NULL,
-             started_at=COALESCE(started_at, clock_timestamp()),
-             failure_code=NULL, failure_message=NULL,
-             observed_at=clock_timestamp(), updated_at=clock_timestamp()
-         WHERE run_id=$1 AND connector_id=$2
-           AND status='uncertain' AND claim_token=$3
+         SET status = 'queued', claim_token = NULL, claimed_at = NULL,
+             started_at = COALESCE(started_at, clock_timestamp()),
+             failure_code = NULL, failure_message = NULL,
+             observed_at = clock_timestamp(), updated_at = clock_timestamp()
+         WHERE run_id = $1 AND connector_id = $2
+           AND status = 'uncertain' AND claim_token = $3
            AND EXISTS (
              SELECT 1 FROM publications p
-             WHERE p.run_id=executions.run_id AND p.connector_id=executions.connector_id
-               AND p.status='pending'
+             WHERE p.run_id = executions.run_id AND p.connector_id = executions.connector_id
+               AND p.status = 'pending'
            )`,
         [runId, this.connectorId, token]
       )
@@ -194,12 +194,12 @@ export class SubmissionTransitionStore {
     return await transaction(this.pool, async (client) => {
       const result = await client.query(
         `UPDATE executions
-         SET status='failed', claim_token=NULL, claimed_at=NULL,
-             failure_code=$4, failure_message=$5,
-             finished_at=clock_timestamp(),
-             observed_at=clock_timestamp(), updated_at=clock_timestamp()
-         WHERE run_id=$1 AND connector_id=$2
-           AND status='uncertain' AND claim_token=$3`,
+         SET status = 'failed', claim_token = NULL, claimed_at = NULL,
+             failure_code = $4, failure_message = $5,
+             finished_at = clock_timestamp(),
+             observed_at = clock_timestamp(), updated_at = clock_timestamp()
+         WHERE run_id = $1 AND connector_id = $2
+           AND status = 'uncertain' AND claim_token = $3`,
         [runId, this.connectorId, token, error.code ?? null, error.message]
       )
       if (result.rowCount !== 1) {

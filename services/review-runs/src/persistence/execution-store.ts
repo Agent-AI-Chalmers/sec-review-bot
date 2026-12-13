@@ -41,8 +41,8 @@ export class ExecutionStore {
   async touchObservation(runId: string): Promise<void> {
     await this.pool.query(
       `UPDATE executions
-       SET observed_at=clock_timestamp()
-       WHERE run_id=$1 AND connector_id=$2 AND status IN ('queued','running')`,
+       SET observed_at = clock_timestamp()
+       WHERE run_id = $1 AND connector_id = $2 AND status IN ('queued', 'running')`,
       [runId, this.connectorId]
     )
   }
@@ -52,8 +52,8 @@ export class ExecutionStore {
       const result = await client.query(
         `
         UPDATE executions
-        SET status='running', observed_at=clock_timestamp(), updated_at=clock_timestamp()
-        WHERE run_id=$1 AND connector_id=$2 AND status='queued'
+        SET status = 'running', observed_at = clock_timestamp(), updated_at = clock_timestamp()
+        WHERE run_id = $1 AND connector_id = $2 AND status = 'queued'
       `,
         [runId, this.connectorId]
       )
@@ -81,8 +81,8 @@ export class ExecutionStore {
     await this.pool.query(
       `
       UPDATE executions
-      SET artifact_storage=$3::jsonb, updated_at=clock_timestamp()
-      WHERE run_id=$1 AND connector_id=$2
+      SET artifact_storage = $3::jsonb, updated_at = clock_timestamp()
+      WHERE run_id = $1 AND connector_id = $2
     `,
       [runId, this.connectorId, JSON.stringify(normalizeArtifactStorage(storage, `run ${runId}`))]
     )
@@ -100,16 +100,16 @@ export class ExecutionStore {
         `
         WITH previous AS (
           SELECT run_id, status FROM executions
-          WHERE run_id=$1 AND connector_id=$2 AND status IN ('queued','running')
+          WHERE run_id = $1 AND connector_id = $2 AND status IN ('queued', 'running')
           FOR UPDATE
         )
         UPDATE executions e
-        SET status='succeeded', workflow_result=$3::jsonb,
-            artifact_storage=$4::jsonb, failure_code=NULL,
-            failure_message=NULL, finished_at=clock_timestamp(),
-            observed_at=clock_timestamp(), updated_at=clock_timestamp()
+        SET status = 'succeeded', workflow_result = $3::jsonb,
+            artifact_storage = $4::jsonb, failure_code = NULL,
+            failure_message = NULL, finished_at = clock_timestamp(),
+            observed_at = clock_timestamp(), updated_at = clock_timestamp()
         FROM previous
-        WHERE e.run_id=previous.run_id
+        WHERE e.run_id = previous.run_id
         RETURNING previous.status AS from_status
       `,
         [
@@ -150,11 +150,11 @@ export class ExecutionStore {
       const result = await client.query<{ claim_token: string }>(
         `
         UPDATE executions
-        SET claim_token=$2, claimed_at=clock_timestamp(), updated_at=clock_timestamp()
-        WHERE run_id=$1 AND connector_id=$3
-          AND status='uncertain' AND unresolved_recovery_count < $5
+        SET claim_token = $2, claimed_at = clock_timestamp(), updated_at = clock_timestamp()
+        WHERE run_id = $1 AND connector_id = $3
+          AND status = 'uncertain' AND unresolved_recovery_count < $5
           AND (claim_token IS NULL
-            OR claimed_at <= clock_timestamp()-($4*interval '1 millisecond'))
+            OR claimed_at <= clock_timestamp()-($4*INTERVAL '1 millisecond'))
         RETURNING claim_token
       `,
         [runId, token, this.connectorId, this.claimTimeoutMs, maxUnresolvedRecoveries]
@@ -194,9 +194,9 @@ export class ExecutionStore {
     {
       const result = await client.query<{ run_id: string }>(
         `UPDATE executions
-         SET status='uncertain', claim_token=NULL, claimed_at=NULL,
-             unresolved_recovery_count=0, updated_at=clock_timestamp()
-         WHERE run_id=$1 AND connector_id=$2 AND status='disconnected'
+         SET status = 'uncertain', claim_token = NULL, claimed_at = NULL,
+             unresolved_recovery_count = 0, updated_at = clock_timestamp()
+         WHERE run_id = $1 AND connector_id = $2 AND status = 'disconnected'
          RETURNING run_id`,
         [runId, this.connectorId]
       )
@@ -231,13 +231,13 @@ export class ExecutionStore {
       const result = await client.query<{ run_id: string }>(
         `
         UPDATE executions
-        SET status='disconnected', claim_token=NULL, claimed_at=NULL,
-            updated_at=clock_timestamp()
-        WHERE run_id=$1 AND connector_id=$2
-          AND status='uncertain'
+        SET status = 'disconnected', claim_token = NULL, claimed_at = NULL,
+            updated_at = clock_timestamp()
+        WHERE run_id = $1 AND connector_id = $2
+          AND status = 'uncertain'
           AND unresolved_recovery_count >= $3
           AND (claim_token IS NULL
-            OR claimed_at <= clock_timestamp()-($4*interval '1 millisecond'))
+            OR claimed_at <= clock_timestamp()-($4*INTERVAL '1 millisecond'))
         RETURNING run_id
       `,
         [runId, this.connectorId, maxUnresolvedRecoveries, this.claimTimeoutMs]
@@ -271,10 +271,10 @@ export class ExecutionStore {
       const result = await client.query(
         `
         UPDATE executions
-        SET unresolved_recovery_count=unresolved_recovery_count+1,
-            updated_at=clock_timestamp()
-        WHERE run_id=$1 AND connector_id=$2
-          AND status='uncertain' AND claim_token=$3
+        SET unresolved_recovery_count = unresolved_recovery_count+1,
+            updated_at = clock_timestamp()
+        WHERE run_id = $1 AND connector_id = $2
+          AND status = 'uncertain' AND claim_token = $3
       `,
         [runId, this.connectorId, token]
       )

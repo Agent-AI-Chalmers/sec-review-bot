@@ -45,10 +45,10 @@ export async function supersedeRunAttentionNotices(
 ): Promise<void> {
   await client.query(
     `UPDATE run_notices
-     SET status='superseded', claim_token=NULL, claimed_at=NULL,
-         updated_at=clock_timestamp()
-     WHERE run_id=$1 AND connector_id=$2 AND axis=$3 AND kind='attention'
-       AND status IN ('pending','delivering')`,
+     SET status = 'superseded', claim_token = NULL, claimed_at = NULL,
+         updated_at = clock_timestamp()
+     WHERE run_id = $1 AND connector_id = $2 AND axis = $3 AND kind = 'attention'
+       AND status IN ('pending', 'delivering')`,
     [args.runId, args.connectorId, args.axis]
   )
 }
@@ -80,14 +80,14 @@ export class RunNoticeStore {
       }>(
         // Preparation owns the connector input for every axis. A missing row must not hide
         // a durable notice, so retain the notice and let the connector handle empty input.
-        `SELECT n.notice_id,n.run_id,COALESCE(p.input,'{}'::jsonb) AS input,
-                n.kind,n.axis,n.reason_code,n.status AS status
+        `SELECT n.notice_id, n.run_id, COALESCE(p.input, '{}'::jsonb) AS input,
+                n.kind, n.axis, n.reason_code, n.status AS status
          FROM run_notices n
          LEFT JOIN preparations p
-           ON p.run_id=n.run_id AND p.connector_id=n.connector_id
-         WHERE n.connector_id=$1 AND (n.status='pending' OR
-           (n.status='delivering' AND n.claimed_at <= clock_timestamp()-($2*interval '1 millisecond')))
-         ORDER BY n.updated_at,n.run_id FOR UPDATE OF n SKIP LOCKED LIMIT 1`,
+           ON p.run_id = n.run_id AND p.connector_id = n.connector_id
+         WHERE n.connector_id = $1 AND (n.status = 'pending' OR
+           (n.status = 'delivering' AND n.claimed_at <= clock_timestamp()-($2*INTERVAL '1 millisecond')))
+         ORDER BY n.updated_at, n.run_id FOR UPDATE OF n SKIP LOCKED LIMIT 1`,
         [this.connectorId, this.claimTimeoutMs]
       )
       const work = candidate.rows[0]
@@ -100,10 +100,10 @@ export class RunNoticeStore {
         status: 'pending' | 'delivering'
       }>(
         `UPDATE run_notices
-         SET status='delivering', claim_token=$2,
-             claimed_at=clock_timestamp(), updated_at=clock_timestamp()
-         WHERE notice_id=$1 AND connector_id=$3 AND status=$4
-           AND ($4 <> 'delivering' OR claimed_at <= clock_timestamp()-($5*interval '1 millisecond'))
+         SET status = 'delivering', claim_token = $2,
+             claimed_at = clock_timestamp(), updated_at = clock_timestamp()
+         WHERE notice_id = $1 AND connector_id = $3 AND status = $4
+           AND ($4 <> 'delivering' OR claimed_at <= clock_timestamp()-($5*INTERVAL '1 millisecond'))
          RETURNING status`,
         [work.notice_id, token, this.connectorId, work.status, this.claimTimeoutMs]
       )
@@ -134,9 +134,9 @@ export class RunNoticeStore {
     }
     return await transaction(this.pool, async (client) => {
       const result = await client.query(
-        `UPDATE run_notices SET status=$4, claim_token=NULL,
-           claimed_at=NULL, comment_url=$5, updated_at=clock_timestamp()
-         WHERE notice_id=$1 AND connector_id=$2 AND status='delivering' AND claim_token=$3`,
+        `UPDATE run_notices SET status = $4, claim_token = NULL,
+           claimed_at = NULL, comment_url = $5, updated_at = clock_timestamp()
+         WHERE notice_id = $1 AND connector_id = $2 AND status = 'delivering' AND claim_token = $3`,
         // `failed`, not `skipped`: the connector attempted delivery and could not complete it.
         [noticeId, this.connectorId, token, delivered ? 'delivered' : 'failed', commentUrl ?? null]
       )
@@ -147,8 +147,8 @@ export class RunNoticeStore {
   async renewClaim(noticeId: string, token: string): Promise<boolean> {
     const result = await this.pool.query(
       `UPDATE run_notices
-       SET claimed_at=clock_timestamp(), updated_at=clock_timestamp()
-       WHERE notice_id=$1 AND connector_id=$2 AND status='delivering' AND claim_token=$3`,
+       SET claimed_at = clock_timestamp(), updated_at = clock_timestamp()
+       WHERE notice_id = $1 AND connector_id = $2 AND status = 'delivering' AND claim_token = $3`,
       [noticeId, this.connectorId, token]
     )
     return result.rowCount === 1

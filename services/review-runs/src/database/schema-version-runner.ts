@@ -58,7 +58,7 @@ export async function applySchemaVersions(pool: Pool): Promise<void> {
     )`)
 
     const applied = await client.query<AppliedSchemaVersion>(
-      'SELECT version,name,checksum FROM schema_versions ORDER BY version'
+      'SELECT version, name, checksum FROM schema_versions ORDER BY version'
     )
     const appliedByVersion = new Map(applied.rows.map((item) => [item.version, item]))
     const knownVersions = new Set<number>(SCHEMA_VERSIONS.map((item) => item.version))
@@ -84,11 +84,10 @@ export async function applySchemaVersions(pool: Pool): Promise<void> {
       }
 
       await client.query(source.sql)
-      await client.query('INSERT INTO schema_versions (version,name,checksum) VALUES ($1,$2,$3)', [
-        schemaVersion.version,
-        schemaVersion.name,
-        source.checksum
-      ])
+      await client.query(
+        'INSERT INTO schema_versions (version, name, checksum) VALUES ($1, $2, $3)',
+        [schemaVersion.version, schemaVersion.name, source.checksum]
+      )
     }
   })
 }

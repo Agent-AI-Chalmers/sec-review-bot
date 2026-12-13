@@ -31,22 +31,22 @@ export async function abandonInFlightPublication(
   runId: string
 ): Promise<PublicationStatus | null> {
   await client.query(
-    `UPDATE input_bundle_candidates SET status='abandoned', updated_at=clock_timestamp()
-     WHERE run_id=$1 AND connector_id=$2 AND status IN ('reserved','present')`,
+    `UPDATE input_bundle_candidates SET status = 'abandoned', updated_at = clock_timestamp()
+     WHERE run_id = $1 AND connector_id = $2 AND status IN ('reserved', 'present')`,
     [runId, connectorId]
   )
   const result = await client.query<{ from_status: PublicationStatus }>(
     `WITH previous AS (
        SELECT run_id, status FROM publications
-       WHERE run_id=$1 AND connector_id=$2 AND status IN ('pending','publishing')
+       WHERE run_id = $1 AND connector_id = $2 AND status IN ('pending', 'publishing')
        FOR UPDATE
      )
      UPDATE publications p
-     SET status='skipped', claim_token=NULL, claimed_at=NULL,
-         finished_at=clock_timestamp(),
-         failure_code=NULL, failure_message=NULL, updated_at=clock_timestamp()
+     SET status = 'skipped', claim_token = NULL, claimed_at = NULL,
+         finished_at = clock_timestamp(),
+         failure_code = NULL, failure_message = NULL, updated_at = clock_timestamp()
      FROM previous
-     WHERE p.run_id=previous.run_id
+     WHERE p.run_id = previous.run_id
      RETURNING previous.status AS from_status`,
     [runId, connectorId]
   )
@@ -57,8 +57,8 @@ export async function abandonInFlightPublication(
   // status is kept deliberately - it records how far the step got.
   if (fromStatus !== null) {
     await client.query(
-      `UPDATE publication_steps SET claimed_by=NULL, updated_at=clock_timestamp()
-       WHERE run_id=$1 AND connector_id=$2 AND claimed_by IS NOT NULL`,
+      `UPDATE publication_steps SET claimed_by = NULL, updated_at = clock_timestamp()
+       WHERE run_id = $1 AND connector_id = $2 AND claimed_by IS NOT NULL`,
       [runId, connectorId]
     )
   }
@@ -83,8 +83,8 @@ export async function abandonInFlightPublications(
     return new Map()
   }
   await client.query(
-    `UPDATE input_bundle_candidates SET status='abandoned', updated_at=clock_timestamp()
-     WHERE run_id=ANY($1::text[]) AND connector_id=$2 AND status IN ('reserved','present')`,
+    `UPDATE input_bundle_candidates SET status = 'abandoned', updated_at = clock_timestamp()
+     WHERE run_id = ANY($1::text[]) AND connector_id = $2 AND status IN ('reserved', 'present')`,
     [runIds, connectorId]
   )
   const result = await client.query<{
@@ -93,16 +93,16 @@ export async function abandonInFlightPublications(
   }>(
     `WITH previous AS (
        SELECT run_id, status FROM publications
-       WHERE run_id=ANY($1::text[]) AND connector_id=$2
-         AND status IN ('pending','publishing')
+       WHERE run_id = ANY($1::text[]) AND connector_id = $2
+         AND status IN ('pending', 'publishing')
        FOR UPDATE
      )
      UPDATE publications p
-     SET status='skipped', claim_token=NULL, claimed_at=NULL,
-         finished_at=clock_timestamp(),
-         failure_code=NULL, failure_message=NULL, updated_at=clock_timestamp()
+     SET status = 'skipped', claim_token = NULL, claimed_at = NULL,
+         finished_at = clock_timestamp(),
+         failure_code = NULL, failure_message = NULL, updated_at = clock_timestamp()
      FROM previous
-     WHERE p.run_id=previous.run_id
+     WHERE p.run_id = previous.run_id
      RETURNING p.run_id, previous.status AS from_status`,
     [runIds, connectorId]
   )
@@ -111,8 +111,8 @@ export async function abandonInFlightPublications(
     // Same reason as the single-run form: drop the step claims of the publications this call
     // actually converged, and only those.
     await client.query(
-      `UPDATE publication_steps SET claimed_by=NULL, updated_at=clock_timestamp()
-       WHERE connector_id=$2 AND run_id=ANY($1::text[]) AND claimed_by IS NOT NULL`,
+      `UPDATE publication_steps SET claimed_by = NULL, updated_at = clock_timestamp()
+       WHERE connector_id = $2 AND run_id = ANY($1::text[]) AND claimed_by IS NOT NULL`,
       [moved.map(([id]) => id), connectorId]
     )
   }

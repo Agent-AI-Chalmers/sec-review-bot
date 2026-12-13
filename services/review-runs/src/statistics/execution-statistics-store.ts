@@ -64,12 +64,12 @@ export class ExecutionStatisticsStore {
     return await transaction(this.pool, async (client) => {
       await client.query(
         `INSERT INTO execution_statistics
-           (run_id,status,next_attempt_at)
-         SELECT e.run_id,'pending',
-                e.finished_at + ($2::bigint * interval '1 millisecond')
+           (run_id, status, next_attempt_at)
+         SELECT e.run_id, 'pending',
+                e.finished_at + ($2::bigint * INTERVAL '1 millisecond')
          FROM executions e
-         JOIN review_runs r ON r.run_id=e.run_id AND r.connector_id=e.connector_id
-         WHERE r.connector_id=$1 AND e.status IN ('succeeded','failed')
+         JOIN review_runs r ON r.run_id = e.run_id AND r.connector_id = e.connector_id
+         WHERE r.connector_id = $1 AND e.status IN ('succeeded', 'failed')
            AND e.started_at IS NOT NULL AND e.finished_at IS NOT NULL
          ON CONFLICT (run_id) DO NOTHING`,
         [this.connectorId, this.initialDelayMs]
@@ -77,15 +77,15 @@ export class ExecutionStatisticsStore {
       const selected = await client.query<{ run_id: string }>(
         `SELECT s.run_id
          FROM execution_statistics s
-         JOIN review_runs r ON r.run_id=s.run_id
-         WHERE r.connector_id=$1
+         JOIN review_runs r ON r.run_id = s.run_id
+         WHERE r.connector_id = $1
            AND s.next_attempt_at <= clock_timestamp()
            AND (
-             s.status='pending'
-             OR (s.status='reconciling'
-               AND s.claimed_at <= clock_timestamp()-($2::bigint * interval '1 millisecond'))
+             s.status = 'pending'
+             OR (s.status = 'reconciling'
+               AND s.claimed_at <= clock_timestamp()-($2::bigint * INTERVAL '1 millisecond'))
            )
-         ORDER BY s.next_attempt_at,s.run_id
+         ORDER BY s.next_attempt_at, s.run_id
          FOR UPDATE OF s SKIP LOCKED LIMIT 1`,
         [this.connectorId, this.claimTimeoutMs]
       )
@@ -95,15 +95,15 @@ export class ExecutionStatisticsStore {
       }
       const claimed = await client.query<ClaimedRow>(
         `UPDATE execution_statistics s
-         SET status='reconciling',claim_token=$2,claimed_at=clock_timestamp(),
-             reconciliation_deadline_at=COALESCE(
+         SET status = 'reconciling', claim_token = $2, claimed_at = clock_timestamp(),
+             reconciliation_deadline_at = COALESCE(
                s.reconciliation_deadline_at,
-               clock_timestamp()+($3::bigint * interval '1 millisecond')
+               clock_timestamp()+($3::bigint * INTERVAL '1 millisecond')
              ),
-             updated_at=clock_timestamp()
+             updated_at = clock_timestamp()
          FROM executions e
-         WHERE s.run_id=$1 AND e.run_id=s.run_id
-         RETURNING s.run_id,s.claim_token,
+         WHERE s.run_id = $1 AND e.run_id = s.run_id
+         RETURNING s.run_id, s.claim_token,
            e.started_at::text AS execution_started_at,
            e.finished_at::text AS execution_finished_at`,
         [runId, token, this.settlementWindowMs]
@@ -135,7 +135,7 @@ export class ExecutionStatisticsStore {
         `SELECT observation_set_hash,
                 reconciliation_deadline_at <= clock_timestamp() AS deadline_reached
          FROM execution_statistics
-         WHERE run_id=$1 AND status='reconciling' AND claim_token=$2
+         WHERE run_id = $1 AND status = 'reconciling' AND claim_token = $2
          FOR UPDATE`,
         [work.runId, work.claimToken]
       )
@@ -160,22 +160,22 @@ export class ExecutionStatisticsStore {
           : 'pending'
       await client.query(
         `UPDATE execution_statistics
-         SET status=$3,
-             ingestion_status=$4,
-             usage_coverage=$5,
-             observation_set_hash=$6,
-             root_trace_count=$7,
-             excluded_non_review_root_count=$8,
-             observed_call_count=$9,
-             usage_reported_call_count=$10,
-             next_attempt_at=CASE WHEN $11 THEN next_attempt_at
-               ELSE clock_timestamp()+($12::bigint * interval '1 millisecond') END,
+         SET status = $3,
+             ingestion_status = $4,
+             usage_coverage = $5,
+             observation_set_hash = $6,
+             root_trace_count = $7,
+             excluded_non_review_root_count = $8,
+             observed_call_count = $9,
+             usage_reported_call_count = $10,
+             next_attempt_at = CASE WHEN $11 THEN next_attempt_at
+               ELSE clock_timestamp()+($12::bigint * INTERVAL '1 millisecond') END,
              (${TOKEN_COLUMNS}) = (${TOKEN_PARAMETERS}),
-             consecutive_failure_count=0,
-             claim_token=NULL,claimed_at=NULL,failure_code=NULL,
-             settled_at=CASE WHEN $11 THEN clock_timestamp() ELSE NULL END,
-             updated_at=clock_timestamp()
-         WHERE run_id=$1 AND status='reconciling' AND claim_token=$2`,
+             consecutive_failure_count = 0,
+             claim_token = NULL, claimed_at = NULL, failure_code = NULL,
+             settled_at = CASE WHEN $11 THEN clock_timestamp() ELSE NULL END,
+             updated_at = clock_timestamp()
+         WHERE run_id = $1 AND status = 'reconciling' AND claim_token = $2`,
         [
           work.runId,
           work.claimToken,
@@ -192,12 +192,12 @@ export class ExecutionStatisticsStore {
           ...TOKEN_FIELDS.map((field) => snapshot.tokenUsage[field])
         ]
       )
-      await client.query('DELETE FROM execution_statistics_groups WHERE run_id=$1', [work.runId])
+      await client.query('DELETE FROM execution_statistics_groups WHERE run_id = $1', [work.runId])
       for (const group of snapshot.groups) {
         await client.query(
           `INSERT INTO execution_statistics_groups
-             (run_id,agent_name,case_id,delivery_id,agent_phase,feedback_retry_index,batch_index,
-              chunk_id,provider,model,model_call_count,
+             (run_id, agent_name, case_id, delivery_id, agent_phase, feedback_retry_index, batch_index,
+              chunk_id, provider, model, model_call_count,
               usage_reported_call_count, ${TOKEN_COLUMNS})
            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, ${TOKEN_PARAMETERS})`,
           [
@@ -229,16 +229,16 @@ export class ExecutionStatisticsStore {
   ): Promise<'pending' | 'unavailable'> {
     const result = await this.pool.query<{ status: 'pending' | 'unavailable' }>(
       `UPDATE execution_statistics
-       SET consecutive_failure_count=consecutive_failure_count+1,
-           status=CASE WHEN consecutive_failure_count+1 >= $3 THEN 'unavailable' ELSE 'pending' END,
-           ingestion_status=CASE WHEN consecutive_failure_count+1 >= $3 THEN 'unavailable' ELSE NULL END,
-           usage_coverage=CASE WHEN consecutive_failure_count+1 >= $3 THEN 'unavailable' ELSE usage_coverage END,
-           failure_code=CASE WHEN consecutive_failure_count+1 >= $3 THEN 'LANGFUSE_UNAVAILABLE' ELSE NULL END,
-           next_attempt_at=clock_timestamp()+($4::bigint * interval '1 millisecond'),
-           claim_token=NULL,claimed_at=NULL,
-           settled_at=CASE WHEN consecutive_failure_count+1 >= $3 THEN clock_timestamp() ELSE NULL END,
-           updated_at=clock_timestamp()
-       WHERE run_id=$1 AND status='reconciling' AND claim_token=$2
+       SET consecutive_failure_count = consecutive_failure_count+1,
+           status = CASE WHEN consecutive_failure_count+1 >= $3 THEN 'unavailable' ELSE 'pending' END,
+           ingestion_status = CASE WHEN consecutive_failure_count+1 >= $3 THEN 'unavailable' ELSE NULL END,
+           usage_coverage = CASE WHEN consecutive_failure_count+1 >= $3 THEN 'unavailable' ELSE usage_coverage END,
+           failure_code = CASE WHEN consecutive_failure_count+1 >= $3 THEN 'LANGFUSE_UNAVAILABLE' ELSE NULL END,
+           next_attempt_at = clock_timestamp()+($4::bigint * INTERVAL '1 millisecond'),
+           claim_token = NULL, claimed_at = NULL,
+           settled_at = CASE WHEN consecutive_failure_count+1 >= $3 THEN clock_timestamp() ELSE NULL END,
+           updated_at = clock_timestamp()
+       WHERE run_id = $1 AND status = 'reconciling' AND claim_token = $2
        RETURNING status`,
       [work.runId, work.claimToken, maxConsecutiveFailures, retryDelayMs]
     )
@@ -256,38 +256,38 @@ export class ExecutionStatisticsStore {
   ): Promise<'pending' | 'unavailable'> {
     const result = await this.pool.query<{ status: 'pending' | 'unavailable' }>(
       `WITH timing AS (
-         SELECT clock_timestamp() AS now,reconciliation_deadline_at
+         SELECT clock_timestamp() AS now, reconciliation_deadline_at
          FROM execution_statistics
-         WHERE run_id=$1 AND status='reconciling' AND claim_token=$2
+         WHERE run_id = $1 AND status = 'reconciling' AND claim_token = $2
          FOR UPDATE
        ), decision AS (
          SELECT now,
-                now+($3::bigint * interval '1 millisecond') >= reconciliation_deadline_at AS exhausted,
+                now+($3::bigint * INTERVAL '1 millisecond') >= reconciliation_deadline_at AS exhausted,
                 LEAST(
-                  now+($3::bigint * interval '1 millisecond'),
+                  now+($3::bigint * INTERVAL '1 millisecond'),
                   reconciliation_deadline_at
                 ) AS next_attempt_at
          FROM timing
        )
        UPDATE execution_statistics AS statistics
-       SET status=CASE WHEN decision.exhausted THEN 'unavailable' ELSE 'pending' END,
-           ingestion_status=CASE WHEN decision.exhausted THEN 'unavailable' ELSE NULL END,
-           usage_coverage=CASE
+       SET status = CASE WHEN decision.exhausted THEN 'unavailable' ELSE 'pending' END,
+           ingestion_status = CASE WHEN decision.exhausted THEN 'unavailable' ELSE NULL END,
+           usage_coverage = CASE
              WHEN decision.exhausted THEN 'unavailable'
              ELSE statistics.usage_coverage
            END,
-           failure_code=CASE
+           failure_code = CASE
              WHEN decision.exhausted THEN 'LANGFUSE_RATE_LIMITED'
              ELSE NULL
            END,
-           next_attempt_at=decision.next_attempt_at,
-           claim_token=NULL,claimed_at=NULL,
-           settled_at=CASE WHEN decision.exhausted THEN decision.now ELSE NULL END,
-           updated_at=decision.now
+           next_attempt_at = decision.next_attempt_at,
+           claim_token = NULL, claimed_at = NULL,
+           settled_at = CASE WHEN decision.exhausted THEN decision.now ELSE NULL END,
+           updated_at = decision.now
        FROM decision
-       WHERE statistics.run_id=$1
-         AND statistics.status='reconciling'
-         AND statistics.claim_token=$2
+       WHERE statistics.run_id = $1
+         AND statistics.status = 'reconciling'
+         AND statistics.claim_token = $2
        RETURNING statistics.status`,
       [work.runId, work.claimToken, retryDelayMs]
     )

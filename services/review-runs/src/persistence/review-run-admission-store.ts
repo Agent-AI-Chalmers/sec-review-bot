@@ -35,7 +35,7 @@ export class ReviewRunAdmissionStore {
       return await transaction(this.pool, async (client) => {
         const existing = await client.query<ReviewRunRow>(
           `${RUN_SELECT}
-           WHERE r.connector_id=$1 AND r.ingress_kind=$2 AND r.ingress_key=$3
+           WHERE r.connector_id = $1 AND r.ingress_kind = $2 AND r.ingress_key = $3
            FOR UPDATE OF r`,
           [this.connectorId, run.ingress_kind, run.ingress_key]
         )
@@ -56,7 +56,7 @@ export class ReviewRunAdmissionStore {
       // The concurrent winner becomes visible only after the failed transaction rolls back.
       const existing = await this.pool.query<ReviewRunRow>(
         `${RUN_SELECT}
-         WHERE r.connector_id=$1 AND r.ingress_kind=$2 AND r.ingress_key=$3`,
+         WHERE r.connector_id = $1 AND r.ingress_kind = $2 AND r.ingress_key = $3`,
         [this.connectorId, run.ingress_kind, run.ingress_key]
       )
       const row = existing.rows[0]
@@ -82,8 +82,8 @@ export class ReviewRunAdmissionStore {
     const preparationToken = crypto.randomUUID()
     await client.query(
       `INSERT INTO review_runs
-       (run_id,connector_id,workflow,source_platform,ingress_kind,ingress_key)
-       VALUES ($1,$2,$3,$4,$5,$6)`,
+       (run_id, connector_id, workflow, source_platform, ingress_kind, ingress_key)
+       VALUES ($1, $2, $3, $4, $5, $6)`,
       [
         run.run_id,
         this.connectorId,
@@ -95,8 +95,8 @@ export class ReviewRunAdmissionStore {
     )
     await client.query(
       `INSERT INTO executions
-       (run_id,connector_id,status,input)
-       VALUES ($1,$2,'pending',$3::jsonb)`,
+       (run_id, connector_id, status, input)
+       VALUES ($1, $2, 'pending', $3::jsonb)`,
       [
         run.run_id,
         this.connectorId,
@@ -105,8 +105,8 @@ export class ReviewRunAdmissionStore {
     )
     await client.query(
       `INSERT INTO preparations
-       (run_id,connector_id,input_version,input,status,claim_token,claimed_at,attempt_count,started_at)
-       VALUES ($1,$2,$3,$4::jsonb,'preparing',$5,clock_timestamp(),1,clock_timestamp())`,
+       (run_id, connector_id, input_version, input, status, claim_token, claimed_at, attempt_count, started_at)
+       VALUES ($1, $2, $3, $4::jsonb, 'preparing', $5, clock_timestamp(), 1, clock_timestamp())`,
       [
         run.run_id,
         this.connectorId,
@@ -116,8 +116,8 @@ export class ReviewRunAdmissionStore {
       ]
     )
     await client.query(
-      `INSERT INTO publications (run_id,connector_id,input,status)
-       VALUES ($1,$2,$3::jsonb,'pending')`,
+      `INSERT INTO publications (run_id, connector_id, input, status)
+       VALUES ($1, $2, $3::jsonb, 'pending')`,
       [run.run_id, this.connectorId, JSON.stringify(run.publish_context)]
     )
     await appendEvent(client, {
@@ -151,7 +151,7 @@ export class ReviewRunAdmissionStore {
   private async getWith(client: PoolClient, runId: string): Promise<ReviewRunRecord | null> {
     const result = await client.query<ReviewRunRow>(
       `${RUN_SELECT}
-       WHERE r.run_id=$1 AND r.connector_id=$2`,
+       WHERE r.run_id = $1 AND r.connector_id = $2`,
       [runId, this.connectorId]
     )
     return result.rows[0] === undefined ? null : rowToRecord(result.rows[0])

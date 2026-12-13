@@ -75,7 +75,7 @@ export async function listEvents(
     `SELECT event_id, run_id, connector_id, axis, step_key, from_status, to_status,
             reason_code, occurred_at
      FROM review_run_events
-     WHERE run_id=$1 AND connector_id=$2
+     WHERE run_id = $1 AND connector_id = $2
      ORDER BY occurred_at, event_id`,
     [runId, connectorId]
   )

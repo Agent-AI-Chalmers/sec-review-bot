@@ -160,16 +160,16 @@ export class ReviewRunStore {
         `
         WITH previous AS (
           SELECT run_id, status FROM executions
-          WHERE run_id=$1 AND connector_id=$2 AND status IN ('queued','running')
+          WHERE run_id = $1 AND connector_id = $2 AND status IN ('queued', 'running')
           FOR UPDATE
         )
         UPDATE executions e
-        SET status='failed', claim_token=NULL, claimed_at=NULL,
-            failure_code=$3, failure_message=$4, artifact_storage=$5::jsonb,
-            finished_at=clock_timestamp(),
-            observed_at=clock_timestamp(), updated_at=clock_timestamp()
+        SET status = 'failed', claim_token = NULL, claimed_at = NULL,
+            failure_code = $3, failure_message = $4, artifact_storage = $5::jsonb,
+            finished_at = clock_timestamp(),
+            observed_at = clock_timestamp(), updated_at = clock_timestamp()
         FROM previous
-        WHERE e.run_id=previous.run_id
+        WHERE e.run_id = previous.run_id
         RETURNING previous.status AS from_status
       `,
         [

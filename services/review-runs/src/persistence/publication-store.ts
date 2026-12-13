@@ -62,7 +62,7 @@ async function derivePublicationStatus(
     `
     WITH previous AS (
       SELECT run_id, status FROM publications
-      WHERE run_id=$1 AND connector_id=$2
+      WHERE run_id = $1 AND connector_id = $2
         AND status = ANY($3::text[])
       FOR UPDATE
     ),
@@ -74,21 +74,21 @@ async function derivePublicationStatus(
       SELECT p.run_id, p.status AS from_status,
              CASE
                WHEN EXISTS (SELECT 1 FROM publication_steps s
-                            WHERE s.run_id=p.run_id AND s.connector_id=p.connector_id
-                              AND s.status='disconnected') THEN 'disconnected'
+                            WHERE s.run_id = p.run_id AND s.connector_id = p.connector_id
+                              AND s.status = 'disconnected') THEN 'disconnected'
                WHEN EXISTS (SELECT 1 FROM publication_steps s
-                            WHERE s.run_id=p.run_id AND s.connector_id=p.connector_id
-                              AND s.status='uncertain') THEN 'uncertain'
-               WHEN p.status IN ('uncertain','disconnected') THEN 'publishing'
+                            WHERE s.run_id = p.run_id AND s.connector_id = p.connector_id
+                              AND s.status = 'uncertain') THEN 'uncertain'
+               WHEN p.status IN ('uncertain', 'disconnected') THEN 'publishing'
                ELSE p.status
              END AS to_status
       FROM publications p
-      JOIN previous ON previous.run_id=p.run_id
+      JOIN previous ON previous.run_id = p.run_id
     )
     UPDATE publications p
-    SET status=derived.to_status, updated_at=clock_timestamp()
+    SET status = derived.to_status, updated_at = clock_timestamp()
     FROM derived
-    WHERE p.run_id=derived.run_id
+    WHERE p.run_id = derived.run_id
       -- Only a real change is a transition, and only a transition is audited below.
       AND derived.from_status <> derived.to_status
     RETURNING derived.from_status, p.status AS to_status
@@ -148,9 +148,9 @@ export class PublicationStore {
    * takeover; renewal still succeeds until the token is replaced or released. */
   async renewClaim(runId: string, token: string): Promise<boolean> {
     const result = await this.pool.query(
-      `UPDATE publications SET claimed_at=clock_timestamp(), updated_at=clock_timestamp()
-       WHERE run_id=$1 AND connector_id=$2
-           AND status = ANY($4::text[]) AND claim_token=$3`,
+      `UPDATE publications SET claimed_at = clock_timestamp(), updated_at = clock_timestamp()
+       WHERE run_id = $1 AND connector_id = $2
+           AND status = ANY($4::text[]) AND claim_token = $3`,
       [runId, this.connectorId, token, OWNED_PUBLICATION_STATUSES]
     )
     return result.rowCount === 1
@@ -170,14 +170,14 @@ export class PublicationStore {
     const result = await client.query<{ from_status: string }>(
       `WITH previous AS (
          SELECT run_id, status FROM publications
-         WHERE run_id=$1 AND connector_id=$2 AND status='disconnected'
+         WHERE run_id = $1 AND connector_id = $2 AND status = 'disconnected'
          FOR UPDATE
        )
        UPDATE publications p
-       SET status='pending', claim_token=NULL, claimed_at=NULL,
-           updated_at=clock_timestamp()
+       SET status = 'pending', claim_token = NULL, claimed_at = NULL,
+           updated_at = clock_timestamp()
        FROM previous
-       WHERE p.run_id=previous.run_id
+       WHERE p.run_id = previous.run_id
        RETURNING previous.status AS from_status`,
       [runId, this.connectorId]
     )
@@ -189,9 +189,9 @@ export class PublicationStore {
     // Each operator resume is audited and grants another recovery cycle without a lifetime cap.
     const resumedSteps = await client.query<{ step_key: string }>(
       `UPDATE publication_steps
-       SET status='pending', claimed_by=NULL, attempt_count=0, unresolved_recovery_count=0,
-           updated_at=clock_timestamp()
-       WHERE run_id=$1 AND connector_id=$2 AND status='disconnected'
+       SET status = 'pending', claimed_by = NULL, attempt_count = 0, unresolved_recovery_count = 0,
+           updated_at = clock_timestamp()
+       WHERE run_id = $1 AND connector_id = $2 AND status = 'disconnected'
        RETURNING step_key`,
       [runId, this.connectorId]
     )
@@ -223,17 +223,17 @@ export class PublicationStore {
       const result = await client.query<{ from_status: string }>(
         `WITH previous AS (
            SELECT run_id, status FROM publications
-           WHERE run_id=$1 AND connector_id=$2
-             AND status = ANY($4::text[]) AND claim_token=$3
+           WHERE run_id = $1 AND connector_id = $2
+             AND status = ANY($4::text[]) AND claim_token = $3
            FOR UPDATE
          )
-         UPDATE publications p SET status='published', claim_token=NULL, claimed_at=NULL,
-           finished_at=clock_timestamp(),
-           failure_code=NULL, failure_message=NULL, updated_at=clock_timestamp()
+         UPDATE publications p SET status = 'published', claim_token = NULL, claimed_at = NULL,
+           finished_at = clock_timestamp(),
+           failure_code = NULL, failure_message = NULL, updated_at = clock_timestamp()
          FROM previous
-         WHERE p.run_id=previous.run_id
+         WHERE p.run_id = previous.run_id
            AND NOT EXISTS (SELECT 1 FROM publication_steps
-             WHERE run_id=$1 AND connector_id=$2 AND status <> 'succeeded')
+             WHERE run_id = $1 AND connector_id = $2 AND status <> 'succeeded')
          RETURNING previous.status AS from_status`,
         [runId, this.connectorId, token, CONCLUDABLE_PUBLICATION_STATUSES]
       )
@@ -270,16 +270,16 @@ export class PublicationStore {
       const result = await client.query<{ from_status: string }>(
         `WITH previous AS (
            SELECT run_id, status FROM publications
-           WHERE run_id=$1 AND connector_id=$2
-             AND status = ANY($7::text[]) AND claim_token=$3
+           WHERE run_id = $1 AND connector_id = $2
+             AND status = ANY($7::text[]) AND claim_token = $3
            FOR UPDATE
          )
-         UPDATE publications p SET status=$4, claim_token=NULL, claimed_at=NULL, failure_code=$5,
-           failure_message=$6,
-           finished_at=CASE WHEN $4='failed' THEN clock_timestamp() ELSE NULL END,
-           updated_at=clock_timestamp()
+         UPDATE publications p SET status = $4, claim_token = NULL, claimed_at = NULL, failure_code = $5,
+           failure_message = $6,
+           finished_at = CASE WHEN $4 = 'failed' THEN clock_timestamp() ELSE NULL END,
+           updated_at = clock_timestamp()
          FROM previous
-         WHERE p.run_id=previous.run_id
+         WHERE p.run_id = previous.run_id
          RETURNING previous.status AS from_status`,
         [
           runId,
@@ -334,7 +334,7 @@ export class PublicationStore {
       const existing = await client.query<{ step_key: string }>(
         `
         SELECT step_key FROM publication_steps
-        WHERE run_id=$1 AND connector_id=$2
+        WHERE run_id = $1 AND connector_id = $2
         ORDER BY step_key
       `,
         [runId, this.connectorId]
@@ -343,8 +343,8 @@ export class PublicationStore {
         for (const stepKey of uniqueKeys) {
           await client.query(
             `
-            INSERT INTO publication_steps (connector_id,run_id,step_key,status)
-            VALUES ($1,$2,$3,'pending')
+            INSERT INTO publication_steps (connector_id, run_id, step_key, status)
+            VALUES ($1, $2, $3, 'pending')
           `,
             [this.connectorId, runId, stepKey]
           )
@@ -391,10 +391,10 @@ export class PublicationStore {
       }
     >(
       `
-      SELECT step_key,status,attempt_count,last_attempt_at,unresolved_recovery_count,
-             remote_object_id,remote_object_url,failure_code,failure_message
+      SELECT step_key, status, attempt_count, last_attempt_at, unresolved_recovery_count,
+             remote_object_id, remote_object_url, failure_code, failure_message
       FROM publication_steps
-      WHERE run_id=$1 AND connector_id=$2
+      WHERE run_id = $1 AND connector_id = $2
       ORDER BY step_key
     `,
       [runId, this.connectorId]
@@ -437,11 +437,11 @@ export class PublicationStore {
     return await transaction(this.pool, async (client) => {
       const owner = await client.query(
         `SELECT 1 FROM publications
-         WHERE run_id=$1 AND connector_id=$2
+         WHERE run_id = $1 AND connector_id = $2
            -- Ownership is the token. uncertain and disconnected describe what a step is doing,
            -- not who may act: the publisher holding the claim must still be able to settle the
            -- very step that put the axis in that state.
-           AND status = ANY($4::text[]) AND claim_token=$3
+           AND status = ANY($4::text[]) AND claim_token = $3
          FOR UPDATE`,
         [runId, this.connectorId, token, OWNED_PUBLICATION_STATUSES]
       )
@@ -467,12 +467,12 @@ export class PublicationStore {
       const result = await client.query<{ from_status: string }>(
         `
         UPDATE publication_steps s
-        SET status='running', claimed_by=$3, attempt_count=s.attempt_count+1,
-            last_attempt_at=clock_timestamp(), updated_at=clock_timestamp()
+        SET status = 'running', claimed_by = $3, attempt_count = s.attempt_count+1,
+            last_attempt_at = clock_timestamp(), updated_at = clock_timestamp()
         -- Step reads need no FOR UPDATE under the publication lock; see the module note.
         FROM (SELECT status FROM publication_steps
-              WHERE run_id=$1 AND connector_id=$2 AND step_key=$4) previous
-        WHERE s.run_id=$1 AND s.connector_id=$2 AND s.step_key=$4
+              WHERE run_id = $1 AND connector_id = $2 AND step_key = $4) previous
+        WHERE s.run_id = $1 AND s.connector_id = $2 AND s.step_key = $4
           -- Every claimable state shares one condition: the budget is checked on the effective
           -- attempt number, which is the stored count plus the claim about to happen. Testing
           -- the current count would let a step reach MAX+1 attempts before being refused, and
@@ -480,13 +480,13 @@ export class PublicationStore {
           -- attempts that never reported back.
           AND s.attempt_count + 1 <= $5
           AND (
-            s.status='pending'
+            s.status = 'pending'
             -- A step left running belongs to an owner that may have died mid-effect. Only a
             -- different token may take it over: the same owner claiming its own running step
             -- would start a second attempt for one side effect, which is precisely what the
             -- attempt count is supposed to make visible rather than corrupt.
-            OR (s.status='running' AND s.claimed_by IS DISTINCT FROM $3::uuid)
-            OR s.status='failed'
+            OR (s.status = 'running' AND s.claimed_by IS DISTINCT FROM $3::uuid)
+            OR s.status = 'failed'
           )
         RETURNING previous.status AS from_status
       `,
@@ -523,10 +523,10 @@ export class PublicationStore {
           current.status === 'uncertain')
       if (needsReconciliation && current.status !== 'uncertain') {
         const moved = await client.query(
-          `UPDATE publication_steps SET status='uncertain', claimed_by=NULL,
-             updated_at=clock_timestamp()
-           WHERE run_id=$1 AND connector_id=$2 AND step_key=$3
-             AND status IN ('failed','running') AND attempt_count >= $4`,
+          `UPDATE publication_steps SET status = 'uncertain', claimed_by = NULL,
+             updated_at = clock_timestamp()
+           WHERE run_id = $1 AND connector_id = $2 AND step_key = $3
+             AND status IN ('failed', 'running') AND attempt_count >= $4`,
           [runId, this.connectorId, stepKey, MAX_PUBLICATION_STEP_ATTEMPTS]
         )
         // `current` was read under the publication lock, so it is the status this UPDATE left.
@@ -586,16 +586,16 @@ export class PublicationStore {
     return await this.withOwnedPublication(runId, token, false, async (client) => {
       // Both answers share one guard and one parameter prefix: $1-$3 name the step and $4 is the
       // attempt ceiling, so the two statements cannot drift apart on what "still exhausted" means.
-      const exhaustedStep = `WHERE run_id=$1 AND connector_id=$2 AND step_key=$3
-              AND status='uncertain' AND attempt_count>=$4`
+      const exhaustedStep = `WHERE run_id = $1 AND connector_id = $2 AND step_key = $3
+              AND status = 'uncertain' AND attempt_count >= $4`
       const stepParams = [runId, this.connectorId, stepKey, MAX_PUBLICATION_STEP_ATTEMPTS]
       const result = outcome.found
         ? await client.query(
             `
             UPDATE publication_steps
-            SET status='succeeded', claimed_by=NULL, remote_object_id=$5,
-                remote_object_url=$6, failure_code=NULL, failure_message=NULL,
-                updated_at=clock_timestamp()
+            SET status = 'succeeded', claimed_by = NULL, remote_object_id = $5,
+                remote_object_url = $6, failure_code = NULL, failure_message = NULL,
+                updated_at = clock_timestamp()
             ${exhaustedStep}
           `,
             [...stepParams, outcome.remote.id ?? null, outcome.remote.url ?? null]
@@ -603,7 +603,7 @@ export class PublicationStore {
         : await client.query(
             `
             UPDATE publication_steps
-            SET status='terminal_failed', claimed_by=NULL, updated_at=clock_timestamp()
+            SET status = 'terminal_failed', claimed_by = NULL, updated_at = clock_timestamp()
             ${exhaustedStep}
           `,
             stepParams
@@ -632,10 +632,10 @@ export class PublicationStore {
       const result = await client.query(
         `
         UPDATE publication_steps s
-        SET status='succeeded', claimed_by=NULL,
-            remote_object_id=$4, remote_object_url=$5,
-            failure_code=NULL, failure_message=NULL, updated_at=clock_timestamp()
-        WHERE s.run_id=$1 AND s.connector_id=$2 AND s.step_key=$3 AND s.status='running'
+        SET status = 'succeeded', claimed_by = NULL,
+            remote_object_id = $4, remote_object_url = $5,
+            failure_code = NULL, failure_message = NULL, updated_at = clock_timestamp()
+        WHERE s.run_id = $1 AND s.connector_id = $2 AND s.step_key = $3 AND s.status = 'running'
       `,
         [runId, this.connectorId, stepKey, remote.id ?? null, remote.url ?? null]
       )
@@ -669,7 +669,7 @@ export class PublicationStore {
           unresolved_recovery_count: number
         }>(
           `SELECT unresolved_recovery_count FROM publication_steps
-           WHERE run_id=$1 AND connector_id=$2 AND step_key=$3`,
+           WHERE run_id = $1 AND connector_id = $2 AND step_key = $3`,
           [runId, this.connectorId, stepKey]
         )
         const stored = current.rows[0]?.unresolved_recovery_count
@@ -688,24 +688,24 @@ export class PublicationStore {
       }>(
         `
         UPDATE publication_steps s
-        SET status=CASE
-              WHEN s.status='uncertain' AND $7::boolean
+        SET status = CASE
+              WHEN s.status = 'uncertain' AND $7::boolean
                 AND s.unresolved_recovery_count+1 >= $8 THEN 'disconnected'
-              WHEN s.status='uncertain' AND $7::boolean THEN 'uncertain'
+              WHEN s.status = 'uncertain' AND $7::boolean THEN 'uncertain'
               ELSE $5
             END,
-            claimed_by=NULL,
-            unresolved_recovery_count=CASE
-              WHEN s.status='uncertain' AND $7::boolean
+            claimed_by = NULL,
+            unresolved_recovery_count = CASE
+              WHEN s.status = 'uncertain' AND $7::boolean
                 THEN s.unresolved_recovery_count+1
               ELSE s.unresolved_recovery_count
             END,
-            failure_code=$3, failure_message=$4, updated_at=clock_timestamp()
+            failure_code = $3, failure_message = $4, updated_at = clock_timestamp()
         -- Step reads need no FOR UPDATE under the publication lock; see the module note.
         FROM (SELECT status FROM publication_steps
-              WHERE run_id=$1 AND connector_id=$2 AND step_key=$6) previous
-        WHERE s.run_id=$1 AND s.connector_id=$2 AND s.step_key=$6
-          AND s.status IN ('running','uncertain')
+              WHERE run_id = $1 AND connector_id = $2 AND step_key = $6) previous
+        WHERE s.run_id = $1 AND s.connector_id = $2 AND s.step_key = $6
+          AND s.status IN ('running', 'uncertain')
           AND ($9::integer IS NULL OR s.unresolved_recovery_count = $9)
         RETURNING previous.status AS from_status, s.status AS to_status
       `,

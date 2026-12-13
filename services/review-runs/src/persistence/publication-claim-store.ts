@@ -13,13 +13,13 @@ import { RUN_SELECT, rowToRecord, type ReviewRunRow } from './run-record-project
 const CLAIM_WAIT_INTERVAL_MS = 250
 
 // $2 is the lease duration in both the queue scan and the guarded update.
-const CLAIMABLE = `e.status='succeeded' AND jsonb_typeof(e.workflow_result) <> 'null'
+const CLAIMABLE = `e.status = 'succeeded' AND jsonb_typeof(e.workflow_result) <> 'null'
   AND NOT EXISTS (SELECT 1 FROM publication_steps s
-    WHERE s.run_id=p.run_id AND s.connector_id=p.connector_id
-      AND s.status='disconnected')
-  AND (p.status='pending' OR
-    (p.status IN ('publishing','uncertain')
-      AND p.claimed_at <= clock_timestamp()-($2*interval '1 millisecond')))`
+    WHERE s.run_id = p.run_id AND s.connector_id = p.connector_id
+      AND s.status = 'disconnected')
+  AND (p.status = 'pending' OR
+    (p.status IN ('publishing', 'uncertain')
+      AND p.claimed_at <= clock_timestamp()-($2*INTERVAL '1 millisecond')))`
 
 export class PublicationClaimStore {
   /** The pool, guarded by the database's readiness check. */
@@ -40,7 +40,7 @@ export class PublicationClaimStore {
       // waited for a step writer, the UPDATE needs a fresh READ COMMITTED snapshot.
       const previous = await client.query<{ status: PublicationStatus }>(
         `SELECT status FROM publications
-         WHERE run_id=$1 AND connector_id=$2 FOR UPDATE`,
+         WHERE run_id = $1 AND connector_id = $2 FOR UPDATE`,
         [runId, this.connectorId]
       )
       const prior = previous.rows[0]
@@ -72,8 +72,8 @@ export class PublicationClaimStore {
       }>(
         `SELECT p.run_id, p.status
          FROM publications p
-         JOIN executions e ON e.run_id=p.run_id AND e.connector_id=p.connector_id
-         WHERE p.connector_id=$1
+         JOIN executions e ON e.run_id = p.run_id AND e.connector_id = p.connector_id
+         WHERE p.connector_id = $1
            AND ${CLAIMABLE}
          ORDER BY p.updated_at
          FOR UPDATE OF p SKIP LOCKED
@@ -91,7 +91,7 @@ export class PublicationClaimStore {
       }
       const result = await client.query<ReviewRunRow>(
         `${RUN_SELECT}
-         WHERE r.run_id=$1 AND r.connector_id=$2`,
+         WHERE r.run_id = $1 AND r.connector_id = $2`,
         [runId, this.connectorId]
       )
       const row = result.rows[0]

@@ -238,7 +238,7 @@ export async function findRunRecord(
 ): Promise<ReviewRunRecord | null> {
   const result = await queryable.query<ReviewRunRow>(
     `${RUN_SELECT}
-    WHERE r.run_id=$1 AND r.connector_id=$2`,
+    WHERE r.run_id = $1 AND r.connector_id = $2`,
     [runId, connectorId]
   )
   const row = result.rows[0]
