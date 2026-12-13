@@ -39,7 +39,9 @@ A batch using DeepSeek V4 Pro reported a maximum single-call input of 210,292 to
 
 This may be because the project does not run open-ended conversations or free-form creative work. A single issue / PR / repository review has clear input, stage boundaries, and structured output. That may limit context growth, but it does not guarantee that difficult tasks stay within the limit, so a default compression mechanism is still a useful fallback.
 
-The current fallback is LangChain `SummarizationMiddleware` with a project-specific handoff prompt. A run usually begins with one caller-supplied stage input, so compaction must preserve that input boundary and keep user requests separate from repository and tool content.
+<!-- doc-default: create_summarization_middleware; source=agents/src/sec_review_agents/runtime/summarization_middleware.py -->
+
+Agents use the default LangChain `SummarizationMiddleware` prompt. We disable the separate pre-summary history trim so the initial task can reach the summarizer. A run usually begins with one caller-supplied stage input, so compaction must preserve that input boundary and keep user requests separate from repository and tool content.
 
 ## Should Agents Read Repository Instructions and Documentation Broadly?
 

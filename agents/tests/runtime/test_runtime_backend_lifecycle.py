@@ -1,11 +1,14 @@
 import asyncio
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Any
 from unittest.mock import AsyncMock, Mock, patch
 
 import pytest
 from deepagents.backends.protocol import BackendProtocol
 from langchain.agents.middleware import AgentMiddleware
+from langchain.agents.middleware.summarization import DEFAULT_SUMMARY_PROMPT
+from langchain_core.language_models.fake_chat_models import FakeMessagesListChatModel
 
 from sec_review_agents.agents.analysis.pull_request import (
     build_pr_analyzer_backend_config,
@@ -27,7 +30,6 @@ from sec_review_agents.runtime.backend_cleanup import (
 from sec_review_agents.runtime.filesystem_middleware import create_filesystem_middleware
 from sec_review_agents.runtime.runtime_config import RuntimeContext
 from sec_review_agents.runtime.summarization_middleware import (
-    SEC_REVIEW_SUMMARY_PROMPT,
     create_summarization_middleware,
 )
 
@@ -239,38 +241,35 @@ async def test_managed_backend_closes_backend_when_create_agent_fails() -> None:
     backend.close.assert_called_once_with()
 
 
-def test_create_summarization_middleware_uses_absolute_token_limits() -> None:
-    with (
-        patch(
-            "sec_review_agents.runtime.summarization_middleware.resolve_bound_deployment_max_input_tokens",
-            return_value=1000,
-        ) as resolve_max_input_tokens,
-        patch(
-            "sec_review_agents.runtime.summarization_middleware.SummarizationMiddleware",
-            return_value=Mock(),
-        ) as middleware_cls,
-    ):
-        create_summarization_middleware(
-            agent_name="issue-analyzer",
-            model=Mock(),
-            deployment_override="test-deployment",
-        )
+@pytest.mark.parametrize(
+    ("window", "trigger", "keep"),
+    [
+        (1, 1, 1),
+        (128_000, 102_400, 20_480),
+        (250_000, 200_000, 40_000),
+        (1_048_576, 200_000, 40_000),
+    ],
+)
+def test_summarization_uses_deployment_window_and_keeps_a_fraction_of_capped_trigger(
+    window: int, trigger: int, keep: int
+) -> None:
+    model = FakeMessagesListChatModel(
+        responses=[], profile={"max_input_tokens": window}
+    )
+    middleware = create_summarization_middleware(model=model)
+    assert middleware.trigger == ("tokens", trigger)
+    assert middleware.keep == ("tokens", keep)
+    assert middleware.summary_prompt == DEFAULT_SUMMARY_PROMPT
+    assert middleware.trim_tokens_to_summarize is None
 
-    resolve_max_input_tokens.assert_called_once_with(
-        "issue-analyzer",
-        deployment_override="test-deployment",
-    )
-    middleware_cls.assert_called_once()
-    assert middleware_cls.call_args.kwargs["trigger"] == ("tokens", 850)
-    assert middleware_cls.call_args.kwargs["keep"] == ("tokens", 300)
-    assert (
-        middleware_cls.call_args.kwargs["summary_prompt"] == SEC_REVIEW_SUMMARY_PROMPT
-    )
-    assert middleware_cls.call_args.kwargs["trim_tokens_to_summarize"] is None
-    assert "## Initial Stage Input" in SEC_REVIEW_SUMMARY_PROMPT
-    assert "## Later User-Role Messages" in SEC_REVIEW_SUMMARY_PROMPT
-    assert "## Source Boundaries" in SEC_REVIEW_SUMMARY_PROMPT
-    assert "first user message" in SEC_REVIEW_SUMMARY_PROMPT
+
+@pytest.mark.parametrize("window", [None, 0, -1, True, "1000"])
+def test_summarization_requires_valid_model_window(window: Any) -> None:
+    model = FakeMessagesListChatModel(responses=[])
+    if window is not None:
+        model.profile = {"max_input_tokens": window}
+    with pytest.raises(ValueError, match="max_input_tokens"):
+        create_summarization_middleware(model=model)
 
 
 def test_repository_analyzer_backend_creates_docker_backend_without_pooling(

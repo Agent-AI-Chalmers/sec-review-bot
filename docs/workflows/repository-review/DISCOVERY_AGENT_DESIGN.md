@@ -57,7 +57,7 @@ The `batched` strategy groups several files into a chunk and gives each discover
 
 <!-- doc-default: AGENT_DISCOVERY_CHUNK_STRATEGY; source=agents/src/sec_review_agents/scan_stages/discovery/stage.py -->
 
-The current default is `single-file`, so each model call focuses on one file. `batched` remains available as a worker-side deployment setting through `AGENT_DISCOVERY_CHUNK_STRATEGY`; it is not selectable by a review request. When batching is enabled, the target for an ordinary chunk is one fifth of the input token limit (`max_input_tokens`) configured for the selected deployment, which trades some batching efficiency for more concentrated attention.
+The current default is `single-file`, so each model call focuses on one file. `batched` remains available as a worker-side deployment setting through `AGENT_DISCOVERY_CHUNK_STRATEGY`; it is not selectable by a review request. When batching is enabled, the target for an ordinary chunk is one fifth of the input token limit (`profile.max_input_tokens`) configured for the selected deployment, which trades some batching efficiency for more concentrated attention.
 
 Discovery applies an ordinary chunk target and a single-file hard limit:
 
@@ -71,7 +71,7 @@ The one-fifth target applies only to ordinary multi-file chunks and must not pre
 
 The hard limit leaves the remaining one fifth for runtime-added schemas, skill guidance, tool turns, and token-estimation error. Discovery never splits a file to satisfy the target. Keeping files whole avoids breaking local semantics at arbitrary positions and keeps candidate locations and scan coverage easier to interpret.
 
-All token boundaries come from the input token limit (`max_input_tokens`) configured for the selected deployment. Prompt size refers to the complete request, including system and user prompts, file metadata, and file contents.
+All token boundaries come from the input token limit (`profile.max_input_tokens`) configured for the selected deployment. Prompt size refers to the complete request, including system and user prompts, file metadata, and file contents.
 
 ### Strategy Evaluation
 

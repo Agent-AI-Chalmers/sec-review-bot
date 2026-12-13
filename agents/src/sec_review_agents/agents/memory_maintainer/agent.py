@@ -23,6 +23,9 @@ from sec_review_agents.runtime.structured_response_middleware import (
     MissingStructuredResponseMiddleware,
     missing_structured_response_max_retries,
 )
+from sec_review_agents.runtime.summarization_middleware import (
+    create_summarization_middleware,
+)
 
 MEMORY_MAINTAINER_AGENT_NAME = "memory-maintainer"
 
@@ -48,9 +51,8 @@ async def run_memory_maintainer_agent(
             MissingStructuredResponseMiddleware(
                 max_retries=missing_structured_response_max_retries(),
             ),
-            create_filesystem_middleware(
-                backend=backend,
-            ),
+            create_filesystem_middleware(backend=backend),
+            create_summarization_middleware(model=model),
         ],
     )
     return await invoke_agent_runtime_graph(

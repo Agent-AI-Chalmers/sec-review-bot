@@ -47,6 +47,7 @@ async def test_extractor_reads_source_and_optionally_records_own_execution(
     source.write_text(evidence)
     output = tmp_path / "extractor.jsonl"
     model = ToolCallingFakeMessagesListChatModel(
+        profile={"max_input_tokens": 100_000},
         responses=[
             AIMessage(
                 content="",
@@ -62,7 +63,7 @@ async def test_extractor_reads_source_and_optionally_records_own_execution(
                 MemoryObservationOutput,
                 {"observations": observations},
             ),
-        ]
+        ],
     )
     result = await run_memory_extractor_agent(
         model=model,

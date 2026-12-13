@@ -1,4 +1,5 @@
 import os
+from copy import deepcopy
 from typing import Any
 
 from langchain_anthropic import ChatAnthropic
@@ -15,7 +16,7 @@ from sec_review_agents.llm.config import (
 
 # Keep this explicit: ChatAnthropic replaces None with a model profile value,
 # or falls back to 4096 for provider-routed model ids such as anthropic/glm-5.1.
-# Cap output at 128000 tokens to stay within the relay's accepted limit.
+# Use the relay default when a deployment omits its output limit.
 DEFAULT_ANTHROPIC_MAX_TOKENS = 128_000
 
 
@@ -98,8 +99,9 @@ def _build_anthropic_chat_model(
         kwargs["temperature"] = deployment.temperature
     if deployment.streaming:
         kwargs["streaming"] = True
-    if DEFAULT_ANTHROPIC_MAX_TOKENS is not None:
-        kwargs["max_tokens_to_sample"] = DEFAULT_ANTHROPIC_MAX_TOKENS
+    kwargs["max_tokens_to_sample"] = deployment.profile.get(
+        "max_output_tokens", DEFAULT_ANTHROPIC_MAX_TOKENS
+    )
     if deployment.api_base:
         kwargs["anthropic_api_url"] = deployment.api_base
     if timeout_seconds is not None and timeout_seconds > 0:
@@ -109,8 +111,9 @@ def _build_anthropic_chat_model(
         if deployment.thinking_budget_tokens is not None:
             thinking["budget_tokens"] = deployment.thinking_budget_tokens
         kwargs["thinking"] = thinking
-    if deployment.anthropic_effort:
-        kwargs["output_config"] = {"effort": deployment.anthropic_effort}
+    if deployment.reasoning_effort:
+        # The ChatAnthropic reasoning_effort alias can also enable adaptive thinking.
+        kwargs["output_config"] = {"effort": deployment.reasoning_effort}
     return ChatAnthropic(**kwargs)
 
 
@@ -167,31 +170,26 @@ def create_chat_model_from_deployment(
     )
 
     if provider == "openai":
-        return _build_openai_chat_model(
-            deployment=deployment,
-            provider_model=provider_model,
-            timeout_seconds=effective_timeout_seconds,
-            max_retries=effective_max_retries,
-        )
-    if provider == "anthropic":
-        return _build_anthropic_chat_model(
-            deployment=deployment,
-            provider_model=provider_model,
-            timeout_seconds=effective_timeout_seconds,
-            max_retries=effective_max_retries,
-        )
-    if provider == "google":
-        return _build_google_chat_model(
-            deployment=deployment,
-            provider_model=provider_model,
-            timeout_seconds=effective_timeout_seconds,
-            max_retries=effective_max_retries,
+        build_model = _build_openai_chat_model
+    elif provider == "anthropic":
+        build_model = _build_anthropic_chat_model
+    elif provider == "google":
+        build_model = _build_google_chat_model
+    else:
+        raise ValueError(
+            f"Unsupported chat deployment provider '{provider}' for '{deployment.deployment_name}'. "
+            "Supported providers are: openai, anthropic, google."
         )
 
-    raise ValueError(
-        f"Unsupported chat deployment provider '{provider}' for '{deployment.deployment_name}'. "
-        "Supported providers are: openai, anthropic, google."
+    model = build_model(
+        deployment=deployment,
+        provider_model=provider_model,
+        timeout_seconds=effective_timeout_seconds,
+        max_retries=effective_max_retries,
     )
+    # Passing a partial profile to the constructor skips LangChain's native profile lookup.
+    model.profile = deepcopy({**(model.profile or {}), **deployment.profile})
+    return model
 
 
 def create_chat_model(

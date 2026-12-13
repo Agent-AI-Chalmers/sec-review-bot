@@ -73,12 +73,7 @@ async def run_patch_synthesis_agent(
             system_prompt=filesystem_system_prompt,
         )
     )
-    agent_middleware.append(
-        create_summarization_middleware(
-            agent_name=PATCH_SYNTHESIS_AGENT_NAME,
-            model=model,
-        )
-    )
+    agent_middleware.append(create_summarization_middleware(model=model))
     agent_middleware.append(PatchToolCallsMiddleware())
     if model_turn_diagnostics_enabled():
         agent_middleware.append(

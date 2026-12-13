@@ -73,7 +73,7 @@ Discovery 使用普通 chunk target 和单文件 hard limit：
 
 hard limit 会为运行时追加的 schema、skill guidance、tool turn 以及 token 估算误差预留剩余五分之一。Discovery 不会为了满足 target 而切分文件。保持文件完整可以避免在任意位置打断局部语义，也让 candidate 的文件位置和扫描覆盖更容易解释。
 
-所有 token 边界都基于选定 deployment 配置中的 `max_input_tokens`。Prompt 大小也按完整请求估算，包括系统提示词、用户提示词、文件信息和文件内容。
+所有 token 边界都基于选定 deployment 配置中的 `profile.max_input_tokens`。Prompt 大小也按完整请求估算，包括系统提示词、用户提示词、文件信息和文件内容。
 
 ### 策略评估
 

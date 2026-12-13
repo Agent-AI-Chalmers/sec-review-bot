@@ -25,6 +25,7 @@ from sec_review_agents.observability.tracing import (
 from sec_review_agents.runtime.tool_output_strategy import (
     tool_strategy_with_retry_limit,
 )
+from sec_review_agents.runtime.tool_result_diagnostics import ToolResultDiagnostics
 from sec_review_agents.runtime.trajectories import TrajectoryWriter
 from sec_review_agents.utils.limit import (
     DEFAULT_GRAPH_RECURSION_LIMIT,
@@ -160,6 +161,7 @@ async def invoke_agent_runtime_graph[T: BaseModel](
 
     async def invoke_agent() -> Any:
         structured_result: Any | None = None
+        tool_diagnostics = ToolResultDiagnostics(agent_name=agent_name)
         # Execution events include model calls absent from parent state updates.
         async for event in agent.astream_events(
             {"messages": [user_message]},
@@ -175,12 +177,13 @@ async def invoke_agent_runtime_graph[T: BaseModel](
             update = event["data"].get("chunk")
             if not isinstance(update, Mapping):
                 continue
-            for node_update in update.values():
+            for node, node_update in update.items():
                 if not isinstance(node_update, Mapping):
                     continue
-                if trajectory_writer is not None:
-                    update_messages = node_update.get("messages")
-                    if isinstance(update_messages, list):
+                update_messages = node_update.get("messages")
+                if isinstance(update_messages, list):
+                    tool_diagnostics.observe_update(node, update_messages)
+                    if trajectory_writer is not None:
                         trajectory_writer.defer_messages(
                             update_messages,
                             run_id=event.get("run_id"),

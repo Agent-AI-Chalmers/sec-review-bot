@@ -1,20 +1,13 @@
 [[deployments]]
 name = "openai_fast"
-model = "openai/gpt-4.1-mini"
-# Official OpenAI model page lists a 1,047,576-token context window:
-# https://developers.openai.com/api/docs/models/gpt-4.1-mini
-max_input_tokens = 1047576
+model = "openai/gpt-5.4-mini"
 api_key = "your_openai_key"
 api_base = "https://your-openai-endpoint/v1"
 # Optional OpenAI-compatible API selection: true = Responses, false = Chat
 # Completions. Omit to preserve LangChain's automatic selection by model/tools.
 # use_responses_api = true
-# Optional OpenAI-compatible reasoning controls. Support varies by provider.
-# thinking_mode accepts "enabled" or "disabled" and is sent as
-# extra_body.thinking.type.
+# Only for compatible endpoints such as DeepSeek that accept extra_body.thinking.type.
 # thinking_mode = "enabled"
-# reasoning_effort accepts none, minimal, low, medium, high, xhigh, max, or
-# ultra. The endpoint may support only a subset.
 # reasoning_effort = "high"
 # timeout_ms and max_retries are optional per-deployment client settings.
 # timeout_ms = 60000
@@ -31,42 +24,53 @@ api_base = "https://your-openai-endpoint/v1"
 # Applies to OpenAI, Anthropic and Google deployments; omitted defaults to false.
 # require_finish_signal = true
 
+[deployments.profile]
+# https://models.dev/api.json (openai/gpt-5.4-mini)
+# Reserve 128K of the 400K context window for output.
+max_input_tokens = 272_000
+max_output_tokens = 128_000
+reasoning_output = true
+reasoning_effort_levels = ["none", "low", "medium", "high", "xhigh"]
+
 [[deployments]]
 name = "anthropic_strong"
 model = "anthropic/claude-3-7-sonnet-20250219"
-# Official Claude API/help guidance lists 200K+ tokens for non-1M Claude API models:
-# https://support.claude.com/en/articles/8606395-how-large-is-the-claude-api-s-context-window
-max_input_tokens = 200000
 api_key = "your_anthropic_key"
 api_base = "https://your-anthropic-endpoint/v1"
 # Optional Anthropic-format reasoning controls. thinking_mode is sent as
-# thinking.type; anthropic_effort is sent as output_config.effort.
-# Supported anthropic_effort values: low, medium, high, xhigh, max.
+# thinking.type; reasoning_effort is sent as output_config.effort.
+# Supported reasoning_effort values: low, medium, high, xhigh, max.
 # thinking_mode = "enabled"
-# thinking_budget_tokens = 12000  # required when thinking_mode is enabled
-# anthropic_effort = "high"
+# thinking_budget_tokens = 12_000  # required when thinking_mode is enabled
+# reasoning_effort = "high"
 # timeout_ms = 120000
 # max_retries = 2
+
+[deployments.profile]
+# Official Claude API/help guidance lists 200K+ tokens for non-1M Claude API models:
+# https://support.claude.com/en/articles/8606395-how-large-is-the-claude-api-s-context-window
+max_input_tokens = 200_000
 
 [[deployments]]
 name = "google_gemini"
 model = "google/gemini-2.5-pro"
-# Official Google model page lists 1,048,576 maximum input tokens:
-# https://docs.cloud.google.com/vertex-ai/generative-ai/docs/models/gemini/2-5-pro
-max_input_tokens = 1048576
 api_key = "your_google_api_key"
 # api_base is optional for Google; omit it for the default Gemini Developer API.
 # api_base = "https://your-google-endpoint"
 # timeout_ms = 120000
 # max_retries = 2
 
+[deployments.profile]
+# Official Google model page lists 1,048,576 maximum input tokens:
+# https://docs.cloud.google.com/vertex-ai/generative-ai/docs/models/gemini/2-5-pro
+max_input_tokens = 1_048_576
+max_output_tokens = 65_536
+
 [[deployments]]
 name = "deepseek-flash"
 # DeepSeek exposes an OpenAI-compatible API, so this project routes it through
 # the existing ChatOpenAI provider adapter.
 model = "openai/deepseek-flash"
-# Official DeepSeek API documentation lists a 1M-token context length.
-max_input_tokens = 1000000
 api_key = "your_deepseek_api_key"
 api_base = "https://api.deepseek.com"
 # DeepSeek enables thinking by default. Disable it for agents that require
@@ -82,20 +86,28 @@ temperature = 0.0
 # timeout_ms = 120000
 # max_retries = 2
 
+[deployments.profile]
+# https://api-docs.deepseek.com/quick_start/pricing
+max_input_tokens = 1_000_000
+max_output_tokens = 393_216
+
 [[deployments]]
 name = "deepseek-v4-pro"
 model = "anthropic/deepseek-v4-pro"
-# Official DeepSeek API documentation lists a 1M-token context length.
-max_input_tokens = 1000000
 api_key = "your_deepseek_api_key"
 api_base = "https://api.deepseek.com/anthropic"
 # Optional Anthropic-format reasoning controls. thinking_mode is sent as
-# thinking.type; anthropic_effort is sent as output_config.effort.
+# thinking.type; reasoning_effort is sent as output_config.effort.
 thinking_mode = "enabled"
-thinking_budget_tokens = 12000 # required when thinking_mode is enabled
-anthropic_effort = "high"
+thinking_budget_tokens = 12_000 # required when thinking_mode is enabled
+reasoning_effort = "high"
 timeout_ms = 120000
 max_retries = 2
+
+[deployments.profile]
+# https://api-docs.deepseek.com/quick_start/pricing
+max_input_tokens = 1_000_000
+max_output_tokens = 393_216
 
 [agent_deployment_bindings]
 # Every agent that may run must be explicitly bound here. The bindings below are

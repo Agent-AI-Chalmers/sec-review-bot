@@ -73,10 +73,20 @@ def test_recorded_trajectory_is_complete_and_readable_by_memory(
     )
     assert listing["ok"] and not listing["parse_errors"]
     assert len(listing["messages"]) == message_count
-    assert {item["id"] for item in listing["messages"]} == by_id.keys()
+    rows = listing["messages"]
+    assert [item["seq"] for item in rows] == [
+        event["seq"] for event in events if event["event"] == "message"
+    ]
+    for row, message in zip(rows, messages, strict=True):
+        assert not {"id", "call_id", "run_id", "parent_ids"}.intersection(row)
+        assert row.get("tool_call_id") == message.get("tool_call_id")
+        assert row.get("tool_status") == message.get("status")
+        assert [call["id"] for call in row.get("tool_calls", [])] == [
+            call["id"] for call in message.get("tool_calls", [])
+        ]
     if filename == "summarization.jsonl":
         assert [
-            m["role"] for m in listing["messages"] if m["source"] == "summarization"
+            m["role"] for m in listing["messages"] if m.get("source") == "summarization"
         ] == ["user", "assistant", "user"]
     for record in generated.values():
         result = tools["read_trajectory_message"].invoke(
@@ -90,6 +100,8 @@ def test_recorded_trajectory_is_complete_and_readable_by_memory(
         assert result["value"] == record["message"].get("tool_calls", [])
         assert "usage_metadata" not in result
         assert "response_metadata" not in result
+        assert result["id"] == record["message"]["id"]
+        assert result["run_id"] == record["run_id"]
         assert result["call_id"] == record["call_id"]
         assert result["parent_ids"] == record["parent_ids"]
 

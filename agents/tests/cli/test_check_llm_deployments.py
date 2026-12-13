@@ -38,7 +38,7 @@ def test_check_llm_deployments_validates_agent_bindings(
 [[deployments]]
 name = "openai_fast"
 model = "openai/gpt-4.1-mini"
-max_input_tokens = 1047576
+profile.max_input_tokens = 1047576
 api_key = "primary-key"
 
 [agent_deployment_bindings]
@@ -75,7 +75,7 @@ def test_check_llm_deployments_rejects_deployments_without_agent_bindings(
 [[deployments]]
 name = "openai_fast"
 model = "openai/gpt-4.1-mini"
-max_input_tokens = 1047576
+profile.max_input_tokens = 1047576
 api_key = "primary-key"
 """,
     )
@@ -109,7 +109,7 @@ def test_check_llm_deployments_rejects_partial_agent_bindings(
 [[deployments]]
 name = "openai_fast"
 model = "openai/gpt-4.1-mini"
-max_input_tokens = 1047576
+profile.max_input_tokens = 1047576
 api_key = "primary-key"
 
 [agent_deployment_bindings]

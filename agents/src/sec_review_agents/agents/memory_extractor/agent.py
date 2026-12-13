@@ -22,6 +22,9 @@ from sec_review_agents.runtime.structured_response_middleware import (
     MissingStructuredResponseMiddleware,
     missing_structured_response_max_retries,
 )
+from sec_review_agents.runtime.summarization_middleware import (
+    create_summarization_middleware,
+)
 
 MEMORY_EXTRACTOR_AGENT_NAME = "memory-extractor"
 
@@ -49,6 +52,7 @@ async def run_memory_extractor_agent(
         # supplies their catalog and read-on-demand instructions to the model.
         agent_middleware.append(SkillsMiddleware(backend=backend, sources=["/skills/"]))
     agent_middleware.append(create_filesystem_middleware(backend=backend))
+    agent_middleware.append(create_summarization_middleware(model=model))
     return await run_agent_runtime_graph(
         user_prompt=user_prompt,
         trajectory_paths=(

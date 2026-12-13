@@ -143,9 +143,11 @@ Compose 只把 Execution API 地址和 token 注入 Review Runs，用于初次�
 [[deployments]]
 name = "anthropic_strong"
 model = "anthropic/claude-3-7-sonnet-20250219"
-max_input_tokens = 200000
 api_key = "your_anthropic_key"
 api_base = "https://your-anthropic-endpoint/v1"
+
+[deployments.profile]
+max_input_tokens = 200_000
 
 [agent_deployment_bindings]
 issue-analyzer = "anthropic_strong"
