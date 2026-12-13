@@ -113,6 +113,135 @@ test('execution statistics aggregate native provider/model usage by review agent
   expect(snapshot.observationSetHash).toMatch(/^[a-f0-9]{64}$/)
 })
 
+test.each([
+  ['LangChain', { input_cache_read: 3, input_cache_creation: 1, output_reasoning: 2 }],
+  [
+    'native counts repeated under LangChain aliases and cache TTLs',
+    {
+      cache_read_input_tokens: 3,
+      input_cache_read: 3,
+      cache_creation_input_tokens: 1,
+      input_cache_creation: 1,
+      input_ephemeral_5m_input_tokens: 1,
+      reasoning: 2,
+      output_reasoning: 2
+    }
+  ],
+  [
+    'overlapping cache TTL aliases',
+    {
+      input_cache_read: 3,
+      input_cache_creation: 0,
+      input_ephemeral_1h_input_tokens: 1,
+      input_cache_creation_1h: 1,
+      output_reasoning: 2
+    }
+  ],
+  [
+    'Flex',
+    {
+      input: 0,
+      output: 0,
+      input_flex: 7,
+      input_flex_cache_read: 3,
+      input_flex_cache_creation: 1,
+      output_flex: 3,
+      output_flex_reasoning: 2
+    }
+  ],
+  [
+    'Priority',
+    {
+      input: 10,
+      output: 5,
+      input_priority: 7,
+      input_priority_cache_read: 3,
+      input_priority_cache_creation: 1,
+      output_priority: 3,
+      output_priority_reasoning: 2
+    }
+  ],
+  [
+    'LangChain with cache TTLs',
+    {
+      input_cache_read: 3,
+      input_cache_creation: 0,
+      input_ephemeral_5m_input_tokens: 1,
+      input_ephemeral_1h_input_tokens: 0,
+      output_reasoning: 2
+    }
+  ],
+  [
+    'Anthropic with cache TTLs',
+    {
+      cache_read_input_tokens: 3,
+      input_cache_creation_5m: 0,
+      input_cache_creation_1h: 1,
+      reasoning: 2
+    }
+  ],
+  [
+    'OpenAI with cache TTLs',
+    {
+      input_cached_tokens: 3,
+      input_cache_write_30m_tokens: 0,
+      input_cache_write_12h_tokens: 1,
+      output_reasoning_tokens: 2
+    }
+  ]
+] as const)('reconstructs inclusive usage from %s billing details', (_, details) => {
+  const snapshot = aggregateExecutionStatistics({
+    roots: [],
+    generations: [
+      {
+        id: 'call',
+        traceId: 'trace',
+        metadata: {},
+        usageDetails: { input: 6, output: 3, total: 15, ...details }
+      }
+    ],
+    excludedNonReviewRootCount: 0
+  })
+  expect(snapshot.tokenUsage).toStrictEqual({
+    input_tokens: 10,
+    output_tokens: 5,
+    total_tokens: 15,
+    cache_read_input_tokens: 3,
+    cache_creation_input_tokens: 1,
+    reasoning_tokens: 2
+  })
+  expect(snapshot.groups[0]?.tokenUsage).toStrictEqual(snapshot.tokenUsage)
+})
+
+test('conflicting Priority subsets cannot exceed the inclusive counts', () => {
+  const snapshot = aggregateExecutionStatistics({
+    roots: [],
+    generations: [
+      {
+        id: 'call',
+        traceId: 'trace',
+        metadata: {},
+        usageDetails: {
+          input: 4,
+          output: 1,
+          input_priority_cache_read: 3,
+          input_priority_cache_creation: 2,
+          output_priority_reasoning: 2
+        }
+      }
+    ],
+    excludedNonReviewRootCount: 0
+  })
+  expect(snapshot.tokenUsage).toStrictEqual({
+    input_tokens: 4,
+    output_tokens: 1,
+    total_tokens: 5,
+    cache_read_input_tokens: 3,
+    cache_creation_input_tokens: null,
+    reasoning_tokens: null
+  })
+})
+
 test('the total is derived from normalized tokens and a disagreeing source total is reported', () => {
   const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
   try {
@@ -234,4 +363,23 @@ test('task phases and feedback retries remain separate regardless of observation
       generations: [...generations].reverse()
     })
   ).toStrictEqual(snapshot)
+})
+
+test('snapshot identity preserves grouping boundaries and orders batches numerically', () => {
+  const generations = [
+    { sec_review_case_id: 'x' },
+    { sec_review_delivery_id: 'x' },
+    { sec_review_batch_index: '10' },
+    { sec_review_batch_index: '2' }
+  ].map((metadata, index) => ({
+    id: String(index),
+    traceId: 'trace',
+    metadata: { sec_review_agent: 'repository-analyzer', ...metadata }
+  }))
+  const read = { roots: [], generations, excludedNonReviewRootCount: 0 }
+  const snapshot = aggregateExecutionStatistics(read)
+  expect(
+    aggregateExecutionStatistics({ ...read, generations: generations.toReversed() })
+  ).toStrictEqual(snapshot)
+  expect(snapshot.groups.map((group) => group.batchIndex)).toStrictEqual([2, 10, null, null])
 })

@@ -1,5 +1,67 @@
+from types import SimpleNamespace
+from unittest.mock import Mock
+
 import pytest
-from scripts.execution_statistics.langfuse_run import aggregate_run
+from scripts.execution_statistics.langfuse_run import (
+    aggregate_run,
+    read_run_observations,
+)
+
+
+def test_run_probe_stops_before_revisiting_a_langfuse_page():
+    client = Mock()
+    client.get_many.side_effect = [
+        SimpleNamespace(data=[], meta=SimpleNamespace(cursor=cursor))
+        for cursor in ("first", "second", "first", None)
+    ]
+    with pytest.raises(RuntimeError, match="cursor"):
+        read_run_observations(client, run_id="run")
+    assert client.get_many.call_count == 3
+
+
+def test_run_probe_accepts_empty_final_cursor():
+    client = Mock()
+    client.get_many.side_effect = [
+        SimpleNamespace(data=[], meta=SimpleNamespace(cursor=""))
+    ]
+    assert read_run_observations(client, run_id="run").roots == []
+
+
+def test_probe_attributes_unlabelled_generations_to_the_review_root_only():
+    def observation(key, agent):
+        metadata = {"scope.name": "langfuse-sdk"}
+        if agent is not None:
+            metadata["sec_review_agent"] = agent
+        item = Mock()
+        item.model_dump.return_value = {
+            "id": key,
+            "trace_id": "trace",
+            "metadata": metadata,
+        }
+        return item
+
+    client = Mock()
+    client.get_many.side_effect = [
+        SimpleNamespace(
+            data=[observation("root", "issue-analyzer")],
+            meta=SimpleNamespace(cursor=None),
+        ),
+        SimpleNamespace(
+            data=[
+                observation("inferred", None),
+                observation("explicit", "issue-verifier"),
+                observation("memory", "memory-extractor"),
+            ],
+            meta=SimpleNamespace(cursor=None),
+        ),
+    ]
+    read = read_run_observations(client, run_id="run")
+    result = snapshot(read.generations)
+    assert result["observed_call_count"] == 2
+    assert [group["agent_name"] for group in result["groups"]] == [
+        "issue-analyzer",
+        "issue-verifier",
+    ]
 
 
 def snapshot(calls):
@@ -41,7 +103,7 @@ def test_totals_keep_explicit_zero_and_require_each_field_from_each_call():
     assert result["groups"][0]["token_usage"] == result["token_usage"]
 
 
-@pytest.mark.parametrize("value", [True, -1, "5"])
+@pytest.mark.parametrize("value", [True, -1, "5", 2**53])
 def test_malformed_token_counts_are_not_reported(value):
     result = snapshot([{"usageDetails": {"input": value}}])
     assert result["usage_reported_call_count"] == 0
@@ -53,19 +115,92 @@ def test_no_calls_has_no_measured_totals():
     assert all(value is None for value in result["token_usage"].values())
 
 
-def test_normalized_langfuse_and_trajectory_usage_use_the_same_vocabulary():
-    from sec_review_agents.runtime.token_usage import normalize_langchain_usage
+def test_conflicting_priority_subsets_cannot_exceed_inclusive_counts():
+    usage = {
+        "input": 4,
+        "output": 1,
+        "input_priority_cache_read": 3,
+        "input_priority_cache_creation": 2,
+        "output_priority_reasoning": 2,
+    }
+    assert snapshot([{"usageDetails": usage}])["token_usage"] == {
+        "input_tokens": 4,
+        "output_tokens": 1,
+        "total_tokens": 5,
+        "cache_read_input_tokens": 3,
+        "cache_creation_input_tokens": None,
+        "reasoning_tokens": None,
+    }
 
-    call = {
-        "usageDetails": {
-            "input": 6,
-            "output": 3,
-            "total": 15,
+
+@pytest.mark.parametrize(
+    "details",
+    [
+        {
             "cache_read_input_tokens": 3,
             "cache_creation_input_tokens": 1,
             "reasoning": 2,
-        }
-    }
+        },
+        {"input_cache_read": 3, "input_cache_creation": 1, "output_reasoning": 2},
+        {
+            "cache_read_input_tokens": 3,
+            "input_cache_read": 3,
+            "cache_creation_input_tokens": 1,
+            "input_cache_creation": 1,
+            "input_ephemeral_5m_input_tokens": 1,
+            "reasoning": 2,
+            "output_reasoning": 2,
+        },
+        {
+            "input_cache_read": 3,
+            "input_cache_creation": 0,
+            "input_ephemeral_1h_input_tokens": 1,
+            "input_cache_creation_1h": 1,
+            "output_reasoning": 2,
+        },
+        {
+            "cache_read_input_tokens": 3,
+            "input_cache_creation_5m": 0,
+            "input_cache_creation_1h": 1,
+            "reasoning": 2,
+        },
+        {
+            "input": 0,
+            "output": 0,
+            "input_flex": 7,
+            "input_flex_cache_read": 3,
+            "input_flex_cache_creation": 1,
+            "output_flex": 3,
+            "output_flex_reasoning": 2,
+        },
+        {
+            "input": 10,
+            "output": 5,
+            "input_priority": 7,
+            "input_priority_cache_read": 3,
+            "input_priority_cache_creation": 1,
+            "output_priority": 3,
+            "output_priority_reasoning": 2,
+        },
+        {
+            "input_cache_read": 3,
+            "input_cache_creation": 0,
+            "input_ephemeral_5m_input_tokens": 1,
+            "input_ephemeral_1h_input_tokens": 0,
+            "output_reasoning": 2,
+        },
+        {
+            "input_cached_tokens": 3,
+            "input_cache_write_30m_tokens": 0,
+            "input_cache_write_12h_tokens": 1,
+            "output_reasoning_tokens": 2,
+        },
+    ],
+)
+def test_normalized_langfuse_and_trajectory_usage_use_the_same_vocabulary(details):
+    from sec_review_agents.runtime.token_usage import normalize_langchain_usage
+
+    call = {"usageDetails": {"input": 6, "output": 3, "total": 15, **details}}
     normalized = normalize_langchain_usage(
         {
             "input_tokens": 10,

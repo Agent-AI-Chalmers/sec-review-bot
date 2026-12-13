@@ -104,6 +104,7 @@ export class LangfuseObservationsClient {
     parameters: Readonly<Record<string, string>>
   ): Promise<LangfuseObservation[]> {
     const observations = new Map<string, LangfuseObservation>()
+    const seenCursors = new Set<string>()
     let cursor: string | undefined
     do {
       const url = new URL(OBSERVATIONS_V2_PATH, this.baseUrl)
@@ -140,6 +141,10 @@ export class LangfuseObservationsClient {
       if (nextCursor === undefined || nextCursor === null || nextCursor === '') {
         cursor = undefined
       } else if (typeof nextCursor === 'string') {
+        if (seenCursors.has(nextCursor)) {
+          throw new Error('Langfuse observations returned a repeated cursor.')
+        }
+        seenCursors.add(nextCursor)
         cursor = nextCursor
       } else {
         throw new Error('Langfuse observations response has an invalid cursor.')
