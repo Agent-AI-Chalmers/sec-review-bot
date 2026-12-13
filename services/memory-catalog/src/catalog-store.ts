@@ -630,22 +630,33 @@ function requireActiveVersion(active: number | undefined, expected: number): voi
   }
 }
 
-// Use the same stored representation on insertion and replay. Version zero denotes
-// an empty tree, so its successor has no predecessor row.
+// Operation ID identifies the replay. The same provenance columns are written and compared.
+const VERSION_FIELDS = [
+  'source_kind',
+  'predecessor_version',
+  'memory_tree_reference',
+  'trajectory_reference',
+  'maintenance_report',
+  'actor'
+] as const
+const VERSION_COLUMNS = VERSION_FIELDS.join(', ')
+const VERSION_PARAMS = VERSION_FIELDS.map((_, index) => `$${index + 2}`).join(', ')
+
 function versionValues({
   source,
   expected_active_version,
   memory_tree_reference
 }: AuthenticatedMemoryTreeVersionCreation) {
-  return [
-    source.operation_id,
-    source.kind,
-    expected_active_version === 0 ? null : expected_active_version,
+  const provenance = {
+    source_kind: source.kind,
+    // Version zero denotes an empty tree with no predecessor row.
+    predecessor_version: expected_active_version === 0 ? null : expected_active_version,
     memory_tree_reference,
-    source.kind === 'manual' ? null : source.trajectory_reference,
-    source.kind === 'manual' ? null : source.maintenance_report,
-    source.kind === 'manual' ? source.actor : null
-  ]
+    trajectory_reference: source.kind === 'manual' ? null : source.trajectory_reference,
+    maintenance_report: source.kind === 'manual' ? null : source.maintenance_report,
+    actor: source.kind === 'manual' ? source.actor : null
+  } satisfies Record<(typeof VERSION_FIELDS)[number], unknown>
+  return [source.operation_id, ...VERSION_FIELDS.map((field) => provenance[field])]
 }
 
 // The caller holds the active-pointer lock. A restore can move that pointer backwards,
@@ -655,11 +666,8 @@ async function insertVersion(
   input: AuthenticatedMemoryTreeVersionCreation
 ): Promise<number> {
   const result = await client.query<{ version: string }>(
-    `INSERT INTO memory_tree_versions (
-       operation_id, source_kind, predecessor_version, memory_tree_reference,
-       trajectory_reference, maintenance_report, actor, version
-     )
-     SELECT $1, $2, $3, $4, $5, $6, $7, COALESCE(max(version), 0) + 1
+    `INSERT INTO memory_tree_versions (operation_id, ${VERSION_COLUMNS}, version)
+     SELECT $1, ${VERSION_PARAMS}, COALESCE(max(version), 0) + 1
      FROM memory_tree_versions
      RETURNING version`,
     versionValues(input)
@@ -675,22 +683,19 @@ async function findVersionReplay(
   client: PoolClient,
   input: AuthenticatedMemoryTreeVersionCreation
 ): Promise<number | undefined> {
+  const values = versionValues(input)
   const observations = input.source.kind === 'learning' ? input.source.observation_ids : null
+  const observationsParam = `$${values.length + 1}::text[]`
   const result = await client.query<{ version: string; identical: boolean }>(
     `SELECT version,
-            source_kind = $2 AND
-            predecessor_version IS NOT DISTINCT FROM $3 AND
-            memory_tree_reference = $4 AND
-            trajectory_reference IS NOT DISTINCT FROM $5 AND
-            maintenance_report IS NOT DISTINCT FROM $6 AND
-            actor IS NOT DISTINCT FROM $7 AND
-            ($8::text[] IS NULL OR ARRAY(
+            (${VERSION_COLUMNS}) IS NOT DISTINCT FROM (${VERSION_PARAMS}) AND
+            (${observationsParam} IS NULL OR ARRAY(
               SELECT observation_id FROM observations
               WHERE consumed_version = v.version ORDER BY observation_id
-            ) = array_sort($8::text[])) AS identical
+            ) = array_sort(${observationsParam})) AS identical
      FROM memory_tree_versions v
      WHERE operation_id = $1`,
-    [...versionValues(input), observations]
+    [...values, observations]
   )
   const existing = result.rows[0]
   if (existing === undefined) {
