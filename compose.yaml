@@ -39,7 +39,7 @@ services:
     volumes:
       - './ops/rustfs-init:/policies:ro'
   postgres:
-    image: postgres:18-alpine
+    image: postgres:19-alpine
     restart: 'on-failure:5'
     environment:
       POSTGRES_DB: 'postgres'

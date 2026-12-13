@@ -155,7 +155,7 @@ jobs:
     runs-on: ubuntu-latest
     services:
       postgres:
-        image: postgres:18-bookworm
+        image: postgres:19-alpine
         env:
           POSTGRES_DB: sec_review_bot_test
           POSTGRES_USER: sec_review_bot
@@ -201,7 +201,7 @@ jobs:
     runs-on: ubuntu-latest
     services:
       postgres:
-        image: postgres:18-bookworm
+        image: postgres:19-alpine
         env:
           POSTGRES_DB: memory_catalog_test
           POSTGRES_USER: memory_catalog
