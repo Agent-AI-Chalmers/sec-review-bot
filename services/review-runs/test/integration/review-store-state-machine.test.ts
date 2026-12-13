@@ -880,8 +880,14 @@ test('ReviewRunStore atomically deduplicates concurrent ingress across connectio
       first.admissions.admit({ ...ingress, run_id: `run-${randomUUID()}` }),
       second.admissions.admit({ ...ingress, run_id: `run-${randomUUID()}` })
     ])
-    expect(admissions.filter((item) => item.created)).toHaveLength(1)
-    expect(new Set(admissions.map((item) => item.record.run_id)).size).toBe(1)
+    const created = admissions.find((item) => item.created)
+    const replay = admissions.find((item) => !item.created)
+    expect.assert(created?.preparation_token)
+    expect(replay).toStrictEqual({
+      record: created.record,
+      created: false,
+      preparation_token: null
+    })
   } finally {
     await Promise.all([first.close(), second.close()])
   }
