@@ -10,7 +10,6 @@ lerna-debug.log*
 
 node_modules
 dist
-dist-ssr
 *.local
 
 # Editor directories and files
@@ -31,13 +30,8 @@ compose.memory.env
 agents/config/model-providers.toml
 ops/systemd/deployment.env
 
-# Private experiment snapshots may contain model and environment credentials.
-.patcheval-batch-manifests/
-
 # workdir
 .agent-workspace
-.agent-workspace-patcheval
-.agent-workspace-patcheval-*
 .agent-input-bundles/
 .agent-memory-dev/
 .agent-rustfs-state/
@@ -45,8 +39,6 @@ ops/systemd/deployment.env
 .agent-run-inputs/
 .agent-postgres-state/
 .agent-temporal-state/
-
-evaluation_input
 
 # python
 __pycache__/
