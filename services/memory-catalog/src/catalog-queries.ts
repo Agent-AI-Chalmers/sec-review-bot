@@ -411,22 +411,7 @@ export class PostgresMemoryCatalogQueries implements MemoryCatalogQueries {
   }
 
   async getMemoryTree(): Promise<MemoryTree> {
-    const result = await this.pool.query<{
-      version: string
-      memory_tree_reference: ArtifactReference | null
-    }>(`SELECT state.active_version AS version, version.memory_tree_reference
-        FROM memory_tree_state state
-        LEFT JOIN memory_tree_versions version
-          ON version.version = state.active_version
-        WHERE state.singleton = TRUE`)
-    const row = result.rows[0]
-    if (row === undefined) {
-      throw new Error('Memory tree state row is missing.')
-    }
-    return {
-      version: Number(row.version),
-      memory_tree_reference: row.memory_tree_reference
-    }
+    return await readActiveMemoryTree(this.pool)
   }
 
   async getMemoryTreeVersion(version: number): Promise<MemoryTreeVersion | undefined> {
@@ -458,6 +443,26 @@ export class PostgresMemoryCatalogQueries implements MemoryCatalogQueries {
       next_before_version:
         result.rows.length > limit && last !== undefined ? Number(last.version) : null
     }
+  }
+}
+
+export async function readActiveMemoryTree(client: Pick<Pool, 'query'>): Promise<MemoryTree> {
+  const result = await client.query<{
+    version: string
+    memory_tree_reference: ArtifactReference | null
+  }>(
+    `SELECT state.active_version AS version, version.memory_tree_reference
+     FROM memory_tree_state state
+     LEFT JOIN memory_tree_versions version ON version.version = state.active_version
+     WHERE state.singleton = TRUE`
+  )
+  const row = result.rows[0]
+  if (row === undefined) {
+    throw new Error('Memory tree state row is missing.')
+  }
+  return {
+    version: Number(row.version),
+    memory_tree_reference: row.memory_tree_reference
   }
 }
 

@@ -133,6 +133,7 @@ test('extractions are idempotent and learning consumes observations atomically',
 
   const learningInput = await store.getLearningInput(10)
   expect(learningInput?.expected_active_version).toBe(0)
+  expect(learningInput?.active_memory_tree_reference).toBeNull()
   expect(learningInput?.observations).toStrictEqual([
     {
       observation_id: extraction.extraction_id,
@@ -534,9 +535,11 @@ test('one extraction publishes multiple observations that paginate and consume i
   await store.confirmVersionPublication(version)
   expect((await store.createMemoryTreeVersion(version)).created).toBe(true)
   expect((await store.createMemoryTreeVersion(version)).created).toBe(false)
-  expect(
-    (await store.getLearningInput(10))?.observations.map((item) => item.observation_id)
-  ).toStrictEqual(['lesson-b'])
+  expect(await store.getLearningInput(10)).toStrictEqual({
+    expected_active_version: 1,
+    active_memory_tree_reference: version.memory_tree_reference,
+    observations: [extraction.observations[1]]
+  })
   expect((await store.queries.getObservationBacklog()).pending_count).toBe(1)
   const overview = await store.queries.getCatalogOverview('all')
   expect(overview.totals.completed_extraction_count).toBe(1)
