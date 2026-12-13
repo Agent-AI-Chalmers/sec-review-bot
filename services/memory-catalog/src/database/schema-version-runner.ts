@@ -46,6 +46,18 @@ async function loadSchemaVersion(file: string): Promise<{ sql: string; checksum:
 
 export async function applySchemaVersions(pool: Pool): Promise<void> {
   await transaction(pool, async (client) => {
+    const version = await client.query<{ server_version_num: string }>('SHOW server_version_num')
+    const versionNumber = Number(version.rows[0]?.server_version_num)
+    if (!Number.isSafeInteger(versionNumber) || versionNumber < 10_000) {
+      throw new Error('Could not determine the PostgreSQL server version.')
+    }
+    const major = Math.floor(versionNumber / 10_000)
+    if (major < 19) {
+      throw new Error(
+        `Memory Catalog requires PostgreSQL 19 or later. Detected PostgreSQL ${major}.`
+      )
+    }
+
     await client.query('SELECT pg_advisory_xact_lock($1)', [SCHEMA_LOCK_ID])
     await client.query(`CREATE TABLE if NOT EXISTS schema_versions (
       version integer PRIMARY KEY,
