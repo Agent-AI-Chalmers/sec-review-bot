@@ -3,24 +3,28 @@ import re
 import sys
 from pathlib import Path
 
+if __name__ == "__main__":
+    # Direct invocation from .github/ci needs the checkout root for scripts.checks.
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+
+from scripts.checks.markdown_utils import markdown_lines
+
 REQUIRED_SECTIONS = ("Summary", "Compatibility")
 COMPATIBILITY_CLASSIFICATIONS = (
     "No compatibility impact",
     "Backward-compatible behavior change",
     "Breaking change",
 )
-OPTION_PATTERN = re.compile(r"^\s*[-*]\s+\[([ xX])\]\s+(.+?)\s*\.?\s*$", re.MULTILINE)
-
-
-def visible_text(lines: list[str]) -> str:
-    return re.sub(r"<!--[\s\S]*?-->", "", "\n".join(lines)).strip()
+OPTION_PATTERN = re.compile(
+    r"^ {0,3}[-*][ \t]+\[([ xX])\][ \t]+(.+?)[ \t]*\.?[ \t]*$", re.MULTILINE
+)
 
 
 def required_sections(body: str) -> dict[str, list[str]]:
     sections: dict[str, list[str]] = {}
     current_section: str | None = None
 
-    for line in body.splitlines():
+    for line in markdown_lines(body, require_closed_comments=True):
         heading = re.fullmatch(r"##\s+(.+?)\s*", line)
         if heading:
             current_section = heading.group(1)
@@ -37,13 +41,13 @@ def required_sections(body: str) -> dict[str, list[str]]:
     for section in REQUIRED_SECTIONS:
         if section not in sections:
             raise ValueError(f"Missing required section: ## {section}")
-        if not visible_text(sections[section]):
+        if not any(line.strip() for line in sections[section]):
             raise ValueError(f"Required section is empty: ## {section}")
     return sections
 
 
 def validate_compatibility(lines: list[str]) -> None:
-    compatibility = visible_text(lines)
+    compatibility = "\n".join(lines)
     options = [
         (marker.lower() == "x", classification)
         for marker, classification in OPTION_PATTERN.findall(compatibility)

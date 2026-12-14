@@ -163,13 +163,25 @@ agents:
 
 scripts:
   - '.github/actions/setup-python/**'
+  - '.github/ci/validate-pr-description.py'
   - 'scripts/**'
+  # Script tests import agents and install its locked development environment.
+  - 'agents/.python-version'
+  - 'agents/pyproject.toml'
+  - 'agents/uv.lock'
+  - 'agents/hatch_build.py'
+  - 'agents/src/**'
+  # Contract resources included by the agents build hook.
+  - 'contracts/execution-api/**'
+  - 'contracts/execution-workflow/**'
+  - 'contracts/memory-catalog-api/**'
   # CI tooling.
   - '.github/workflows/ci.yml'
 
 documentation:
   # Documentation.
   - '**/*.md'
+  - 'agents/.python-version'
   # Root formatting inputs outside workspace packages, plus checkers and setup.
   - '.github/**'
   - '.sec-review/**'

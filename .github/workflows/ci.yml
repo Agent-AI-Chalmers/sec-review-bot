@@ -43,6 +43,9 @@ jobs:
         uses: actions/checkout@v7
         with:
           persist-credentials: false
+      # An uncovered file can skip every area job, including Automation Config.
+      - name: Check changed-area model
+        run: python3 .github/ci/check-changed-areas.py
       - name: Detect changed areas
         id: filter
         uses: dorny/paths-filter@v4
@@ -76,13 +79,6 @@ jobs:
 
       - name: Check trusted review setup package coverage
         run: ruby .github/ci/check-review-setup.rb
-
-      # The changed-area model (`.github/ci/changed-areas.yml`) is the single source of the
-      # `changes` job's filters. This checks the couplings CI cannot see in an import graph: that
-      # a job and its filter still agree, that every generated artifact and every tracked file is
-      # covered — the coupling that, when missing, lets a change run no job at all.
-      - name: Check changed-area model
-        run: python3 .github/ci/check-changed-areas.py
 
       - name: Test CI aggregation
         run: python3 .github/ci/test_ci.py

@@ -1,3 +1,5 @@
+import { randomInt } from 'node:crypto'
+
 import { expect, test as base, type Page } from '@playwright/test'
 import { preview, type PreviewServer } from 'vite'
 
@@ -14,10 +16,10 @@ interface TestFixtures {
   fixtureRuntime: FixtureRuntime
 }
 
-function fixturePort(): number {
+function fixturePort(): number | undefined {
   const configuredPort = process.env.CONTROL_PLANE_UI_E2E_PORT
   if (configuredPort === undefined) {
-    return 0
+    return undefined
   }
 
   const port = Number(configuredPort)
@@ -27,6 +29,24 @@ function fixturePort(): number {
     )
   }
   return port
+}
+
+export async function startFixturePreview(
+  port = randomInt(49152, 64000),
+  strictPort = false
+): Promise<PreviewServer> {
+  const buildDirectory = process.env.CONTROL_PLANE_UI_E2E_BUILD_DIR
+  if (buildDirectory === undefined) {
+    throw new Error('The Playwright global setup did not prepare the E2E build.')
+  }
+  // Vite probes port 0 before binding and can lose it to another worker.
+  // A nonzero starting port lets Vite retry the bind unless debugging on a fixed port.
+  return preview({
+    ...createViteConfig(),
+    configFile: false,
+    build: { outDir: buildDirectory },
+    preview: { host: '127.0.0.1', port, strictPort }
+  })
 }
 
 export const test = base.extend<TestFixtures>({
@@ -49,22 +69,8 @@ export const test = base.extend<TestFixtures>({
       process.env.CONTROL_PLANE_UI_MOCK_API_NOW = MOCK_API_NOW
       let server: PreviewServer | undefined
       try {
-        const buildDirectory = process.env.CONTROL_PLANE_UI_E2E_BUILD_DIR
-        if (buildDirectory === undefined) {
-          throw new Error('The Playwright global setup did not prepare the E2E build.')
-        }
-        const config = createViteConfig()
-        server = await preview({
-          ...config,
-          // Configuration is imported once; each server gets fresh plugins, records, and mutable state.
-          configFile: false,
-          build: { outDir: buildDirectory },
-          preview: {
-            host: '127.0.0.1',
-            port: fixturePort(),
-            strictPort: true
-          }
-        })
+        const port = fixturePort()
+        server = await startFixturePreview(port, port !== undefined)
         const resolvedURL = server.resolvedUrls?.local[0]
         if (resolvedURL === undefined) {
           throw new Error('Vite did not report its fixture server URL.')

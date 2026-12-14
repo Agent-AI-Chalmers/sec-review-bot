@@ -21,7 +21,7 @@ import sys
 from dataclasses import dataclass
 from pathlib import Path
 
-from scripts.checks.markdown_utils import iter_markdown_files
+from scripts.checks.markdown_utils import FENCE_RE, Fence, iter_markdown_files
 
 SKIPPED_FILES = {
     "LICENSE.md",
@@ -34,7 +34,6 @@ EXPLICIT_LINE_BREAK_RE = re.compile(r"(?: {2,}|\\)$")
 # structural character is not mistaken for structure.
 ATX_HEADING_RE = re.compile(r"^#{1,6}(?:\s|$)")
 SETEXT_UNDERLINE_RE = re.compile(r"^(?:=+|-+)\s*$")
-FENCE_RE = re.compile(r"^(?:`{3,}|~{3,})")
 INDENTED_CODE_RE = re.compile(r"^(?: {4}|\t)")
 BULLET_RE = re.compile(r"^[-*+]\s+")
 ORDERED_LIST_RE = re.compile(r"^\d+[.)]\s+")
@@ -124,7 +123,7 @@ def scannable_line_mask(lines: list[str]) -> list[bool]:
     """
 
     scannable: list[bool] = []
-    in_fence = False
+    fence = Fence()
     in_frontmatter = False
     html_end_pattern: re.Pattern[str] | None = None
     in_blank_terminated_html_block = False
@@ -143,12 +142,6 @@ def scannable_line_mask(lines: list[str]) -> list[bool]:
                 in_frontmatter = False
             paragraph_open = False
             continue
-        if in_fence:
-            scannable.append(False)
-            if FENCE_RE.match(stripped):
-                in_fence = False
-            paragraph_open = False
-            continue
         if html_end_pattern is not None:
             scannable.append(False)
             if html_end_pattern.search(line) is not None:
@@ -161,6 +154,10 @@ def scannable_line_mask(lines: list[str]) -> list[bool]:
                 in_blank_terminated_html_block = False
             paragraph_open = False
             continue
+        if fence.consume(line):
+            scannable.append(False)
+            paragraph_open = False
+            continue
         html_block = html_block_start(stripped, paragraph_open=paragraph_open)
         if html_block is not None:
             scannable.append(False)
@@ -168,11 +165,6 @@ def scannable_line_mask(lines: list[str]) -> list[bool]:
                 in_blank_terminated_html_block = True
             elif html_block.end_pattern.search(line) is None:
                 html_end_pattern = html_block.end_pattern
-            paragraph_open = False
-            continue
-        if FENCE_RE.match(stripped):
-            in_fence = True
-            scannable.append(False)
             paragraph_open = False
             continue
         scannable.append(True)

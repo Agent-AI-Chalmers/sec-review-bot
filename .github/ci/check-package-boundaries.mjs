@@ -18,8 +18,10 @@ export function checkBoundaries(
   files,
   read = (file) => readFileSync(path.join(root, file), 'utf8')
 ) {
-  const manifests = files.filter((file) =>
-    /^(apps|services|contracts)\/.+\/package\.json$/.test(file)
+  const manifests = files.filter(
+    (file) =>
+      file === 'smoke-tests/package.json' ||
+      /^(apps|services|contracts)\/.+\/package\.json$/.test(file)
   )
   const packages = manifests
     .map((file) => ({
@@ -27,7 +29,8 @@ export function checkBoundaries(
       manifest: JSON.parse(read(file))
     }))
     .sort((a, b) => b.directory.length - a.directory.length)
-  const owner = (file) => packages.find(({ directory }) => file.startsWith(`${directory}/`))
+  const owner = (file) =>
+    packages.find(({ directory }) => file === directory || file.startsWith(`${directory}/`))
   const errors = []
   const allowed = (from, to) =>
     from === to || (from.startsWith('contracts/') && from.endsWith('/tools') && to === codegen)

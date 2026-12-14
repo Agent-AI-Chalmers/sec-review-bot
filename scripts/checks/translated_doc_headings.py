@@ -8,6 +8,7 @@ review or a full Markdown/shell parser.
 """
 
 import argparse
+import os
 import re
 import shlex
 import subprocess
@@ -16,8 +17,9 @@ from collections import Counter
 from dataclasses import dataclass, field
 from pathlib import Path
 
-HEADING_RE = re.compile(r"^(#{1,6})\s+(.+?)\s*$")
-FENCE_RE = re.compile(r"^\s*(`{3,}|~{3,})(.*)$")
+from scripts.checks.markdown_utils import Fence
+
+HEADING_RE = re.compile(r"^ {0,3}(#{1,6})\s+(.+?)\s*$")
 SHELL_LANGUAGES = {"bash", "sh", "shell", "zsh"}
 FACT_MARKER_RE = re.compile(r"\s*(doc-(?:default|time-sensitive):.*?)\s*", re.DOTALL)
 NUMBERED_HEADING_RE = re.compile(r"^(\d+(?:\.\d+)*)\.\s+")
@@ -63,18 +65,17 @@ def translated_doc_paths(root: Path) -> list[Path]:
     """
     try:
         completed = subprocess.run(
-            ["git", "-C", str(root), "ls-files", "*.zh.md"],
+            ["git", "-C", str(root), "ls-files", "-z", "*.zh.md"],
             check=True,
             stdout=subprocess.PIPE,
             stderr=subprocess.DEVNULL,
-            text=True,
         )
     except OSError, subprocess.CalledProcessError:
         return sorted(root.rglob("*.zh.md"))
 
     return sorted(
         root / path
-        for path in completed.stdout.splitlines()
+        for path in os.fsdecode(completed.stdout).split("\0")
         if path and not Path(path).name.startswith("TEMP_")
     )
 
@@ -200,7 +201,9 @@ def sections(path: Path) -> list[Section]:
     Content block counts are approximate and only support advisory diagnostics.
     """
     result = [Section()]
-    fence: tuple[str, str, int] | None = None
+    fence = Fence()
+    start = 0
+    shell = False
     body: list[str] = []
     comment: list[str] | None = None
     paragraph = False
@@ -211,9 +214,28 @@ def sections(path: Path) -> list[Section]:
         stripped = line.strip()
         if not stripped:
             paragraph = False
-        if fence is None and comment is None and line.startswith(("    ", "\t")):
-            continue
-        if comment is not None or (fence is None and stripped.startswith("<!--")):
+        if comment is None:
+            was_open = bool(fence.delimiter)
+            fenced = fence.consume(line)
+            if was_open and not fence.delimiter:
+                if not fenced:
+                    section.errors.append(f"{path}:{start}: unclosed code fence")
+                elif shell:
+                    _collect_shell_example(section, "\n".join(body), path, start)
+            if fenced:
+                if not was_open:
+                    start = line_number
+                    shell = fence.info.partition(" ")[0].lower() in SHELL_LANGUAGES
+                    if not shell:
+                        section.blocks["example"] += 1
+                    paragraph = False
+                    body = []
+                elif fence.delimiter and shell:
+                    body.append(line)
+                continue
+            if line.startswith(("    ", "\t")):
+                continue
+        if comment is not None or stripped.startswith("<!--"):
             if comment is None:
                 comment = [stripped.removeprefix("<!--")]
             else:
@@ -224,28 +246,6 @@ def sections(path: Path) -> list[Section]:
                 if marker:
                     section.markers.append(" ".join(marker[1].split()))
                 comment = None
-            continue
-        match = FENCE_RE.match(line)
-        if fence is not None:
-            delimiter, language, start = fence
-            if (
-                match
-                and match[1][0] == delimiter[0]
-                and len(match[1]) >= len(delimiter)
-                and not match[2].strip()
-            ):
-                if language in SHELL_LANGUAGES:
-                    _collect_shell_example(section, "\n".join(body), path, start)
-                fence = None
-            else:
-                body.append(line)
-            continue
-        if match:
-            fence = (match[1], match[2].strip().lower(), line_number)
-            if fence[1] not in SHELL_LANGUAGES:
-                section.blocks["example"] += 1
-            paragraph = False
-            body = []
             continue
         heading = HEADING_RE.match(line)
         if heading:
@@ -261,8 +261,8 @@ def sections(path: Path) -> list[Section]:
             )
         elif stripped:
             paragraph = _count_content_block(section, line, paragraph)
-    if fence is not None:
-        result[-1].errors.append(f"{path}:{fence[2]}: unclosed code fence")
+    if fence.delimiter:
+        result[-1].errors.append(f"{path}:{start}: unclosed code fence")
     return result
 
 
