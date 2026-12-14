@@ -115,6 +115,40 @@ def test_no_calls_has_no_measured_totals():
     assert all(value is None for value in result["token_usage"].values())
 
 
+@pytest.mark.parametrize(
+    "writes",
+    [
+        {
+            "cache_creation_input_tokens": 2,
+            "input_cache_creation_5m": 5,
+            "input_cache_creation_1h": 3,
+        },
+        {
+            "input_cache_creation": 2,
+            "input_cache_creation_5m": 5,
+            "input_cache_creation_1h": 3,
+        },
+        {
+            "input_cache_write_tokens": 2,
+            "input_cache_write_30m_tokens": 5,
+            "input_cache_write_12h_tokens": 3,
+        },
+        {
+            "cache_creation_input_tokens": 10,
+            "cache_creation_ephemeral_5m_input_tokens": 7,
+            "cache_creation_ephemeral_1h_input_tokens": 3,
+        },
+    ],
+)
+def test_langfuse_remainders_and_sdk_cache_write_totals_count_once(writes):
+    usage = {"input": 90, "output": 20, "total": 120, **writes}
+    result = snapshot([{"usageDetails": usage}])
+    assert result["token_usage"]["cache_creation_input_tokens"] == 10
+    assert result["token_usage"]["input_tokens"] == 100
+    assert result["token_usage"]["total_tokens"] == 120
+    assert result["groups"][0]["token_usage"] == result["token_usage"]
+
+
 def test_conflicting_priority_subsets_cannot_exceed_inclusive_counts():
     usage = {
         "input": 4,

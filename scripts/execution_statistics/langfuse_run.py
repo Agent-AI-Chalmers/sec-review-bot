@@ -148,27 +148,30 @@ def _sum_reported(*counts: Any) -> int | None:
 
 
 def _cache_writes(raw: Mapping[str, Any]) -> int | None:
-    total = _first_reported(
+    base = _first_reported(
         raw.get("cache_creation_input_tokens"),
         raw.get("input_cache_creation"),
         raw.get("input_cache_write_tokens"),
     )
-    # Anthropic can report both the total and its breakdown. LangChain zeroes
-    # the total when it supplies separate counts for each lifetime.
-    if total:
-        return total
-    return _sum_reported(
-        total,
-        _first_reported(
+    # Langfuse subtracts its TTL buckets from the base. SDK ephemeral counts
+    # are already included in a positive base, so use them only when it is absent or zero.
+    five_minutes = raw.get("input_cache_creation_5m")
+    one_hour = raw.get("input_cache_creation_1h")
+    if not base:
+        five_minutes = _first_reported(
             raw.get("cache_creation_ephemeral_5m_input_tokens"),
             raw.get("input_ephemeral_5m_input_tokens"),
-            raw.get("input_cache_creation_5m"),
-        ),
-        _first_reported(
+            five_minutes,
+        )
+        one_hour = _first_reported(
             raw.get("cache_creation_ephemeral_1h_input_tokens"),
             raw.get("input_ephemeral_1h_input_tokens"),
-            raw.get("input_cache_creation_1h"),
-        ),
+            one_hour,
+        )
+    return _sum_reported(
+        base,
+        five_minutes,
+        one_hour,
         raw.get("input_cache_write_30m_tokens"),
         raw.get("input_cache_write_12h_tokens"),
     )

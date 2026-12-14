@@ -154,28 +154,31 @@ function sumReported(...counts: unknown[]): number | null {
 }
 
 function cacheWrites(details: Record<string, unknown>): number | null {
-  const total = firstReported(
+  const base = firstReported(
     details.cache_creation_input_tokens,
     details.input_cache_creation,
     details.input_cache_write_tokens
   )
-  // Native Anthropic can report both a total and its breakdown. LangChain
-  // zeroes the total when it supplies separate counts for each lifetime.
-  if (total !== null && total > 0) {
-    return total
-  }
-  return sumReported(
-    total,
-    firstReported(
+  // Langfuse subtracts its TTL buckets from the base. SDK ephemeral counts
+  // are already included in a positive base, so use them only when it is absent or zero.
+  let fiveMinutes = details.input_cache_creation_5m
+  let oneHour = details.input_cache_creation_1h
+  if (base === null || base === 0) {
+    fiveMinutes = firstReported(
       details.cache_creation_ephemeral_5m_input_tokens,
       details.input_ephemeral_5m_input_tokens,
-      details.input_cache_creation_5m
-    ),
-    firstReported(
+      fiveMinutes
+    )
+    oneHour = firstReported(
       details.cache_creation_ephemeral_1h_input_tokens,
       details.input_ephemeral_1h_input_tokens,
-      details.input_cache_creation_1h
-    ),
+      oneHour
+    )
+  }
+  return sumReported(
+    base,
+    fiveMinutes,
+    oneHour,
     details.input_cache_write_30m_tokens,
     details.input_cache_write_12h_tokens
   )

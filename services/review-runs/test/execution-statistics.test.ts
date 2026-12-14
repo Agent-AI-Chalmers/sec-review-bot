@@ -213,6 +213,44 @@ test.each([
   expect(snapshot.groups[0]?.tokenUsage).toStrictEqual(snapshot.tokenUsage)
 })
 
+test.each([
+  {
+    cache_creation_input_tokens: 2,
+    input_cache_creation_5m: 5,
+    input_cache_creation_1h: 3
+  },
+  { input_cache_creation: 2, input_cache_creation_5m: 5, input_cache_creation_1h: 3 },
+  {
+    input_cache_write_tokens: 2,
+    input_cache_write_30m_tokens: 5,
+    input_cache_write_12h_tokens: 3
+  },
+  {
+    cache_creation_input_tokens: 10,
+    cache_creation_ephemeral_5m_input_tokens: 7,
+    cache_creation_ephemeral_1h_input_tokens: 3
+  }
+])('counts Langfuse remainders and SDK cache write totals once: %o', (writes) => {
+  const snapshot = aggregateExecutionStatistics({
+    roots: [],
+    generations: [
+      {
+        id: 'call',
+        traceId: 'trace',
+        metadata: {},
+        usageDetails: { input: 90, output: 20, total: 120, ...writes }
+      }
+    ],
+    excludedNonReviewRootCount: 0
+  })
+  expect(snapshot.tokenUsage).toMatchObject({
+    cache_creation_input_tokens: 10,
+    input_tokens: 100,
+    total_tokens: 120
+  })
+  expect(snapshot.groups[0]?.tokenUsage).toStrictEqual(snapshot.tokenUsage)
+})
+
 test('conflicting Priority subsets cannot exceed the inclusive counts', () => {
   const snapshot = aggregateExecutionStatistics({
     roots: [],
