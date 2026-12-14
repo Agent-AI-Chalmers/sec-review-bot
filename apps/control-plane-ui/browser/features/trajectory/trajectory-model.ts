@@ -6,7 +6,7 @@ export type { TrajectoryEvent } from '../../../shared/trajectory-events.js'
 
 export interface ToolCallView {
   anchorId: string
-  id: string
+  id: string | undefined
   name: string
   args: Record<string, unknown>
   resultMessageId: string | undefined
@@ -113,11 +113,23 @@ function contentParts(
       reasoning.push(item.thinking)
     } else if (
       item.type === 'function_call' &&
+      typeof item.call_id === 'string' &&
       calls.some((call) => call.id === item.call_id && call.name === item.name)
     ) {
       continue
-    } // The canonical tool call is rendered separately; retain unmatched blocks.
-    else if (item.type !== 'tool_use') {
+    } else if (
+      item.type === 'tool_use' &&
+      calls.some(
+        (call) =>
+          call.name === item.name &&
+          (item.id == null
+            ? JSON.stringify(call.args) === JSON.stringify(item.input)
+            : call.id === item.id)
+      )
+    ) {
+      // Some providers omit the block ID. Only hide a duplicate of a rendered call.
+      continue
+    } else {
       content.push(JSON.stringify(item, null, 2))
     }
   }
@@ -156,7 +168,7 @@ function toolCalls(message: Record<string, unknown>, seq: number): ToolCallView[
     return [
       {
         anchorId: `trajectory-call-${seq}-${index}`,
-        id: typeof call.id === 'string' && call.id ? call.id : `tool-call-${index + 1}`,
+        id: typeof call.id === 'string' && call.id ? call.id : undefined,
         name:
           typeof call.name === 'string'
             ? call.name
@@ -236,6 +248,9 @@ function linkToolResults(messages: TrajectoryMessageView[]): void {
   const resultRequests = new Map<string, number>()
   for (const message of messages) {
     for (const call of message.toolCalls) {
+      if (call.id === undefined) {
+        continue
+      }
       // Tool IDs may repeat in parallel subagents; select the closest execution branch.
       const candidates = (resultsByCallId.get(call.id) ?? []).filter((result) => {
         if (result.seq <= message.seq) {

@@ -19,6 +19,7 @@ import { ApiError } from '../shared/api-client.js'
 import { ICON_SIZE } from '../shared/design.js'
 import { failureReason } from '../shared/format.js'
 import { useMessages } from '../shared/i18n.js'
+import { NotFound } from '../shared/NotFound.js'
 import { PreferenceControls } from './preferences.js'
 import { login } from './session-api.js'
 
@@ -139,23 +140,6 @@ function ErrorFallback({ error }: { error: unknown }): React.JSX.Element {
         </Text>
         <Button mt="xs" onClick={() => window.location.reload()}>
           {t('retry')}
-        </Button>
-      </Stack>
-    </div>
-  )
-}
-
-function NotFound(): React.JSX.Element {
-  const t = useMessages()
-  return (
-    <div className="error-fallback">
-      <Stack align="center" gap="sm">
-        <Title order={1}>404</Title>
-        <Text ta="center" c="dimmed">
-          {t('pageNotFound')}
-        </Text>
-        <Button component={Link} to="/runs" mt="xs">
-          {t('backToRuns')}
         </Button>
       </Stack>
     </div>

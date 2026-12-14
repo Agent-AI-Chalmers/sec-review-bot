@@ -1,4 +1,4 @@
-import { act, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, screen, waitFor } from '@testing-library/react'
 import React from 'react'
 import { afterEach, expect, test, vi } from 'vitest'
 
@@ -18,6 +18,29 @@ function trajectoryResponse(content: string): Response {
 }
 
 afterEach(() => vi.unstubAllGlobals())
+
+test('an interrupted request reports a load failure for the active timeline', async () => {
+  vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new DOMException('interrupted', 'AbortError')))
+  renderComponent(<TrajectoryContent contentHref="/current/trajectory" />)
+  expect(await screen.findByRole('alert')).toBeVisible()
+})
+
+test('retrying an unavailable trajectory keeps the same address and recovers in place', async () => {
+  const fetch = vi
+    .fn<typeof globalThis.fetch>()
+    .mockResolvedValueOnce(new Response(null, { status: 503 }))
+    .mockResolvedValueOnce(trajectoryResponse('Available now'))
+  vi.stubGlobal('fetch', fetch)
+  renderComponent(<TrajectoryContent contentHref="/current/trajectory" />)
+  await screen.findByRole('alert')
+  fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
+  expect(await screen.findByText('Available now')).toBeVisible()
+  expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+  expect(fetch.mock.calls.map(([url]) => url)).toEqual([
+    '/api/current/trajectory',
+    '/api/current/trajectory'
+  ])
+})
 
 for (const staleOutcome of ['success', 'failure'] as const) {
   test(`changing the content address ignores a stale ${staleOutcome} even when fetch ignores abort`, async () => {

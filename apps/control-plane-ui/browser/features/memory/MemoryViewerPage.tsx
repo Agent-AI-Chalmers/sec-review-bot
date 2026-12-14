@@ -1,18 +1,20 @@
-import { ActionIcon, Alert, Container, Group, Title, Tooltip } from '@mantine/core'
+import { ActionIcon, Container, Group, Title, Tooltip } from '@mantine/core'
 import { IconDownload } from '@tabler/icons-react'
 import React from 'react'
 import { useParams } from 'react-router-dom'
 
-import { isAbortError, throwIfUnauthorized } from '../../shared/api-client.js'
+import { api, throwIfUnauthorized } from '../../shared/api-client.js'
 import { ICON_SIZE } from '../../shared/design.js'
 import { useMessages } from '../../shared/i18n.js'
+import { NotFound } from '../../shared/NotFound.js'
+import { useResource } from '../../shared/resource.js'
 import { LoadingState } from '../../shared/StateMessage.js'
 import { TrajectoryContent } from '../trajectory/TrajectoryContent.js'
 import type { TrajectoryTarget } from '../trajectory/TrajectoryViewer.js'
 import type { MemoryTreeVersion } from './api-types.generated.js'
 import { MemoryFilesContent } from './MemoryFilesViewer.js'
 import {
-  loadVersionRecord,
+  MemoryDiffLoadError,
   MemoryVersionDiffContent,
   MemoryVersionDiffTitle
 } from './MemoryVersionDiff.js'
@@ -29,7 +31,7 @@ export function MemoryFilesPage(): React.JSX.Element {
   const t = useMessages()
   const version = numericVersion(useParams().version)
   if (version === undefined) {
-    return <></>
+    return <NotFound />
   }
   return (
     <Container fluid py="xl" px={{ base: 'md', md: 'xl' }}>
@@ -45,7 +47,7 @@ export function VersionTrajectoryPage(): React.JSX.Element {
   const t = useMessages()
   const version = numericVersion(useParams().version)
   if (version === undefined) {
-    return <></>
+    return <NotFound />
   }
   const target: TrajectoryTarget = {
     title: t('memoryMaintainerTrajectory'),
@@ -57,41 +59,27 @@ export function VersionTrajectoryPage(): React.JSX.Element {
 }
 
 export function MemoryVersionDiffPage(): React.JSX.Element {
-  const t = useMessages()
   const version = numericVersion(useParams().version)
-  const [record, setRecord] = React.useState<MemoryTreeVersion>()
-  const [failure, setFailure] = React.useState<unknown>()
-  React.useEffect(() => {
-    if (version === undefined) {
-      return
-    }
-    const controller = new AbortController()
-    setRecord(undefined)
-    setFailure(undefined)
-    void loadVersionRecord(version, controller.signal).then(
-      (nextRecord) => {
-        if (!controller.signal.aborted) {
-          setRecord(nextRecord)
-        }
-      },
-      (error: unknown) => {
-        if (!controller.signal.aborted && !isAbortError(error)) {
-          setFailure(error)
-        }
-      }
-    )
-    return (): void => controller.abort()
-  }, [version])
   if (version === undefined) {
-    return <></>
+    return <NotFound />
   }
-  throwIfUnauthorized(failure)
-  if (failure !== undefined) {
-    return (
-      <div className="error-fallback">
-        <Alert color="red">{t('memoryDiffLoadFailed')}</Alert>
-      </div>
-    )
+  return <VersionComparison key={version} version={version} />
+}
+
+function VersionComparison({ version }: { version: number }): React.JSX.Element {
+  const t = useMessages()
+  const {
+    data: record,
+    error,
+    loading,
+    reload
+  } = useResource((signal) => api<MemoryTreeVersion>(`/memory/versions/${version}`, { signal }))
+  React.useEffect(() => {
+    void reload()
+  }, [reload])
+  throwIfUnauthorized(error)
+  if (error !== undefined) {
+    return <MemoryDiffLoadError loading={loading} reload={reload} />
   }
   if (!record) {
     return (
@@ -121,7 +109,7 @@ export function ExtractionTrajectoryPage(): React.JSX.Element {
   const t = useMessages()
   const extractionId = useParams().extractionId
   if (!extractionId) {
-    return <></>
+    return <NotFound />
   }
   const encoded = encodeURIComponent(extractionId)
   const target: TrajectoryTarget = {

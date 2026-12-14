@@ -3,7 +3,6 @@ import { expect, test, vi } from 'vitest'
 import {
   api,
   ApiError,
-  isAbortError,
   isUnauthorizedApiError,
   throwIfUnauthorized
 } from '../../browser/shared/api-client.js'
@@ -14,16 +13,6 @@ test('only a 401 ApiError is classified as a UI session failure', () => {
   expect(isUnauthorizedApiError(unauthorized)).toBe(true)
   expect(isUnauthorizedApiError(new ApiError(403))).toBe(false)
   expect(isUnauthorizedApiError(new Error('network unavailable'))).toBe(false)
-})
-
-test('request cancellation is distinct from API and transport failures', () => {
-  expect(isAbortError(new DOMException('Aborted', 'AbortError'))).toBe(true)
-  expect(isAbortError({ name: 'AbortError' })).toBe(true)
-  expect(isAbortError(Object.create({ name: 'AbortError' }))).toBe(true)
-  expect(isAbortError('AbortError')).toBe(false)
-  expect(isAbortError({ name: 'Error' })).toBe(false)
-  expect(isAbortError(new ApiError(401, 'unauthorized'))).toBe(false)
-  expect(isAbortError(new Error('network unavailable'))).toBe(false)
 })
 
 test('api forwards AbortSignal and rejects cancellation without wrapping it', async ({
@@ -43,7 +32,7 @@ test('api forwards AbortSignal and rejects cancellation without wrapping it', as
   const request = api('/slow', { signal: controller.signal })
   controller.abort()
 
-  await expect(request).rejects.toSatisfy(isAbortError)
+  await expect(request).rejects.toMatchObject({ name: 'AbortError' })
   expect(fetch).toHaveBeenCalledExactlyOnceWith(
     '/api/slow',
     expect.objectContaining({ signal: controller.signal })

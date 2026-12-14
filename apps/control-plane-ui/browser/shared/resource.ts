@@ -1,7 +1,5 @@
 import React from 'react'
 
-import { isAbortError } from './api-client.js'
-
 /** One remote resource, with the load policy this package applies to every query. */
 export interface Resource<T> {
   /** The latest successful value. Retained while a reload is in flight. */
@@ -39,7 +37,6 @@ export function useResource<T>(load: (signal: AbortSignal) => Promise<T>): Resou
     error: undefined,
     loading: true
   })
-  const generation = React.useRef(0)
   const controller = React.useRef<AbortController | null>(null)
   const loadRef = React.useRef(load)
   loadRef.current = load
@@ -52,19 +49,20 @@ export function useResource<T>(load: (signal: AbortSignal) => Promise<T>): Resou
   )
 
   const reload = React.useCallback(async (): Promise<void> => {
-    const attempt = ++generation.current
     controller.current?.abort()
     const next = new AbortController()
     controller.current = next
     setState((previous) => ({ ...previous, loading: true }))
     try {
       const data = await loadRef.current(next.signal)
-      if (attempt !== generation.current) {
+      if (next.signal.aborted) {
         return
       }
       setState({ data, error: undefined, loading: false })
     } catch (error) {
-      if (attempt !== generation.current || isAbortError(error)) {
+      // Only our own cancellation supersedes this load. An interrupted current request
+      // must still settle so the user can see the error and retry.
+      if (next.signal.aborted) {
         return
       }
       setState((previous) => ({ ...previous, error, loading: false }))

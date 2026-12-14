@@ -7,17 +7,19 @@ import { useMessages } from '../../shared/i18n.js'
 import { DiffView } from './DiffView.js'
 import { ToolArguments } from './ToolArguments.js'
 import type { ToolCallView } from './trajectory-model.js'
-import { scrollToTrajectoryElement } from './trajectory-navigation.js'
+import { scrollToTrajectoryElement, type TimelineAnchors } from './trajectory-navigation.js'
 import { HighlightText } from './TrajectoryText.js'
 
-function ToolCall({ call, query }: { call: ToolCallView; query: string }): React.JSX.Element {
+function ToolCall({
+  call,
+  query,
+  result
+}: {
+  call: ToolCallView
+  query: string
+  result: string | undefined
+}): React.JSX.Element {
   const t = useMessages()
-  const jump = (): void => {
-    if (!call.resultMessageId) {
-      return
-    }
-    scrollToTrajectoryElement(`trajectory-${call.resultMessageId}`)
-  }
   return (
     <div className="trajectory-tool-call" data-result-status={call.resultStatus}>
       <Group justify="space-between" wrap="nowrap" className="trajectory-tool-call-header">
@@ -37,12 +39,12 @@ function ToolCall({ call, query }: { call: ToolCallView; query: string }): React
             </Badge>
           )}
         </Group>
-        {call.resultMessageId && (
+        {result && (
           <Button
             variant="subtle"
             size="compact-xs"
             leftSection={<IconArrowDown size={ICON_SIZE.sm} />}
-            onClick={jump}
+            onClick={() => scrollToTrajectoryElement(result)}
           >
             {t('trajectoryJumpResult')}
           </Button>
@@ -65,15 +67,17 @@ function ToolCall({ call, query }: { call: ToolCallView; query: string }): React
 
 export function TrajectoryToolCalls({
   calls,
+  anchors,
   force,
   query
 }: {
   calls: ToolCallView[]
+  anchors: TimelineAnchors
   force: number
   query: string
 }): React.JSX.Element {
   const t = useMessages()
-  const [opened, setOpened] = React.useState(true)
+  const [opened, setOpened] = React.useState(force >= 0)
   const previousForce = React.useRef(force)
   React.useEffect(() => {
     if (force === previousForce.current) {
@@ -110,8 +114,12 @@ export function TrajectoryToolCalls({
       <Collapse expanded={opened}>
         <div className="trajectory-tool-calls-body">
           {calls.map((call) => (
-            <div id={call.anchorId} key={call.anchorId}>
-              <ToolCall call={call} query={query} />
+            <div id={anchors.calls.get(call.anchorId)} key={call.anchorId}>
+              <ToolCall
+                call={call}
+                query={query}
+                result={call.resultMessageId && anchors.messages.get(call.resultMessageId)}
+              />
             </div>
           ))}
         </div>

@@ -141,6 +141,50 @@ test('message-array tool results are not guessed when the ordered run is incompl
   expect(document.messages[1]?.toolCallId).toBe(undefined)
 })
 
+test('missing call IDs do not attach results to a synthetic position', () => {
+  const document = buildTrajectoryDocument([
+    {
+      seq: 1,
+      event: 'message',
+      message: {
+        id: 'request',
+        role: 'assistant',
+        content: '',
+        tool_calls: [{ name: 'inspect', args: {} }]
+      }
+    },
+    {
+      seq: 2,
+      event: 'message',
+      message: { id: 'other', role: 'tool', tool_call_id: 'tool-call-1', content: 'Done' }
+    }
+  ])
+  expect(document.messages[0].toolCalls[0].resultMessageId).toBeUndefined()
+  expect(document.messages[1].requestAnchorId).toBeUndefined()
+})
+
+test('tool use blocks remain readable and searchable unless the call is rendered separately', () => {
+  const messages = buildTrajectoryDocument([
+    {
+      seq: 1,
+      event: 'message',
+      message: {
+        id: 'request',
+        role: 'assistant',
+        content: [
+          { type: 'tool_use', id: 'match', name: 'read', input: { path: 'first' } },
+          { type: 'tool_use', id: 'different', name: 'read', input: { path: 'second' } },
+          { type: 'tool_use', name: 'read', input: { path: 'third' } }
+        ],
+        tool_calls: [{ id: 'match', name: 'read', args: { path: 'first' } }]
+      }
+    }
+  ]).messages
+  expect(messages[0].content).not.toContain('first')
+  expect(messages[0].content).toContain('second')
+  expect(messages[0].searchable).toContain('third')
+})
+
 test('Responses function calls render once, while unmatched blocks remain inspectable', () => {
   const document = buildTrajectoryDocument([
     {

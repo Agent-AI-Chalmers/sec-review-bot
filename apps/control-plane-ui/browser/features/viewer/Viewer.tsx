@@ -33,7 +33,7 @@ export function Viewer(): React.JSX.Element {
   const t = useMessages()
   const scrollPosition = React.useRef(0)
   const uploadGeneration = React.useRef(0)
-  const [generation, setGeneration] = React.useState(0)
+  const resetFileInput = React.useRef<() => void>(null)
   React.useLayoutEffect(() => {
     const restore = requestAnimationFrame(() => window.scrollTo(0, scrollPosition.current))
     const remember = (): void => {
@@ -47,17 +47,21 @@ export function Viewer(): React.JSX.Element {
   }, [])
   const [input, setInput] = React.useState('')
   const [filename, setFilename] = React.useState('')
-  const [events, setEvents] = React.useState<TrajectoryEvent[]>([])
-  const [error, setError] = React.useState('')
+  const [recording, setRecording] = React.useState<{
+    generation: number
+    events: TrajectoryEvent[]
+  }>()
+  const [parseFailed, setParseFailed] = React.useState(false)
   const [inputOpened, setInputOpened] = React.useState(true)
-  const render = (content = input): void => {
+  const render = (content: string): void => {
     try {
-      setEvents(parseViewerInput(content))
-      setError('')
+      // Filters belong to the rendered recording, even while the next input is being edited.
+      setRecording({ generation: uploadGeneration.current, events: parseViewerInput(content) })
+      setParseFailed(false)
       setInputOpened(false)
     } catch {
-      setEvents([])
-      setError(t('viewerParseFailed'))
+      setRecording(undefined)
+      setParseFailed(true)
       setInputOpened(true)
     }
   }
@@ -65,6 +69,8 @@ export function Viewer(): React.JSX.Element {
     if (!file) {
       return
     }
+    // A selected file can be reopened after editing the draft or fixing the file on disk.
+    resetFileInput.current?.()
     const attempt = ++uploadGeneration.current
     try {
       const content = new TextDecoder('utf-8', { fatal: true }).decode(await file.arrayBuffer())
@@ -78,8 +84,8 @@ export function Viewer(): React.JSX.Element {
       if (attempt !== uploadGeneration.current) {
         return
       }
-      setEvents([])
-      setError(t('viewerParseFailed'))
+      setRecording(undefined)
+      setParseFailed(true)
       setInputOpened(true)
     }
   }
@@ -87,17 +93,16 @@ export function Viewer(): React.JSX.Element {
     <Container size="lg" py="xl">
       <Group justify="space-between" mb="lg">
         <Title order={1}>{t('viewer')}</Title>
-        {(input || filename || error) && (
+        {(input || filename || parseFailed || recording) && (
           <Button
             variant="default"
             onClick={() => {
               uploadGeneration.current += 1
               setInput('')
               setFilename('')
-              setEvents([])
-              setError('')
+              setRecording(undefined)
+              setParseFailed(false)
               setInputOpened(true)
-              setGeneration((value) => value + 1)
               window.scrollTo(0, 0)
             }}
           >
@@ -106,12 +111,14 @@ export function Viewer(): React.JSX.Element {
         )}
       </Group>
       <Paper withBorder p="md" mb="xl" className="viewer-input">
-        {events.length > 0 && (
+        {recording && (
           <Group justify="space-between" gap="sm" className="viewer-input-summary">
             <div className="viewer-input-identity">
               <Text size="sm" fw={600}>
                 {t('trajectoryMessageCount', {
-                  count: String(events.filter((event) => event.event === 'message').length)
+                  count: String(
+                    recording.events.filter((event) => event.event === 'message').length
+                  )
                 })}
               </Text>
               {filename && (
@@ -152,12 +159,17 @@ export function Viewer(): React.JSX.Element {
               minRows={8}
               maxRows={18}
               value={input}
-              onChange={(event) => setInput(event.currentTarget.value)}
+              onChange={(event) => {
+                uploadGeneration.current += 1
+                setInput(event.currentTarget.value)
+                setFilename('')
+                setParseFailed(false)
+              }}
             />
             <Group justify="space-between" mt="md">
               <Group gap="sm">
                 <FileButton
-                  key={generation}
+                  resetRef={resetFileInput}
                   onChange={(file) => void upload(file)}
                   accept=".jsonl,application/x-ndjson,text/plain"
                 >
@@ -180,22 +192,25 @@ export function Viewer(): React.JSX.Element {
               <Button
                 leftSection={<IconPlayerPlay size={ICON_SIZE.md} />}
                 disabled={!input.trim()}
-                onClick={() => render()}
+                onClick={() => {
+                  uploadGeneration.current += 1
+                  render(input)
+                }}
               >
                 {t('render')}
               </Button>
             </Group>
-            {error && (
+            {parseFailed && (
               <Alert color="red" mt="md">
-                {error}
+                {t('viewerParseFailed')}
               </Alert>
             )}
           </div>
         </Collapse>
       </Paper>
-      {events.length > 0 && (
+      {recording && (
         <Stack gap="md">
-          <TrajectoryTimeline key={generation} events={events} />
+          <TrajectoryTimeline key={recording.generation} events={recording.events} />
         </Stack>
       )}
     </Container>

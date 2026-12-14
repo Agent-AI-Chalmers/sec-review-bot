@@ -11,7 +11,7 @@ import {
   type TrajectoryEvent,
   type TrajectoryRole
 } from './trajectory-model.js'
-import { messageKey } from './trajectory-navigation.js'
+import { messageKey, timelineAnchors } from './trajectory-navigation.js'
 import { rolePresentation, TRAJECTORY_ROLES } from './trajectory-roles.js'
 import { TrajectoryMessage } from './TrajectoryMessage.js'
 import { TrajectoryMinimap, type MinimapPlacement } from './TrajectoryMinimap.js'
@@ -41,6 +41,7 @@ export function TrajectoryTimeline({
       ),
     [document.messages, query, roles]
   )
+  const anchors = React.useMemo(() => timelineAnchors(timelineId, filtered), [timelineId, filtered])
   const toggleRole = (role: TrajectoryRole): void =>
     setRoles((current) =>
       current.includes(role) ? current.filter((item) => item !== role) : [...current, role]
@@ -105,6 +106,7 @@ export function TrajectoryTimeline({
             <TrajectoryMessage
               key={messageKey(message)}
               message={message}
+              anchors={anchors}
               force={force}
               query={query.trim()}
             />
@@ -116,6 +118,7 @@ export function TrajectoryTimeline({
               messages={filtered}
               timelineRef={timelineRef}
               timelineId={timelineId}
+              anchors={anchors}
               placement="container"
             />
           </div>
@@ -126,6 +129,7 @@ export function TrajectoryTimeline({
           messages={filtered}
           timelineRef={timelineRef}
           timelineId={timelineId}
+          anchors={anchors}
           placement="viewport"
         />
       )}

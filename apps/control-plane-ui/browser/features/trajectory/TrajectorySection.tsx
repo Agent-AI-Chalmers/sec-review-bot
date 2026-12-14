@@ -29,7 +29,7 @@ export function TrajectorySection({
   const t = useMessages()
   const [mode, setMode] = React.useState('preview')
   const hasPreview = kind === 'message' || kind === 'reasoning'
-  const [opened, setOpened] = React.useState(openedInitially)
+  const [opened, setOpened] = React.useState(force === 0 ? openedInitially : force > 0)
   const previousForce = React.useRef(force)
   React.useEffect(() => {
     if (force === previousForce.current) {
