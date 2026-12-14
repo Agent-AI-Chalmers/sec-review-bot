@@ -5,7 +5,7 @@ pre-commit:
   commands:
     oxfmt:
       glob: '*.{md,yml,yaml,json,jsonc,mjs,cjs,js,jsx,mts,cts,ts,tsx,css,toml}'
-      run: node scripts/checks/check-staged-format.mjs {staged_files}
+      run: pnpm exec oxfmt --check --no-error-on-unmatched-pattern -- {staged_files}
     markdownlint:
       glob: '*.md'
       run: pnpm exec markdownlint-cli2 {staged_files}
