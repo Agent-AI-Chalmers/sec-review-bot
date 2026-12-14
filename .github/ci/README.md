@@ -60,11 +60,13 @@ Applications and services must not depend on or import other repository packages
 
 ## Shared Python Setup
 
-The Agents job runs directly in the main CI workflow. After checkout, it calls [the Agents check action](../actions/check-agents/action.yml), which owns environment setup, lint, type checks, and tests. This composite action keeps the steps in a separate file without introducing another job layer.
-
 <!-- doc-default: shared-python-setup; source=.github/actions/setup-python/action.yml -->
 
-[The Python setup action](../actions/setup-python/action.yml) uses uv with the Python version pinned in `agents/.python-version` and the dependencies locked in `agents/uv.lock`. The Agents and Repository Scripts jobs use the full development environment. The Documentation job installs only the `docs` dependency group.
+[The Python setup action](../actions/setup-python/action.yml) uses uv to activate `agents/.venv` with the Python version pinned in `agents/.python-version`. It caches uv packages and managed Python installations.
+
+<!-- doc-default: ci.python-dependency-groups; source=.github/workflows/ci.yml -->
+
+Each [Python job](../workflows/ci.yml) installs its dependencies from `agents/uv.lock`. Agents and Repository Scripts use the `dev` group. Documentation installs only the `docs` group.
 
 ## Service Checks
 

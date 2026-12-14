@@ -1,9 +1,5 @@
 name: Set up Python environment
-description: Install uv, the pinned Python version, and locked dependencies.
-inputs:
-  docs-only:
-    description: Install only the documentation check dependencies.
-    default: 'false'
+description: Set up uv, activate the pinned Python environment, and cache uv and Python.
 runs:
   using: composite
   steps:
@@ -11,11 +7,7 @@ runs:
     - uses: astral-sh/setup-uv@v10.4.2
       with:
         working-directory: agents
-        activate-environment: ${{ inputs.docs-only }}
+        activate-environment: true
         enable-cache: true
         cache-python: true
         cache-dependency-glob: uv.lock
-    - name: Install dependencies
-      shell: bash
-      working-directory: agents
-      run: uv sync --managed-python --frozen ${{ inputs.docs-only == 'true' && '--only-group docs' || '--group dev' }}

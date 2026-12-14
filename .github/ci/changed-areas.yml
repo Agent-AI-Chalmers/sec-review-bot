@@ -17,7 +17,6 @@ automation-config:
   - 'pnpm-workspace.yaml'
   - '.dockerignore'
   - 'pnpm-lock.yaml'
-  - '.github/actions/check-agents/**'
   - '.github/actions/setup-python/**'
   - '.github/actions/setup-node/**'
   # Dependabot configuration and the workflow definitions themselves.
@@ -150,7 +149,6 @@ control-plane-ui:
   - '.github/workflows/ci.yml'
 
 agents:
-  - '.github/actions/check-agents/**'
   - '.github/actions/setup-python/**'
   - 'agents/**'
   # The wheel packages the canonical contract schemas.
