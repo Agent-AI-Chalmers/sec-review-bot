@@ -1,16 +1,16 @@
-import React from 'react'
 import { Alert, Anchor, Button, Group, Modal, Table } from '@mantine/core'
 import { IconEye } from '@tabler/icons-react'
+import React from 'react'
 import ReactMarkdown from 'react-markdown'
 import { Link } from 'react-router-dom'
 import remarkGfm from 'remark-gfm'
 
+import { CursorPagination } from '../../shared/CursorPagination.js'
+import { ICON_SIZE } from '../../shared/design.js'
 import { abbreviate } from '../../shared/format.js'
 import { formatDate, useLanguage, useMessages } from '../../shared/i18n.js'
 import { EmptyState, LoadingState } from '../../shared/StateMessage.js'
 import type { ObservationRecord } from './api-types.generated.js'
-import { CursorPagination } from '../../shared/CursorPagination.js'
-import { ICON_SIZE } from '../../shared/design.js'
 
 type Observation = ObservationRecord
 

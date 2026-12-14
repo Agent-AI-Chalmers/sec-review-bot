@@ -1,6 +1,5 @@
-import { expect, test } from 'vitest'
-
 import { Ajv2020, type AnySchemaObject } from 'ajv/dist/2020.js'
+import { expect, test } from 'vitest'
 
 import {
   contractFixture,

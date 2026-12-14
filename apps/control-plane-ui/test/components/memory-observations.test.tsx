@@ -1,10 +1,10 @@
-import React from 'react'
 import { screen } from '@testing-library/react'
+import React from 'react'
 import { MemoryRouter } from 'react-router-dom'
 import { expect, test, vi } from 'vitest'
 
-import { MemoryObservationList } from '../../browser/features/memory/MemoryObservationList.js'
 import type { ObservationRecord } from '../../browser/features/memory/api-types.generated.js'
+import { MemoryObservationList } from '../../browser/features/memory/MemoryObservationList.js'
 import { renderComponent } from './render.js'
 
 function observation(index: number): ObservationRecord {

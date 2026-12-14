@@ -1,14 +1,15 @@
-import { contractFixture } from '../../contract-fixtures.js'
 import { randomUUID } from 'node:crypto'
+
 import { expect, test } from 'vitest'
 
-import { handleIssueReviewRun } from '../../../src/reviews/issues/publish.js'
 import { setGitHubAppMetadata } from '../../../src/github/github-app-metadata-service.js'
-import { PublicationClaimLostError } from '../../../src/review-runs/publication-claim.js'
 import type {
   PublicationStepRecord,
   PublicationStepStore
 } from '../../../src/review-runs/client.js'
+import { PublicationClaimLostError } from '../../../src/review-runs/publication-claim.js'
+import { handleIssueReviewRun } from '../../../src/reviews/issues/publish.js'
+import { contractFixture } from '../../contract-fixtures.js'
 import { fakeGitHub, githubJson } from '../../github-client.js'
 
 for (const pauseAt of ['comment lookup', 'accepted comment'] as const) {

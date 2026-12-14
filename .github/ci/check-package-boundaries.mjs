@@ -1,9 +1,10 @@
 import { execFileSync } from 'node:child_process'
 import { readFileSync, existsSync } from 'node:fs'
-import { parseSync, Visitor } from 'oxc-parser'
-import { ResolverFactory } from 'oxc-resolver'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
+
+import { parseSync, Visitor } from 'oxc-parser'
+import { ResolverFactory } from 'oxc-resolver'
 
 const root = fileURLToPath(new URL('../../', import.meta.url))
 const resolver = new ResolverFactory({

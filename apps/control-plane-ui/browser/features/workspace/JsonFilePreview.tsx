@@ -1,5 +1,5 @@
-import React from 'react'
 import { Alert, Code, Text } from '@mantine/core'
+import React from 'react'
 import { JSONTree } from 'react-json-tree'
 
 import { useMessages } from '../../shared/i18n.js'

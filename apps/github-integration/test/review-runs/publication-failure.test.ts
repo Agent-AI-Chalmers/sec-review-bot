@@ -1,7 +1,7 @@
 import { expect, test } from 'vitest'
 
-import { classifyPublicationFailure } from '../../src/review-runs/publication-failure.js'
 import { EXECUTION_PUBLISH_ERROR_CODES } from '../../src/execution/publish-error-code.js'
+import { classifyPublicationFailure } from '../../src/review-runs/publication-failure.js'
 
 test('a publication step that exhausted its retry budget fails rather than retries', () => {
   // Review Runs throws PUBLICATION_STEP_RETRY_EXHAUSTED once a step has no attempt left, and

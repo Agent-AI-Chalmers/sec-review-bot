@@ -6,14 +6,14 @@
 // violate it exactly as the manifest claims, by running a real JSON Schema validator.
 import { readFileSync } from 'node:fs'
 import path from 'node:path'
+
+import * as ajvFormats from 'ajv-formats'
+import { Ajv2020, type AnySchemaObject, type ValidateFunction } from 'ajv/dist/2020.js'
 import { expect, test } from 'vitest'
 
-import { Ajv2020, type AnySchemaObject, type ValidateFunction } from 'ajv/dist/2020.js'
-import * as ajvFormats from 'ajv-formats'
-
-import { REPO_ROOT } from './generated-paths.js'
 import { observeRun } from '../src/observability.js'
 import type { ReviewRunRecord } from '../src/persistence/review-run-store.js'
+import { REPO_ROOT } from './generated-paths.js'
 
 const CONTRACT_VERSION_DIR = path.join('contracts', 'review-runs-api', 'v1')
 const FIXTURES = path.join(CONTRACT_VERSION_DIR, 'fixtures')

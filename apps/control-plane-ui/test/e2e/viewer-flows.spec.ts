@@ -1,8 +1,9 @@
 import { readFileSync } from 'node:fs'
-import { trajectoryCorpus } from '../support/contract-fixtures.js'
+
 import { expect } from '@playwright/test'
 
 import { runViewerFlow } from '../browser-flows/viewer.js'
+import { trajectoryCorpus } from '../support/contract-fixtures.js'
 import { openAuthenticatedRuns, test } from './fixtures.js'
 
 test.beforeEach(async ({ page, fixtureRuntime }) => {

@@ -1,4 +1,5 @@
 import { existsSync } from 'node:fs'
+
 import { defineConfig } from '@playwright/test'
 
 // Playwright enables coloured worker output itself. An inherited NO_COLOR makes

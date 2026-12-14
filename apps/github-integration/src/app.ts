@@ -1,27 +1,28 @@
 // Boots the GitHub integration process and connects ingress handlers with its
 // background coordination loops; domain workflows remain in their own modules.
 import http from 'http'
+
 import { createNodeMiddleware } from '@octokit/webhooks'
 
-import { createGitHubApp } from './github-app.js'
+import { verifyGitWorkspaceRuntime } from './artifacts/git-workspace.js'
 import {
   port,
   repository_review_dispatch_path,
   webhook_max_body_bytes,
   webhook_path
 } from './config.js'
+import { verifyContractSchemasLoadable } from './execution/execution-api-schema.js'
+import { createGitHubApp } from './github-app.js'
 import { currentAppBotLogin, setGitHubAppMetadata } from './github/github-app-metadata-service.js'
-import { createAppHttpHandler } from './ingress/http/app-http-handler.js'
 import { handleRepositoryReviewDispatch } from './ingress/github/actions/repository-review-http-handler.js'
 import { handleIssueCommentCreated } from './ingress/github/webhooks/issue-comment-created.js'
 import { handleIssueOpened } from './ingress/github/webhooks/issue-opened.js'
 import { handlePullRequestOpened } from './ingress/github/webhooks/pull-request-opened.js'
 import { handlePullRequestReadyForReview } from './ingress/github/webhooks/pull-request-ready-for-review.js'
 import { handlePullRequestSynchronize } from './ingress/github/webhooks/pull-request-synchronize.js'
-import { verifyGitWorkspaceRuntime } from './artifacts/git-workspace.js'
-import { verifyContractSchemasLoadable } from './execution/execution-api-schema.js'
-import { startPublicationCoordinator } from './review-runs/publication-coordinator.js'
+import { createAppHttpHandler } from './ingress/http/app-http-handler.js'
 import { startPreparationCoordinator } from './review-runs/preparation-coordinator.js'
+import { startPublicationCoordinator } from './review-runs/publication-coordinator.js'
 import { startRunNoticeCoordinator } from './review-runs/run-notice-coordinator.js'
 import { backgroundPreparations } from './reviews/background-preparations.js'
 import { logError, logInfo } from './utils/logger.js'

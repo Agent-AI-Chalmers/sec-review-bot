@@ -1,10 +1,10 @@
-import { EXECUTION_API_VERSION } from '../../execution/execution-api-version.js'
 import fs from 'fs/promises'
 import path from 'path'
 
-import { getRepositoryRefSha, splitRepoFullName } from '../../github/repository-service.js'
-import type { TrustedDefaultBranch } from '../../github/default-branch-service.js'
 import type { Octokit } from 'octokit'
+
+import { materializeWorkspaceWithCommitHistory } from '../../artifacts/git-workspace.js'
+import { EXECUTION_API_VERSION } from '../../execution/execution-api-version.js'
 import type {
   InputBundleArtifactRef,
   TestChangesPolicy,
@@ -14,13 +14,9 @@ import {
   MAX_SCAN_SCOPE_INCREMENTAL_CHANGED_FILES,
   MAX_SCAN_TARGET_COMMIT_SHAS
 } from '../../execution/input.js'
+import type { TrustedDefaultBranch } from '../../github/default-branch-service.js'
 import { getInstallationAccessToken } from '../../github/installation-auth.js'
-import { materializeWorkspaceWithCommitHistory } from '../../artifacts/git-workspace.js'
-import {
-  isAncestorCommit,
-  readIncrementalWindow,
-  type ChangedFileRecord
-} from './incremental-window.js'
+import { getRepositoryRefSha, splitRepoFullName } from '../../github/repository-service.js'
 import {
   archiveInputBundleAndBuildInput,
   buildGitRemoteUrl,
@@ -29,6 +25,11 @@ import {
   finalizeInputBundleWorkspace,
   readSetupDeclaration
 } from '../shared/input-bundle.js'
+import {
+  isAncestorCommit,
+  readIncrementalWindow,
+  type ChangedFileRecord
+} from './incremental-window.js'
 
 interface RepositoryContext {
   owner_login: string

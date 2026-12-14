@@ -2,8 +2,8 @@
 import Fastify from 'fastify'
 
 import type { ReviewRunWorkflow } from '../contracts.js'
-import { coordinateReviewRunsOnce, startReviewRunCoordinatorLoop } from './coordinator.js'
 import { integerEnv } from '../env.js'
+import { SUBMISSION_STATE_UNCERTAIN } from '../errors.js'
 import {
   ExecutionSubmissionUncertainError,
   getExecutionRunStatus,
@@ -13,12 +13,12 @@ import {
   type ExecutionRunStatus,
   type ExecutionRunStatusBatch
 } from '../execution-client.js'
+import { REVIEW_RUNS_FASTIFY_OPTIONS, registerReviewRunsRoutes } from '../http/server-surface.js'
 import { ReviewRunStore } from '../persistence/review-run-store.js'
 import { reconcileExecutionStatisticsPass } from '../statistics/execution-statistics-coordinator.js'
 import { ExecutionStatisticsStore } from '../statistics/execution-statistics-store.js'
-import { SUBMISSION_STATE_UNCERTAIN } from '../errors.js'
 import { LangfuseObservationsClient } from '../statistics/langfuse-observations-client.js'
-import { REVIEW_RUNS_FASTIFY_OPTIONS, registerReviewRunsRoutes } from '../http/server-surface.js'
+import { coordinateReviewRunsOnce, startReviewRunCoordinatorLoop } from './coordinator.js'
 import { recoverReviewRunSubmission } from './submission-recovery.js'
 import { observeExecutionRun } from './terminal-coordination.js'
 

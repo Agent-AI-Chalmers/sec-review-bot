@@ -5,13 +5,13 @@ import {
   buildDeliveryDraftPrBody,
   renderRepositorySecuritySummaryComment
 } from '../../../src/reviews/repositories/renderer.js'
-import { coverageHeadline, renderReviewStatusLines } from '../../../src/reviews/view-utils.js'
-import type { ReviewRecord } from '../../../src/reviews/review-record.js'
 import type {
   RepositoryCaseResult,
   RepositoryScanSummary,
   RepositoryWorkflowResult
 } from '../../../src/reviews/repositories/result.js'
+import type { ReviewRecord } from '../../../src/reviews/review-record.js'
+import { coverageHeadline, renderReviewStatusLines } from '../../../src/reviews/view-utils.js'
 
 function reviewRecord(
   overrides: {

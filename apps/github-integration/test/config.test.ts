@@ -1,4 +1,5 @@
 import { spawnSync } from 'node:child_process'
+
 import { expect, describe, test } from 'vitest'
 
 const READ_PORT_SCRIPT =

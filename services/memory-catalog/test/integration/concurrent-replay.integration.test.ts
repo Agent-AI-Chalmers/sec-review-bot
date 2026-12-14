@@ -5,9 +5,9 @@
 // Hold the singleton row until both attempts are waiting. A retry that checks for replay
 // before taking the lock would miss the first attempt's uncommitted operation.
 import crypto from 'node:crypto'
-import { expect, test } from 'vitest'
 
 import { Pool, type PoolClient } from 'pg'
+import { expect, test } from 'vitest'
 
 import { PostgresMemoryCatalogStore } from '../../src/catalog-store.js'
 import type { Actor } from '../../src/contract-types.generated.js'

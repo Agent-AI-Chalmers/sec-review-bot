@@ -1,12 +1,12 @@
 // Type-only tests: request bodies, absence, and route literals come from the contract.
 import { expectTypeOf, test } from 'vitest'
 
+import type { ReviewRunsClient } from '../../src/review-runs/client.js'
 import type {
   operationRoutes,
   OperationOptionsById,
   OperationResponseById
 } from '../../src/review-runs/review-runs-api.generated.js'
-import type { ReviewRunsClient } from '../../src/review-runs/client.js'
 
 test('publication step initialization requires the run, claim, and step keys', () => {
   expectTypeOf<Parameters<ReviewRunsClient['initializePublicationSteps']>>().toEqualTypeOf<

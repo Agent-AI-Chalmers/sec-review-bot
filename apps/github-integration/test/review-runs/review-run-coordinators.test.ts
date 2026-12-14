@@ -1,22 +1,22 @@
-import { inputBundlePublicationStore } from '../input-bundle-publication-store.js'
 // Verifies durable run notices and recovered preparations through their separate coordinators.
 import { expect, test } from 'vitest'
 
-import { parsePullRequestPreparationInput } from '../../src/review-runs/preparation-input.js'
-import {
-  prepareReviewRunsOnce,
-  startPreparationCoordinator
-} from '../../src/review-runs/preparation-coordinator.js'
-import {
-  deliverRunNoticeOnce,
-  startRunNoticeCoordinator
-} from '../../src/review-runs/run-notice-coordinator.js'
 import type {
   PreparationCoordinatorStore,
   RunNoticeCoordinatorStore
 } from '../../src/review-runs/client.js'
+import {
+  prepareReviewRunsOnce,
+  startPreparationCoordinator
+} from '../../src/review-runs/preparation-coordinator.js'
+import { parsePullRequestPreparationInput } from '../../src/review-runs/preparation-input.js'
+import {
+  deliverRunNoticeOnce,
+  startRunNoticeCoordinator
+} from '../../src/review-runs/run-notice-coordinator.js'
 import { fakeApp } from '../github-app-stubs.js'
 import { fakeGitHub, githubJson } from '../github-client.js'
+import { inputBundlePublicationStore } from '../input-bundle-publication-store.js'
 
 /** Preparation command dependencies that input-validation tests never reach. */
 function unreachedPreparationMembers(): Pick<

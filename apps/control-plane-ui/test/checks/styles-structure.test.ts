@@ -1,5 +1,6 @@
 import { readFile, readdir } from 'node:fs/promises'
 import path from 'node:path'
+
 import { expect, test } from 'vitest'
 
 const browserDirectory = path.resolve(import.meta.dirname, '../../browser')

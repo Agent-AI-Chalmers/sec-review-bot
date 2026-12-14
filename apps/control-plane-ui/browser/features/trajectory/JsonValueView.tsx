@@ -1,5 +1,6 @@
-import type React from 'react'
 import { Code } from '@mantine/core'
+import type React from 'react'
+
 import { HighlightText } from './TrajectoryText.js'
 
 const JSON_MAX_DEPTH = 3

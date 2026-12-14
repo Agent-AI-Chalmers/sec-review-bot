@@ -1,12 +1,13 @@
 import { createServer, type ServerResponse } from 'node:http'
+
 import { expect, test } from 'vitest'
 
-import { UpstreamRequestError } from '../../server/upstream/request.js'
 import {
   sendUpstreamFailure,
   upstreamFailure,
   writeUpstreamResult
 } from '../../server/upstream/relay.js'
+import { UpstreamRequestError } from '../../server/upstream/request.js'
 
 /**
  * The console branches on these codes, so one failure kind must not translate into two

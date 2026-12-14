@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict'
 import { setTimeout } from 'node:timers/promises'
 
-import { catalog, gateway, request, runs } from './http.js'
 import { serviceToken, readToken, catalogOperatorToken } from './credentials.js'
+import { catalog, gateway, request, runs } from './http.js'
 
 type Run = {
   run_id: string

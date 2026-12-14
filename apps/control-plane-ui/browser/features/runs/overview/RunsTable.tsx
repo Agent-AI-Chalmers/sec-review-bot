@@ -1,12 +1,13 @@
+import { Group, Paper, Table, Text, Tooltip } from '@mantine/core'
 import type React from 'react'
 import { Link } from 'react-router-dom'
-import { Group, Paper, Table, Text, Tooltip } from '@mantine/core'
-import type { Run } from '../api.js'
-import { formatDate, useLanguage, useMessages } from '../../../shared/i18n.js'
+
 import { CopyAction } from '../../../shared/CopyAction.js'
-import { ExecutionStatus, PreparationStatus, PublicationStatus } from '../status.js'
+import { formatDate, useLanguage, useMessages } from '../../../shared/i18n.js'
+import type { Run } from '../api.js'
 import { abbreviate, formatDuration, lastActivity, workflowLabel } from '../format.js'
 import { PlatformMark } from '../PlatformMark.js'
+import { ExecutionStatus, PreparationStatus, PublicationStatus } from '../status.js'
 
 export function RunsTable({
   runs,

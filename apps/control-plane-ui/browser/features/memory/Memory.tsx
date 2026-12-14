@@ -1,12 +1,17 @@
-import React from 'react'
 import { Alert, Button, Container, Tabs, Title } from '@mantine/core'
+import React from 'react'
+
 import {
   apiPost,
   ApiError,
   isUnauthorizedApiError,
   throwIfUnauthorized
 } from '../../shared/api-client.js'
+import { CursorPagination } from '../../shared/CursorPagination.js'
 import { useMessages, type Message } from '../../shared/i18n.js'
+import { ResourceLoadError } from '../../shared/ResourceLoadError.js'
+import { LoadingState } from '../../shared/StateMessage.js'
+import { TrajectoryViewer, type TrajectoryTarget } from '../trajectory/TrajectoryViewer.js'
 import type {
   MemoryTreeAutomationOperation,
   MemoryTreeRestoreOperation,
@@ -22,10 +27,6 @@ import { MemoryVersionHistory } from './MemoryVersionHistory.js'
 import { useMemoryEditor } from './useMemoryEditor.js'
 import { DEFAULT_PAGE_SIZE, useMemoryResources } from './useMemoryResources.js'
 import type { PagedResource } from './usePagedResource.js'
-import { CursorPagination } from '../../shared/CursorPagination.js'
-import { ResourceLoadError } from '../../shared/ResourceLoadError.js'
-import { LoadingState } from '../../shared/StateMessage.js'
-import { TrajectoryViewer, type TrajectoryTarget } from '../trajectory/TrajectoryViewer.js'
 
 type Version = MemoryTreeVersion
 type RestoreRequest = Omit<MemoryTreeRestoreOperation, 'actor'>

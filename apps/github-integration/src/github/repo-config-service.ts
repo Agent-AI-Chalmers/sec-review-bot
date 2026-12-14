@@ -1,5 +1,6 @@
-import { parse as parseYaml } from 'yaml'
 import type { Octokit } from 'octokit'
+import { parse as parseYaml } from 'yaml'
+
 import { asErrorWithResponse, isRecord } from '../utils/error-utils.js'
 import { resolveTrustedDefaultBranch } from './default-branch-service.js'
 

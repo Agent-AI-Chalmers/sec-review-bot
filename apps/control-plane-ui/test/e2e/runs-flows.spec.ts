@@ -1,6 +1,7 @@
+import { setTimeout as delay } from 'node:timers/promises'
+
 import type { Page } from '@playwright/test'
 import type { PreviewServer } from 'vite'
-import { setTimeout as delay } from 'node:timers/promises'
 
 import {
   runRunsChineseCheck,

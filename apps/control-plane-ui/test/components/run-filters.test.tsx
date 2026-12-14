@@ -1,7 +1,7 @@
-import React from 'react'
 import { screen } from '@testing-library/react'
-import { userEvent } from 'vitest/browser'
+import React from 'react'
 import { expect, test, vi } from 'vitest'
+import { userEvent } from 'vitest/browser'
 
 import { RunFilters } from '../../browser/features/runs/overview/RunFilters.js'
 import { renderComponent } from './render.js'

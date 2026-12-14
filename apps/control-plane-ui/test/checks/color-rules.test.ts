@@ -3,7 +3,6 @@ import { readFile } from 'node:fs/promises'
 import { expect, test } from 'vitest'
 
 import { BRAND_COLORS } from '../../browser/app/colors.js'
-
 import {
   parseThemeColors,
   validateColorContract,

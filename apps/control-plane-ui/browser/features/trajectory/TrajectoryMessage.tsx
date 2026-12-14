@@ -1,14 +1,15 @@
-import type React from 'react'
 import { Badge, Button, Code, Group, Paper, Text } from '@mantine/core'
 import { IconArrowUp } from '@tabler/icons-react'
-import { useMessages } from '../../shared/i18n.js'
+import type React from 'react'
+
 import { ICON_SIZE } from '../../shared/design.js'
-import type { TrajectoryMessageView } from './trajectory-model.js'
-import { rolePresentation } from './trajectory-roles.js'
-import { messageKey, scrollToTrajectoryElement } from './trajectory-navigation.js'
-import { HighlightText } from './TrajectoryText.js'
+import { useMessages } from '../../shared/i18n.js'
 import { TokenUsagePopover } from './TokenUsagePopover.js'
+import type { TrajectoryMessageView } from './trajectory-model.js'
+import { messageKey, scrollToTrajectoryElement } from './trajectory-navigation.js'
+import { rolePresentation } from './trajectory-roles.js'
 import { TrajectorySection } from './TrajectorySection.js'
+import { HighlightText } from './TrajectoryText.js'
 import { TrajectoryToolCalls } from './TrajectoryToolCalls.js'
 
 export function TrajectoryMessage({

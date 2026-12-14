@@ -1,8 +1,8 @@
 import crypto from 'node:crypto'
 import { readFile } from 'node:fs/promises'
-import { expect, test } from 'vitest'
 
 import type { Pool, PoolClient } from 'pg'
+import { expect, test } from 'vitest'
 
 import { applySchemaVersions } from '../src/database/schema-version-runner.js'
 

@@ -1,9 +1,9 @@
-import React from 'react'
 import { Button, Popover, Text } from '@mantine/core'
 import { IconCpu } from '@tabler/icons-react'
+import React from 'react'
 
-import { useMessages } from '../../shared/i18n.js'
 import { ICON_SIZE } from '../../shared/design.js'
+import { useMessages } from '../../shared/i18n.js'
 import type { UsageView } from './trajectory-model.js'
 
 function formatTokens(value: number) {

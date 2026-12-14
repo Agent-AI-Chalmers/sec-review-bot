@@ -1,10 +1,11 @@
+import type { Octokit } from 'octokit'
+
 import type { resolveTrustedDefaultBranch } from '../../../github/default-branch-service.js'
 import type {
   fetchTrustedRepositoryTriggerConfig,
   isAutomaticTriggerModeEnabled,
   isRepositoryTriggerConfigError
 } from '../../../github/repo-config-service.js'
-import type { Octokit } from 'octokit'
 
 /**
  * Shared request shape for webhook handlers. Handlers that expose a testable

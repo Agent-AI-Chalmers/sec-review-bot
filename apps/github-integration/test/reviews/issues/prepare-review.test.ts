@@ -1,10 +1,10 @@
 import { expect, test } from 'vitest'
 
-import { prepareIssueReview } from '../../../src/reviews/issues/prepare-review.js'
-import type { IssueContext } from '../../../src/github/issue-service.js'
-import type { IssueReviewInput, TestChangesPolicy } from '../../../src/execution/input.js'
 import { EXECUTION_API_VERSION } from '../../../src/execution/execution-api-version.js'
+import type { IssueReviewInput, TestChangesPolicy } from '../../../src/execution/input.js'
+import type { IssueContext } from '../../../src/github/issue-service.js'
 import type { prepareIssueReviewInput } from '../../../src/reviews/issues/prepare-input.js'
+import { prepareIssueReview } from '../../../src/reviews/issues/prepare-review.js'
 import { unusedGitHub } from '../../github-client.js'
 
 function issueContext(): IssueContext {

@@ -1,10 +1,7 @@
-import React from 'react'
 import { Paper, Text } from '@mantine/core'
+import React from 'react'
 
 import { useMessages } from '../../shared/i18n.js'
-import type { TrajectoryMessageView } from './trajectory-model.js'
-import { rolePresentation } from './trajectory-roles.js'
-import { messageKey, scrollToTrajectoryElement } from './trajectory-navigation.js'
 import {
   MAX_MINIMAP_MARKS,
   MINIMAP_HEIGHT,
@@ -15,6 +12,9 @@ import {
   sameSegments,
   type MinimapSegment
 } from './trajectory-minimap.js'
+import type { TrajectoryMessageView } from './trajectory-model.js'
+import { messageKey, scrollToTrajectoryElement } from './trajectory-navigation.js'
+import { rolePresentation } from './trajectory-roles.js'
 
 export type MinimapPlacement = 'viewport' | 'container'
 

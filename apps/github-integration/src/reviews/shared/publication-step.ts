@@ -9,11 +9,11 @@
 // and repository publishers had already diverged — a positional lookup in one, a keyed lookup in
 // another, and three different predicates for "already done".
 import type { PublicationStepStore } from '../../review-runs/client.js'
-import { classifyPublicationFailure } from '../../review-runs/publication-failure.js'
 import {
   isPublicationClaimLostError,
   PublicationClaimLostError
 } from '../../review-runs/publication-claim.js'
+import { classifyPublicationFailure } from '../../review-runs/publication-failure.js'
 import { asErrorMessage } from '../../utils/error-utils.js'
 import {
   isPublicationStepExhausted,

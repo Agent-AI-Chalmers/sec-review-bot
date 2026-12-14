@@ -1,13 +1,14 @@
-import { splitRepoFullName } from '../../github/repository-service.js'
-import { prepareRepositoryReviewInput } from './prepare-input.js'
-import { fetchTrustedRepositoryTriggerConfig } from '../../github/repo-config-service.js'
 import type { Octokit } from 'octokit'
-import { logInfo } from '../../utils/logger.js'
+
 import type {
   TestChangesPolicy,
   RepositoryScanTarget,
   RepositoryReviewInput
 } from '../../execution/input.js'
+import { fetchTrustedRepositoryTriggerConfig } from '../../github/repo-config-service.js'
+import { splitRepoFullName } from '../../github/repository-service.js'
+import { logInfo } from '../../utils/logger.js'
+import { prepareRepositoryReviewInput } from './prepare-input.js'
 
 export interface RepositoryContext {
   owner_login: string

@@ -1,6 +1,5 @@
-import React from 'react'
-
 import { Tooltip } from '@mantine/core'
+import React from 'react'
 
 import type { Run, RunEvent } from '../api.js'
 import type {

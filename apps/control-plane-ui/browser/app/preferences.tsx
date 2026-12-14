@@ -1,10 +1,11 @@
-import React from 'react'
 import { ActionIcon, Group, MantineProvider, Tooltip } from '@mantine/core'
 import { IconLanguage, IconLogout, IconMoon, IconSun } from '@tabler/icons-react'
-import { logout } from './session-api.js'
-import { useLanguage, useMessages } from '../shared/i18n.js'
-import { mantineTheme } from './theme.js'
+import React from 'react'
+
 import { ICON_SIZE } from '../shared/design.js'
+import { useLanguage, useMessages } from '../shared/i18n.js'
+import { logout } from './session-api.js'
+import { mantineTheme } from './theme.js'
 
 export type Theme = 'light' | 'dark'
 export type RefreshInterval = 5000 | 15000 | 30000 | 60000

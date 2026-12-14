@@ -1,7 +1,7 @@
 import { expect, test } from 'vitest'
 
-import { contractFixture, contractFixtureManifest } from '../contract-fixtures.js'
 import { parseReviewRecord } from '../../src/reviews/review-record.js'
+import { contractFixture, contractFixtureManifest } from '../contract-fixtures.js'
 
 interface FixtureManifest {
   schema_fixtures: Record<string, string>

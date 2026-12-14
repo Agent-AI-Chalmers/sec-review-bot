@@ -1,5 +1,3 @@
-import React from 'react'
-
 import {
   Button,
   Collapse,
@@ -11,14 +9,16 @@ import {
   Tooltip
 } from '@mantine/core'
 import { IconChevronDown, IconSitemap } from '@tabler/icons-react'
+import React from 'react'
 
 import { ICON_SIZE } from '../../../shared/design.js'
-import type { Run, RunEvent } from '../api.js'
 import { formatDate, useLanguage, useMessages } from '../../../shared/i18n.js'
-import { eventAxisLabel } from '../status.js'
 import { useNow } from '../../../shared/useNow.js'
-import { STATE_MACHINES_BY_LANGUAGE, type CoordinationAxis } from '../state-machines.generated.js'
+import type { Run, RunEvent } from '../api.js'
 import { failureCodeLabel, formatDuration } from '../format.js'
+import { STATE_MACHINES_BY_LANGUAGE, type CoordinationAxis } from '../state-machines.generated.js'
+import { eventAxisLabel } from '../status.js'
+import { StateMachineDiagram } from './StateMachineDiagram.js'
 import {
   TRANSITIONS_PAGE_SIZE,
   actualTransitions,
@@ -27,7 +27,6 @@ import {
   transitionDuration,
   transitionExplanation
 } from './transitions.js'
-import { StateMachineDiagram } from './StateMachineDiagram.js'
 
 const FIT_PREFERENCE_KEY = 'state-machine-fit'
 

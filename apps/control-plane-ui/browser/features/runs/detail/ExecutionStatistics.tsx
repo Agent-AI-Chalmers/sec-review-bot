@@ -1,8 +1,8 @@
-import React from 'react'
 import { Accordion, Badge, Button, Drawer, Group, Table, Text } from '@mantine/core'
+import React from 'react'
 
-import type { Run } from '../api.js'
 import { formatDate, useLanguage, useMessages } from '../../../shared/i18n.js'
+import type { Run } from '../api.js'
 
 type Statistics = NonNullable<Run['execution_statistics']>
 type StatisticsGroup = Statistics['groups'][number]

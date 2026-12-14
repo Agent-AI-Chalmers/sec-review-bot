@@ -1,5 +1,3 @@
-import React from 'react'
-import { readTrajectoryJsonl } from '../../../shared/trajectory-events.js'
 import {
   Alert,
   Button,
@@ -14,11 +12,13 @@ import {
   Title
 } from '@mantine/core'
 import { IconChevronDown, IconEdit, IconPlayerPlay, IconUpload } from '@tabler/icons-react'
+import React from 'react'
 
-import { useMessages } from '../../shared/i18n.js'
-import { TrajectoryTimeline } from '../trajectory/TrajectoryTimeline.js'
-import type { TrajectoryEvent } from '../trajectory/trajectory-model.js'
+import { readTrajectoryJsonl } from '../../../shared/trajectory-events.js'
 import { ICON_SIZE } from '../../shared/design.js'
+import { useMessages } from '../../shared/i18n.js'
+import type { TrajectoryEvent } from '../trajectory/trajectory-model.js'
+import { TrajectoryTimeline } from '../trajectory/TrajectoryTimeline.js'
 
 /** Read trajectory JSONL. */
 export function parseViewerInput(input: string): TrajectoryEvent[] {

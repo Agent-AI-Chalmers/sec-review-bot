@@ -1,10 +1,11 @@
 // Verifies the integration's typed Review Runs client at its HTTP and
 // contract boundary, without involving connector workflow behavior.
 import { ReadableStream } from 'node:stream/web'
+
 import { expect, test, vi } from 'vitest'
 
-import { reviewRunsClient, type ReviewRunRecord } from '../../src/review-runs/client.js'
 import { EXECUTION_API_VERSION } from '../../src/execution/execution-api-version.js'
+import { reviewRunsClient, type ReviewRunRecord } from '../../src/review-runs/client.js'
 import { asErrorWithResponse, errorCode } from '../../src/utils/error-utils.js'
 
 const preparingRun: ReviewRunRecord = {

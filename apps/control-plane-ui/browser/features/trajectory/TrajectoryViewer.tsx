@@ -1,9 +1,9 @@
-import React from 'react'
 import { ActionIcon, Group, Modal, Text, Tooltip } from '@mantine/core'
 import { IconDownload, IconExternalLink, IconRoute } from '@tabler/icons-react'
+import React from 'react'
 
-import { useMessages } from '../../shared/i18n.js'
 import { ICON_SIZE } from '../../shared/design.js'
+import { useMessages } from '../../shared/i18n.js'
 import { TrajectoryContent } from './TrajectoryContent.js'
 
 export interface TrajectoryTarget {

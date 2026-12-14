@@ -5,8 +5,8 @@
 // other, the diagram would tell an operator that a state exists (or does not) contrary to the
 // contract. This asserts the two agree in both directions.
 import { readFileSync } from 'node:fs'
-import { expect, test } from 'vitest'
 
+import { expect, test } from 'vitest'
 import { parse as parseYaml } from 'yaml'
 
 import { STATE_MACHINES, type MachineBody } from '../src/state-machines.generated.js'

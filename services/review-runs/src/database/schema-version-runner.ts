@@ -1,5 +1,6 @@
 import crypto from 'node:crypto'
 import { readFile } from 'node:fs/promises'
+
 import type { Pool, PoolClient } from 'pg'
 
 const SCHEMA_LOCK_ID = 734_620_114

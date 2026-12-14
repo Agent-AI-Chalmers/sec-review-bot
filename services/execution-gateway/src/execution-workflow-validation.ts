@@ -1,10 +1,11 @@
-import type { ExecutionWorkflowInput } from './execution.js'
-import { validateExecutionInput } from './execution-api-validation.js'
-import { contractsRoot } from './contract-paths.js'
 import { readFileSync } from 'node:fs'
 import path from 'node:path'
 
 import Ajv2020Module, { type ValidateFunction } from 'ajv/dist/2020.js'
+
+import { contractsRoot } from './contract-paths.js'
+import { validateExecutionInput } from './execution-api-validation.js'
+import type { ExecutionWorkflowInput } from './execution.js'
 
 interface ExecutionWorkflowInputSchema {
   'x-temporal-workflow-type': string

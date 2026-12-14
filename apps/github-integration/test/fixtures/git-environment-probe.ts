@@ -1,5 +1,6 @@
 import { execFileSync } from 'node:child_process'
 import fs from 'node:fs'
+
 import { expect, test } from 'vitest'
 
 test('isolated Git behavior', () => {

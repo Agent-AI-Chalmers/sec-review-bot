@@ -1,8 +1,9 @@
 import crypto from 'node:crypto'
+
 import { Pool } from 'pg'
 
-import { TOKEN_FIELDS, type ExecutionStatisticsSnapshot } from './execution-statistics.js'
 import { transaction } from '../database/transaction.js'
+import { TOKEN_FIELDS, type ExecutionStatisticsSnapshot } from './execution-statistics.js'
 
 export interface ExecutionStatisticsWork {
   runId: string

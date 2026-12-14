@@ -1,6 +1,6 @@
 import React from 'react'
-import { userEvent, page } from 'vitest/browser'
 import { expect, test } from 'vitest'
+import { userEvent, page } from 'vitest/browser'
 
 import { StateMachineDiagram } from '../../browser/features/runs/detail/StateMachineDiagram.js'
 import { stateMachine } from '../../browser/features/runs/state-machines.generated.js'

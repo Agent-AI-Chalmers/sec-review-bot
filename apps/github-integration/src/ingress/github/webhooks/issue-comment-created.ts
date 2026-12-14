@@ -1,27 +1,27 @@
 // Handles authorized GitHub issue-comment commands and starts the appropriate
 // durable review workflow without making webhook delivery own long-running work.
 import type { EmitterWebhookEvent } from '@octokit/webhooks'
+import type { Octokit } from 'octokit'
 
-import { startIssueReviewCommand } from '../../../triggers/issue-review.js'
-import { startPullRequestReviewCommand } from '../../../triggers/pull-request-review.js'
 import {
   extractCommentCommand,
   recognizedMentions,
   unmatchedMentions
 } from '../../../github/comment-command-service.js'
-import { authorizeManualCommentCommand } from '../../../github/manual-command-authorization.js'
-import { extractIssueContext } from '../../../github/issue-service.js'
-import { getPullRequestContext } from '../../../github/pull-request-service.js'
 import { resolveTrustedDefaultBranch } from '../../../github/default-branch-service.js'
-import type { Octokit } from 'octokit'
+import { extractIssueContext } from '../../../github/issue-service.js'
+import { authorizeManualCommentCommand } from '../../../github/manual-command-authorization.js'
+import { getPullRequestContext } from '../../../github/pull-request-service.js'
 import {
   isSelfOriginatedWebhookEvent,
   logSkippedSelfOriginatedEvent
 } from '../../../github/webhook-origin-guard.js'
-import { logError, logInfo } from '../../../utils/logger.js'
+import { backgroundPreparations } from '../../../reviews/background-preparations.js'
+import { startIssueReviewCommand } from '../../../triggers/issue-review.js'
+import { startPullRequestReviewCommand } from '../../../triggers/pull-request-review.js'
 import { asErrorWithResponse } from '../../../utils/error-utils.js'
 import { createLogThrottle } from '../../../utils/log-throttle.js'
-import { backgroundPreparations } from '../../../reviews/background-preparations.js'
+import { logError, logInfo } from '../../../utils/logger.js'
 import { type TrustedRefHandlerDeps, type WebhookHandlerArgs } from './handler-deps.js'
 
 type IssueCommentCreatedWebhookEvent = Pick<

@@ -1,20 +1,20 @@
-import React from 'react'
 import { Button, Checkbox, Group, Paper, Stack, Text, TextInput } from '@mantine/core'
 import { useMediaQuery } from '@mantine/hooks'
 import { IconSearch } from '@tabler/icons-react'
+import React from 'react'
 
-import { useMessages } from '../../shared/i18n.js'
 import { BREAKPOINTS, ICON_SIZE } from '../../shared/design.js'
+import { useMessages } from '../../shared/i18n.js'
+import { TokenUsagePopover } from './TokenUsagePopover.js'
 import {
   buildTrajectoryDocument,
   type TrajectoryEvent,
   type TrajectoryRole
 } from './trajectory-model.js'
-import { rolePresentation, TRAJECTORY_ROLES } from './trajectory-roles.js'
 import { messageKey } from './trajectory-navigation.js'
+import { rolePresentation, TRAJECTORY_ROLES } from './trajectory-roles.js'
 import { TrajectoryMessage } from './TrajectoryMessage.js'
 import { TrajectoryMinimap, type MinimapPlacement } from './TrajectoryMinimap.js'
-import { TokenUsagePopover } from './TokenUsagePopover.js'
 
 export function TrajectoryTimeline({
   events,

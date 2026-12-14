@@ -1,13 +1,13 @@
-import React from 'react'
 import { ActionIcon, Button, Group, Tooltip } from '@mantine/core'
 import { IconDownload, IconExternalLink } from '@tabler/icons-react'
+import React from 'react'
 
 import { throwIfUnauthorized } from '../../shared/api-client.js'
+import { ICON_SIZE } from '../../shared/design.js'
+import { useMessages, type Message } from '../../shared/i18n.js'
 import { useResource } from '../../shared/resource.js'
 import { ResourceLoadError } from '../../shared/ResourceLoadError.js'
 import { LoadingState } from '../../shared/StateMessage.js'
-import { useMessages, type Message } from '../../shared/i18n.js'
-import { ICON_SIZE } from '../../shared/design.js'
 import { FileWorkspace } from './FileWorkspace.js'
 
 export interface ArtifactFiles {

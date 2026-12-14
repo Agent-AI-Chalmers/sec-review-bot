@@ -1,8 +1,9 @@
 import React from 'react'
 import { expect, test, vi } from 'vitest'
 import { page, userEvent } from 'vitest/browser'
-import { renderComponent } from './render.js'
+
 import { CodeEditor } from '../../browser/features/workspace/CodeEditor.js'
+import { renderComponent } from './render.js'
 
 test('long editor lines wrap and keyboard input updates the document', async () => {
   const changed = vi.fn()

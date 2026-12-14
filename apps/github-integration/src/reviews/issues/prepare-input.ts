@@ -1,17 +1,18 @@
-import { EXECUTION_API_VERSION } from '../../execution/execution-api-version.js'
 import fs from 'fs/promises'
 import path from 'path'
 
-import { type IssueContext } from '../../github/issue-service.js'
-import { type TrustedDefaultBranch } from '../../github/default-branch-service.js'
-import { getInstallationAccessToken } from '../../github/installation-auth.js'
 import type { Octokit } from 'octokit'
+
+import { materializeWorkspaceWithCommitHistory } from '../../artifacts/git-workspace.js'
+import { EXECUTION_API_VERSION } from '../../execution/execution-api-version.js'
 import type {
   InputBundleArtifactRef,
   IssueReviewInput,
   TestChangesPolicy
 } from '../../execution/input.js'
-import { materializeWorkspaceWithCommitHistory } from '../../artifacts/git-workspace.js'
+import { type TrustedDefaultBranch } from '../../github/default-branch-service.js'
+import { getInstallationAccessToken } from '../../github/installation-auth.js'
+import { type IssueContext } from '../../github/issue-service.js'
 import {
   archiveInputBundleAndBuildInput,
   buildGitRemoteUrl,

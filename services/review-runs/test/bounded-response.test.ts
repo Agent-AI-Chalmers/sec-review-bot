@@ -1,4 +1,5 @@
 import { ReadableStream } from 'node:stream/web'
+
 import { expect, test } from 'vitest'
 
 import { ResponseTooLargeError, readBoundedResponseBody } from '../src/bounded-response.js'

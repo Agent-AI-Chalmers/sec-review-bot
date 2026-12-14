@@ -1,8 +1,8 @@
-import { aggregateExecutionStatistics } from './execution-statistics.js'
 import type {
   ExecutionStatisticsStore,
   ExecutionStatisticsWork
 } from './execution-statistics-store.js'
+import { aggregateExecutionStatistics } from './execution-statistics.js'
 import { LangfuseRateLimitError } from './langfuse-observations-client.js'
 import type { LangfuseObservationsClient } from './langfuse-observations-client.js'
 

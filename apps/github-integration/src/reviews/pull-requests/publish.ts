@@ -1,32 +1,33 @@
+import type { Octokit } from 'octokit'
+
+import { assertWorkflowResult } from '../../execution/execution-api-schema.js'
 import {
   EXECUTION_API_VERSION,
   type ExecutionApiVersion
 } from '../../execution/execution-api-version.js'
+import { EXECUTION_PUBLISH_ERROR_CODES } from '../../execution/publish-error-code.js'
+import { DeterministicExecutionPublishError } from '../../execution/publish-error.js'
 import {
   createPullRequestReviewUnlessMarkerExists,
   findPullRequestReviewByMarker,
   type PullRequestReviewEvent
 } from '../../github/comment-service.js'
-import type { Octokit } from 'octokit'
-import { EXECUTION_PUBLISH_ERROR_CODES } from '../../execution/publish-error-code.js'
-import { DeterministicExecutionPublishError } from '../../execution/publish-error.js'
+import { isCurrentAppBotLogin } from '../../github/github-app-metadata-service.js'
+import type { PublicationStepStore } from '../../review-runs/client.js'
 import {
   parsePullRequestReviewPublishContext,
   type PersistedPullRequest,
   type PersistedPullRequestFile
 } from '../../review-runs/publish-context.js'
+import { asErrorWithResponse, asErrorMessage } from '../../utils/error-utils.js'
+import { logError, logInfo } from '../../utils/logger.js'
+import { parseReviewRecord, type ReviewRecord } from '../review-record.js'
+import { runPublicationStep } from '../shared/publication-step.js'
 import { renderAnalysisSummaryCommentFromReviewRecord } from './renderer.js'
 import {
   generateSuggestionCandidatesFromReviewRecord,
   publishSuggestionReview
 } from './suggestion-service.js'
-import { logError, logInfo } from '../../utils/logger.js'
-import { asErrorWithResponse, asErrorMessage } from '../../utils/error-utils.js'
-import { runPublicationStep } from '../shared/publication-step.js'
-import { parseReviewRecord, type ReviewRecord } from '../review-record.js'
-import { isCurrentAppBotLogin } from '../../github/github-app-metadata-service.js'
-import { assertWorkflowResult } from '../../execution/execution-api-schema.js'
-import type { PublicationStepStore } from '../../review-runs/client.js'
 
 interface SuggestionReviewResult {
   review_id: number | string

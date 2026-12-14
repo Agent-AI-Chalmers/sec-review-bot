@@ -1,12 +1,12 @@
 import { expect, test } from 'vitest'
 
-import { handleIssueReviewRun } from '../../../src/reviews/issues/publish.js'
-import type { ReviewRecord } from '../../../src/reviews/review-record.js'
+import { EXECUTION_API_VERSION } from '../../../src/execution/execution-api-version.js'
 import type {
   PublicationStepRecord,
   PublicationStepStore
 } from '../../../src/review-runs/client.js'
-import { EXECUTION_API_VERSION } from '../../../src/execution/execution-api-version.js'
+import { handleIssueReviewRun } from '../../../src/reviews/issues/publish.js'
+import type { ReviewRecord } from '../../../src/reviews/review-record.js'
 import { fakeGitHub, githubJson } from '../../github-client.js'
 
 function issueReviewRecordWithPatch(): ReviewRecord {

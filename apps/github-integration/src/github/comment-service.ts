@@ -1,7 +1,7 @@
 import type { Octokit } from 'octokit'
 
-import { wasAuthoredByCurrentAppBot } from './github-app-metadata-service.js'
 import { asErrorWithResponse } from '../utils/error-utils.js'
+import { wasAuthoredByCurrentAppBot } from './github-app-metadata-service.js'
 
 /** SDK publication fields with the ID widened to a JSON-safe number or string. */
 type GitHubPullRequestReview = Pick<

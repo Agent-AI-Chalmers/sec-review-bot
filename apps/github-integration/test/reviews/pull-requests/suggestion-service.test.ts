@@ -1,8 +1,9 @@
-import { expect, test } from 'vitest'
 import { execFileSync } from 'node:child_process'
 import { mkdtempSync, writeFileSync, rmSync, mkdirSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, dirname } from 'node:path'
+
+import { expect, test } from 'vitest'
 
 import { generateSuggestionCandidatesFromReviewRecord } from '../../../src/reviews/pull-requests/suggestion-service.js'
 import type { ReviewRecord } from '../../../src/reviews/review-record.js'

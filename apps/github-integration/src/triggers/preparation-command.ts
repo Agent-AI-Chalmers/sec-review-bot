@@ -12,6 +12,7 @@ import {
   recoverInputBundlePublication,
   type InputBundlePublicationStore
 } from '../artifacts/input-bundle-publication.js'
+import { isSetupDeclarationError } from '../github/setup-declaration.js'
 import { admitReviewRun } from '../review-runs/admission.js'
 import { ReviewRunsSubmissionError, reviewRunsClient } from '../review-runs/client.js'
 import {
@@ -19,7 +20,6 @@ import {
   startPreparationClaimHeartbeat
 } from '../review-runs/preparation-claim.js'
 import { classifyPreparationFailure } from '../review-runs/preparation-failure.js'
-import { isSetupDeclarationError } from '../github/setup-declaration.js'
 
 /**
  * The review-runs slice a webhook trigger drives.

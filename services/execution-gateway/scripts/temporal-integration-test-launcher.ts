@@ -1,7 +1,7 @@
+import { spawn } from 'node:child_process'
 // Runs Temporal-backed integration tests against an explicitly supplied disposable service
 // or a short-lived local Docker Temporal instance, then always removes any instance it owns.
 import crypto from 'node:crypto'
-import { spawn } from 'node:child_process'
 import { readFile } from 'node:fs/promises'
 import path from 'node:path'
 

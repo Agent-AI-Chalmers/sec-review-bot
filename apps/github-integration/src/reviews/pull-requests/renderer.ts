@@ -1,5 +1,5 @@
-import type { ReviewRecord } from '../review-record.js'
 import { fileChangePaths } from '../file-change.js'
+import type { ReviewRecord } from '../review-record.js'
 import {
   displayText,
   inlineCode,

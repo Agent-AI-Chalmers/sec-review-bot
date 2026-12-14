@@ -1,7 +1,7 @@
 import { readFileSync, readdirSync } from 'node:fs'
 import path from 'node:path'
-import { expect, test } from 'vitest'
 
+import { expect, test } from 'vitest'
 import { parse } from 'yaml'
 
 import { REPOSITORY_ROOT as REPO_ROOT, CONTRACT_ROOT } from '../src/paths.js'

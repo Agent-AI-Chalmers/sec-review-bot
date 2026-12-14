@@ -1,12 +1,14 @@
-import { trajectoryCorpus } from '../support/contract-fixtures.js'
-import { expect, test } from 'vitest'
 import { zstdCompressSync } from 'node:zlib'
-import { parseViewerInput } from '../../browser/features/viewer/Viewer.js'
-import { readTrajectoryArtifact } from '../../server/memory/trajectory-artifact.js'
+
+import { expect, test } from 'vitest'
+
 import {
   buildTrajectoryDocument,
   type TrajectoryEvent
 } from '../../browser/features/trajectory/trajectory-model.js'
+import { parseViewerInput } from '../../browser/features/viewer/Viewer.js'
+import { readTrajectoryArtifact } from '../../server/memory/trajectory-artifact.js'
+import { trajectoryCorpus } from '../support/contract-fixtures.js'
 
 test('memory artifact reader keeps messages and validates execution record ordering', () => {
   const records = [

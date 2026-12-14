@@ -2,9 +2,10 @@
 // step is parked. Claiming transfers ownership without settling step uncertainty.
 // Step-level writes remain in `PublicationStore`.
 import crypto from 'node:crypto'
-import type { Pool, PoolClient } from 'pg'
-import type { Database } from '../database/database.js'
 
+import type { Pool, PoolClient } from 'pg'
+
+import type { Database } from '../database/database.js'
 import { transaction } from '../database/transaction.js'
 import type { PublicationStatus, PublicationWork } from '../shapes.js'
 import { appendEvent } from './review-run-events.js'

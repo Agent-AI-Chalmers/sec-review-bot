@@ -1,5 +1,12 @@
 import { Pool, type PoolClient } from 'pg'
 
+import {
+  PostgresMemoryCatalogQueries,
+  projectAutomation,
+  readActiveMemoryTree,
+  type AutomationRow,
+  type MemoryCatalogQueries
+} from './catalog-queries.js'
 import type {
   AutomaticVersionPublicationOwner,
   ExtractionPublication,
@@ -16,13 +23,6 @@ import type {
   MemoryTreeVersionCreationResult,
   MemoryTreeVersionSource
 } from './contract-types.generated.js'
-import {
-  PostgresMemoryCatalogQueries,
-  projectAutomation,
-  readActiveMemoryTree,
-  type AutomationRow,
-  type MemoryCatalogQueries
-} from './catalog-queries.js'
 import { applySchemaVersions } from './database/schema-version-runner.js'
 
 export type AuthenticatedMemoryTreeAutomationOperation = MemoryTreeAutomationOperation & {

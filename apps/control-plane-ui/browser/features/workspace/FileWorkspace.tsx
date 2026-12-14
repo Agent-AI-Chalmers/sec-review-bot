@@ -1,4 +1,3 @@
-import React from 'react'
 import {
   ActionIcon,
   Alert,
@@ -11,12 +10,13 @@ import {
   Tooltip
 } from '@mantine/core'
 import { IconPencil, IconPlus, IconTrash } from '@tabler/icons-react'
+import React from 'react'
 
-import { useWorkspaceSidebar } from './useWorkspaceSidebar.js'
-import { WorkspaceFileTree } from './WorkspaceFileTree.js'
+import { ICON_SIZE } from '../../shared/design.js'
 import { formatBytes } from '../../shared/format.js'
 import { useMessages } from '../../shared/i18n.js'
-import { ICON_SIZE } from '../../shared/design.js'
+import { useWorkspaceSidebar } from './useWorkspaceSidebar.js'
+import { WorkspaceFileTree } from './WorkspaceFileTree.js'
 
 const CodeEditor = React.lazy(async () => ({
   default: (await import('./CodeEditor.js')).CodeEditor

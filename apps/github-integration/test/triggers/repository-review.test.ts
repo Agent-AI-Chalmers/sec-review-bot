@@ -1,28 +1,29 @@
-import { publishedInputBundleReference } from '../../src/artifacts/input-storage.js'
+import { createHash } from 'node:crypto'
 import fs from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
-import { createHash } from 'node:crypto'
 import { pathToFileURL } from 'node:url'
-import { inputBundlePublicationStore } from '../input-bundle-publication-store.js'
+
+import type { App } from 'octokit'
+import type { Octokit } from 'octokit'
 // Covers repository-dispatch admission, preparation, and submission boundaries
 // with controlled connector and Review Runs dependencies.
 import { expect, afterAll, test } from 'vitest'
-import type { App } from 'octokit'
 
-import { fakeApp as fakeGitHubApp } from '../github-app-stubs.js'
+import { publishedInputBundleReference } from '../../src/artifacts/input-storage.js'
+import { EXECUTION_API_VERSION } from '../../src/execution/execution-api-version.js'
+import type { RepositoryReviewInput } from '../../src/execution/input.js'
+import { ReviewRunsSubmissionError } from '../../src/review-runs/client.js'
+import type { ReviewRunAdmission, ReviewRunRecord } from '../../src/review-runs/client.js'
+import type { PreparedRepositoryReviewRun } from '../../src/reviews/repositories/prepare-review.js'
 import {
   dispatchRepositoryReview,
   resolveRepositoryReviewDispatch,
   RepositoryReviewDispatchValidationError
 } from '../../src/triggers/repository-review.js'
-import type { Octokit } from 'octokit'
-import { ReviewRunsSubmissionError } from '../../src/review-runs/client.js'
-import type { ReviewRunAdmission, ReviewRunRecord } from '../../src/review-runs/client.js'
-import { EXECUTION_API_VERSION } from '../../src/execution/execution-api-version.js'
-import type { RepositoryReviewInput } from '../../src/execution/input.js'
-import type { PreparedRepositoryReviewRun } from '../../src/reviews/repositories/prepare-review.js'
+import { fakeApp as fakeGitHubApp } from '../github-app-stubs.js'
 import { fakeGitHub, githubJson, unusedGitHub } from '../github-client.js'
+import { inputBundlePublicationStore } from '../input-bundle-publication-store.js'
 
 /** An admitted run record as Review Runs returns it, with the axis shapes spelled once.
  *

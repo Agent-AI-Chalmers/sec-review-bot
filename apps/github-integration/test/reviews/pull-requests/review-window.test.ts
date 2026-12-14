@@ -1,7 +1,7 @@
 import { expect, test } from 'vitest'
 
-import { resolveReviewWindowFiles } from '../../../src/reviews/pull-requests/review-window.js'
 import type { PullRequestFile } from '../../../src/github/pull-request-service.js'
+import { resolveReviewWindowFiles } from '../../../src/reviews/pull-requests/review-window.js'
 
 function file(filename: string): PullRequestFile {
   return {

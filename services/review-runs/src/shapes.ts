@@ -1,12 +1,3 @@
-// Server-side vocabulary and helpers derived from the hand-written OpenAPI contract.
-//
-// The cross-package domain shapes (ReviewRunRecord, ReviewRunAdmission, PublicationWork,
-// PublicationStepRecord, ObservedStep, ObservedRun) are owned by
-// `contracts/review-runs-api/v1/openapi.yaml` and re-exported here from
-// `contract-types.generated.ts`. This module keeps only the server-internal bits that are
-// not part of that contract: the small vocabulary unions, the store's create args, and the
-// Execution artifact narrowing helper.
-import type { ExecutionArtifactStorage } from './contracts.js'
 import type {
   ObservedRun,
   ObservedStep,
@@ -17,6 +8,15 @@ import type {
   RunNoticeWork as ContractRunNoticeWork,
   ReviewRunRecord
 } from './contract-types.generated.js'
+// Server-side vocabulary and helpers derived from the hand-written OpenAPI contract.
+//
+// The cross-package domain shapes (ReviewRunRecord, ReviewRunAdmission, PublicationWork,
+// PublicationStepRecord, ObservedStep, ObservedRun) are owned by
+// `contracts/review-runs-api/v1/openapi.yaml` and re-exported here from
+// `contract-types.generated.ts`. This module keeps only the server-internal bits that are
+// not part of that contract: the small vocabulary unions, the store's create args, and the
+// Execution artifact narrowing helper.
+import type { ExecutionArtifactStorage } from './contracts.js'
 
 /** One coordination state transition, as the read endpoint reports it. */
 export type ReviewRunEvent = ContractReviewRunEvent

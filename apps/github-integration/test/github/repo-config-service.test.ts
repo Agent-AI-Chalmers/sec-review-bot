@@ -1,3 +1,4 @@
+import type { Octokit } from 'octokit'
 import { expect, test } from 'vitest'
 
 import {
@@ -6,7 +7,6 @@ import {
   isRepositoryTriggerConfigError,
   RepositoryTriggerConfigError
 } from '../../src/github/repo-config-service.js'
-import type { Octokit } from 'octokit'
 import { fakeGitHub, githubFile, githubJson, type RecordedRequest } from '../github-client.js'
 
 type Content_by_path = Record<string, string | Error>

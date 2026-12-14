@@ -1,8 +1,8 @@
-import React from 'react'
 import { Badge, Code, Group, SimpleGrid, Stack, Text } from '@mantine/core'
+import React from 'react'
 
-import { JsonValueView } from './JsonValueView.js'
 import { DiffView } from './DiffView.js'
+import { JsonValueView } from './JsonValueView.js'
 import { HighlightText, HighlightedMarkdown } from './TrajectoryText.js'
 
 // Only these argument keys are prose. Everything else is data: rendering an

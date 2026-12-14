@@ -1,9 +1,9 @@
-import { expect } from 'vitest'
 // The publication axis stores a copy of its strongest step state, re-derived by every step write.
 // A write path that forgot the re-derivation would leave the copy stale while every edge it
 // recorded still looked legal, so integration tests compare the stored axis with its steps after
 // each test instead of trusting each path to remember.
 import type { Pool } from 'pg'
+import { expect } from 'vitest'
 
 /** Assert that every live publication of these connectors equals the strongest state of its
  * steps: `disconnected`, then `uncertain`, otherwise `publishing`. Concluded and unclaimed axes

@@ -1,8 +1,7 @@
+import { Pool } from 'pg'
 // Fan-out reads used to skip the `initialize()` guard that every other read has, so a
 // coordinator started before initialization would query tables that do not exist yet.
 import { expect, test } from 'vitest'
-
-import { Pool } from 'pg'
 
 import { ReviewRunStore } from '../src/persistence/review-run-store.js'
 

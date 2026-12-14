@@ -1,10 +1,10 @@
 import { readFileSync } from 'node:fs'
 import path from 'node:path'
+
 import { expect, test } from 'vitest'
 
 import generatedArtifacts from '../generated-artifacts.json' with { type: 'json' }
 import { corpusCaseDefinitions } from '../src/corpus.js'
-
 import { REPOSITORY_ROOT as REPO_ROOT } from '../src/paths.js'
 
 test('the generated artifact manifest exactly covers fixture outputs', () => {

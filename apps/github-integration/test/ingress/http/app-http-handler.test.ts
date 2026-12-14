@@ -1,7 +1,8 @@
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { Readable } from 'node:stream'
-import { expect, test } from 'vitest'
+
 import type { App } from 'octokit'
+import { expect, test } from 'vitest'
 
 import { createAppHttpHandler } from '../../../src/ingress/http/app-http-handler.js'
 import { fakeApp as fakeGitHubApp } from '../../github-app-stubs.js'

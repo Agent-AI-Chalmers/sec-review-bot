@@ -1,6 +1,7 @@
-import dotenv from 'dotenv'
 import fs from 'fs'
 import nodePath from 'path'
+
+import dotenv from 'dotenv'
 
 import { integerEnv } from './utils/env.js'
 

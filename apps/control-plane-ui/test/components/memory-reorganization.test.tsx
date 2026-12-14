@@ -1,10 +1,10 @@
-import { userEvent } from 'vitest/browser'
-import React from 'react'
 import { screen } from '@testing-library/react'
+import React from 'react'
 import { expect, test, vi } from 'vitest'
+import { userEvent } from 'vitest/browser'
 
-import { MemoryVersionHistory } from '../../browser/features/memory/MemoryVersionHistory.js'
 import type { MemoryTreeVersion } from '../../browser/features/memory/api-types.generated.js'
+import { MemoryVersionHistory } from '../../browser/features/memory/MemoryVersionHistory.js'
 import { renderComponent } from './render.js'
 
 const trajectoryReference = {

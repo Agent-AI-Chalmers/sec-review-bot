@@ -1,7 +1,6 @@
 import fs from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
-import { expect, beforeEach, beforeAll, test } from 'vitest'
 import { pathToFileURL } from 'node:url'
 
 import {
@@ -11,6 +10,7 @@ import {
   S3Client
 } from '@aws-sdk/client-s3'
 import { mockClient } from 'aws-sdk-client-mock'
+import { expect, beforeEach, beforeAll, test } from 'vitest'
 
 const s3 = mockClient(S3Client)
 

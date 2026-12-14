@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 
-import { gateway, request, runs } from './http.js'
 import { serviceToken, readToken, executionToken } from './credentials.js'
+import { gateway, request, runs } from './http.js'
 import type { Admission } from './review-runs.js'
 
 type Execution = { run_id: string; workflow: string; status: string }

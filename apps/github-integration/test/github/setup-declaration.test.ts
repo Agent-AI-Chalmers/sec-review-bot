@@ -1,5 +1,6 @@
 import { readFileSync, readdirSync } from 'node:fs'
 import path from 'node:path'
+
 import { expect, test } from 'vitest'
 
 import { SetupDeclarationError, parseSetupDeclaration } from '../../src/github/setup-declaration.js'

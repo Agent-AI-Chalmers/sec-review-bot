@@ -1,8 +1,8 @@
+import type { TestChangesPolicy } from '../execution/input.js'
+import type { TrustedDefaultBranch } from '../github/default-branch-service.js'
 // Connector-owned durable input: producers and recovery share the same shape.
 import type { IssueContext } from '../github/issue-service.js'
 import type { PullRequestContext } from '../github/pull-request-service.js'
-import type { TrustedDefaultBranch } from '../github/default-branch-service.js'
-import type { TestChangesPolicy } from '../execution/input.js'
 import { isRecord } from '../utils/error-utils.js'
 import { InvalidPreparationInputError } from './preparation-failure.js'
 

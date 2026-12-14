@@ -1,12 +1,13 @@
-import type React from 'react'
 import { Group, Text, Title } from '@mantine/core'
-import type { Run } from '../api.js'
-import { useMessages } from '../../../shared/i18n.js'
+import type React from 'react'
+
 import { CopyAction } from '../../../shared/CopyAction.js'
-import { ExplainedCode } from './ExplainedCode.js'
+import { useMessages } from '../../../shared/i18n.js'
+import type { Run } from '../api.js'
+import { workflowLabel } from '../format.js'
 import { PlatformMark } from '../PlatformMark.js'
 import { PreparationStatus, ExecutionStatus, PublicationStatus } from '../status.js'
-import { workflowLabel } from '../format.js'
+import { ExplainedCode } from './ExplainedCode.js'
 
 export function RunSummary({ run }: { run: Run }): React.JSX.Element {
   const t = useMessages()

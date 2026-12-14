@@ -7,8 +7,9 @@
 // Parse import and re-export declarations to check direct module dependencies.
 import { readFileSync } from 'node:fs'
 import path from 'node:path'
-import { expect, test } from 'vitest'
+
 import { parseSync } from 'oxc-parser'
+import { expect, test } from 'vitest'
 
 const SRC = path.resolve(import.meta.dirname, '../src')
 const AXIS_STORES = [

@@ -7,14 +7,14 @@
 // while the comment or PR was already on GitHub.
 import { expect, test } from 'vitest'
 
-import { handleIssueReviewRun } from '../../../src/reviews/issues/publish.js'
-import { settleExhaustedStep } from '../../../src/reviews/shared/settle-exhausted-step.js'
-import { EXECUTION_PUBLISH_ERROR_CODES } from '../../../src/execution/publish-error-code.js'
-import type { PublicationStepStore } from '../../../src/review-runs/client.js'
-import type { ReviewRecord } from '../../../src/reviews/review-record.js'
 import { EXECUTION_API_VERSION } from '../../../src/execution/execution-api-version.js'
-import { fakeGitHub, githubJson } from '../../github-client.js'
+import { EXECUTION_PUBLISH_ERROR_CODES } from '../../../src/execution/publish-error-code.js'
 import { setGitHubAppMetadata } from '../../../src/github/github-app-metadata-service.js'
+import type { PublicationStepStore } from '../../../src/review-runs/client.js'
+import { handleIssueReviewRun } from '../../../src/reviews/issues/publish.js'
+import type { ReviewRecord } from '../../../src/reviews/review-record.js'
+import { settleExhaustedStep } from '../../../src/reviews/shared/settle-exhausted-step.js'
+import { fakeGitHub, githubJson } from '../../github-client.js'
 
 // The marker lookup only counts comments authored by this app, so the app identity must be set.
 setGitHubAppMetadata({ id: 1, slug: 'sec-review-bot', name: 'Sec Review Bot' })

@@ -1,3 +1,6 @@
+import { URLSearchParams } from 'node:url'
+
+import Fastify from 'fastify'
 // Smoke-test the HTTP surface that the OpenAPI contract builds.
 //
 // Routes, validation, and security all come from the contract via fastify-openapi-glue, so
@@ -7,9 +10,6 @@
 // deterministic 409 mapping. Without this, a regression that only appears when the server
 // really starts (as with the contract's path resolution) would pass the rest of the suite.
 import { expect, test } from 'vitest'
-import { URLSearchParams } from 'node:url'
-
-import Fastify from 'fastify'
 
 // Each import of a built artifact uses a computed specifier so `tsc` typechecks this file
 // without a prior build: a literal import is unresolvable when `dist/` is absent

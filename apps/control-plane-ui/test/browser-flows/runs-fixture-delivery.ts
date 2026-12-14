@@ -1,5 +1,6 @@
-import type { Page } from '@playwright/test'
 import assert from 'node:assert/strict'
+
+import type { Page } from '@playwright/test'
 
 import { openPublishedRepositoryRun } from './runs-fixture-support.js'
 

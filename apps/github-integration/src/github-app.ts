@@ -1,5 +1,6 @@
-import { Octokit, App } from 'octokit'
 import fs from 'fs'
+
+import { Octokit, App } from 'octokit'
 
 import {
   app_id,

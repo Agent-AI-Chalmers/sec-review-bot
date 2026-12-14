@@ -1,11 +1,14 @@
-import React from 'react'
 import { ActionIcon, Alert, Container, Group, Title, Tooltip } from '@mantine/core'
 import { IconDownload } from '@tabler/icons-react'
+import React from 'react'
 import { useParams } from 'react-router-dom'
 
-import { useMessages } from '../../shared/i18n.js'
 import { isAbortError, throwIfUnauthorized } from '../../shared/api-client.js'
+import { ICON_SIZE } from '../../shared/design.js'
+import { useMessages } from '../../shared/i18n.js'
 import { LoadingState } from '../../shared/StateMessage.js'
+import { TrajectoryContent } from '../trajectory/TrajectoryContent.js'
+import type { TrajectoryTarget } from '../trajectory/TrajectoryViewer.js'
 import type { MemoryTreeVersion } from './api-types.generated.js'
 import { MemoryFilesContent } from './MemoryFilesViewer.js'
 import {
@@ -13,9 +16,6 @@ import {
   MemoryVersionDiffContent,
   MemoryVersionDiffTitle
 } from './MemoryVersionDiff.js'
-import { TrajectoryContent } from '../trajectory/TrajectoryContent.js'
-import type { TrajectoryTarget } from '../trajectory/TrajectoryViewer.js'
-import { ICON_SIZE } from '../../shared/design.js'
 
 function numericVersion(value: string | undefined): number | undefined {
   if (!value || !/^\d+$/.test(value)) {

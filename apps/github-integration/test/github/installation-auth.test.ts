@@ -1,11 +1,10 @@
+import type { Octokit } from 'octokit'
 // Covers the guard around `octokit.auth({ type: 'installation' })`.
 //
 // The SDK types `auth()` as returning `unknown`, so a thrown token field or a non-object result is
 // representable and must not escape as an empty git credential. These cases pin the guard that
 // turns each into a single, explicit error.
 import { expect, test } from 'vitest'
-
-import type { Octokit } from 'octokit'
 
 import { getInstallationAccessToken } from '../../src/github/installation-auth.js'
 import { fakeGitHub, githubJson } from '../github-client.js'

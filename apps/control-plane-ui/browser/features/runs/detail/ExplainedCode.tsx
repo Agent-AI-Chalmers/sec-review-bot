@@ -1,5 +1,6 @@
-import type React from 'react'
 import { Text, Tooltip } from '@mantine/core'
+import type React from 'react'
+
 import { useMessages } from '../../../shared/i18n.js'
 import { failureCodeLabel } from '../format.js'
 

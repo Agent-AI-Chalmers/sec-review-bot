@@ -1,8 +1,8 @@
 import { expect, test } from 'vitest'
 
-import { handleIssueOpenedWithDeps } from '../../../../src/ingress/github/webhooks/issue-opened.js'
 import { setGitHubAppMetadata } from '../../../../src/github/github-app-metadata-service.js'
 import { RepositoryTriggerConfigError } from '../../../../src/github/repo-config-service.js'
+import { handleIssueOpenedWithDeps } from '../../../../src/ingress/github/webhooks/issue-opened.js'
 import { unusedGitHub } from '../../../github-client.js'
 
 function automaticConfig() {

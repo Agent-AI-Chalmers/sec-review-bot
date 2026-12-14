@@ -6,6 +6,10 @@ import type { TestChangesPolicy } from '../execution/input.js'
 import type { TrustedDefaultBranch } from '../github/default-branch-service.js'
 import type { IssueContext } from '../github/issue-service.js'
 import { reviewRunsClient } from '../review-runs/client.js'
+import type {
+  IssueReviewEventType,
+  IssuePreparationInput
+} from '../review-runs/preparation-input.js'
 import { issueReviewPublishContext } from '../review-runs/publish-context.js'
 import {
   prepareIssueReview,
@@ -17,11 +21,6 @@ import {
   type PreparationAdmission,
   type PreparationCommandStore
 } from './preparation-command.js'
-
-import type {
-  IssueReviewEventType,
-  IssuePreparationInput
-} from '../review-runs/preparation-input.js'
 
 interface StartIssueReviewCommandDeps {
   prepare_review: typeof prepareIssueReview

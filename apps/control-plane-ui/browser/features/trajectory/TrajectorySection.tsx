@@ -1,10 +1,11 @@
-import React from 'react'
 import { Button, Collapse, Group, SegmentedControl } from '@mantine/core'
 import { IconChevronDown, IconChevronRight } from '@tabler/icons-react'
-import { useMessages } from '../../shared/i18n.js'
-import { ICON_SIZE } from '../../shared/design.js'
-import { TrajectoryText } from './TrajectoryText.js'
+import React from 'react'
+
 import { CopyAction } from '../../shared/CopyAction.js'
+import { ICON_SIZE } from '../../shared/design.js'
+import { useMessages } from '../../shared/i18n.js'
+import { TrajectoryText } from './TrajectoryText.js'
 
 export function TrajectorySection({
   kind,

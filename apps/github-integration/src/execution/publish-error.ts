@@ -1,8 +1,8 @@
+import { isRecord } from '../utils/error-utils.js'
 import {
   EXECUTION_PUBLISH_ERROR_CODES,
   type ExecutionPublishErrorCode
 } from './publish-error-code.js'
-import { isRecord } from '../utils/error-utils.js'
 
 interface ErrorOptionsWithCause {
   cause?: unknown

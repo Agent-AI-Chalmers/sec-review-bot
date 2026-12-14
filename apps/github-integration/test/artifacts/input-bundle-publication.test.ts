@@ -3,7 +3,7 @@ import fs from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
-import { expect, test } from 'vitest'
+
 import {
   HeadObjectCommand,
   ListObjectsV2Command,
@@ -11,9 +11,11 @@ import {
   S3Client
 } from '@aws-sdk/client-s3'
 import { mockClient } from 'aws-sdk-client-mock'
-import type { InputBundleCandidate } from '../../src/review-runs/review-runs-api.generated.js'
+import { expect, test } from 'vitest'
+
 import type { InputBundlePublicationStore } from '../../src/artifacts/input-bundle-publication.js'
 import type { PublishContext } from '../../src/review-runs/publish-context.js'
+import type { InputBundleCandidate } from '../../src/review-runs/review-runs-api.generated.js'
 
 process.env.SEC_REVIEW_ARTIFACT_STORE = 's3'
 process.env.SEC_REVIEW_ARTIFACT_S3_BUCKET = 'sec-review'

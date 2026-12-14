@@ -1,10 +1,11 @@
 import { TextDecoder } from 'node:util'
-import type { ReviewRecord } from '../review-record.js'
 
-import { publishPullRequestSuggestionReview } from './suggestion-comments.js'
+import type { Octokit } from 'octokit'
+
 import type { PullRequestReviewEvent } from '../../github/comment-service.js'
 import type { PersistedPullRequest } from '../../review-runs/publish-context.js'
-import type { Octokit } from 'octokit'
+import type { ReviewRecord } from '../review-record.js'
+import { publishPullRequestSuggestionReview } from './suggestion-comments.js'
 
 // This file is the pull-request suggestion pipeline.
 // It owns local suggestion artifacts and the policy that decides whether a

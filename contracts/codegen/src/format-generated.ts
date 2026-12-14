@@ -1,5 +1,6 @@
 import { readFile } from 'node:fs/promises'
 import path from 'node:path'
+
 import { format, type FormatConfig } from 'oxfmt'
 
 /** Format a projection using its destination's nearest repository formatter config. */

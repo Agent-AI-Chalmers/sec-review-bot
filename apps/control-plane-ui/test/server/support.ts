@@ -1,7 +1,7 @@
-import { expect } from 'vitest'
 import { zstdCompressSync } from 'node:zlib'
 
 import tar from 'tar-stream'
+import { expect } from 'vitest'
 
 export async function executionArchive(runId: string): Promise<Buffer> {
   const pack = tar.pack()

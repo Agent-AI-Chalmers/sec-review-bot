@@ -1,13 +1,14 @@
-import React from 'react'
 import { Badge, Button, Code, Collapse, Group, Text } from '@mantine/core'
 import { IconArrowDown, IconChevronDown, IconChevronRight, IconTool } from '@tabler/icons-react'
-import { useMessages } from '../../shared/i18n.js'
+import React from 'react'
+
 import { ICON_SIZE } from '../../shared/design.js'
+import { useMessages } from '../../shared/i18n.js'
+import { DiffView } from './DiffView.js'
+import { ToolArguments } from './ToolArguments.js'
 import type { ToolCallView } from './trajectory-model.js'
 import { scrollToTrajectoryElement } from './trajectory-navigation.js'
 import { HighlightText } from './TrajectoryText.js'
-import { DiffView } from './DiffView.js'
-import { ToolArguments } from './ToolArguments.js'
 
 function ToolCall({ call, query }: { call: ToolCallView; query: string }): React.JSX.Element {
   const t = useMessages()

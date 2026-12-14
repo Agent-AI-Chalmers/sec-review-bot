@@ -1,5 +1,6 @@
-import type { Page, BrowserContext, Browser } from '@playwright/test'
 import assert from 'node:assert/strict'
+
+import type { Page, BrowserContext, Browser } from '@playwright/test'
 
 async function readContrast(page: Page) {
   return page.evaluate(() => {

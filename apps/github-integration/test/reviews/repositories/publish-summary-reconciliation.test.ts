@@ -6,11 +6,11 @@
 // the requester is told nothing was published.
 import { expect, test } from 'vitest'
 
-import { handleRepositoryReviewRun } from '../../../src/reviews/repositories/publish.js'
-import { REPOSITORY_SECURITY_SUMMARY_ISSUE_TITLE } from '../../../src/reviews/repositories/renderer.js'
+import { EXECUTION_API_VERSION } from '../../../src/execution/execution-api-version.js'
 import { setGitHubAppMetadata } from '../../../src/github/github-app-metadata-service.js'
 import type { PublicationStepStore } from '../../../src/review-runs/client.js'
-import { EXECUTION_API_VERSION } from '../../../src/execution/execution-api-version.js'
+import { handleRepositoryReviewRun } from '../../../src/reviews/repositories/publish.js'
+import { REPOSITORY_SECURITY_SUMMARY_ISSUE_TITLE } from '../../../src/reviews/repositories/renderer.js'
 import { fakeGitHub, githubJson } from '../../github-client.js'
 
 // The summary comment is recognized by this app's bot, so the app identity must be set.

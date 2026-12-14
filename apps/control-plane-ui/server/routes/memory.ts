@@ -4,8 +4,8 @@ import type { ArtifactStore } from '../artifacts/store.js'
 import { PROXIED_CONTENT_TYPE, sendJson } from '../http.js'
 import type { MemoryCatalogClient } from '../upstream/memory-catalog-client.js'
 import { sendUpstreamFailure, writeUpstreamResult } from '../upstream/relay.js'
-import { createMemoryWriteRoutes } from './memory-writes.js'
 import { createMemoryArtifactRoutes } from './memory-artifacts.js'
+import { createMemoryWriteRoutes } from './memory-writes.js'
 
 function memoryCatalogPath(bffUrl: string): string | null {
   const url = new URL(bffUrl, 'http://control-plane-ui.local')

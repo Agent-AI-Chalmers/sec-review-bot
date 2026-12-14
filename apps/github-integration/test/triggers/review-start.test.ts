@@ -1,29 +1,30 @@
+import { createHash } from 'node:crypto'
 import fs from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
-import { createHash } from 'node:crypto'
 import { pathToFileURL } from 'node:url'
-import { inputBundlePublicationStore } from '../input-bundle-publication-store.js'
+
 // Covers issue and pull-request trigger behavior at the durable admission,
 // preparation-claim, and execution-submission boundaries.
 import { expect, afterAll, test } from 'vitest'
 
+import { EXECUTION_API_VERSION } from '../../src/execution/execution-api-version.js'
+import type { IssueReviewInput, PullRequestReviewInput } from '../../src/execution/input.js'
+import { extractIssueContext } from '../../src/github/issue-service.js'
+import type { IssueContext } from '../../src/github/issue-service.js'
+import type { PullRequestContext } from '../../src/github/pull-request-service.js'
+import { SetupDeclarationError } from '../../src/github/setup-declaration.js'
+import { ReviewRunsSubmissionError } from '../../src/review-runs/client.js'
+import type { ReviewRunAdmission, ReviewRunRecord } from '../../src/review-runs/client.js'
 import {
   parseIssuePreparationInput,
   parsePullRequestPreparationInput
 } from '../../src/review-runs/preparation-input.js'
-import { extractIssueContext } from '../../src/github/issue-service.js'
+import type { PreparedPullRequestReviewRun } from '../../src/reviews/pull-requests/prepare-review.js'
 import { startIssueReviewCommand } from '../../src/triggers/issue-review.js'
 import { startPullRequestReviewCommand } from '../../src/triggers/pull-request-review.js'
-import type { PreparedPullRequestReviewRun } from '../../src/reviews/pull-requests/prepare-review.js'
-import type { IssueContext } from '../../src/github/issue-service.js'
-import type { PullRequestContext } from '../../src/github/pull-request-service.js'
-import { ReviewRunsSubmissionError } from '../../src/review-runs/client.js'
-import { EXECUTION_API_VERSION } from '../../src/execution/execution-api-version.js'
-import { SetupDeclarationError } from '../../src/github/setup-declaration.js'
-import type { IssueReviewInput, PullRequestReviewInput } from '../../src/execution/input.js'
-import type { ReviewRunAdmission, ReviewRunRecord } from '../../src/review-runs/client.js'
 import { unusedGitHub } from '../github-client.js'
+import { inputBundlePublicationStore } from '../input-bundle-publication-store.js'
 
 const bundleRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'trigger-input-'))
 const bundlePath = path.join(bundleRoot, 'bundle.tar.zst')

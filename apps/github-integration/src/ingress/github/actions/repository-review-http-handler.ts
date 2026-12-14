@@ -1,27 +1,28 @@
 import type { IncomingMessage, ServerResponse } from 'http'
 
+import type { App } from 'octokit'
+
 import {
   repository_review_dispatch_max_body_bytes,
   repository_review_dispatch_read_timeout_ms
 } from '../../../config.js'
+import { splitRepoFullName } from '../../../github/repository-service.js'
+import { backgroundPreparations } from '../../../reviews/background-preparations.js'
 import {
   dispatchRepositoryReview,
   RepositoryReviewDispatchValidationError
 } from '../../../triggers/repository-review.js'
-import { splitRepoFullName } from '../../../github/repository-service.js'
+import {
+  normalizeRepositoryReviewDispatchPayload,
+  type RepositoryReviewDispatchPayload
+} from '../../../triggers/repository-review.js'
 import { asErrorMessage } from '../../../utils/error-utils.js'
+import { logError } from '../../../utils/logger.js'
 import {
   authorizeRepositoryReviewDispatchOidc,
   RepositoryReviewOidcError,
   type GitHubActionsOidcVerifier
 } from './oidc-authorizer.js'
-import {
-  normalizeRepositoryReviewDispatchPayload,
-  type RepositoryReviewDispatchPayload
-} from '../../../triggers/repository-review.js'
-import { logError } from '../../../utils/logger.js'
-import type { App } from 'octokit'
-import { backgroundPreparations } from '../../../reviews/background-preparations.js'
 
 interface DispatchContext {
   app: App

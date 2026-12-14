@@ -1,13 +1,13 @@
 import { expect, test } from 'vitest'
 
+import { PublicationClaimLostError } from '../../../src/review-runs/publication-claim.js'
+import type { FileMode } from '../../../src/reviews/file-change.js'
 import {
   buildDraftBranchName,
   createDraftPullRequestFromIssueReviewRecord as createDraftPullRequestWithClaim
 } from '../../../src/reviews/issues/draft-pr.js'
 import { buildSuggestedDraftPrPlanFromReviewRecord } from '../../../src/reviews/issues/renderer.js'
 import type { ReviewRecord } from '../../../src/reviews/review-record.js'
-import type { FileMode } from '../../../src/reviews/file-change.js'
-import { PublicationClaimLostError } from '../../../src/review-runs/publication-claim.js'
 import { fakeGitHub, githubJson } from '../../github-client.js'
 
 type CreateDraftPrParams = Parameters<typeof createDraftPullRequestWithClaim>[0]

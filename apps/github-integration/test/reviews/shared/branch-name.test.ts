@@ -4,6 +4,7 @@
 // result is not a valid git ref, `git.createRef` answers 422 and no draft PR is ever opened, so
 // the interesting cases are the ones git's `check-ref-format` rejects.
 import { execFileSync } from 'node:child_process'
+
 import { expect, test } from 'vitest'
 
 import { sanitizeBranchSegment } from '../../../src/reviews/shared/branch-name.js'

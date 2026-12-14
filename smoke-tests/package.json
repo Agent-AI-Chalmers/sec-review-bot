@@ -2,9 +2,6 @@
   "name": "@sec-review-bot/smoke-tests",
   "private": true,
   "type": "module",
-  "engines": {
-    "node": ">=26.15.0 <27"
-  },
   "scripts": {
     "build": "tsc -p tsconfig.json",
     "typecheck": "tsc --noEmit -p tsconfig.json",
@@ -22,5 +19,8 @@
     "oxlint": "catalog:",
     "oxlint-tsgolint": "catalog:",
     "typescript": "catalog:"
+  },
+  "engines": {
+    "node": ">=26.15.0 <27"
   }
 }

@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict'
 
+import { verifyBff } from './bff.js'
 import { submit, verifyExecutionIdentity, verifyReplay } from './execution.js'
 import { admit, verifyRecovery } from './review-runs.js'
-import { verifyBff } from './bff.js'
 
 function required(value: string | undefined, name: string): string {
   assert.ok(value, `${name} is required`)
