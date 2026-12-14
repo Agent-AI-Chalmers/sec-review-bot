@@ -96,6 +96,14 @@ const AGENT_PHASE_ORDER: Record<string, number> = {
   feedback: 3
 }
 
+// Snapshot equality must be independent of the host locale and Langfuse page order.
+function compareText(left: string | null, right: string | null): number {
+  if (left === right) {
+    return 0
+  }
+  return left === null || (right !== null && left < right) ? -1 : 1
+}
+
 function emptyTokenSums(): Record<TokenField, number> {
   return {
     input_tokens: 0,
@@ -124,6 +132,55 @@ interface ParsedTokenUsage {
   sourceTotalMismatch: boolean
 }
 
+function firstReported(...aliases: unknown[]): number | null {
+  for (const alias of aliases) {
+    const value = tokenValue(alias)
+    if (value !== null) {
+      return value
+    }
+  }
+  return null
+}
+
+function sumReported(...counts: unknown[]): number | null {
+  let sum: number | null = null
+  for (const count of counts) {
+    const value = tokenValue(count)
+    if (value !== null) {
+      sum = (sum ?? 0) + value
+    }
+  }
+  return tokenValue(sum)
+}
+
+function cacheWrites(details: Record<string, unknown>): number | null {
+  const total = firstReported(
+    details.cache_creation_input_tokens,
+    details.input_cache_creation,
+    details.input_cache_write_tokens
+  )
+  // Native Anthropic can report both a total and its breakdown. LangChain
+  // zeroes the total when it supplies separate counts for each lifetime.
+  if (total !== null && total > 0) {
+    return total
+  }
+  return sumReported(
+    total,
+    firstReported(
+      details.cache_creation_ephemeral_5m_input_tokens,
+      details.input_ephemeral_5m_input_tokens,
+      details.input_cache_creation_5m
+    ),
+    firstReported(
+      details.cache_creation_ephemeral_1h_input_tokens,
+      details.input_ephemeral_1h_input_tokens,
+      details.input_cache_creation_1h
+    ),
+    details.input_cache_write_30m_tokens,
+    details.input_cache_write_12h_tokens
+  )
+}
+
 function tokenUsage(observation: LangfuseObservation): ParsedTokenUsage | null {
   const details = observation.usageDetails
   if (details === undefined) {
@@ -132,9 +189,33 @@ function tokenUsage(observation: LangfuseObservation): ParsedTokenUsage | null {
   const ordinaryInput = tokenValue(details.input)
   const ordinaryOutput = tokenValue(details.output)
   const total = tokenValue(details.total)
-  const cacheRead = tokenValue(details.cache_read_input_tokens)
-  const cacheCreation = tokenValue(details.cache_creation_input_tokens)
-  const reasoning = tokenValue(details.reasoning)
+  // Prefer native names when LangChain aliases also appear on the same call.
+  const read = firstReported(
+    details.cache_read_input_tokens,
+    details.input_cache_read,
+    details.input_cached_tokens
+  )
+  const write = cacheWrites(details)
+  const thinking = firstReported(
+    details.reasoning,
+    details.output_reasoning,
+    details.output_reasoning_tokens
+  )
+  let cacheRead = sumReported(
+    read,
+    details.input_flex_cache_read,
+    details.input_priority_cache_read
+  )
+  let cacheCreation = sumReported(
+    write,
+    details.input_flex_cache_creation,
+    details.input_priority_cache_creation
+  )
+  let reasoning = sumReported(
+    thinking,
+    details.output_flex_reasoning,
+    details.output_priority_reasoning
+  )
   if (
     ordinaryInput === null &&
     ordinaryOutput === null &&
@@ -146,15 +227,33 @@ function tokenUsage(observation: LangfuseObservation): ParsedTokenUsage | null {
     return null
   }
 
-  // Langfuse usage details are mutually exclusive billing buckets. The Review Runs
-  // boundary exposes OpenTelemetry-style inclusive input/output totals instead.
+  // The callback leaves Priority in input/output but subtracts Flex. LangChain's
+  // input_flex already includes Flex cache writes and excludes cache reads.
   const inputTokens =
-    ordinaryInput === null ? null : ordinaryInput + (cacheRead ?? 0) + (cacheCreation ?? 0)
-  const outputTokens = ordinaryOutput === null ? null : ordinaryOutput + (reasoning ?? 0)
+    ordinaryInput === null
+      ? null
+      : sumReported(ordinaryInput, read, write, details.input_flex, details.input_flex_cache_read)
+  const outputTokens =
+    ordinaryOutput === null
+      ? null
+      : sumReported(ordinaryOutput, thinking, details.output_flex, details.output_flex_reasoning)
+  // Inclusive tier counters can conflict with their reported subsets. Keep a
+  // valid cache read even if the additional write count cannot fit.
+  if (inputTokens !== null) {
+    if (cacheRead !== null && cacheRead > inputTokens) {
+      cacheRead = null
+    }
+    if (cacheCreation !== null && cacheCreation > inputTokens - (cacheRead ?? 0)) {
+      cacheCreation = null
+    }
+  }
+  if (outputTokens !== null && reasoning !== null && reasoning > outputTokens) {
+    reasoning = null
+  }
   // The total is ours, not the source's: forwarding a disagreeing source total
   // would put a second token vocabulary inside one contract.
   const derivedTotal =
-    inputTokens === null || outputTokens === null ? null : inputTokens + outputTokens
+    inputTokens === null || outputTokens === null ? null : tokenValue(inputTokens + outputTokens)
   const result: TokenUsage = {
     input_tokens: inputTokens,
     output_tokens: outputTokens,
@@ -181,7 +280,7 @@ function completeTotals(
   return Object.fromEntries(
     TOKEN_FIELDS.map((field) => [
       field,
-      callCount > 0 && reported[field] === callCount ? sums[field] : null
+      callCount > 0 && reported[field] === callCount ? tokenValue(sums[field]) : null
     ])
   ) as TokenUsage
 }
@@ -279,32 +378,19 @@ export function aggregateExecutionStatistics(
   const usageCoverage =
     usageReportedCallCount === observedCallCount ? 'complete_for_observed_calls' : 'partial'
   const sortedGroups = [...groups.values()]
-    .sort((left, right) =>
-      [
-        left.caseId ?? '',
-        left.deliveryId ?? '',
-        AGENT_PHASE_ORDER[left.agentPhase ?? ''] ?? 4,
-        left.feedbackRetryIndex ?? -1,
-        left.batchIndex ?? -1,
-        left.chunkId ?? '',
-        left.agentName,
-        left.provider,
-        left.model ?? ''
-      ]
-        .join('\0')
-        .localeCompare(
-          [
-            right.caseId ?? '',
-            right.deliveryId ?? '',
-            AGENT_PHASE_ORDER[right.agentPhase ?? ''] ?? 4,
-            right.feedbackRetryIndex ?? -1,
-            right.batchIndex ?? -1,
-            right.chunkId ?? '',
-            right.agentName,
-            right.provider,
-            right.model ?? ''
-          ].join('\0')
-        )
+    .sort(
+      (left, right) =>
+        compareText(left.caseId, right.caseId) ||
+        compareText(left.deliveryId, right.deliveryId) ||
+        (AGENT_PHASE_ORDER[left.agentPhase ?? ''] ?? 4) -
+          (AGENT_PHASE_ORDER[right.agentPhase ?? ''] ?? 4) ||
+        compareText(left.agentPhase, right.agentPhase) ||
+        (left.feedbackRetryIndex ?? 0) - (right.feedbackRetryIndex ?? 0) ||
+        (left.batchIndex ?? 0) - (right.batchIndex ?? 0) ||
+        compareText(left.chunkId, right.chunkId) ||
+        compareText(left.agentName, right.agentName) ||
+        compareText(left.provider, right.provider) ||
+        compareText(left.model, right.model)
     )
     .map<ExecutionStatisticsGroup>((group) => ({
       agentName: group.agentName,

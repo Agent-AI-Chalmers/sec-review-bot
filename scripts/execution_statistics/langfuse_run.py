@@ -5,19 +5,11 @@ from typing import Any
 
 from langfuse.api.observations.client import ObservationsClient
 from sec_review_agents.runtime.agent_names import REVIEW_AGENT_NAMES
+from sec_review_agents.runtime.token_usage import TOKEN_FIELDS, token_count
 
 ROOT_FIELDS = "basic,metadata"
 GENERATION_FIELDS = "basic,time,metadata,model,usage"
 LANGFUSE_SDK_INSTRUMENTATION_SCOPE = "langfuse-sdk"
-
-TOKEN_FIELDS = (
-    "input_tokens",
-    "output_tokens",
-    "total_tokens",
-    "cache_read_input_tokens",
-    "cache_creation_input_tokens",
-    "reasoning_tokens",
-)
 
 
 @dataclass(frozen=True)
@@ -37,13 +29,17 @@ def _read_pages(
     **filters: Any,
 ) -> list[dict[str, Any]]:
     cursor: str | None = None
+    seen_cursors: set[str] = set()
     items: list[dict[str, Any]] = []
     while True:
         page = observations.get_many(limit=limit, cursor=cursor, **filters)
         items.extend(item.model_dump(by_alias=True) for item in page.data)
         cursor = page.meta.cursor
-        if cursor is None:
+        if cursor is None or cursor == "":
             return items
+        if cursor in seen_cursors:
+            raise RuntimeError("Langfuse observations returned a repeated cursor.")
+        seen_cursors.add(cursor)
 
 
 def _metadata(observation: Mapping[str, Any]) -> Mapping[str, Any]:
@@ -93,14 +89,16 @@ def read_run_observations(
     review_roots = [
         root
         for root in candidate_roots
-        if _metadata(root).get("sec_review_agent") in REVIEW_AGENT_NAMES
+        if _string_value(_metadata(root).get("sec_review_agent")) in REVIEW_AGENT_NAMES
     ]
 
     generations_by_id: dict[str, dict[str, Any]] = {}
-    trace_ids = sorted(
-        trace_id for root in review_roots if (trace_id := _trace_id(root)) is not None
-    )
-    for trace_id in trace_ids:
+    root_agents = {
+        trace_id: _metadata(root)["sec_review_agent"]
+        for root in review_roots
+        if (trace_id := _trace_id(root)) is not None
+    }
+    for trace_id, root_agent in sorted(root_agents.items()):
         for generation in _read_pages(
             observations,
             limit=page_size,
@@ -111,12 +109,16 @@ def read_run_observations(
             observation_id = _observation_id(generation)
             if observation_id is None:
                 continue
+            # As in Review Runs, an explicit agent takes precedence over the trace root.
+            metadata = _metadata(generation)
+            agent = metadata.get("sec_review_agent")
+            if agent is None:
+                generation["metadata"] = {**metadata, "sec_review_agent": root_agent}
+            elif _string_value(agent) not in REVIEW_AGENT_NAMES:
+                continue
             # Production suppresses provider-SDK duplicates before export. A different
             # scope here means that invariant regressed, so the probe must fail loudly.
-            if (
-                _metadata(generation).get("scope.name")
-                != LANGFUSE_SDK_INSTRUMENTATION_SCOPE
-            ):
+            if metadata.get("scope.name") != LANGFUSE_SDK_INSTRUMENTATION_SCOPE:
                 raise RuntimeError(
                     f"Review generation {observation_id} has unexpected instrumentation scope."
                 )
@@ -133,8 +135,43 @@ def _string_value(value: Any) -> str | None:
     return value if isinstance(value, str) and value.strip() else None
 
 
-def _int_value(value: Any) -> int | None:
-    return value if type(value) is int and value >= 0 else None
+def _first_reported(*aliases: Any) -> int | None:
+    for alias in aliases:
+        if (value := token_count(alias)) is not None:
+            return value
+    return None
+
+
+def _sum_reported(*counts: Any) -> int | None:
+    values = [value for count in counts if (value := token_count(count)) is not None]
+    return token_count(sum(values)) if values else None
+
+
+def _cache_writes(raw: Mapping[str, Any]) -> int | None:
+    total = _first_reported(
+        raw.get("cache_creation_input_tokens"),
+        raw.get("input_cache_creation"),
+        raw.get("input_cache_write_tokens"),
+    )
+    # Anthropic can report both the total and its breakdown. LangChain zeroes
+    # the total when it supplies separate counts for each lifetime.
+    if total:
+        return total
+    return _sum_reported(
+        total,
+        _first_reported(
+            raw.get("cache_creation_ephemeral_5m_input_tokens"),
+            raw.get("input_ephemeral_5m_input_tokens"),
+            raw.get("input_cache_creation_5m"),
+        ),
+        _first_reported(
+            raw.get("cache_creation_ephemeral_1h_input_tokens"),
+            raw.get("input_ephemeral_1h_input_tokens"),
+            raw.get("input_cache_creation_1h"),
+        ),
+        raw.get("input_cache_write_30m_tokens"),
+        raw.get("input_cache_write_12h_tokens"),
+    )
 
 
 def _usage_details(observation: Mapping[str, Any]) -> Mapping[str, Any]:
@@ -146,12 +183,32 @@ def _call_usage(
     observation: Mapping[str, Any],
 ) -> tuple[dict[str, int], bool] | None:
     raw = _usage_details(observation)
-    ordinary_input = _int_value(raw.get("input"))
-    ordinary_output = _int_value(raw.get("output"))
-    total = _int_value(raw.get("total"))
-    cache_read = _int_value(raw.get("cache_read_input_tokens"))
-    cache_creation = _int_value(raw.get("cache_creation_input_tokens"))
-    reasoning = _int_value(raw.get("reasoning"))
+    ordinary_input = token_count(raw.get("input"))
+    ordinary_output = token_count(raw.get("output"))
+    total = token_count(raw.get("total"))
+    # Prefer native names when LangChain aliases also appear on the same call.
+    read = _first_reported(
+        raw.get("cache_read_input_tokens"),
+        raw.get("input_cache_read"),
+        raw.get("input_cached_tokens"),
+    )
+    write = _cache_writes(raw)
+    thinking = _first_reported(
+        raw.get("reasoning"),
+        raw.get("output_reasoning"),
+        raw.get("output_reasoning_tokens"),
+    )
+    cache_read = _sum_reported(
+        read, raw.get("input_flex_cache_read"), raw.get("input_priority_cache_read")
+    )
+    cache_creation = _sum_reported(
+        write,
+        raw.get("input_flex_cache_creation"),
+        raw.get("input_priority_cache_creation"),
+    )
+    reasoning = _sum_reported(
+        thinking, raw.get("output_flex_reasoning"), raw.get("output_priority_reasoning")
+    )
     if all(
         value is None
         for value in (
@@ -165,21 +222,46 @@ def _call_usage(
     ):
         return None
 
-    # Langfuse reports ordinary, cache, and reasoning usage as mutually exclusive
-    # billing buckets. Expose inclusive OpenTelemetry-style input/output totals while
-    # retaining the cache and reasoning buckets as subsets for callers that need them.
+    # Priority remains in input/output. Flex is separate, with cache writes
+    # already included in input_flex and reads billed separately.
     input_tokens = (
         None
         if ordinary_input is None
-        else ordinary_input + (cache_read or 0) + (cache_creation or 0)
+        else _sum_reported(
+            ordinary_input,
+            read,
+            write,
+            raw.get("input_flex"),
+            raw.get("input_flex_cache_read"),
+        )
     )
     output_tokens = (
-        None if ordinary_output is None else ordinary_output + (reasoning or 0)
+        None
+        if ordinary_output is None
+        else _sum_reported(
+            ordinary_output,
+            thinking,
+            raw.get("output_flex"),
+            raw.get("output_flex_reasoning"),
+        )
     )
+    if input_tokens is not None:
+        if cache_read is not None and cache_read > input_tokens:
+            cache_read = None
+        if cache_creation is not None and cache_creation > input_tokens - (
+            cache_read or 0
+        ):
+            cache_creation = None
+    if (
+        output_tokens is not None
+        and reasoning is not None
+        and reasoning > output_tokens
+    ):
+        reasoning = None
     # Match Review Runs: the total is derived from the normalized components, so a
     # source total never becomes a second token vocabulary downstream.
     derived_total = (
-        input_tokens + output_tokens
+        token_count(input_tokens + output_tokens)
         if input_tokens is not None and output_tokens is not None
         else None
     )
@@ -221,7 +303,9 @@ def _complete_totals(
     # Match Review Runs: a partial sum is not the total for the observed calls.
     return {
         field: (
-            totals[field] if call_count > 0 and reported[field] == call_count else None
+            token_count(totals[field])
+            if call_count > 0 and reported[field] == call_count
+            else None
         )
         for field in TOKEN_FIELDS
     }

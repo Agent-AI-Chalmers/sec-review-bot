@@ -220,3 +220,26 @@ test('rate limits preserve Retry-After for the coordinator', async (t) => {
     (error: unknown) => error instanceof LangfuseRateLimitError && error.retryAfterMs === 7_000
   )
 })
+
+test('a Langfuse pagination cycle fails the read before fetching the same page twice', async (t) => {
+  const originalFetch = globalThis.fetch
+  t.onTestFinished(() => {
+    globalThis.fetch = originalFetch
+  })
+  const cursors = ['a', 'b', 'a']
+  globalThis.fetch = async () =>
+    Response.json({ data: [], meta: { cursor: cursors.shift() ?? null } })
+  const client = new LangfuseObservationsClient(
+    'https://langfuse.example',
+    'public',
+    'secret',
+    1000
+  )
+  await expect(
+    client.readRun({
+      runId: 'run-1',
+      fromStartTime: '2026-01-01T00:00:00.000Z',
+      toStartTime: '2026-01-01T00:10:00.000Z'
+    })
+  ).rejects.toThrow(/repeated cursor/)
+})

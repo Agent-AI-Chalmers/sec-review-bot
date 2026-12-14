@@ -45,6 +45,64 @@ test('execution details open in a drawer with the token breakdown', async () => 
   expect(within(drawer).getByText('Reasoning 150')).toBeInTheDocument()
 })
 
+test.each([
+  ['repository-discovery', 'Scan stage', { chunk_id: 'chunk-1' }, 'Other work'],
+  ['patch-synthesizer', 'Delivery stage', { delivery_id: 'delivery-1' }, 'Unknown delivery']
+] as const)(
+  'missing IDs do not remove %s calls from expanded totals',
+  async (agent, stage, id, other) => {
+    const user = userEvent.setup()
+    const group = {
+      ...(observedRun as Run).execution_statistics!.groups[0],
+      agent_name: agent,
+      agent_phase: null,
+      token_usage: {
+        cache_read_input_tokens: 800,
+        cache_creation_input_tokens: 52,
+        reasoning_tokens: 75,
+        input_tokens: 2_600,
+        output_tokens: 500,
+        total_tokens: 3_100
+      }
+    }
+    renderComponent(
+      <ExecutionStatistics
+        statistics={{ ...statistics, groups: [{ ...group, ...id }, group] }}
+        workflow="repository-review"
+      />
+    )
+    await user.click(screen.getByRole('button', { name: 'View details' }))
+    const drawer = await screen.findByRole('dialog')
+    await user.click(within(drawer).getByRole('button', { name: new RegExp(stage) }))
+    await user.click(await within(drawer).findByRole('row', { name: new RegExp(agent) }))
+
+    const total = await within(drawer).findByRole('row', { name: /^Total/ })
+    expect(within(total).getByText('5,200')).toBeInTheDocument()
+    expect(within(total).getByText('1,000')).toBeInTheDocument()
+    expect(within(drawer).getByRole('cell', { name: other })).toBeVisible()
+  }
+)
+
+test('distinct provider and model pairs expand independently even when names contain colons', async () => {
+  const user = userEvent.setup()
+  const group = (observedRun as Run).execution_statistics!.groups[0]
+  const groups = [
+    { ...group, provider: 'local', model: 'team:model' },
+    { ...group, provider: 'local:team', model: 'model' }
+  ]
+  renderComponent(
+    <ExecutionStatistics statistics={{ ...statistics, groups }} workflow="repository-review" />
+  )
+  await user.click(screen.getByRole('button', { name: 'View details' }))
+  const drawer = await screen.findByRole('dialog')
+  await user.click(within(drawer).getByRole('button', { name: /Scan stage/ }))
+  const rows = await within(drawer).findAllByRole('row', { name: /repository-triager/ })
+  expect(rows).toHaveLength(2)
+  await user.click(rows[0])
+  expect(rows[0]).toHaveAttribute('aria-expanded', 'true')
+  expect(rows[1]).toHaveAttribute('aria-expanded', 'false')
+})
+
 test('empty and partial snapshots expose only their applicable states', () => {
   const empty: NonNullable<Run['execution_statistics']> = {
     ...statistics,

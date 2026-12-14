@@ -118,10 +118,8 @@ function phaseSections(
   t: ReturnType<typeof useMessages>
 ): UsageSection[] {
   return [
-    ...Map.groupBy(
-      groups,
-      (group) =>
-        `${group.agent_phase ?? 'unknown'}:${group.feedback_retry_index ?? -1}:${group.batch_index ?? -1}`
+    ...Map.groupBy(groups, (group) =>
+      JSON.stringify([group.agent_phase, group.feedback_retry_index, group.batch_index])
     )
   ].map(([key, phaseGroups]) => ({
     key,
@@ -146,7 +144,7 @@ function groupTokenCount(groups: StatisticsGroup[]): number | null {
 }
 
 function agentGroupKey(group: StatisticsGroup) {
-  return [group.agent_name, group.provider, group.model ?? ''].join(':')
+  return JSON.stringify([group.agent_name, group.provider, group.model])
 }
 
 function summedUsage(groups: StatisticsGroup[]): Usage {
@@ -173,22 +171,21 @@ function summedUsage(groups: StatisticsGroup[]): Usage {
 
 function summarizeAgents(
   groups: StatisticsGroup[],
+  unclassifiedLabel: string,
   breakdownLabelFor: (group: StatisticsGroup) => string | null
 ): AgentSummary {
   const grouped = Map.groupBy(groups, agentGroupKey)
   const breakdownSections = (agentGroups: StatisticsGroup[]): UsageSection[] => {
-    const labeled = agentGroups.flatMap((group) => {
-      const label = breakdownLabelFor(group)
-      return label === null ? [] : [{ label, group }]
-    })
-    return Map.groupBy(labeled, (entry) => entry.label)
-      .entries()
-      .map(([label, entries]) => ({
-        key: label,
-        label,
-        groups: entries.map((entry) => entry.group)
-      }))
-      .toArray()
+    const byLabel = Map.groupBy(agentGroups, breakdownLabelFor)
+    // Without any labels the row already shows the aggregate usage directly.
+    if (byLabel.size === 1 && byLabel.has(null)) {
+      return []
+    }
+    return [...byLabel].map(([label, entries]) => ({
+      key: JSON.stringify(label),
+      label: label ?? unclassifiedLabel,
+      groups: entries
+    }))
   }
   return {
     groups: [...grouped.values()].map((agentGroups) => {
@@ -337,14 +334,16 @@ function StatisticsTable({
           </Table.Thead>
           <Table.Tbody>
             {section.groups.map((group) => {
-              const key = [
+              const key = JSON.stringify([
                 section.key,
                 group.agent_name,
-                group.batch_index ?? '',
-                group.chunk_id ?? '',
+                group.case_id,
+                group.delivery_id,
+                group.batch_index,
+                group.chunk_id,
                 group.provider,
-                group.model ?? ''
-              ].join(':')
+                group.model
+              ])
               const expanded = expandedGroups.has(key)
               const groupBreakdown = breakdowns?.get(agentGroupKey(group)) ?? []
               return (
@@ -455,15 +454,19 @@ function RepositoryBreakdown({
       deliveryStageGroups.push(group)
     }
   }
-  const scanSummary = summarizeAgents(scanGroups, (group) =>
+  const scanSummary = summarizeAgents(scanGroups, t('statisticsUnclassified'), (group) =>
     group.agent_name === 'repository-triager' ? phaseLabel(group, t) : group.chunk_id
   )
-  const deliverySummary = summarizeAgents(deliveryStageGroups, (group) => {
-    if (group.agent_name === 'repository-delivery-planner') {
-      return phaseLabel(group, t)
+  const deliverySummary = summarizeAgents(
+    deliveryStageGroups,
+    t('statisticsUnknownDelivery'),
+    (group) => {
+      if (group.agent_name === 'repository-delivery-planner') {
+        return phaseLabel(group, t)
+      }
+      return group.delivery_id
     }
-    return group.delivery_id
-  })
+  )
 
   return (
     <Accordion
