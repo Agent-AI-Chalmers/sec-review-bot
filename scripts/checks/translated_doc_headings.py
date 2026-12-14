@@ -17,11 +17,12 @@ from collections import Counter
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from scripts.checks.markdown_utils import Fence
+from scripts.checks.markdown_utils import MARKDOWN
 
-HEADING_RE = re.compile(r"^ {0,3}(#{1,6})\s+(.+?)\s*$")
 SHELL_LANGUAGES = {"bash", "sh", "shell", "zsh"}
-FACT_MARKER_RE = re.compile(r"\s*(doc-(?:default|time-sensitive):.*?)\s*", re.DOTALL)
+FACT_MARKER_RE = re.compile(
+    r"<!--\s*(doc-(?:default|time-sensitive):.*?)\s*-->\s*", re.DOTALL
+)
 NUMBERED_HEADING_RE = re.compile(r"^(\d+(?:\.\d+)*)\.\s+")
 
 
@@ -164,105 +165,66 @@ def _collect_shell_example(section: Section, code: str, path: Path, start: int) 
             section.shell_tokens.extend(tokens)
 
 
-def _count_content_block(section: Section, line: str, paragraph: bool) -> bool:
-    """Update advisory block counts for a nonempty line and return paragraph state.
-
-    The caller handles headings, comments, and code before passing prose here.
-    Translation disclaimers leave both counts and paragraph state unchanged.
-    """
-    stripped = line.strip()
-    # The standard translation disclaimer has no English counterpart.
-    if stripped.startswith("本文为 ") and "的中文译文" in stripped:
-        return paragraph
-    if re.match(r"^\s*([-+*]|\d+[.)])\s+", line):
-        section.blocks["list item"] += 1
-        paragraph = True
-    elif stripped.startswith("|") and stripped.endswith("|"):
-        if not re.fullmatch(r"[| :\-]+", stripped):
-            section.blocks["table row"] += 1
-        paragraph = False
-    elif re.fullmatch(r"(?:\*\s*){3,}|(?:-\s*){3,}|(?:_\s*){3,}", stripped):
-        paragraph = False
-    elif stripped.startswith(">"):
-        if not paragraph:
-            section.blocks["blockquote paragraph"] += 1
-        paragraph = bool(stripped.lstrip("> "))
-    elif not paragraph:
-        section.blocks["paragraph"] += 1
-        paragraph = True
-    return paragraph
-
-
 def sections(path: Path) -> list[Section]:
-    """Extract a preamble and ATX heading sections using a limited Markdown scan.
-
-    Fences and HTML comments shield embedded headings and markers; indented code
-    is skipped. Shell parse errors and unclosed fences are recorded per section.
-    Content block counts are approximate and only support advisory diagnostics.
-    """
+    """Group markers, examples, and advisory block counts by top-level heading."""
+    text = path.read_text(encoding="utf-8")
+    # Count only Markdown line endings. Terminate the last line so the parser
+    # includes it even when it contains only spaces or tabs.
+    if not text.endswith("\n"):
+        text += "\n"
+    line_count = text.count("\n")
+    tokens = MARKDOWN.parse(text)
     result = [Section()]
-    fence = Fence()
-    start = 0
-    shell = False
-    body: list[str] = []
-    comment: list[str] | None = None
-    paragraph = False
-    for line_number, line in enumerate(
-        path.read_text(encoding="utf-8").splitlines(), 1
-    ):
+    parents: list[str] = []
+    for index, token in enumerate(tokens):
         section = result[-1]
-        stripped = line.strip()
-        if not stripped:
-            paragraph = False
-        if comment is None:
-            was_open = bool(fence.delimiter)
-            fenced = fence.consume(line)
-            if was_open and not fence.delimiter:
-                if not fenced:
-                    section.errors.append(f"{path}:{start}: unclosed code fence")
-                elif shell:
-                    _collect_shell_example(section, "\n".join(body), path, start)
-            if fenced:
-                if not was_open:
-                    start = line_number
-                    shell = fence.info.partition(" ")[0].lower() in SHELL_LANGUAGES
-                    if not shell:
-                        section.blocks["example"] += 1
-                    paragraph = False
-                    body = []
-                elif fence.delimiter and shell:
-                    body.append(line)
-                continue
-            if line.startswith(("    ", "\t")):
-                continue
-        if comment is not None or stripped.startswith("<!--"):
-            if comment is None:
-                comment = [stripped.removeprefix("<!--")]
-            else:
-                comment.append(line)
-            if "-->" in line:
-                content = "\n".join(comment).split("-->", 1)[0]
-                marker = FACT_MARKER_RE.fullmatch(content)
-                if marker:
-                    section.markers.append(" ".join(marker[1].split()))
-                comment = None
-            continue
-        heading = HEADING_RE.match(line)
-        if heading:
-            paragraph = False
-            marker, text = heading.groups()
-            number = NUMBERED_HEADING_RE.match(text)
-            result.append(
-                Section(
-                    heading=Heading(
-                        line_number, len(marker), number[1] if number else None, text
-                    )
-                )
+        if token.type == "heading_open" and not parents:
+            assert token.map is not None
+            title = tokens[index + 1].content
+            number = NUMBERED_HEADING_RE.match(title)
+            heading = Heading(
+                token.map[0] + 1,
+                int(token.tag[1]),
+                number[1] if number else None,
+                title,
             )
-        elif stripped:
-            paragraph = _count_content_block(section, line, paragraph)
-    if fence.delimiter:
-        result[-1].errors.append(f"{path}:{start}: unclosed code fence")
+            result.append(Section(heading=heading))
+        elif token.type == "html_block":
+            if marker := FACT_MARKER_RE.fullmatch(token.content):
+                section.markers.append(" ".join(marker[1].split()))
+        elif token.type == "fence":
+            assert token.map is not None
+            start, end = token.map
+            # CommonMark implicitly closes a fence at EOF or at the end of a
+            # container. Only the former is a documentation error here.
+            if end == line_count and end - start == token.content.count("\n") + 1:
+                section.errors.append(f"{path}:{start + 1}: unclosed code fence")
+            info = token.info.split(maxsplit=1)
+            if info and info[0].lower() in SHELL_LANGUAGES:
+                # The newline before the closing fence cannot continue a command.
+                code = token.content.removesuffix("\n")
+                _collect_shell_example(section, code, path, start + 1)
+            else:
+                section.blocks["example"] += 1
+        elif token.type == "list_item_open":
+            section.blocks["list item"] += 1
+        elif token.type == "tr_open":
+            section.blocks["table row"] += 1
+        elif token.type == "paragraph_open" and "list_item_open" not in parents:
+            content = tokens[index + 1].content
+            # The standard translation disclaimer has no English counterpart.
+            if not (content.startswith("本文为 ") and "的中文译文" in content):
+                kind = (
+                    "blockquote paragraph"
+                    if "blockquote_open" in parents
+                    else "paragraph"
+                )
+                section.blocks[kind] += 1
+
+        if token.nesting == 1:
+            parents.append(token.type)
+        elif token.nesting == -1:
+            parents.pop()
     return result
 
 

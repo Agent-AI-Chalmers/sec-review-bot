@@ -7,67 +7,34 @@ relative links after documentation moves such as `docs/contracts` -> `contracts`
 """
 
 import argparse
-import re
 import sys
 from pathlib import Path
-from urllib.parse import unquote, urlparse
+from urllib.parse import unquote, urlsplit
 
-from scripts.checks.markdown_utils import iter_markdown_files, markdown_lines
-
-INLINE_LINK_RE = re.compile(r"!?\[[^\]]*]\(\s*")
-LINK_END_RE = re.compile(r"""(?:\s+(?:"[^"]*"|'[^']*'|\([^)]*\)))?\s*\)""")
-REFERENCE_DEF_RE = re.compile(
-    r"^ {0,3}\[[^\]]+]:\s+(?:<([^<>\n]+)>|(\S+))", re.MULTILINE
-)
+from scripts.checks.markdown_utils import MARKDOWN, iter_markdown_files
 
 
 def local_target(link: str) -> str | None:
-    parsed = urlparse(link)
-    if parsed.scheme or parsed.netloc:
-        return None
-    if link.startswith(("#", "mailto:")):
+    parsed = urlsplit(link)
+    if parsed.scheme or parsed.netloc or not parsed.path:
         return None
     return unquote(parsed.path)
 
 
-def inline_destination(body: str, start: int) -> str | None:
-    """A closing parenthesis can belong to the path or to the surrounding link."""
-    if body.startswith("<", start):
-        end = body.find(">", start + 1)
-        if end < 0 or "\n" in body[start:end]:
-            return None
-        target = body[start + 1 : end]
-        end += 1
-    else:
-        end = start
-        depth = 0
-        while end < len(body) and not body[end].isspace():
-            if body[end] == "\\" and end + 1 < len(body) and body[end + 1] in "()\\":
-                end += 2
-                continue
-            if body[end] == "(":
-                depth += 1
-            elif body[end] == ")":
-                if not depth:
-                    break
-                depth -= 1
-            end += 1
-        if depth:
-            return None
-        target = body[start:end]
-    if target and LINK_END_RE.match(body, end):
-        return re.sub(r"\\([()\\])", r"\1", target)
-    return None
-
-
 def markdown_links(markdown: str) -> list[str]:
-    body = "\n".join(markdown_lines(markdown))
-    links = [
-        target
-        for match in INLINE_LINK_RE.finditer(body)
-        if (target := inline_destination(body, match.end()))
-    ]
-    links.extend(match[1] or match[2] for match in REFERENCE_DEF_RE.finditer(body))
+    """Check reference destinations once, including unused definitions."""
+    links: list[str] = []
+    for token in MARKDOWN.parse(markdown):
+        if token.type == "definition":
+            links.append(token.meta["url"])
+        elif token.type == "inline":
+            for child in token.children or ():
+                if "label" in child.meta:
+                    continue
+                if child.type == "link_open":
+                    links.append(str(child.attrs["href"]))
+                elif child.type == "image":
+                    links.append(str(child.attrs["src"]))
     return links
 
 
@@ -80,15 +47,14 @@ def missing_links(root: Path) -> list[str]:
             if target is None:
                 continue
             target_path = (markdown_file.parent / target).resolve()
-            try:
-                target_path.relative_to(root)
-            except ValueError:
-                failures.append(
-                    f"{markdown_file.relative_to(root)} -> {link} escapes repository"
-                )
+            inside = target_path.is_relative_to(root)
+            if inside and target_path.exists():
                 continue
-            if not target_path.exists():
-                failures.append(f"{markdown_file.relative_to(root)} -> {link}")
+            display = MARKDOWN.normalizeLinkText(link)
+            message = f"{markdown_file.relative_to(root)} -> {display}"
+            if not inside:
+                message += " escapes repository"
+            failures.append(message)
     return failures
 
 

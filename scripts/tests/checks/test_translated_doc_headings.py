@@ -54,6 +54,22 @@ def test_shorter_embedded_fence_does_not_close_a_longer_fence(tmp_path):
     )
 
 
+@pytest.mark.parametrize(
+    "body",
+    [
+        "Before\u2028the fence\n\n~~~text\nexample\n",
+        "Before\n\n~~~text\ninside\fexample\n",
+        "Before\r\n\r\n~~~text\r\nexample",
+        "Before\n\n~~~text\nexample\n \t",
+    ],
+)
+def test_unclosed_fences_use_markdown_line_boundaries(tmp_path, body):
+    closed = body.removesuffix("\n") + "\n~~~"
+    assert not check_pair(tmp_path, closed, closed)
+    [error] = check_pair(tmp_path, closed, body)
+    assert "README.zh.md:3: unclosed code fence" in error
+
+
 def test_inline_backticks_and_indented_closing_examples_are_not_fences(tmp_path):
     assert not check_pair(
         tmp_path,
@@ -66,19 +82,36 @@ def test_heading_level_changes_with_up_to_three_leading_spaces_are_reported(tmp_
     assert check_pair(tmp_path, "   # One\n", "   ## 一\n")
 
 
+def test_underlined_and_atx_headings_are_compared_by_level(tmp_path):
+    assert not check_pair(tmp_path, "Guide\n=====\n", "# 指南\n")
+    assert check_pair(tmp_path, "Guide\n=====\n", "指南\n----\n")
+
+
 @pytest.mark.parametrize(
     "example",
     [
         "- Step\n\n    ```sh\n    tool --mode old\n    ```\n",
         "- ~~~bash\n  tool --mode old\n  ~~~\n",
+        "> ~~~bash\n> tool --mode old\n> ~~~\n",
         '```shell title="example"\ntool --mode old\n```\n',
     ],
 )
-def test_shell_commands_in_lists_and_annotated_examples_are_checked(tmp_path, example):
-    assert not check_pair(tmp_path, example, example)
+def test_shell_commands_in_formatted_examples_are_checked(tmp_path, example):
+    assert not check_pair(tmp_path, example, "~~~bash\ntool --mode old\n~~~\n")
     failures = check_pair(tmp_path, example, example.replace("old", "new"))
     assert len(failures) == 1
     assert "shell examples differ" in failures[0]
+
+
+def test_dedent_can_end_a_list_fence_and_open_a_new_shell_example(tmp_path):
+    example = "- ~~~text\n  example\n~~~bash\necho old\n~~~\n"
+    assert not check_pair(tmp_path, example, example)
+    [difference] = check_pair(tmp_path, example, example.replace("old", "new"))
+    assert "shell examples differ" in difference
+
+    unclosed = example.removesuffix("~~~\n")
+    errors = check_pair(tmp_path, unclosed, unclosed)
+    assert any("README.md:3: unclosed code fence" in error for error in errors)
 
 
 @pytest.mark.parametrize(
@@ -159,6 +192,7 @@ def test_headings_and_markers_inside_ordinary_html_comments_are_ignored(tmp_path
     [
         "# Example\n```bash\nunterminated\n",
         "# Example\n```bash\ntool 'unterminated\n```\n",
+        "# Example\n```bash\ntool \\\n```\n",
     ],
 )
 def test_invalid_examples_are_reported_instead_of_silently_omitted(tmp_path, example):

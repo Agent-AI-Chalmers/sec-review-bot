@@ -29,6 +29,7 @@ dependencies = [
 ]
 
 [dependency-groups]
+docs = ["markdown-it-py>=4.3.0", "mdit-py-plugins>=0.7.0"]
 test = [
   "httpx2>=2.18.1",
   "mcp>=2.3.0,<3",
@@ -45,7 +46,12 @@ typecheck = [
   "types-PyYAML>=6.0.12.20261206",
   "types-jsonschema>=4.26.0.20261006"
 ]
-dev = [{ include-group = "test" }, { include-group = "lint" }, { include-group = "typecheck" }]
+dev = [
+  { include-group = "docs" },
+  { include-group = "test" },
+  { include-group = "lint" },
+  { include-group = "typecheck" }
+]
 
 [project.scripts]
 sec-review-execution-worker = "sec_review_agents.entrypoints.execution_worker.main:main"

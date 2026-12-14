@@ -19,7 +19,7 @@ Repository-wide checks live in `checks/` and run as modules from the repository 
 
 ## Check Entrypoints
 
-Run the check scripts from the repository root. They can be rerun safely:
+Activate the [agents development environment](../agents/README.md#install-and-activate-the-environment), then run these checks from the repository root.
 
 ```bash
 # Check local Markdown links.

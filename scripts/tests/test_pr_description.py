@@ -1,14 +1,14 @@
 """Keep PR metadata checks focused on a useful summary, not CI duplication."""
 
 import runpy
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
-from scripts.checks.markdown_links import markdown_links
 
-_VALIDATOR = runpy.run_path(
-    str(Path(__file__).resolve().parents[2] / ".github/ci/validate-pr-description.py")
-)["validate_pull_request_description"]
+_SCRIPT = Path(__file__).resolve().parents[2] / ".github/ci/validate-pr-description.py"
+_VALIDATOR = runpy.run_path(str(_SCRIPT))["validate_pull_request_description"]
 
 
 _BODY = """## Summary
@@ -66,17 +66,23 @@ def test_literal_comment_delimiters_in_inline_code_leave_later_sections_visible(
 
 
 @pytest.mark.parametrize("example", ["    <!--", "\t<!--", r"\<!--", "Render <!--"])
-def test_literal_openers_leave_links_and_required_sections_visible(example):
-    text = f"{example}\n\n[guide](guide.md)"
-    _VALIDATOR(_BODY.replace("Reject invalid credentials.", text))
-    assert markdown_links(text) == ["guide.md"]
+def test_literal_openers_leave_required_sections_visible(example):
+    _VALIDATOR(_BODY.replace("Reject invalid credentials.", example))
 
 
 def test_unclosed_comment_reports_its_start_instead_of_a_missing_section():
     body = _BODY.replace("Reject invalid credentials.", "<!-- incomplete")
     with pytest.raises(ValueError, match="Unclosed HTML comment.*line 3"):
         _VALIDATOR(body)
-    assert not markdown_links(body + "\n[hidden](hidden.md)")
+
+
+def test_description_cli_runs_without_site_packages(tmp_path):
+    """The hosted runner checks PR metadata before installing project dependencies."""
+    path = tmp_path / "pr.md"
+    path.write_text(_BODY)
+    subprocess.run(
+        [sys.executable, "-I", "-S", _SCRIPT, path], cwd=tmp_path, check=True
+    )
 
 
 def test_checkboxes_cannot_span_lines_or_be_indented_code():

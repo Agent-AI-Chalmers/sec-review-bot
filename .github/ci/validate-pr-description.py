@@ -1,13 +1,9 @@
 import os
 import re
 import sys
+from collections.abc import Iterator
+from dataclasses import dataclass
 from pathlib import Path
-
-if __name__ == "__main__":
-    # Direct invocation from .github/ci needs the checkout root for scripts.checks.
-    sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
-
-from scripts.checks.markdown_utils import markdown_lines
 
 REQUIRED_SECTIONS = ("Summary", "Compatibility")
 COMPATIBILITY_CLASSIFICATIONS = (
@@ -19,12 +15,107 @@ OPTION_PATTERN = re.compile(
     r"^ {0,3}[-*][ \t]+\[([ xX])\][ \t]+(.+?)[ \t]*\.?[ \t]*$", re.MULTILINE
 )
 
+FENCE_RE = re.compile(r"^ {0,3}(`{3,}(?=[^`]*$)|~{3,})")
+LIST_PREFIX = re.compile(r"^ {0,3}(?:[-+*]|\d+[.)]) {1,4}(?! )")
+QUOTE_PREFIX = re.compile(r" {0,3}>[ \t]?")
+BLOCK_COMMENT = re.compile(r"^ {0,3}<!--")
+ATX_HEADING = re.compile(r"^ {0,3}#{1,6}(?:\s|$)")
+INLINE_MARKUP = re.compile(r"\\.|(?<!`)(`+)(?!`).*?(?<!`)\1(?!`)|<!--.*?-->", re.DOTALL)
+
+
+@dataclass
+class Fence:
+    delimiter: str = ""
+    indent: int = 0
+    quote_depth: int = 0
+
+    def consume(self, line: str) -> bool:
+        """Measure indentation inside the current quote and list item."""
+        depth = offset = 0
+        while prefix := QUOTE_PREFIX.match(line, offset):
+            # An extra '>' is literal code unless the line left the list item.
+            if (
+                self.delimiter
+                and depth == self.quote_depth
+                and line.startswith(" " * self.indent, offset)
+            ):
+                break
+            offset = prefix.end()
+            depth += 1
+        line = line[offset:].expandtabs(4)
+        if depth != self.quote_depth or (
+            line.strip() and not line.startswith(" " * self.indent)
+        ):
+            self.quote_depth = depth
+            self.indent = 0
+            self.delimiter = ""
+        content = line[self.indent :]
+        if self.delimiter:
+            if re.fullmatch(
+                r" {0,3}" + self.delimiter + self.delimiter[0] + r"* *", content
+            ):
+                self.delimiter = ""
+            return True
+        if item := LIST_PREFIX.match(content):
+            self.indent += item.end()
+            content = content[item.end() :]
+        if match := FENCE_RE.match(content):
+            self.delimiter = match[1]
+            return True
+        return False
+
+
+def _visible_inline(match: re.Match[str]) -> str:
+    if match[0].startswith("\\"):
+        return match[0]
+    # Code counts as content in a PR summary, but its examples are not markup.
+    return "`…`" if match[1] else " "
+
+
+def visible_lines(markdown: str) -> Iterator[str]:
+    """Ignore template comments and example markup without installing dependencies."""
+    fence = Fence()
+    comment_line = None
+    paragraph: list[str] = []
+
+    def flush_paragraph() -> Iterator[str]:
+        if paragraph:
+            text = "\n".join(paragraph)
+            paragraph.clear()
+            yield from INLINE_MARKUP.sub(_visible_inline, text).splitlines()
+
+    for number, line in enumerate(markdown.splitlines(), 1):
+        if comment_line is None:
+            if fence.consume(line):
+                yield from flush_paragraph()
+                continue
+            # Only a block opener can hide subsequent paragraphs without a closer.
+            if BLOCK_COMMENT.match(line):
+                yield from flush_paragraph()
+                comment_line = number
+        if comment_line is not None:
+            _, end, line = line.partition("-->")
+            if not end:
+                continue
+            comment_line = None
+        # A code span can cross a soft line break, but never another block.
+        if not line.strip() or ATX_HEADING.match(line):
+            yield from flush_paragraph()
+            yield INLINE_MARKUP.sub(_visible_inline, line)
+        else:
+            if LIST_PREFIX.match(line):
+                yield from flush_paragraph()
+            paragraph.append(line)
+    yield from flush_paragraph()
+    if comment_line is not None:
+        raise ValueError(f"Unclosed HTML comment starting on line {comment_line}.")
+
 
 def required_sections(body: str) -> dict[str, list[str]]:
     sections: dict[str, list[str]] = {}
     current_section: str | None = None
 
-    for line in markdown_lines(body, require_closed_comments=True):
+    for line in visible_lines(body):
         heading = re.fullmatch(r"##\s+(.+?)\s*", line)
         if heading:
             current_section = heading.group(1)

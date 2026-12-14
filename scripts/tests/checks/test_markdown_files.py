@@ -1,24 +1,32 @@
 import subprocess
+from pathlib import Path
+from textwrap import dedent
 
+import pytest
 from scripts.checks.markdown_links import markdown_links, missing_links
 from scripts.checks.markdown_utils import iter_markdown_files
-from scripts.checks.markdown_wrapping import scannable_line_mask
+from scripts.checks.markdown_wrapping import Finding, wrapping_findings
 from scripts.checks.translated_doc_headings import translated_doc_paths
 
 
-def test_markdown_scans_preserve_git_paths_without_unquoting_by_hand(tmp_path):
+@pytest.fixture
+def repo(tmp_path):
     subprocess.run(["git", "init", "-q"], cwd=tmp_path, check=True)
-    tracked = tmp_path / "项目\r简介.zh.md"
-    draft = tmp_path / "draft\nnotes.md"
+    return tmp_path
+
+
+def test_markdown_scans_preserve_git_paths_without_unquoting_by_hand(repo):
+    tracked = repo / "项目\r简介.zh.md"
+    draft = repo / "draft\nnotes.md"
     tracked.touch()
     draft.touch()
-    subprocess.run(["git", "add", tracked.name], cwd=tmp_path, check=True)
+    subprocess.run(["git", "add", tracked.name], cwd=repo, check=True)
 
-    assert iter_markdown_files(tmp_path) == sorted([tracked, draft])
-    assert translated_doc_paths(tmp_path) == [tracked]
+    assert iter_markdown_files(repo) == sorted([tracked, draft])
+    assert translated_doc_paths(repo) == [tracked]
 
 
-def test_link_and_wrapping_checks_respect_the_opening_fence():
+def test_link_and_wrapping_checks_respect_the_opening_fence(repo):
     lines = [
         "~~~~markdown",
         "```",
@@ -26,27 +34,63 @@ def test_link_and_wrapping_checks_respect_the_opening_fence():
         "~~~",
         "[example]: missing.md",
         "~~~~~",
-        "[guide](guide.md)",
+        "[guide](guide.md) continues",
+        "here.",
     ]
-    assert markdown_links("\n".join(lines)) == ["guide.md"]
-    assert scannable_line_mask(lines) == [False] * 6 + [True]
+    body = "\n".join(lines)
+    assert markdown_links(body) == ["guide.md"]
+    (repo / "README.md").write_text(body)
+    assert wrapping_findings(repo, min_width=1, min_lines=2) == [
+        Finding(Path("README.md"), 7, "[guide](guide.md) continues here.")
+    ]
 
 
 def test_inline_code_at_start_of_line_does_not_hide_subsequent_links():
     assert markdown_links("```sample```\n[guide](guide.md)") == ["guide.md"]
 
 
+def test_quoted_fences_hide_only_their_own_examples():
+    body = dedent("""\
+        > [intro](intro.md)
+        > ~~~md
+        > > ~~~
+        > [example](fake.md)
+        > ~~~
+        > [guide](guide.md)
+        > > ~~~md
+        > > [nested](nested.md)
+        > [back](back.md)
+        [outside](outside.md)
+        """)
+    assert markdown_links(body) == ["intro.md", "guide.md", "back.md", "outside.md"]
+
+
+def test_leaving_a_list_fence_can_open_a_quoted_fence_on_the_same_line():
+    body = dedent("""\
+        - ~~~text
+          > ~~~
+          [literal](in-list.md)
+        > ~~~md
+        > [example](in-quote.md)
+        > ~~~
+        [outside](outside.md)
+        """)
+    assert markdown_links(body) == ["outside.md"]
+
+
 def test_comment_examples_do_not_create_links_or_change_the_next_fence():
-    example = """[one](one.md) <!-- [hidden](bad.md) --> [two](two.md)
-<!--
-```md
-[example]: also-bad.md
--->
-[three](three.md)
-```text
-<!--
-```
-`<!--` [four](four.md)"""
+    example = dedent("""\
+        [one](one.md) <!-- [hidden](bad.md) --> [two](two.md)
+        <!--
+        ```md
+        [example]: also-bad.md
+        -->
+        [three](three.md)
+        ```text
+        <!--
+        ```
+        `<!--` [four](four.md)
+        """)
     assert markdown_links(example) == ["one.md", "two.md", "three.md", "four.md"]
 
 
@@ -65,9 +109,6 @@ def test_fence_indent_is_relative_to_list_content():
         "[visible](two.md)",
     ]
     assert markdown_links("\n".join(lines)) == ["one.md", "two.md"]
-    mask = scannable_line_mask(lines)
-    assert mask[2] and mask[-1]
-    assert mask[6:10] == [False] * 4
 
 
 def test_links_inside_matching_code_spans_are_ignored():
@@ -91,21 +132,177 @@ def test_inline_examples_do_not_cross_block_boundaries():
     ]
 
 
-def test_link_checks_use_complete_markdown_destinations(tmp_path):
-    subprocess.run(["git", "init", "-q"], cwd=tmp_path, check=True)
-    (tmp_path / "README.md").write_text(
-        r"""[nested](guide(v2(test)).md#start)
-[escaped](guide\(v2\(test\)\).md 'Title')
-![image](<image file.png> "Preview")
-[reference]: <guide v2.md> "Guide"
-[missing](<missing notes.md>)
-[also missing](old(guide).md 'Earlier version')
-"""
-    )
-    for name in ("guide(v2(test)).md", "guide v2.md", "image file.png"):
-        (tmp_path / name).touch()
+def test_footnote_text_is_not_a_reference_destination():
+    body = dedent("""\
+        See the notes[^1] and [^source].
 
-    assert missing_links(tmp_path) == [
+        [^1]: note
+        [^source]: See [guide](guide.md).
+
+        [example]: example.md
+        """)
+    assert markdown_links(body) == ["guide.md", "example.md"]
+
+
+def test_reference_links_and_images_are_checked_once_at_the_definition():
+    body = dedent("""\
+        [first][ref] [ref][] ![ref]
+
+        [ref]: doc.md
+        [unused]:
+            image.png "title"
+        """)
+    assert markdown_links(body) == ["doc.md", "image.png"]
+
+
+def test_only_standalone_reference_definitions_are_links():
+    assert markdown_links("[^note]: text\n[example]: example.md") == []
+    assert markdown_links("Paragraph\n[example]: example.md") == []
+
+
+def test_links_in_front_matter_indented_code_and_unclosed_comments_are_ignored():
+    body = dedent("""\
+        ---
+        example: "[link](meta.md)"
+        ---
+
+            [example](sample.md)
+
+        [guide](guide.md)
+        <!--
+        [hidden](hidden.md)
+        """)
+    assert markdown_links(body) == ["guide.md"]
+
+
+@pytest.mark.parametrize("example", ["    <!--", "\t<!--", r"\<!--", "Render <!--"])
+def test_literal_comment_openers_leave_links_visible(example):
+    assert markdown_links(f"{example}\n\n[guide](guide.md)") == ["guide.md"]
+
+
+def test_linked_images_check_both_the_image_and_the_outer_destination(repo):
+    (repo / "README.md").write_text(
+        "[![License](https://example.org/badge.svg)](LICENSE)\n"
+        '[![Preview](preview.png "Title [example](literal.md)")](<guide (en).md>)\n'
+        "![Plain](logo.png) followed by [text](docs.md)\n"
+        r"\[escaped](literal.md) and unmatched ](literal.md)"
+    )
+    (repo / "logo.png").touch()
+    (repo / "docs.md").touch()
+    assert sorted(missing_links(repo)) == [
+        "README.md -> LICENSE",
+        "README.md -> guide (en).md",
+        "README.md -> preview.png",
+    ]
+
+
+def test_link_checks_use_complete_markdown_destinations(repo):
+    body = dedent(r"""
+        [nested](guide(v2(test)).md#start)
+        [escaped](guide\(v2\(test\)\).md 'Title')
+        ![image](<image file.png> "Preview")
+
+        [reference]: <guide v2.md> "Guide"
+
+        [missing](<missing notes.md>)
+        [also missing](old(guide).md 'Earlier version')
+        """)
+    (repo / "README.md").write_text(body)
+    for name in ("guide(v2(test)).md", "guide v2.md", "image file.png"):
+        (repo / name).touch()
+
+    assert missing_links(repo) == [
         "README.md -> missing notes.md",
         "README.md -> old(guide).md",
     ]
+
+
+def test_local_paths_are_decoded_once_after_removing_query_and_fragment(repo):
+    (repo / "README.md").write_text(
+        "[doc](%23draft%2520%E4%B8%AD.md?raw=1#title) [anchor](#Title)\n"
+        "[version](guide;v2.md#title)\n"
+        "[web](https://example.org/guide) [remote](//example.org) [mail](mailto:x@y.org)"
+    )
+    (repo / "#draft%20中.md").touch()
+    (repo / "guide;v2.md").touch()
+    assert missing_links(repo) == []
+
+
+def test_resolved_links_cannot_escape_the_repository(repo):
+    (repo / "README.md").write_text("[up](../) [alias](alias)")
+    (repo / "alias").symlink_to(repo.parent, target_is_directory=True)
+    assert missing_links(repo) == [
+        "README.md -> ../ escapes repository",
+        "README.md -> alias escapes repository",
+    ]
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        "---\ntitle: First\nother: Second\n---",
+        "Title\nwith two lines\n===",
+        "> Outer\n> > Inner\n> > wrapped",
+        "- item\n\n    ~~~\n    example\n    text\n    ~~~",
+        "    indented\n    code",
+        "Table | Heading\n--- | ---\nFirst | Row",
+        "<pre>\nraw\ntext\n</pre>",
+        "First sentence.\nSecond sentence!\n第一句。\n第二句。",
+        "Hard  \nbreak\\\nand another.",
+        "A `code\nspan` and <!-- hidden\ncomment --> text.",
+        "![First sentence.\nSecond sentence.](image.png)",
+        "![Explicit  \nbreak](image.png)",
+        "![A `code\nspan`](image.png)",
+    ],
+)
+def test_wrapping_ignores_non_prose_and_intentional_breaks(repo, body):
+    (repo / "README.md").write_text(body)
+    assert wrapping_findings(repo, min_width=1, min_lines=2) == []
+
+
+def test_multiline_inline_examples_do_not_hide_real_wraps_in_the_same_paragraph(repo):
+    (repo / "README.md").write_text(
+        "A `code\nspan` ends here.\nNew sentence.\n\n"
+        "A `code\nspan` followed by\nwrapped prose."
+    )
+    assert wrapping_findings(repo, min_width=1, min_lines=2) == [
+        Finding(Path("README.md"), 5, "A `code span` followed by wrapped prose.")
+    ]
+
+
+@pytest.mark.parametrize(
+    "image",
+    [
+        "![alt\nwrapped](image.png)",
+        "[![alt\nwrapped](image.png)](guide.md)",
+        "![alt\nwrapped][preview]",
+        "![outer ![alt\nwrapped](image.png)](thumbnail.png)",
+    ],
+)
+def test_wrapping_checks_image_alt_text(repo, image):
+    (repo / "README.md").write_text(f"# Title\n\n{image}\n\n[preview]: image.png\n")
+    assert wrapping_findings(repo, min_width=1, min_lines=2) == [
+        Finding(Path("README.md"), 3, image.replace("\n", " "))
+    ]
+
+
+def test_alt_text_wraps_share_the_paragraph_width_and_line_thresholds(repo):
+    first_line = "See ![alt"
+    (repo / "README.md").write_text(f"{first_line}\ntext](image.png) and\nmore.")
+    assert len(wrapping_findings(repo, min_width=len(first_line), min_lines=3)) == 1
+    assert wrapping_findings(repo, min_width=len(first_line) + 1, min_lines=3) == []
+
+
+def test_wrapping_uses_paragraph_thresholds_including_nested_lists(repo):
+    (repo / "README.md").write_text(
+        "*Prose* continues\nhere.\n\n"
+        "- Parent\n  - Wrapped\n    across\n    lines.\n\n"
+        "Intentional  \nhard break.\nMore prose\non the next line.\n"
+    )
+    assert [
+        item.line for item in wrapping_findings(repo, min_width=1, min_lines=2)
+    ] == [1, 5, 9]
+    assert wrapping_findings(repo, min_width=6, min_lines=3) == [
+        Finding(Path("README.md"), 5, "Wrapped across lines.")
+    ]
+    assert wrapping_findings(repo, min_width=7, min_lines=3) == []

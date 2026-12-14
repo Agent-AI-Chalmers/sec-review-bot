@@ -407,9 +407,9 @@ jobs:
         with:
           persist-credentials: false
       - name: Set up Python
-        uses: actions/setup-python@v7
+        uses: ./.github/actions/setup-python
         with:
-          python-version-file: agents/.python-version
+          docs-only: 'true'
 
       - name: Check Markdown links
         run: python -m scripts.checks.markdown_links
