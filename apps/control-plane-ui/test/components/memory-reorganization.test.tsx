@@ -1,4 +1,4 @@
-import { screen } from '@testing-library/react'
+import { fireEvent, screen } from '@testing-library/react'
 import React from 'react'
 import { expect, test, vi } from 'vitest'
 import { userEvent } from 'vitest/browser'
@@ -196,3 +196,26 @@ test('the graph toolbar exposes its range and keeps latest navigation in place',
   expect(screen.getByText('Versions 2–2')).toBeInTheDocument()
   expect(screen.getByRole('button', { name: 'Back to latest' })).toBeDisabled()
 })
+
+test.each(['pointercancel', 'lostpointercapture'])(
+  '%s stops panning the version graph',
+  (event) => {
+    renderHistory(
+      Array.from({ length: 12 }, (_, i) => ({
+        ...version,
+        version: 12 - i,
+        predecessor_version: 11 - i || null
+      })),
+      'graph'
+    )
+    const viewport = screen.getByRole('region', { name: 'Graph' })
+    vi.spyOn(viewport, 'setPointerCapture').mockImplementation(() => {})
+    const pointer = { pointerType: 'mouse', pointerId: 1 }
+    fireEvent.pointerDown(viewport, { ...pointer, clientY: 300 })
+    fireEvent.pointerMove(viewport, { ...pointer, clientY: 240 })
+    expect(viewport.scrollTop).toBe(60)
+    fireEvent(viewport, new PointerEvent(event, { bubbles: true, ...pointer }))
+    fireEvent.pointerMove(viewport, { ...pointer, clientY: 200 })
+    expect(viewport.scrollTop).toBe(60)
+  }
+)

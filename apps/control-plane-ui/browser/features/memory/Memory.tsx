@@ -54,7 +54,7 @@ export function Memory(): React.JSX.Element {
   } = useMemoryResources()
   const activeVersion = tree.data?.version
   const editor = useMemoryEditor()
-  const [restoreVersion, setRestoreVersion] = React.useState<number>()
+  const [restoreRequest, setRestoreRequest] = React.useState<RestoreRequest>()
   const [viewVersion, setViewVersion] = React.useState<number>()
   const [diffVersion, setDiffVersion] = React.useState<Version>()
   const [trajectoryTarget, setTrajectoryTarget] = React.useState<TrajectoryTarget>()
@@ -64,7 +64,9 @@ export function Memory(): React.JSX.Element {
   const [highlightedObservation, setHighlightedObservation] = React.useState<string>()
   const [error, setError] = React.useState('')
   const [editError, setEditError] = React.useState('')
-  const [restoreError, setRestoreError] = React.useState('')
+  const [restoreError, setRestoreError] = React.useState<
+    'memoryRestoreConflict' | 'memoryRestoreFailed'
+  >()
   const [queryFailure, setQueryFailure] = React.useState<unknown>()
   const [busy, setBusy] = React.useState(false)
 
@@ -126,7 +128,9 @@ export function Memory(): React.JSX.Element {
     if (activeVersion === undefined) {
       return
     }
+    setBusy(true)
     setEditError('')
+    setError('')
     try {
       await editor.begin(activeVersion)
     } catch (failure) {
@@ -135,6 +139,8 @@ export function Memory(): React.JSX.Element {
       } else {
         setError(t('memoryLoadFailed'))
       }
+    } finally {
+      setBusy(false)
     }
   }
   const commitEdit = async (): Promise<void> => {
@@ -160,29 +166,25 @@ export function Memory(): React.JSX.Element {
     }
   }
   const restore = async (): Promise<void> => {
-    if (restoreVersion === undefined || activeVersion === undefined) {
+    if (restoreRequest === undefined || restoreError === 'memoryRestoreConflict') {
       return
     }
     setBusy(true)
-    setRestoreError('')
+    setRestoreError(undefined)
     try {
-      const request = {
-        operation_id: operationId(),
-        expected_active_version: activeVersion,
-        restored_version: restoreVersion
-      } satisfies RestoreRequest
-      await apiPost('/memory/restore', request)
-      setRestoreVersion(undefined)
+      await apiPost('/memory/restore', restoreRequest)
+      setRestoreRequest(undefined)
       await refresh()
     } catch (failure) {
       if (isUnauthorizedApiError(failure)) {
         setQueryFailure(failure)
       }
-      setRestoreError(
-        failure instanceof ApiError && failure.status === 409
-          ? t('memoryRestoreConflict')
-          : t('memoryRestoreFailed')
-      )
+      if (failure instanceof ApiError && failure.status === 409) {
+        setRestoreError('memoryRestoreConflict')
+        await refresh()
+      } else {
+        setRestoreError('memoryRestoreFailed')
+      }
     } finally {
       setBusy(false)
     }
@@ -317,8 +319,16 @@ export function Memory(): React.JSX.Element {
               onRevealObservation={revealObservation}
               onCompare={setDiffVersion}
               onSetCurrent={(version) => {
-                setRestoreError('')
-                setRestoreVersion(version)
+                if (activeVersion === undefined) {
+                  return
+                }
+                setRestoreError(undefined)
+                // Refreshes must not authorize this confirmation against a different tree.
+                setRestoreRequest({
+                  operation_id: operationId(),
+                  expected_active_version: activeVersion,
+                  restored_version: version
+                })
               }}
               onHighlightEnd={() => setHighlightedVersion(undefined)}
             />
@@ -360,9 +370,9 @@ export function Memory(): React.JSX.Element {
       <TrajectoryViewer target={trajectoryTarget} onClose={() => setTrajectoryTarget(undefined)} />
       <MemoryRestoreDialog
         error={restoreError}
-        version={restoreVersion}
+        version={restoreRequest?.restored_version}
         busy={busy}
-        onClose={() => setRestoreVersion(undefined)}
+        onClose={() => setRestoreRequest(undefined)}
         onConfirm={() => void restore()}
       />
       {editor.session !== undefined && (

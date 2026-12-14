@@ -36,12 +36,12 @@ export function MemoryTrend({ overview }: { overview: CatalogOverview }): React.
       ? overview.trend_points.slice(Math.max(0, firstActive - 1))
       : overview.trend_points
   const maximum = Math.max(1, ...trendPoints.map((point) => point.extracted_unit_count))
+  const plotY = (value: number): number => padding.top + plotHeight - (value / maximum) * plotHeight
   const point = (value: number, index: number): string => {
     const x =
       padding.left +
       (trendPoints.length <= 1 ? plotWidth / 2 : (index / (trendPoints.length - 1)) * plotWidth)
-    const y = padding.top + plotHeight - (value / maximum) * plotHeight
-    return `${x},${y}`
+    return `${x},${plotY(value)}`
   }
   const labels = [0, Math.floor((trendPoints.length - 1) / 2), trendPoints.length - 1]
     .filter((value, index, values) => value >= 0 && values.indexOf(value) === index)
@@ -71,18 +71,28 @@ export function MemoryTrend({ overview }: { overview: CatalogOverview }): React.
             />
           )
         })}
-        <polyline
-          points={trendPoints
-            .map((trendPoint, index) => point(trendPoint.extracted_unit_count, index))
-            .join(' ')}
-          className="memory-overview-line memory-overview-line-extracted"
-        />
-        <polyline
-          points={trendPoints
-            .map((trendPoint, index) => point(trendPoint.units_with_observation_count, index))
-            .join(' ')}
-          className="memory-overview-line memory-overview-line-observed"
-        />
+        {(['extracted_unit_count', 'units_with_observation_count'] as const).map((field) => {
+          const extracted = field === 'extracted_unit_count'
+          const className = extracted
+            ? 'memory-overview-line memory-overview-line-extracted'
+            : 'memory-overview-line memory-overview-line-observed'
+          // A polyline has no stroke until it has two vertices.
+          return trendPoints.length === 1 ? (
+            <circle
+              key={field}
+              cx={padding.left + plotWidth / 2}
+              cy={plotY(trendPoints[0][field])}
+              r={extracted ? 5 : 2.5}
+              className={className}
+            />
+          ) : (
+            <polyline
+              key={field}
+              points={trendPoints.map((item, index) => point(item[field], index)).join(' ')}
+              className={className}
+            />
+          )
+        })}
         <text x={padding.left - 8} y={padding.top + 4} textAnchor="end">
           {maximum}
         </text>
@@ -101,7 +111,13 @@ export function MemoryTrend({ overview }: { overview: CatalogOverview }): React.
               x={x}
               y={height - 8}
               textAnchor={
-                index === 0 ? 'start' : index === trendPoints.length - 1 ? 'end' : 'middle'
+                trendPoints.length === 1
+                  ? 'middle'
+                  : index === 0
+                    ? 'start'
+                    : index === trendPoints.length - 1
+                      ? 'end'
+                      : 'middle'
               }
             >
               {periodStart

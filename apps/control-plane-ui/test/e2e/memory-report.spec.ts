@@ -114,9 +114,28 @@ test('the default history centers an older version and returns to the latest win
   await page.getByRole('tab', { name: 'Observations' }).click()
   await page.getByRole('combobox', { name: 'Rows per page', exact: true }).click()
   await page.getByRole('option', { name: '100', exact: true }).click()
-  await page.getByRole('button', { name: 'version 29', exact: true }).click()
-  await expect(page.locator('[data-version-node="29"]')).toBeFocused()
+  // The target also exists in the previous window, six rows farther down.
+  const nextWindow = Promise.withResolvers<void>()
+  await page.route('**/api/memory/versions?limit=50&before_version=55', async (route) => {
+    await nextWindow.promise
+    await route.continue()
+  })
+  try {
+    await page.getByRole('button', { name: 'version 29', exact: true }).click()
+    await expect(page.getByRole('tab', { name: 'Versions' })).toHaveAttribute(
+      'aria-selected',
+      'true'
+    )
+    await page.evaluate(
+      () => new Promise<void>((resolve) => requestAnimationFrame(() => resolve()))
+    )
+  } finally {
+    nextWindow.resolve()
+  }
   await expect(page.getByText('Versions 5–54', { exact: true })).toBeVisible()
+  const target = page.locator('[data-version-node="29"]')
+  await expect(target).toBeFocused()
+  await expect(target).toBeInViewport()
   expect((await page.request.get('/api/memory/versions/29/content')).ok()).toBe(true)
   await page.getByRole('button', { name: 'Back to latest' }).click()
   await expect(page.getByText('Versions 11–60', { exact: true })).toBeVisible()
@@ -145,4 +164,72 @@ test('refreshing a historical graph preserves the reader scroll position', async
   await page.getByRole('button', { name: 'Refresh', exact: true }).click()
   await expect(page.getByRole('button', { name: 'Refresh', exact: true })).toBeEnabled()
   await expect.poll(() => viewport.evaluate((element) => element.scrollTop)).toBe(123)
+
+  // Explicitly navigating to the same version must still reveal it after panning.
+  await page.getByRole('tab', { name: 'Observations' }).click()
+  await page.getByRole('button', { name: 'version 2', exact: true }).first().click()
+  await expect(page.locator('[data-version-node="2"]')).toBeFocused()
+  await expect(page.locator('[data-version-node="2"]')).toBeInViewport()
+})
+
+test('restore confirmation keeps its base version and retry identity across refreshes', async ({
+  page
+}) => {
+  let version = 58
+  await page.route('**/api/memory/tree', (route) => route.fulfill({ json: { version } }))
+  const requests: unknown[] = []
+  const pending = Promise.withResolvers<void>()
+  await page.route('**/api/memory/restore', async (route) => {
+    requests.push(route.request().postDataJSON())
+    await pending.promise
+    return route.fulfill({ status: requests.length === 1 ? 503 : 409, json: { error: 'failed' } })
+  })
+  await page.goto('/memory')
+  await page.getByRole('tab', { name: 'Versions' }).click()
+  await expect(page.locator('[data-version-node="58"]')).toHaveAttribute('data-current', 'true')
+  await page.locator('[data-version-node="60"]').click()
+  await page
+    .locator('.version-graph-selection')
+    .getByRole('button', { name: 'Set current' })
+    .click()
+  const dialog = page.getByRole('dialog', { name: 'Set version 60 as current' })
+  await expect(dialog).toBeVisible()
+
+  version = 59
+  await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')))
+  await expect(page.locator('[data-version-node="59"]')).toHaveAttribute('data-current', 'true')
+  const confirm = dialog.getByRole('button', { name: 'Set as current' })
+  try {
+    await confirm.click()
+    await expect.poll(() => requests.length).toBe(1)
+    await expect(dialog.getByRole('button', { name: 'Cancel' })).toBeDisabled()
+    await page.keyboard.press('Escape')
+    await expect(dialog).toBeVisible()
+  } finally {
+    pending.resolve()
+  }
+  await expect(dialog.getByText('Could not change the current version.')).toBeVisible()
+  await confirm.click()
+  await expect.poll(() => requests.length).toBe(2)
+  expect(requests[0]).toMatchObject({
+    expected_active_version: 58,
+    restored_version: 60,
+    operation_id: expect.any(String)
+  })
+  expect(requests[1]).toEqual(requests[0])
+  await expect(dialog.getByText(/active version changed/)).toBeVisible()
+  await expect(confirm).toBeDisabled()
+  await dialog.getByRole('button', { name: 'Cancel' }).click()
+  await page.locator('[data-version-node="60"]').click()
+  await page
+    .locator('.version-graph-selection')
+    .getByRole('button', { name: 'Set current' })
+    .click()
+  await confirm.click()
+  await expect.poll(() => requests.length).toBe(3)
+  expect(requests[2]).toMatchObject({ expected_active_version: 59, restored_version: 60 })
+  expect(requests[2]).not.toHaveProperty(
+    'operation_id',
+    (requests[0] as { operation_id: string }).operation_id
+  )
 })

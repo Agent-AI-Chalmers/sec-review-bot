@@ -59,3 +59,38 @@ test('memory-tree automation mutates only this test fixture server', async ({
   }
   await expect(control).toBeChecked()
 })
+
+test('a pending memory commit protects the submitted draft until a response arrives', async ({
+  page,
+  fixtureRuntime
+}) => {
+  test.skip(!fixtureRuntime.server, 'Editing uses a disposable memory fixture.')
+  const response = Promise.withResolvers<void>()
+  await page.route('**/api/memory/edit', async (route) => {
+    await response.promise
+    await route.fulfill({ status: 503, json: { error: 'unavailable' } })
+  })
+  await page.goto('/memory')
+  await page.getByRole('button', { name: 'Edit current memory' }).click()
+  const dialog = page.getByRole('dialog', { name: 'Edit memory files' })
+  const editor = dialog.getByRole('textbox', { name: 'Workspace editor' })
+  await editor.click()
+  await editor.press('ControlOrMeta+A')
+  await page.keyboard.insertText('Pending draft')
+  const submitted = page.waitForRequest('**/api/memory/edit')
+  try {
+    await dialog.getByRole('button', { name: 'Commit version' }).click()
+    await submitted
+    await expect(dialog.getByRole('button', { name: 'Cancel' })).toBeDisabled()
+    await page.keyboard.press('Escape')
+    await expect(dialog).toBeVisible()
+    await editor.focus()
+    await expect(editor).not.toBeFocused()
+    await expect(page.getByRole('dialog', { name: 'Discard memory changes?' })).not.toBeVisible()
+  } finally {
+    response.resolve()
+  }
+  await expect(dialog.getByText('The edit could not be committed.')).toBeVisible()
+  await expect(editor).toHaveText('Pending draft')
+  await expect(dialog.getByRole('button', { name: 'Cancel' })).toBeEnabled()
+})
