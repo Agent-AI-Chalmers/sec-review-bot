@@ -3,7 +3,7 @@ import json
 from pathlib import Path
 
 from sec_review_agents.cli.local_direct import run_local_direct_workflow
-from sec_review_agents.cli.local_git import git_commit_exists, is_likely_git_sha
+from sec_review_agents.cli.local_git import require_commit_sha
 from sec_review_agents.cli.local_materialization.common import (
     load_setup_declaration_content,
     result_path_for_bundle,
@@ -119,18 +119,10 @@ def main() -> None:
     if not repo_path.exists() or not repo_path.is_dir():
         raise SystemExit(f"--repo does not exist or is not a directory: {repo_path}")
 
-    base_sha = args.base_sha.strip()
-    head_sha = args.head_sha.strip()
-    if not is_likely_git_sha(base_sha):
-        raise SystemExit("--base-sha must be a valid commit SHA (7-40 hex chars).")
-    if not is_likely_git_sha(head_sha):
-        raise SystemExit("--head-sha must be a valid commit SHA (7-40 hex chars).")
-    if base_sha.lower() == head_sha.lower():
+    base_sha = require_commit_sha(repo_path, "--base-sha", args.base_sha)
+    head_sha = require_commit_sha(repo_path, "--head-sha", args.head_sha)
+    if base_sha == head_sha:
         raise SystemExit("pull-request review requires base-sha != head-sha.")
-    if not git_commit_exists(repo_path, base_sha):
-        raise SystemExit(f"--base-sha commit does not exist in repo: {base_sha}")
-    if not git_commit_exists(repo_path, head_sha):
-        raise SystemExit(f"--head-sha commit does not exist in repo: {head_sha}")
 
     if not args.pr_md and not args.title and not args.body and not args.body_file:
         raise SystemExit("Provide --pr-md or at least --title/--body.")

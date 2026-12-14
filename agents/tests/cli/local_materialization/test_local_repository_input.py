@@ -1,3 +1,4 @@
+import os
 import subprocess
 from pathlib import Path
 from unittest.mock import patch
@@ -30,8 +31,8 @@ def test_build_changed_files_reports_copied_with_its_source() -> None:
         return_value=subprocess.CompletedProcess(
             args=["git", "diff"],
             returncode=0,
-            stdout="C100\told.py\tnew.py\n",
-            stderr="",
+            stdout=b"C100\0old.py\0new.py\0",
+            stderr=b"",
         ),
     ):
         entries = _build_changed_files(Path("/repo"), "base", "head")
@@ -170,3 +171,64 @@ def test_repository_bundle_preserves_paths_ignore_patterns(tmp_path: Path) -> No
         "**/*.generated.py",
     ]
     assert bundle.input["scan_target"]["event_type"] == "manual"
+
+
+def test_incremental_bundle_preserves_literal_changed_paths(tmp_path: Path) -> None:
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    _run_git(repo, "init", "-b", "main")
+    _run_git(repo, "config", "user.name", "Test User")
+    _run_git(repo, "config", "user.email", "test@example.com")
+    _run_git(repo, "config", "core.quotePath", "true")
+    original = "旧名.py"
+    renamed = "new\tname\r.py"
+    added = " notes.md "
+    (repo / original).write_text("print('hello')\n", encoding="utf-8")
+    _run_git(repo, "add", ".")
+    _run_git(repo, "commit", "-m", "initial")
+    (repo / original).rename(repo / renamed)
+    (repo / added).touch()
+    _run_git(repo, "add", "-A")
+    _run_git(repo, "commit", "-m", "rename and add")
+    bundle = build_local_repository_security_bundle(
+        repo_path=repo,
+        output_dir=tmp_path / "out",
+        scan_mode="incremental",
+        baseline_ref="HEAD~1",
+    )
+    assert bundle.input["scan_scope"]["incremental_changed_files"] == [
+        {"path": added, "status": "added", "previous_path": None},
+        {"path": renamed, "status": "renamed", "previous_path": original},
+    ]
+
+
+@pytest.mark.skipif(os.name != "posix", reason="Requires byte-oriented file names")
+@pytest.mark.parametrize("invalid_source", [False, True], ids=["new-name", "old-name"])
+def test_incremental_bundle_identifies_non_utf8_git_path(
+    tmp_path: Path, invalid_source: bool
+) -> None:
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    _run_git(repo, "init", "-b", "main")
+    _run_git(repo, "config", "user.name", "Test User")
+    _run_git(repo, "config", "user.email", "test@example.com")
+    invalid = repo / os.fsdecode(b"caf\xe9.c")
+    valid = repo / "café.c"
+    source, target = (invalid, valid) if invalid_source else (valid, invalid)
+    source.write_bytes(b"unchanged\n")
+    _run_git(repo, "add", ".")
+    _run_git(repo, "commit", "-m", "initial")
+    source.rename(target)
+    _run_git(repo, "add", "-A")
+    _run_git(repo, "commit", "-m", "rename")
+
+    output_dir = tmp_path / "out"
+    with pytest.raises(ValueError, match="UTF-8") as error:
+        build_local_repository_security_bundle(
+            repo_path=repo,
+            output_dir=output_dir,
+            scan_mode="incremental",
+            baseline_ref="HEAD~1",
+        )
+    assert r"caf\xe9.c" in str(error.value)
+    assert not list(output_dir.glob("local-run-*"))

@@ -33,6 +33,20 @@ def read_json(path: Path) -> Any:
     return json.loads(path.read_text(encoding="utf-8"))
 
 
+def replay_run_id(run_artifacts: Path) -> str:
+    # Local runs use <run-id>/artifacts, workers use artifacts/<run-id>.
+    if run_artifacts.name == "artifacts":
+        return run_artifacts.parent.name
+    return run_artifacts.name
+
+
+def default_replay_input_path(run_artifacts: Path) -> Path:
+    root = run_artifacts.parent
+    if run_artifacts.name != "artifacts":
+        root = root.parent
+    return root / "repository-review-input.json"
+
+
 def default_replay_artifact_root(
     *, input_bundle_root: Path, run_id: str | None = None
 ) -> Path:
