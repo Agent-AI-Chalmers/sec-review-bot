@@ -33,11 +33,13 @@ import { RunTransitions } from './RunTransitions.js'
 export function RunProgress({
   run,
   steps,
-  events
+  events,
+  now
 }: {
   run: Run
   steps: PublicationStep[]
   events: RunEvent[]
+  now: number
 }): React.JSX.Element {
   const t = useMessages()
   const { language } = useLanguage()
@@ -229,7 +231,7 @@ export function RunProgress({
             ))}
         </Timeline.Item>
       </Timeline>
-      <RunTransitions key={run.run_id} run={run} events={events} />
+      <RunTransitions key={run.run_id} run={run} events={events} now={now} />
     </Paper>
   )
 }

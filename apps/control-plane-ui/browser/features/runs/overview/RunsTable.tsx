@@ -4,6 +4,7 @@ import { Link } from 'react-router-dom'
 
 import { CopyAction } from '../../../shared/CopyAction.js'
 import { formatDate, useLanguage, useMessages } from '../../../shared/i18n.js'
+import { useNow } from '../../../shared/useNow.js'
 import type { Run } from '../api.js'
 import { abbreviate, formatDuration, lastActivity, workflowLabel } from '../format.js'
 import { PlatformMark } from '../PlatformMark.js'
@@ -18,6 +19,7 @@ export function RunsTable({
 }): React.JSX.Element {
   const t = useMessages()
   const { language } = useLanguage()
+  const now = useNow()
   return (
     <Paper withBorder radius="md" className="table-wrap">
       <Table striped highlightOnHover>
@@ -83,7 +85,7 @@ export function RunsTable({
               <Table.Td data-label={t('lastActivity')}>
                 <Tooltip label={formatDate(lastActivity(run), language)}>
                   <span>
-                    {formatDuration(Date.now() - Date.parse(lastActivity(run)), t)} {t('ago')}
+                    {formatDuration(now - Date.parse(lastActivity(run)), t)} {t('ago')}
                   </span>
                 </Tooltip>
               </Table.Td>

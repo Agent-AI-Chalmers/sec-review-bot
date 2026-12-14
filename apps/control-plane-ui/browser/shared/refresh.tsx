@@ -13,26 +13,42 @@ export interface RefreshState {
   lastChecked: Date | undefined
 }
 
-export function useRefresh(load: () => Promise<void>, enabled = true): RefreshState {
+/** Serialize refreshes of one query. A new load callback starts a separate query. */
+export function useRefresh(
+  load: (signal: AbortSignal) => Promise<void>,
+  enabled = true
+): RefreshState {
   const { autoRefresh, refreshInterval } = usePreferences()
   const [refreshing, setRefreshing] = React.useState(false)
   const [lastChecked, setLastChecked] = React.useState<Date>()
-  const loadRef = React.useRef(load)
-  loadRef.current = load
   const queueRef = React.useRef<RefreshQueue | null>(null)
-  if (queueRef.current === null) {
-    queueRef.current = new RefreshQueue(
-      () => loadRef.current(),
-      setRefreshing,
-      () => setLastChecked(new Date())
-    )
-  }
-  const refresh = React.useCallback((): Promise<void> => {
-    return queueRef.current!.request()
+  const refresh = React.useCallback(async (): Promise<void> => {
+    await queueRef.current?.request()
   }, [])
   React.useEffect(() => {
-    void refresh()
-  }, [refresh, load])
+    const controller = new AbortController()
+    const { signal } = controller
+    const queue = new RefreshQueue(
+      () => (signal.aborted ? Promise.resolve() : load(signal)),
+      (running) => {
+        if (!signal.aborted) {
+          setRefreshing(running)
+        }
+      },
+      () => {
+        if (!signal.aborted) {
+          setLastChecked(new Date())
+        }
+      }
+    )
+    queueRef.current = queue
+    setLastChecked(undefined)
+    void queue.request()
+    return () => {
+      controller.abort()
+      queueRef.current = null
+    }
+  }, [load])
   React.useEffect(() => {
     if (!autoRefresh || !enabled) {
       return

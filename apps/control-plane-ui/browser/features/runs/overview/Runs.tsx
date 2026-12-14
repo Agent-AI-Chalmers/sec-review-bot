@@ -27,12 +27,13 @@ export function Runs(): React.JSX.Element {
     clearFilters,
     updateFilter,
     changePageSize,
+    canOpenNextPage,
     openNextPage,
     openPreviousPage
   } = useRunsLocation()
   const { data, blocked, error, auxiliaryError, refresh, refreshing, lastChecked } =
     useRunsData(query)
-  const totalPages = data?.next_cursor != null ? page + 1 : page
+  const totalPages = canOpenNextPage(data?.next_cursor) ? page + 1 : page
   return (
     <Container size="lg" py="xl">
       <Group className="runs-heading" justify="space-between" align="center" mb="lg">
@@ -95,17 +96,17 @@ export function Runs(): React.JSX.Element {
             )}
           </Stack>
         ) : (
-          <>
-            <RunsTable runs={data.runs} listSearch={search.toString()} />
-            <CursorPagination
-              pageSize={pageSize}
-              page={page}
-              total={totalPages}
-              onPageSizeChange={changePageSize}
-              onPreviousPage={openPreviousPage}
-              onNextPage={() => openNextPage(data.next_cursor)}
-            />
-          </>
+          <RunsTable runs={data.runs} listSearch={search.toString()} />
+        )}
+        {data !== undefined && (data.runs.length > 0 || totalPages > 1) && (
+          <CursorPagination
+            pageSize={pageSize}
+            page={page}
+            total={totalPages}
+            onPageSizeChange={changePageSize}
+            onPreviousPage={openPreviousPage}
+            onNextPage={() => openNextPage(data.next_cursor)}
+          />
         )}
       </Box>
     </Container>
