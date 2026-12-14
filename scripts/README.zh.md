@@ -13,7 +13,6 @@
 - `dev/`：本地开发进程启动器。
 - `ops/`：维护、调度和运维检查脚本。
 - `experiments/`：模型和 Memory 提取探针。
-- `replay/`：工作流和阶段重放工具。
 - `execution_statistics/` 和 `tests/`：分别存放统计辅助代码和仓库脚本测试。
 
 仓库级检查统一放在 `checks/` 中，从仓库根目录以模块方式运行。
@@ -64,8 +63,8 @@ cd ..
 # 在 sec-review-bot 仓库根目录激活环境。
 source agents/.venv/bin/activate
 
-# 查看 triage 重放工具的参数。
-python -m scripts.replay.repository_triage --help
+# 查看 Memory 运维工具的参数。
+python -m scripts.ops.memory_ops --help
 ```
 
 ## 运维探针
