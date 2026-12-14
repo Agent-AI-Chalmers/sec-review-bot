@@ -7,13 +7,15 @@ import { api, parkedRuns, throwIfUnauthorized, type ParkedRun } from '../api.js'
 import { runsRequestQuery } from './useRunsLocation.js'
 
 interface RunsData extends RefreshState {
+  retry: () => Promise<void>
+  listRefreshing: boolean
   data: OperationResponseById['listRuns'] | undefined
   blocked: ParkedRun[]
   error: unknown
   auxiliaryError: unknown
 }
 
-/** List navigation changes only the paged query. Explicit and timed refreshes cover both reads. */
+/** List navigation changes only the paged query. Page-wide refreshes cover both reads. */
 export function useRunsData(query: string): RunsData {
   const [result, setResult] = React.useState<{
     query: string
@@ -53,14 +55,18 @@ export function useRunsData(query: string): RunsData {
   // to show: nothing will update until it is handled, and the refresh banner cannot say so.
   throwIfUnauthorized(auxiliaryError)
   throwIfUnauthorized(error)
+  const refresh = async (): Promise<void> => {
+    await Promise.all([list.refresh(), parked.refresh()])
+  }
   return {
     data,
     blocked: blocked ?? [],
     error,
     auxiliaryError,
-    async refresh() {
-      await Promise.all([list.refresh(), parked.refresh()])
-    },
+    // Recover both failures together, but never queue a second parked read behind a slow one.
+    retry: auxiliaryError !== undefined && !parked.refreshing ? refresh : list.refresh,
+    listRefreshing: list.refreshing,
+    refresh,
     refreshing: list.refreshing || parked.refreshing,
     lastChecked: list.lastChecked
   }

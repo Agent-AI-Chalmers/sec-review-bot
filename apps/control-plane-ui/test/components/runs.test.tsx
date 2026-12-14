@@ -128,6 +128,27 @@ test('refreshing a rolling range advances the window once and keeps the table vi
   expect(requests).toHaveLength(2)
 })
 
+test('a failed list can retry while parked runs are still loading', async () => {
+  const pending = Promise.withResolvers<Response>()
+  const parked = vi.fn(() => pending.promise)
+  const list = vi
+    .fn<() => Promise<Response>>()
+    .mockResolvedValueOnce(new Response(null, { status: 503 }))
+    .mockResolvedValueOnce(Response.json({ runs: [], next_cursor: null }))
+  vi.stubGlobal('fetch', async (path: string) => (path === '/api/runs/parked' ? parked() : list()))
+  renderComponent(
+    <MemoryRouter>
+      <Runs />
+    </MemoryRouter>
+  )
+
+  expect(await screen.findByRole('button', { name: 'Retry' })).toBeEnabled()
+  await page.getByRole('button', { name: 'Retry' }).click()
+  expect(await screen.findByText('No runs yet')).toBeVisible()
+  await act(async () => pending.resolve(Response.json({ blocks: [] })))
+  expect(parked).toHaveBeenCalledTimes(1)
+})
+
 test('changing pages reuses parked runs and manual refresh updates both reads', async () => {
   const parked = vi.fn(() => Response.json({ blocks: [] }))
   const list = vi.fn(() => Response.json({ runs: [], next_cursor: null }))
