@@ -91,40 +91,6 @@ def _build_file_changes_from_workspace_patch(
         ).file_changes
 
 
-async def _execute_delivery_direct_for_test(
-    *,
-    input_data: PreparedRepositoryInput,
-    delivery_case_results: list[dict],
-    delivery_plan: DeliveryPlan,
-) -> dict[str, Any]:
-    workspace_path = Path(input_data.input_bundle_root_path) / "workspace"
-    if workspace_path.is_dir():
-        create_workspace_snapshot_tar(
-            workspace_path=workspace_path,
-            tar_path=Path(input_data.workspace_snapshot_tar_path),
-        )
-    request = ReviewWorkflowRequest(
-        workflow="repository-review",
-        run_id="delivery-execution-test",
-        prepared_input=input_data,
-        timeout_seconds=30,
-        runtime_context={},
-    )
-    with patch.object(
-        repository_direct,
-        "plan_repository_delivery_activity",
-        return_value=delivery_plan,
-    ):
-        result = await repository_direct.run_repository_delivery_direct(
-            request,
-            [
-                RepositoryCaseResult.model_validate(item)
-                for item in delivery_case_results
-            ],
-        )
-        return result.model_dump(mode="json")
-
-
 async def _run_repository_delivery_workflow_steps_for_test(
     *,
     input_data: PreparedRepositoryInput,
@@ -166,7 +132,6 @@ class TestRepositoryDeliveryExecution:
         self.case_artifacts.mkdir(parents=True, exist_ok=True)
 
         self.input_data = prepared_repository_input(
-            input_bundle_root_path=str(self.local_root),
             artifact_root_path=str(self.run_artifacts),
             cases_artifacts_path=str(self.case_artifacts),
             workspace_snapshot_tar_path=str(self.local_root / "workspace.snapshot.tar"),
@@ -174,6 +139,38 @@ class TestRepositoryDeliveryExecution:
 
     def teardown_method(self) -> None:
         self.tempdir.cleanup()
+
+    async def _execute_delivery(
+        self,
+        *,
+        delivery_case_results: list[dict],
+        delivery_plan: DeliveryPlan,
+    ) -> dict[str, Any]:
+        if self.workspace_root.is_dir():
+            create_workspace_snapshot_tar(
+                workspace_path=self.workspace_root,
+                tar_path=Path(self.input_data.workspace_snapshot_tar_path),
+            )
+        request = ReviewWorkflowRequest(
+            workflow="repository-review",
+            run_id="delivery-execution-test",
+            prepared_input=self.input_data,
+            timeout_seconds=30,
+            runtime_context={},
+        )
+        with patch.object(
+            repository_direct,
+            "plan_repository_delivery_activity",
+            return_value=delivery_plan,
+        ):
+            result = await repository_direct.run_repository_delivery_direct(
+                request,
+                [
+                    RepositoryCaseResult.model_validate(item)
+                    for item in delivery_case_results
+                ],
+            )
+            return result.model_dump(mode="json")
 
     def _write_workspace(self, files: dict[str, str]) -> None:
         shutil.rmtree(self.workspace_root, ignore_errors=True)
@@ -536,8 +533,7 @@ class TestRepositoryDeliveryExecution:
         )
         case_result = self._case_result("case-1")
 
-        result = await _execute_delivery_direct_for_test(
-            input_data=self.input_data,
+        result = await self._execute_delivery(
             delivery_case_results=[case_result],
             delivery_plan=self._delivery_plan(),
         )
@@ -594,8 +590,7 @@ class TestRepositoryDeliveryExecution:
         )
         case_result = self._case_result("case-1")
 
-        await _execute_delivery_direct_for_test(
-            input_data=self.input_data,
+        await self._execute_delivery(
             delivery_case_results=[case_result],
             delivery_plan=self._delivery_plan(),
         )
@@ -624,8 +619,7 @@ class TestRepositoryDeliveryExecution:
             }
         ]
 
-        await _execute_delivery_direct_for_test(
-            input_data=self.input_data,
+        await self._execute_delivery(
             delivery_case_results=[case_result],
             delivery_plan=self._delivery_plan(),
         )
@@ -656,8 +650,7 @@ class TestRepositoryDeliveryExecution:
             }
         ]
 
-        await _execute_delivery_direct_for_test(
-            input_data=self.input_data,
+        await self._execute_delivery(
             delivery_case_results=[case_result],
             delivery_plan=self._delivery_plan(),
         )
@@ -675,8 +668,7 @@ class TestRepositoryDeliveryExecution:
             ),
         )
 
-        result = await _execute_delivery_direct_for_test(
-            input_data=self.input_data,
+        result = await self._execute_delivery(
             delivery_case_results=[
                 self._case_result("case-1"),
             ],
@@ -745,8 +737,7 @@ class TestRepositoryDeliveryExecution:
                 side_effect=_invoke_side_effect,
             ),
         ):
-            await _execute_delivery_direct_for_test(
-                input_data=self.input_data,
+            await self._execute_delivery(
                 delivery_case_results=case_results,
                 delivery_plan=self._delivery_plan(
                     [
@@ -824,8 +815,7 @@ class TestRepositoryDeliveryExecution:
                 side_effect=_invoke_side_effect,
             ),
         ):
-            await _execute_delivery_direct_for_test(
-                input_data=self.input_data,
+            await self._execute_delivery(
                 delivery_case_results=case_results,
                 delivery_plan=self._delivery_plan(
                     [
@@ -888,8 +878,7 @@ class TestRepositoryDeliveryExecution:
                 side_effect=_invoke_side_effect,
             ),
         ):
-            await _execute_delivery_direct_for_test(
-                input_data=self.input_data,
+            await self._execute_delivery(
                 delivery_case_results=case_results,
                 delivery_plan=self._delivery_plan(
                     [
@@ -942,8 +931,7 @@ class TestRepositoryDeliveryExecution:
                 side_effect=_invoke_side_effect,
             ),
         ):
-            result = await _execute_delivery_direct_for_test(
-                input_data=self.input_data,
+            result = await self._execute_delivery(
                 delivery_case_results=case_results,
                 delivery_plan=self._delivery_plan(
                     [
@@ -1010,8 +998,7 @@ class TestRepositoryDeliveryExecution:
                 side_effect=_invoke_side_effect,
             ),
         ):
-            await _execute_delivery_direct_for_test(
-                input_data=self.input_data,
+            await self._execute_delivery(
                 delivery_case_results=case_results,
                 delivery_plan=self._delivery_plan(
                     [
@@ -1079,8 +1066,7 @@ class TestRepositoryDeliveryExecution:
                 side_effect=_invoke_side_effect,
             ),
         ):
-            await _execute_delivery_direct_for_test(
-                input_data=self.input_data,
+            await self._execute_delivery(
                 delivery_case_results=case_results,
                 delivery_plan=self._delivery_plan(
                     [
@@ -1165,8 +1151,7 @@ class TestRepositoryDeliveryExecution:
                 side_effect=_invoke_side_effect,
             ),
         ):
-            await _execute_delivery_direct_for_test(
-                input_data=self.input_data,
+            await self._execute_delivery(
                 delivery_case_results=case_results,
                 delivery_plan=self._delivery_plan(
                     [
@@ -1204,8 +1189,7 @@ class TestRepositoryDeliveryExecution:
 
         shutil.rmtree(self.workspace_root, ignore_errors=True)
 
-        result = await _execute_delivery_direct_for_test(
-            input_data=self.input_data,
+        result = await self._execute_delivery(
             delivery_case_results=[case_result],
             delivery_plan=self._delivery_plan(),
         )
@@ -1235,8 +1219,7 @@ class TestRepositoryDeliveryExecution:
             "raw-verifier-risk"
         ]
 
-        await _execute_delivery_direct_for_test(
-            input_data=self.input_data,
+        await self._execute_delivery(
             delivery_case_results=[case_result],
             delivery_plan=self._delivery_plan(
                 [
@@ -1271,8 +1254,7 @@ class TestRepositoryDeliveryExecution:
         with patch(
             "sec_review_agents.delivery_stages.execution.patch_synthesis.run_patch_synthesis_agent"
         ) as create_graph:
-            result = await _execute_delivery_direct_for_test(
-                input_data=self.input_data,
+            result = await self._execute_delivery(
                 delivery_case_results=[case_result],
                 delivery_plan=self._delivery_plan(
                     [
@@ -1293,8 +1275,7 @@ class TestRepositoryDeliveryExecution:
         case_result = self._case_result("case-1")
 
         with pytest.raises(ValueError, match="strategy"):
-            await _execute_delivery_direct_for_test(
-                input_data=self.input_data,
+            await self._execute_delivery(
                 delivery_case_results=[case_result],
                 delivery_plan=DeliveryPlan(
                     status="completed",
@@ -1385,8 +1366,7 @@ class TestRepositoryDeliveryExecution:
         ]
 
         with self._use_deterministic_combined_patch_outcomes():
-            await _execute_delivery_direct_for_test(
-                input_data=self.input_data,
+            await self._execute_delivery(
                 delivery_case_results=case_results,
                 delivery_plan=self._delivery_plan(
                     [
@@ -1464,8 +1444,7 @@ class TestRepositoryDeliveryExecution:
             "sec_review_agents.delivery_stages.execution.stage.synthesize_combined_delivery_patch",
             side_effect=fake_synthesize_combined_delivery_patch,
         ):
-            result = await _execute_delivery_direct_for_test(
-                input_data=self.input_data,
+            result = await self._execute_delivery(
                 delivery_case_results=case_results,
                 delivery_plan=self._delivery_plan(
                     [
@@ -1535,8 +1514,7 @@ class TestRepositoryDeliveryExecution:
             "sec_review_agents.delivery_stages.execution.stage.synthesize_combined_delivery_patch",
             side_effect=fake_synthesize_combined_delivery_patch,
         ):
-            await _execute_delivery_direct_for_test(
-                input_data=self.input_data,
+            await self._execute_delivery(
                 delivery_case_results=case_results,
                 delivery_plan=self._delivery_plan(
                     [
@@ -1577,8 +1555,7 @@ class TestRepositoryDeliveryExecution:
         )
         case_result = self._case_result("case-1")
 
-        await _execute_delivery_direct_for_test(
-            input_data=self.input_data,
+        await self._execute_delivery(
             delivery_case_results=[case_result],
             delivery_plan=self._delivery_plan(),
         )
@@ -1641,8 +1618,7 @@ class TestRepositoryDeliveryExecution:
                 side_effect=_invoke_side_effect,
             ),
         ):
-            await _execute_delivery_direct_for_test(
-                input_data=self.input_data,
+            await self._execute_delivery(
                 delivery_case_results=[case_a, case_b],
                 delivery_plan=self._delivery_plan(
                     [

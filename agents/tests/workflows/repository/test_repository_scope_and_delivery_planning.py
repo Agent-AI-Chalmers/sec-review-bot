@@ -64,26 +64,14 @@ class TestRepositoryScopeAndDeliveryPlanning:
     def _no_actionable_analysis(self) -> AnalysisStageResult:
         return analysis_fixture(verdict="no-actionable-finding", narratives=[])
 
-    def _input_data(self, root: Path) -> dict:
-        local_root = root / "local"
-        run_artifacts = local_root / "artifacts" / "run-test"
-        (local_root / "workspace").mkdir(parents=True, exist_ok=True)
-        return {
-            "run_id": "run-test",
-            "scan_target": {
-                "ref": "main",
-                "target_branch": "main",
-                "default_branch": "main",
-            },
-            "input_bundle_root_path": str(local_root),
-            "artifact_paths": {"cases": str(run_artifacts / "cases")},
-        }
-
     async def _run_delivery_planning(
-        self, input_data: dict, planning_cases: list[DeliveryPlanningCase], **kwargs
+        self,
+        run_artifacts_root: Path,
+        planning_cases: list[DeliveryPlanningCase],
+        **kwargs,
     ):
         return await generate_delivery_plan(
-            run_artifacts_root=Path(input_data["input_bundle_root_path"]) / "artifacts",
+            run_artifacts_root=run_artifacts_root,
             case_results=[
                 DeliveryCaseInput(
                     case_id=case.case_id,
@@ -380,7 +368,7 @@ class TestRepositoryScopeAndDeliveryPlanning:
         self,
     ) -> None:
         with tempfile.TemporaryDirectory() as tempdir:
-            input_data = self._input_data(Path(tempdir))
+            run_artifacts_root = Path(tempdir) / "artifacts"
             planning_cases = [
                 DeliveryPlanningCase.model_validate(
                     {"overview": "", "changed_files": [], **item}
@@ -415,14 +403,13 @@ class TestRepositoryScopeAndDeliveryPlanning:
                 side_effect=fake_agent_pass,
             ):
                 result = await self._run_delivery_planning(
-                    input_data,
+                    run_artifacts_root,
                     planning_cases,
                     planning_mode="single",
                 )
             archived_input = json.loads(
                 (
-                    Path(input_data["input_bundle_root_path"])
-                    / "artifacts"
+                    run_artifacts_root
                     / "delivery-planning"
                     / "delivery-planning-input.json"
                 ).read_text(encoding="utf-8")
@@ -443,7 +430,7 @@ class TestRepositoryScopeAndDeliveryPlanning:
     @pytest.mark.asyncio
     async def test_delivery_planning_defaults_to_batched_mode(self) -> None:
         with tempfile.TemporaryDirectory() as tempdir:
-            input_data = self._input_data(Path(tempdir))
+            run_artifacts_root = Path(tempdir) / "artifacts"
             planning_cases = [
                 DeliveryPlanningCase.model_validate(
                     {"overview": "", "changed_files": [], **item}
@@ -482,7 +469,9 @@ class TestRepositoryScopeAndDeliveryPlanning:
                 "sec_review_agents.delivery_stages.planning.stage._invoke_delivery_planner",
                 side_effect=fake_agent_pass,
             ):
-                result = await self._run_delivery_planning(input_data, planning_cases)
+                result = await self._run_delivery_planning(
+                    run_artifacts_root, planning_cases
+                )
 
         assert result.metadata.planning_mode == "batched"
         assert "draft" in phases
@@ -491,12 +480,8 @@ class TestRepositoryScopeAndDeliveryPlanning:
 
     def test_delivery_planning_batch_and_refinement_artifact_paths(self) -> None:
         with tempfile.TemporaryDirectory() as tempdir:
-            input_data = self._input_data(Path(tempdir))
-            planning_root = (
-                Path(input_data["input_bundle_root_path"])
-                / "artifacts"
-                / "delivery-planning"
-            )
+            run_artifacts_root = Path(tempdir) / "artifacts"
+            planning_root = run_artifacts_root / "delivery-planning"
 
             assert (
                 _delivery_planning_artifacts_path(
@@ -521,12 +506,8 @@ class TestRepositoryScopeAndDeliveryPlanning:
     @pytest.mark.asyncio
     async def test_delivery_planning_trajectory_uses_batch_subdirectories(self) -> None:
         with tempfile.TemporaryDirectory() as tempdir:
-            input_data = self._input_data(Path(tempdir))
-            delivery_planning_root = (
-                Path(input_data["input_bundle_root_path"])
-                / "artifacts"
-                / "delivery-planning"
-            )
+            run_artifacts_root = Path(tempdir) / "artifacts"
+            delivery_planning_root = run_artifacts_root / "delivery-planning"
 
             class PlanningDone(BaseModel):
                 done: bool = True
@@ -563,7 +544,7 @@ class TestRepositoryScopeAndDeliveryPlanning:
         self,
     ) -> None:
         with tempfile.TemporaryDirectory() as tempdir:
-            input_data = self._input_data(Path(tempdir))
+            run_artifacts_root = Path(tempdir) / "artifacts"
             planning_cases = [
                 DeliveryPlanningCase.model_validate(
                     {"overview": "", "changed_files": [], **item}
@@ -622,7 +603,7 @@ class TestRepositoryScopeAndDeliveryPlanning:
                 side_effect=fake_agent_pass,
             ):
                 result = await self._run_delivery_planning(
-                    input_data,
+                    run_artifacts_root,
                     planning_cases,
                     planning_mode="batched",
                     max_batch_size=2,
@@ -648,8 +629,7 @@ class TestRepositoryScopeAndDeliveryPlanning:
         self,
     ) -> None:
         with tempfile.TemporaryDirectory() as tempdir:
-            root = Path(tempdir)
-            input_data = self._input_data(root)
+            run_artifacts_root = Path(tempdir) / "artifacts"
             captured: dict[str, list[DeliveryPlanningCase]] = {}
 
             async def incomplete_agent(**kwargs) -> None:
@@ -681,8 +661,7 @@ class TestRepositoryScopeAndDeliveryPlanning:
                 pytest.raises(RuntimeError, match="workbench state is incomplete"),
             ):
                 await generate_delivery_plan(
-                    run_artifacts_root=Path(input_data["input_bundle_root_path"])
-                    / "artifacts",
+                    run_artifacts_root=run_artifacts_root,
                     case_results=select_delivery_cases(
                         [
                             RepositoryCaseResult.model_validate(item)
@@ -692,10 +671,7 @@ class TestRepositoryScopeAndDeliveryPlanning:
                 )
 
             assert not (
-                Path(input_data["input_bundle_root_path"])
-                / "artifacts"
-                / "delivery-planning"
-                / "delivery-plan.json"
+                run_artifacts_root / "delivery-planning" / "delivery-plan.json"
             ).exists()
             first_case = captured["cases"][0]
             assert first_case.changed_files == ["src/a.ts"]

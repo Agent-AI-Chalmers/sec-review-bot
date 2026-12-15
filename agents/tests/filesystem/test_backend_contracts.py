@@ -38,7 +38,6 @@ from sec_review_agents.agents.verification.repository import (
     build_repository_verification_backend_config,
 )
 from sec_review_agents.filesystem.backend_factory import create_backend_with_path_views
-from sec_review_agents.runtime.runtime_config import RuntimeContext
 
 pytestmark = pytest.mark.integration
 
@@ -89,29 +88,13 @@ def _default_route_writable(backend, route: str) -> bool:
     return bool(getattr(_default_routes_for(backend)[route], "writable", False))
 
 
-def _local_root(input_data: dict) -> Path:
-    return Path(input_data["input_bundle_root_path"])
-
-
-def _repository_analyzer_backend(
-    input_data: dict,
-    runtime_context: RuntimeContext | None = None,
-):
+def _repository_analyzer_backend(workspace_root: Path):
     return create_backend_with_path_views(
-        **build_repository_analyzer_backend_config(
-            workspace_root_path=_local_root(input_data) / "workspace",
-            runtime_context=runtime_context,
-        )
+        **build_repository_analyzer_backend_config(workspace_root_path=workspace_root)
     )
 
 
-def _repository_cvss_backend(input_data: dict):
-    return create_repository_cvss_backend(
-        workspace_root_path=_local_root(input_data) / "workspace",
-    )
-
-
-def _repository_mitigation_backend(input_data: dict, *, workspace_root: Path):
+def _repository_mitigation_backend(*, workspace_root: Path):
     return create_backend_with_path_views(
         **build_repository_mitigation_backend_config(
             workspace_root=workspace_root,
@@ -119,18 +102,11 @@ def _repository_mitigation_backend(input_data: dict, *, workspace_root: Path):
     )
 
 
-def _repository_verification_backend(input_data: dict, *, workspace_root_path: Path):
+def _repository_verification_backend(*, workspace_root_path: Path):
     return create_backend_with_path_views(
         **build_repository_verification_backend_config(
             workspace_root_path=workspace_root_path,
         )
-    )
-
-
-def _repository_delivery_planning_backend(input_data: dict):
-    run_artifacts = Path(input_data["input_bundle_root_path"]) / "artifacts"
-    return create_repository_delivery_planning_backend(
-        patch_root=run_artifacts / "delivery-planning" / "patches",
     )
 
 
@@ -142,25 +118,10 @@ def test_repository_review_backends_materialize_agent_skill_views(
     workspace = local_root / "workspace"
     run_artifacts = local_root / "artifacts" / "run-1"
     analyzer_artifacts = run_artifacts / "cases" / "case-1" / "analyzer"
-    verifier_artifacts = run_artifacts / "verifier"
-    triage_artifacts = run_artifacts / "triage"
 
     workspace.mkdir(parents=True, exist_ok=True)
     analyzer_artifacts.mkdir(parents=True, exist_ok=True)
-    verifier_artifacts.mkdir(parents=True, exist_ok=True)
-    triage_artifacts.mkdir(parents=True, exist_ok=True)
 
-    input_data = {
-        "run_id": "run-1",
-        "case": {"case_id": "case-1"},
-        "scan_target": {"scan_mode": "full"},
-        "input_bundle_root_path": str(local_root),
-        "artifact_paths": {
-            "analyzer": str(analyzer_artifacts),
-            "verifier": str(verifier_artifacts),
-            "triage": str(triage_artifacts),
-        },
-    }
     with (
         patch(
             "sec_review_agents.runtime.skills.tempfile.mkdtemp",
@@ -178,17 +139,17 @@ def test_repository_review_backends_materialize_agent_skill_views(
             return_value="local",
         ),
     ):
-        analyzer_backend = _repository_analyzer_backend(input_data)
+        analyzer_backend = _repository_analyzer_backend(workspace)
         verification_backend = _repository_verification_backend(
-            input_data,
             workspace_root_path=workspace,
         )
         mitigation_backend = _repository_mitigation_backend(
-            input_data,
             workspace_root=workspace,
         )
-        cvss_backend = _repository_cvss_backend(input_data)
-        delivery_planning_backend = _repository_delivery_planning_backend(input_data)
+        cvss_backend = create_repository_cvss_backend(workspace_root_path=workspace)
+        delivery_planning_backend = create_repository_delivery_planning_backend(
+            patch_root=local_root / "artifacts" / "delivery-planning" / "patches",
+        )
         patch_synthesis_backend = create_patch_synthesis_backend(
             workspace_root_path=workspace,
             workspace_writable=False,
@@ -267,21 +228,9 @@ def test_repository_analyzer_skills_middleware_loads_analysis_agent_skills(
     tmp_path: Path,
 ) -> None:
     root = tmp_path
-    local_root = root / "local"
-    workspace = local_root / "workspace"
-    run_artifacts = local_root / "artifacts" / "run-1"
-    analyzer_artifacts = run_artifacts / "cases" / "case-1" / "analyzer"
+    workspace = root / "workspace"
+    workspace.mkdir()
 
-    workspace.mkdir(parents=True, exist_ok=True)
-    analyzer_artifacts.mkdir(parents=True, exist_ok=True)
-
-    input_data = {
-        "run_id": "run-1",
-        "case": {"case_id": "case-1"},
-        "scan_target": {"scan_mode": "full"},
-        "input_bundle_root_path": str(local_root),
-        "artifact_paths": {"analyzer": str(analyzer_artifacts)},
-    }
     with (
         patch(
             "sec_review_agents.runtime.skills.tempfile.mkdtemp",
@@ -295,7 +244,7 @@ def test_repository_analyzer_skills_middleware_loads_analysis_agent_skills(
             return_value="local",
         ),
     ):
-        analyzer_backend = _repository_analyzer_backend(input_data)
+        analyzer_backend = _repository_analyzer_backend(workspace)
 
     middleware = SkillsMiddleware(backend=analyzer_backend, sources=["/skills/"])
     state_update = middleware.before_agent(
@@ -323,22 +272,10 @@ def test_repository_analyzer_skills_middleware_loads_analysis_agent_skills(
 
 
 def test_repository_cvss_backend_exposes_tmp(tmp_path: Path) -> None:
-    root = tmp_path
-    local_root = root / "local"
-    workspace = local_root / "workspace"
-    run_artifacts = local_root / "artifacts" / "run-1"
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
 
-    workspace.mkdir(parents=True, exist_ok=True)
-    run_artifacts.mkdir(parents=True, exist_ok=True)
-
-    input_data = {
-        "run_id": "run-1",
-        "case": {"case_id": "case-1"},
-        "scan_target": {"scan_mode": "full"},
-        "input_bundle_root_path": str(local_root),
-    }
-
-    cvss_backend = _repository_cvss_backend(input_data)
+    cvss_backend = create_repository_cvss_backend(workspace_root_path=workspace)
     routes = _routes_for(cvss_backend)
 
     assert "/workspace/" in routes
@@ -349,22 +286,17 @@ def test_repository_stage_backends_mount_no_run_metadata(tmp_path: Path) -> None
     """Repository stages read the window from their input and git, so no mode mounts metadata."""
     workspace = tmp_path / "local" / "workspace"
     workspace.mkdir(parents=True)
-    input_data = {"input_bundle_root_path": str(tmp_path / "local")}
     with patch(
         "sec_review_agents.filesystem.backend_selection.selected_sandbox_backend_kind",
         return_value="local",
     ):
         route_sets = [
-            _default_routes_for(_repository_analyzer_backend(input_data)),
+            _default_routes_for(_repository_analyzer_backend(workspace)),
             _routes_for(create_repository_triage_backend()),
             _default_routes_for(
-                _repository_verification_backend(
-                    input_data, workspace_root_path=workspace
-                )
+                _repository_verification_backend(workspace_root_path=workspace)
             ),
-            _routes_for(
-                _repository_mitigation_backend(input_data, workspace_root=workspace)
-            ),
+            _routes_for(_repository_mitigation_backend(workspace_root=workspace)),
         ]
 
     for routes in route_sets:
@@ -389,23 +321,6 @@ def test_repository_cvss_local_tmp_write_is_host_tmp(tmp_path: Path) -> None:
 
 
 def test_repository_verifier_rejects_missing_patched_workspace(tmp_path: Path) -> None:
-    root = tmp_path
-    local_root = root / "local"
-    workspace = local_root / "workspace"
-    run_artifacts = local_root / "artifacts" / "run-1"
-    verifier_artifacts = run_artifacts / "verifier"
-
-    workspace.mkdir(parents=True, exist_ok=True)
-    verifier_artifacts.mkdir(parents=True, exist_ok=True)
-
-    input_data = {
-        "run_id": "run-1",
-        "case": {"case_id": "case-1"},
-        "scan_target": {"scan_mode": "full"},
-        "input_bundle_root_path": str(local_root),
-        "artifact_paths": {"verifier": str(verifier_artifacts)},
-    }
-
     with (
         patch(
             "sec_review_agents.filesystem.backend_selection.selected_sandbox_backend_kind",
@@ -414,8 +329,7 @@ def test_repository_verifier_rejects_missing_patched_workspace(tmp_path: Path) -
         pytest.raises(FileNotFoundError),
     ):
         _repository_verification_backend(
-            input_data,
-            workspace_root_path=root / "missing-patched-workspace",
+            workspace_root_path=tmp_path / "missing-patched-workspace",
         )
 
 
