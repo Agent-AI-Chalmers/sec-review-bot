@@ -16,25 +16,24 @@ SEC_REVIEW_EXECUTION_S3_SECRET_KEY=execution-secret
 SEC_REVIEW_MEMORY_S3_SECRET_KEY=memory-secret
 AGENT_MEMORY_CATALOG_TOKEN=worker-token
 CONTROL_PLANE_UI_ACCESS_TOKEN=ui-secret
+AGENT_LOG_LEVEL=DEBUG
+AGENT_MODEL_TURN_DIAGNOSTICS=0
+AGENT_GRAPH_MAX_STEPS=24
+AGENT_GRAPH_RECURSION_BUFFER=5
+AGENT_GRAPH_RECURSION_LIMIT=200
+AGENT_DISCOVERY_MAX_CONCURRENCY=7
+AGENT_CASE_PROCESSING_MAX_CONCURRENCY=3
+REPOSITORY_PATCH_SYNTHESIS_MAX_CONCURRENCY=2
+AGENT_MEMORY_CONSUMPTION_ENABLED=false
+AGENT_MEMORY_PROCESSING_ENABLED=false
+LANGFUSE_BASE_URL=https://example.invalid
+AGENT_UNKNOWN_SETTING=unused
 EOF
 
-filter_environment() {
-  allowed_keys=$1
-  output=$2
-  awk -v allowed_keys="$allowed_keys" \
-    -f "$script_dir/filter-environment.awk" \
-    "$work_dir/deployment.env" > "$output"
-}
-
-filter_environment \
-  'SEC_REVIEW_BOT_DIR SEC_REVIEW_SERVICE_UID SEC_REVIEW_SERVICE_GID' \
-  "$work_dir/compose.env"
-filter_environment \
-  'SEC_REVIEW_AGENTS_DIR SEC_REVIEW_EXECUTION_S3_SECRET_KEY AGENT_MEMORY_CATALOG_TOKEN' \
-  "$work_dir/execution-worker.env"
-filter_environment \
-  'SEC_REVIEW_AGENTS_DIR SEC_REVIEW_MEMORY_S3_SECRET_KEY AGENT_MEMORY_CATALOG_TOKEN' \
-  "$work_dir/memory-worker.env"
+for role in compose execution-worker memory-worker; do
+  awk -v role="$role" -f "$script_dir/filter-environment.awk" \
+    "$work_dir/deployment.env" > "$work_dir/$role.env"
+done
 
 cat > "$work_dir/expected-compose.env" <<'EOF'
 SEC_REVIEW_BOT_DIR=/repo
@@ -45,11 +44,29 @@ cat > "$work_dir/expected-execution-worker.env" <<'EOF'
 SEC_REVIEW_AGENTS_DIR=/repo/agents
 SEC_REVIEW_EXECUTION_S3_SECRET_KEY=execution-secret
 AGENT_MEMORY_CATALOG_TOKEN=worker-token
+AGENT_LOG_LEVEL=DEBUG
+AGENT_MODEL_TURN_DIAGNOSTICS=0
+AGENT_GRAPH_MAX_STEPS=24
+AGENT_GRAPH_RECURSION_BUFFER=5
+AGENT_GRAPH_RECURSION_LIMIT=200
+AGENT_DISCOVERY_MAX_CONCURRENCY=7
+AGENT_CASE_PROCESSING_MAX_CONCURRENCY=3
+REPOSITORY_PATCH_SYNTHESIS_MAX_CONCURRENCY=2
+AGENT_MEMORY_CONSUMPTION_ENABLED=false
+AGENT_MEMORY_PROCESSING_ENABLED=false
+LANGFUSE_BASE_URL=https://example.invalid
 EOF
 cat > "$work_dir/expected-memory-worker.env" <<'EOF'
 SEC_REVIEW_AGENTS_DIR=/repo/agents
 SEC_REVIEW_MEMORY_S3_SECRET_KEY=memory-secret
 AGENT_MEMORY_CATALOG_TOKEN=worker-token
+AGENT_LOG_LEVEL=DEBUG
+AGENT_MODEL_TURN_DIAGNOSTICS=0
+AGENT_GRAPH_MAX_STEPS=24
+AGENT_GRAPH_RECURSION_BUFFER=5
+AGENT_GRAPH_RECURSION_LIMIT=200
+AGENT_MEMORY_PROCESSING_ENABLED=false
+LANGFUSE_BASE_URL=https://example.invalid
 EOF
 
 cmp "$work_dir/expected-compose.env" "$work_dir/compose.env"

@@ -1,6 +1,39 @@
+function allow(keys,    names, count, i) {
+  count = split(keys, names, " ")
+  for (i = 1; i <= count; i++) allowed[names[i]] = 1
+}
+
 BEGIN {
-  count = split(allowed_keys, keys, " ")
-  for (i = 1; i <= count; i++) allowed[keys[i]] = 1
+  if (role == "compose") {
+    allow("SEC_REVIEW_BOT_DIR SEC_REVIEW_SERVICE_UID SEC_REVIEW_SERVICE_GID")
+  } else if (role == "execution-worker") {
+    allow("TEMPORAL_EXECUTION_TASK_QUEUE TEMPORAL_EXECUTION_MAX_CONCURRENT_ACTIVITIES")
+    allow("SEC_REVIEW_EXECUTION_S3_ACCESS_KEY SEC_REVIEW_EXECUTION_S3_SECRET_KEY")
+    allow("AGENT_SANDBOX_BACKEND AGENT_DOCKER_BIN AGENT_DOCKER_NETWORK_MODE AGENT_DOCKER_IMAGE")
+    allow("AGENT_MEMORY_CONSUMPTION_ENABLED")
+    allow("AGENT_DISCOVERY_MAX_CONCURRENCY AGENT_CASE_PROCESSING_MAX_CONCURRENCY")
+    allow("REPOSITORY_PATCH_SYNTHESIS_MAX_CONCURRENCY")
+  } else if (role == "memory-worker") {
+    allow("TEMPORAL_MEMORY_EXTRACTION_MAX_CONCURRENT_ACTIVITIES")
+    allow("TEMPORAL_MEMORY_MAINTENANCE_MAX_CONCURRENT_ACTIVITIES")
+    allow("SEC_REVIEW_MEMORY_S3_ACCESS_KEY SEC_REVIEW_MEMORY_S3_SECRET_KEY")
+  } else {
+    exit 1
+  }
+
+  if (role == "execution-worker" || role == "memory-worker") {
+    allow("SEC_REVIEW_AGENTS_DIR SEC_REVIEW_AGENT_ARTIFACT_ROOT SEC_REVIEW_AGENT_RUN_INPUT_ROOT")
+    allow("MODEL_PROVIDERS_CONFIG_TOML TEMPORAL_ADDRESS TEMPORAL_NAMESPACE")
+    allow("SEC_REVIEW_ARTIFACT_S3_BUCKET SEC_REVIEW_ARTIFACT_S3_ENDPOINT")
+    allow("SEC_REVIEW_ARTIFACT_S3_ADDRESSING_STYLE AWS_REGION")
+    allow("AGENT_MEMORY_CATALOG_URL AGENT_MEMORY_CATALOG_TOKEN")
+    # Execution schedules extractions. Memory workers run them and maintain the tree.
+    allow("AGENT_MEMORY_PROCESSING_ENABLED")
+    allow("AGENT_LOG_LEVEL AGENT_MODEL_TURN_DIAGNOSTICS")
+    allow("AGENT_GRAPH_MAX_STEPS AGENT_GRAPH_RECURSION_BUFFER AGENT_GRAPH_RECURSION_LIMIT")
+    allow("AGENT_SKILLS_ENABLED AGENT_JOERN_ENABLED AGENT_PLAYWRIGHT_ENABLED AGENT_MCP_ENABLED")
+    allow("LANGFUSE_PUBLIC_KEY LANGFUSE_SECRET_KEY LANGFUSE_BASE_URL")
+  }
 }
 
 /^[[:space:]]*(#|$)/ { next }
@@ -9,5 +42,5 @@ BEGIN {
   key = $0
   sub(/^[[:space:]]*/, "", key)
   sub(/=.*/, "", key)
-  if (allowed[key]) print
+  if (key in allowed) print
 }
