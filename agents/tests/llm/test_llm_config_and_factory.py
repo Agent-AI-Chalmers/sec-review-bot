@@ -51,7 +51,7 @@ def _base_toml() -> str:
 
         [[deployments]]
         name = "anthropic_strong"
-        model = "anthropic/claude-3-7-sonnet-20250219"
+        model = "anthropic/example"
         profile.max_input_tokens = 200000
         api_key = "secondary-key"
         max_retries = 4
@@ -61,7 +61,7 @@ def _base_toml() -> str:
 
         [[deployments]]
         name = "google_gemini"
-        model = "google/gemini-2.5-pro"
+        model = "google/example"
         profile.max_input_tokens = 1048576
         api_key = "google-key"
         api_base = "https://google.example"
@@ -124,7 +124,7 @@ def test_google_factory_preserves_configured_api_version(tmp_path: Path) -> None
         """
         [[deployments]]
         name = "google_versioned"
-        model = "google/gemini-2.5-pro"
+        model = "google/example"
         profile.max_input_tokens = 1000
         api_key = "key"
         api_version = "v1"
@@ -326,7 +326,7 @@ def test_factory_allows_disabling_deployment_retries(tmp_path: Path) -> None:
         """
         [[deployments]]
         name = "anthropic_zero_retry"
-        model = "anthropic/claude-3-7-sonnet-20250219"
+        model = "anthropic/example"
         profile.max_input_tokens = 200000
         api_key = "secondary-key"
         max_retries = 0

@@ -133,23 +133,9 @@ Place the private key at `apps/github-integration/private-key.pem`. Compose moun
 
 ### 3. Model Configuration
 
-Model deployment configuration is documented in [agents/config/model-providers.sample.toml](../../agents/config/model-providers.sample.toml). The systemd worker reads the copied `agents/config/model-providers.toml` through `MODEL_PROVIDERS_CONFIG_TOML`.
+<!-- doc-default: MODEL_PROVIDERS_CONFIG_TOML; source=ops/systemd/install.sh -->
 
-Every agent that can run must be explicitly bound to a model deployment:
-
-```toml
-[[deployments]]
-name = "anthropic_strong"
-model = "anthropic/claude-3-7-sonnet-20250219"
-api_key = "your_anthropic_key"
-api_base = "https://your-anthropic-endpoint/v1"
-
-[deployments.profile]
-max_input_tokens = 200_000
-
-[agent_deployment_bindings]
-issue-analyzer = "anthropic_strong"
-```
+Edit `agents/config/model-providers.toml` using the [sample configuration](../../agents/config/model-providers.sample.toml). Keep the deployments you use, set their credentials and model limits, and bind each agent in `[agent_deployment_bindings]`. The systemd workers read this file through `MODEL_PROVIDERS_CONFIG_TOML`.
 
 After changing model configuration or credentials, probe deployment availability:
 

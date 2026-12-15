@@ -135,23 +135,9 @@ Compose 只把 Execution API 地址和 token 注入 Review Runs，用于初次�
 
 ### 3. 模型配置
 
-模型 deployment 配置见 [agents/config/model-providers.sample.toml](../../agents/config/model-providers.sample.toml)。Systemd worker 通过 `MODEL_PROVIDERS_CONFIG_TOML` 读取复制后的 `agents/config/model-providers.toml`。
+<!-- doc-default: MODEL_PROVIDERS_CONFIG_TOML; source=ops/systemd/install.sh -->
 
-所有运行到的 agent 都必须显式绑定模型 deployment：
-
-```toml
-[[deployments]]
-name = "anthropic_strong"
-model = "anthropic/claude-3-7-sonnet-20250219"
-api_key = "your_anthropic_key"
-api_base = "https://your-anthropic-endpoint/v1"
-
-[deployments.profile]
-max_input_tokens = 200_000
-
-[agent_deployment_bindings]
-issue-analyzer = "anthropic_strong"
-```
+参照[示例配置](../../agents/config/model-providers.sample.toml) 编辑 `agents/config/model-providers.toml`。保留需要的模型部署，填写凭据和模型的 token 上限，并在 `[agent_deployment_bindings]` 中为每个 Agent 绑定部署。systemd 启动的 Worker 通过 `MODEL_PROVIDERS_CONFIG_TOML` 读取该文件。
 
 修改模型配置或凭据后，可以探测 deployment 可用性：
 

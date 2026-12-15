@@ -12,7 +12,7 @@ from sec_review_agents.llm.deployment_checks import (
 def _deployment() -> ChatDeploymentConfig:
     return ChatDeploymentConfig(
         deployment_name="google_gemini",
-        model_id="google/gemini-2.5-pro",
+        model_id="google/example",
         profile={"max_input_tokens": 1048576},
         api_key=SecretStr("key"),
         api_base=None,
