@@ -22,15 +22,11 @@ The mock API is validated by `test/checks/mock-api.test.ts`. `test/checks/mock-a
 
 ## State lifetime
 
-<!-- doc-default: control-plane-ui.mock-api-state; source=apps/control-plane-ui/mock-api/router.ts -->
-
 Each router instance creates fresh run records, publication steps, session state, and memory state. The generator takes a clock snapshot explicitly; importing it does not create or cache records. Starting a local E2E fixture server creates a new router, while interactions in one development-server session share that router's state.
 
 <!-- doc-default: CONTROL_PLANE_UI_MOCK_API_NOW; source=apps/control-plane-ui/mock-api/index.ts -->
 
 Set `CONTROL_PLANE_UI_MOCK_API_NOW` to a parseable date/time, preferably an ISO 8601 timestamp with a timezone, to fix the clock for initial records and subsequent mutations across both runs and memory. For example, `CONTROL_PLANE_UI_MOCK_API_NOW=2026-11-12T12:00:00Z pnpm dev:mock`. Invalid values fail server initialization. Without the variable, initial records use the server's current time and mutations use the live clock. The plugin reads the setting when installing each server's router, so configuration import order does not freeze the time.
-
-<!-- doc-default: control-plane-ui.mock-api-time; source=apps/control-plane-ui/mock-api/runs/generate.ts -->
 
 Historical runs are spaced relative to a baseline before the snapshot, while active runs are anchored near the snapshot. Memory records use the same clock with their scenario-specific offsets. Regenerating a router regenerates its data; timestamp equality between different domains is not implied.
 

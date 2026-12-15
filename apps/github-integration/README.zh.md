@@ -28,11 +28,7 @@ pnpm run typecheck
 pnpm test
 ```
 
-<!-- doc-default: github-integration.dev; source=apps/github-integration/package.json -->
-
 `pnpm run dev` 启动开发服务，在导入模块变化后自动重启。`pnpm run server` 构建并启动服务。
-
-<!-- doc-default: github-integration.test-projects; source=apps/github-integration/package.json -->
 
 `pnpm run typecheck` 检查源码和客户端请求和响应的类型契约；`pnpm run test:types` 单独运行类型契约检查。
 

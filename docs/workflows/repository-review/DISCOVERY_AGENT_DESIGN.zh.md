@@ -45,8 +45,6 @@ YAML、JSON、SQL、XML 和 HTML 保持扫描。它们既可能是普通数据�
 
 Discovery 在读取文件之前使用 `AGENT_DISCOVERY_MAX_FILE_BYTES` 限制单文件字节数，默认值为 256 KiB。这个限制保护 Worker 在读取、解码和构造提示词时的资源，与模型上下文无关：字节数与 token 数之间没有稳定换算关系，超过该限制的文件仍可能放得进模型输入。
 
-<!-- doc-default: AGENT_DISCOVERY_MAX_FILE_BYTES; source=agents/src/sec_review_agents/scan_stages/discovery/stage.py -->
-
 这个限制属于服务运行环境，不属于单次 review 的扫描范围。它不在公开 `scan_scope` 契约中，调用方不能为某次请求放宽 Worker 的安全边界。当前没有证据支持调整 256 KiB 默认值，只有发现值得扫描的源文件确实因此被排除时，才应结合具体样本和资源成本重新评估。
 
 ## Chunk 设计

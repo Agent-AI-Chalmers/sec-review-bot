@@ -16,8 +16,6 @@ The first run may download dependencies and infrastructure images. Docker keeps 
 
 ## What the smoke checks
 
-<!-- doc-default: smoke-tests.scenarios; source=smoke-tests/run.sh -->
-
 The smoke uses public HTTP, S3, and Temporal CLI interfaces:
 
 | Scenario                       | Operation                                                                                                                                                                                   | Expected result                                                                                                        |

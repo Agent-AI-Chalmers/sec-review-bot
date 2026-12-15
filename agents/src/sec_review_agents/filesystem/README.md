@@ -23,8 +23,6 @@ The Docker backend implements `SandboxBackendProtocol`; the local filesystem bac
 
 LangChain and DeepAgents provide the backend interfaces we build on, but their default filesystem and shell implementations do not enforce all of this project's safety requirements.
 
-<!-- doc-default: LocalFilesystemBackend; source=agents/src/sec_review_agents/filesystem/local_backend.py -->
-
 Local file operations reuse `FilesystemBackend`. Docker reuses `BaseSandbox` for reading, searching, writing, editing, and deletion. Directory listing uses a small project-owned helper because upstream uses an `os.scandir` context manager unavailable in Python 3.5. Project wrappers enforce allowed paths and writable views; Docker also translates between agent-visible and container paths. File-operation limits, glob matching, pagination, and newline semantics follow the installed DeepAgents version rather than a project-owned fork.
 
 <!-- doc-default: DockerSandboxBackend; source=agents/src/sec_review_agents/filesystem/docker_backend.py -->

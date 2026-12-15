@@ -8,8 +8,6 @@
 
 ## Package Workspace
 
-<!-- doc-default: node-workspace; source=pnpm-workspace.yaml -->
-
 契约工具和 `contracts/codegen` 都在根目录的 pnpm 工作区中，与应用和服务共用锁文件。`contracts/codegen` 由契约工具的维护方负责；使用它的包通过 `workspace:*` 声明依赖。
 
 在仓库根目录运行：

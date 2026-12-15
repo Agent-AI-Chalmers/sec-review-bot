@@ -32,8 +32,6 @@ Dependency maintenance also includes wrappers, adapters, prompts, and tool-descr
 
 ## Node Packages (pnpm)
 
-<!-- doc-default: node-workspace; source=pnpm-workspace.yaml -->
-
 Node.js packages have individual `package.json` manifests and share the root pnpm workspace and `pnpm-lock.yaml`. See `pnpm-workspace.yaml` for the package list. Dependency changes update the shared root lockfile rather than creating package-local lockfiles.
 
 | Goal                          | Command (run in a package directory)               |
@@ -72,11 +70,7 @@ Actions are pinned by major tag in `.github/workflows/` and updated by Dependabo
 
 ## Runtime And Toolchain Versions
 
-<!-- doc-default: node-runtime; source=package.json -->
-
 TypeScript packages declare their supported Node range in `engines.node`; CI selects Node from the package’s `package.json` via `node-version-file`. Consult the manifests for current version requirements.
-
-<!-- doc-default: python-runtime; source=agents/pyproject.toml -->
 
 The agents package declares its supported Python minor series in `requires-python` and records the exact patch in `agents/.python-version`. CI installs that interpreter via `python-version-file`.
 

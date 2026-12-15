@@ -14,15 +14,11 @@
 
 英文和中文在界面中地位相同。在 [i18n.tsx](browser/shared/i18n.tsx) 中共同维护两种语言的标签和说明。保留代码标识符、run ID 和失败码的原值，通过周围的文字解释，不翻译这些值本身。
 
-<!-- doc-default: control-plane-ui.state-presentation; source=apps/control-plane-ui/browser/features/runs/status.tsx -->
-
 运行摘要、筛选器、状态图和事件历史共用状态标签。[status.tsx](browser/features/runs/status.tsx) 负责视觉映射。状态、转换和状态机标题不属于界面文案：它们的中英文都来自生成的状态机模块，由契约和[中文覆盖层](../../contracts/review-runs-api/v1/overlays/zh.yaml)生成，要修改请改那里。[展示测试](test/logic/state-presentation.test.ts) 检查各处在每种语言下显示的标签一致。
 
 ## 视觉基础
 
 先复用下面的定义。需要在整个控制台生效的改动应修改共享定义；只适用于某个功能的例外留在功能内部，原因不明显时加以说明。
-
-<!-- doc-default: control-plane-ui.visual-foundations; source=apps/control-plane-ui/browser/app/theme.ts -->
 
 | 内容                                   | 维护位置                                        |
 | -------------------------------------- | ----------------------------------------------- |

@@ -14,11 +14,7 @@
 
 <img src="test/e2e/visual.spec.ts-snapshots/runs-list-light-desktop-linux.png" alt="浅色主题下桌面视口的 run 列表" width="900">
 
-<!-- doc-default: control-plane-ui.runs-filters; source=apps/control-plane-ui/browser/features/runs/overview/RunFilters.tsx -->
-
 可以按工作流、平台、生命周期阶段或时间范围筛选 run。在移动端，点击“筛选”展开控件；收起后仍显示已应用的条件。“清除筛选”会移除条件并返回第一页，同时保留每页数量偏好。
-
-<!-- doc-default: control-plane-ui.runs-query-state; source=apps/control-plane-ui/browser/features/runs/overview/useRunsData.ts -->
 
 切换筛选条件或翻页时，结果区域显示加载状态。请求失败后仍可调整筛选条件或点击“重试”。刷新当前页时，即使相对时间范围随时间推移，列表也会保留上次结果。刷新失败的提示会保留到请求成功为止。
 
@@ -127,15 +123,11 @@ pnpm run build
 
 ### 测试范围
 
-<!-- doc-default: control-plane-ui.test-projects; source=apps/control-plane-ui/package.json -->
-
 - `pnpm test`：在 Node 中运行逻辑和接口测试，在 Chrome 中运行界面组件测试。
 - `pnpm run test:logic`：只运行逻辑与接口测试。`pnpm run test:component`：通过 Vitest Browser Mode 在真实 Chrome 中运行界面组件测试。开发时优先运行相关测试文件，例如 `pnpm test test/logic/api-error.test.ts`。
 - `pnpm run typecheck`：检查浏览器与服务端源码的类型，并报告类型测试结果。CI 使用此命令。需要单独查看类型测试结果时，可运行 `pnpm run test:types`。
 - `pnpm run test:affected`：开发时只重跑上次运行后受源码改动影响的测试。首次运行会为所有选中的测试建立记录；可追加文件路径缩小范围，例如 `pnpm run test:affected test/logic/api-error.test.ts`。此命令使用实验性的依赖跟踪。修改契约、fixture、生成文件、环境或配置后，应显式运行相关测试；完成前仍需运行 `pnpm test` 和其他必要检查。
 - `pnpm run test:e2e`：运行桌面和移动端 Chrome 浏览器测试，检查布局、编辑器换行、滚动、下载等浏览器行为，以及无障碍和视觉效果。
-
-<!-- doc-default: control-plane-ui.test-layout; source=apps/control-plane-ui/vitest.config.ts -->
 
 测试职责按下列目录划分。`test:logic` 运行 `logic/`、`server/` 和 `checks/` 中的 Node 测试。
 
@@ -160,8 +152,6 @@ pnpm run build
 <!-- doc-default: control-plane-ui.e2e-build; source=apps/control-plane-ui/test/e2e/global-setup.ts -->
 
 本地浏览器测试先将前端构建到临时目录，每条测试再使用独立的 mock API 状态启动服务，端口随机分配。每次本地运行（包括只选一条测试）都会重新执行生产构建；这些 E2E 测试不覆盖 Vite 开发模式。套件结束后删除临时构建。调试时可通过 `CONTROL_PLANE_UI_E2E_PORT` 指定固定端口。
-
-<!-- doc-default: control-plane-ui.production-browser-smoke; source=apps/control-plane-ui/test/e2e/production-build.spec.ts -->
 
 生产 smoke 使用共享的生产构建，检查 Viewer 的启动、样式、Markdown 渲染和 Memory 编辑器初始化，在外部部署模式下跳过。
 

@@ -34,8 +34,6 @@ Dependabot 配置在 [`.github/dependabot.yml`](../../.github/dependabot.yml)，
 
 ## Node.js 包（pnpm）
 
-<!-- doc-default: node-workspace; source=pnpm-workspace.yaml -->
-
 Node.js 包各自维护 `package.json`，并共用根目录的 pnpm 工作区和 `pnpm-lock.yaml`。包列表见 `pnpm-workspace.yaml`；依赖版本变更需要同步更新根目录的 lockfile，不为每个包另建 lockfile。
 
 | 目标                                 | 命令（在包目录中运行）                             |
@@ -74,11 +72,7 @@ action 以 major tag 固定在 `.github/workflows/`，由 Dependabot 的 `github
 
 ## 运行时与工具链版本
 
-<!-- doc-default: node-runtime; source=package.json -->
-
 TypeScript 包通过 `engines.node` 声明支持的 Node 版本范围；CI 通过 `node-version-file` 从对应包的 `package.json` 选择 Node。当前版本要求以配置文件为准。
-
-<!-- doc-default: python-runtime; source=agents/pyproject.toml -->
 
 agents 包通过 `requires-python` 声明支持的 Python 次版本系列，在 `agents/.python-version` 记录精确补丁版本。CI 通过 `python-version-file` 安装该解释器。
 

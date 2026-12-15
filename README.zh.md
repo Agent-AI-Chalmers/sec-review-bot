@@ -67,14 +67,6 @@ GitHub Integration 接收来自 GitHub 的审查请求，并将审查结果发�
 
 ## 运行技术栈
 
-<!-- doc-default: review-runs.http; source=services/review-runs/package.json -->
-<!-- doc-default: control-plane-ui.stack; source=apps/control-plane-ui/package.json -->
-<!-- doc-default: agents.runtime; source=agents/pyproject.toml -->
-<!-- doc-default: agents.graph; source=agents/src/sec_review_agents/runtime/agent_runtime_graph.py -->
-<!-- doc-default: agents.sandbox; source=agents/src/sec_review_agents/filesystem/backend_selection.py -->
-<!-- doc-default: deployment.compose; source=compose.yaml -->
-<!-- doc-default: deployment.systemd; source=ops/systemd/install.sh -->
-
 | 组件            | 技术与用途                                                                                                                                                                                                                                                                              |
 | --------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | 服务端          | [TypeScript](https://www.typescriptlang.org/) 服务运行在 [Node.js](https://nodejs.org/) 上。Review Runs、Execution Gateway 和 Memory Catalog 通过 [Fastify](https://fastify.dev/) 提供 HTTP API。                                                                                       |

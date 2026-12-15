@@ -43,8 +43,6 @@ Scan results should let readers distinguish an intentional repository exclusion,
 
 Before reading a file, discovery applies `AGENT_DISCOVERY_MAX_FILE_BYTES`, with a default of 256 KiB. The limit protects worker resources during reading, decoding, and prompt construction. It says nothing about the model context: byte size has no stable conversion to tokens, so a file over the limit might still fit in the model's input.
 
-<!-- doc-default: AGENT_DISCOVERY_MAX_FILE_BYTES; source=agents/src/sec_review_agents/scan_stages/discovery/stage.py -->
-
 This limit belongs to the service environment, not to an individual review's scan scope. It is absent from the public `scan_scope` contract, so a caller cannot relax the worker safety boundary for one request. There is currently no evidence for changing the 256 KiB default; reconsider it only when a source file worth scanning is demonstrably excluded, using that concrete sample and its resource cost.
 
 ## Chunk Design
