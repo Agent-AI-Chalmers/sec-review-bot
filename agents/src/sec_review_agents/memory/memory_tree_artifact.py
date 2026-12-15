@@ -1,4 +1,4 @@
-"""Build, publish, and materialize immutable memory tree artifacts."""
+"""Build and materialize immutable memory tree artifacts."""
 
 import tarfile
 import tempfile
@@ -15,7 +15,6 @@ from sec_review_agents.artifacts.reference import (
     local_artifact_reference,
     require_artifact_media_type,
 )
-from sec_review_agents.artifacts.s3_adapter import publish_immutable_s3_artifact
 from sec_review_agents.artifacts.tar_zstd import (
     TarEnvelopeEntry,
     canonical_tar_info,
@@ -235,26 +234,6 @@ def build_memory_tree_artifact(
     return local_artifact_reference(archive_path)
 
 
-def publish_memory_tree_artifact(
-    *,
-    memory_content_root: Path,
-    output_dir: Path,
-    remote: bool = True,
-) -> ArtifactReference:
-    reference = build_memory_tree_artifact(
-        memory_content_root=memory_content_root,
-        output_dir=output_dir,
-    )
-    if not remote:
-        return reference
-    key = memory_tree_artifact_s3_key(reference.digest)
-    return publish_immutable_s3_artifact(
-        reference,
-        key=key,
-        description="memory tree artifact",
-    )
-
-
 def materialize_memory_tree(
     reference: ArtifactReference,
     *,
@@ -287,6 +266,5 @@ __all__ = [
     "build_memory_tree_artifact",
     "materialize_memory_tree",
     "memory_tree_artifact_s3_key",
-    "publish_memory_tree_artifact",
     "validate_memory_tree_archive",
 ]

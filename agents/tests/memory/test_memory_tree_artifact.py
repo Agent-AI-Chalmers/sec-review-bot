@@ -10,7 +10,6 @@ from sec_review_agents.memory.memory_tree_artifact import (
     MEMORY_TREE_ARTIFACT_FILENAME,
     build_memory_tree_artifact,
     materialize_memory_tree,
-    publish_memory_tree_artifact,
     validate_memory_tree_archive,
 )
 from tests.project_paths import CONTRACTS_ROOT
@@ -32,12 +31,10 @@ def test_memory_tree_artifact_round_trip(tmp_path: Path) -> None:
     (memory / "MEMORY.md").write_text("# Index\n", encoding="utf-8")
     (topics / "parsing.md").write_text("# Parsing\n", encoding="utf-8")
 
-    with patch.dict("os.environ", {}, clear=True):
-        reference = publish_memory_tree_artifact(
-            memory_content_root=memory,
-            output_dir=tmp_path / "published",
-            remote=False,
-        )
+    reference = build_memory_tree_artifact(
+        memory_content_root=memory,
+        output_dir=tmp_path / "published",
+    )
     archive_path = tmp_path / "published" / MEMORY_TREE_ARTIFACT_FILENAME
     with patch(
         "sec_review_agents.artifacts.materialize.download_s3_object",
@@ -69,34 +66,17 @@ def test_memory_tree_artifact_digest_depends_on_content_not_mtime(
     index = memory / "MEMORY.md"
     index.write_text("# Index\n", encoding="utf-8")
 
-    first = publish_memory_tree_artifact(
+    first = build_memory_tree_artifact(
         memory_content_root=memory,
         output_dir=tmp_path / "first",
-        remote=False,
     )
     index.touch()
-    second = publish_memory_tree_artifact(
+    second = build_memory_tree_artifact(
         memory_content_root=memory,
         output_dir=tmp_path / "second",
-        remote=False,
     )
 
     assert first.digest == second.digest
-
-
-def test_memory_tree_artifact_requires_s3_configuration(tmp_path: Path) -> None:
-    memory = tmp_path / "memory"
-    memory.mkdir()
-    (memory / "MEMORY.md").write_text("# Index\n", encoding="utf-8")
-
-    with (
-        patch.dict("os.environ", {}, clear=True),
-        pytest.raises(RuntimeError, match="SEC_REVIEW_ARTIFACT_S3_BUCKET"),
-    ):
-        publish_memory_tree_artifact(
-            memory_content_root=memory,
-            output_dir=tmp_path / "published",
-        )
 
 
 def test_memory_tree_artifact_entry_limit_includes_directories(
