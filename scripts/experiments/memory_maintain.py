@@ -131,8 +131,8 @@ def main(argv: list[str] | None = None) -> int:
         "--deployment", help="Optional maintainer model deployment override."
     )
     args = parser.parse_args(argv)
-    bootstrap_agents_env()
     try:
+        bootstrap_agents_env()
         memory = asyncio.run(run(args))
     except Exception as error:  # noqa: BLE001
         print(str(error), file=sys.stderr)

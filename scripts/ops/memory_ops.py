@@ -24,13 +24,14 @@ from sec_review_agents.utils.env import (
     load_dotenv_file,
 )
 from sec_review_agents.workflows.memory.maintenance import (
+    MEMORY_MAINTENANCE_DEFAULT_BATCH_SIZE,
+    MEMORY_MAINTENANCE_MAX_BATCH_SIZE,
     MEMORY_MAINTENANCE_WORKFLOW_ID,
     MemoryMaintenanceRequest,
     MemoryMaintenanceWorkflow,
 )
 from temporalio.exceptions import WorkflowAlreadyStartedError
 
-DEFAULT_MAINTENANCE_BATCH_SIZE = 10
 # Match the isolated local Memory stack in compose.memory.env.sample.
 DEFAULT_TEMPORAL_ADDRESS = "127.0.0.1:17233"
 
@@ -39,12 +40,10 @@ def _add_temporal_options(parser: argparse.ArgumentParser) -> None:
     parser.add_argument(
         "--timeout-seconds",
         type=int,
-        default=int_env(
-            "TEMPORAL_WORKFLOW_TIMEOUT_SECONDS",
-            DEFAULT_WORKFLOW_TIMEOUT_SECONDS,
-            minimum=1,
+        help=(
+            "Activity timeout in seconds. Defaults to TEMPORAL_WORKFLOW_TIMEOUT_SECONDS "
+            f"or {DEFAULT_WORKFLOW_TIMEOUT_SECONDS} if unset."
         ),
-        help="Timeout passed to memory workflow activities.",
     )
     parser.add_argument(
         "--task-queue",
@@ -53,13 +52,17 @@ def _add_temporal_options(parser: argparse.ArgumentParser) -> None:
     )
     parser.add_argument(
         "--temporal-address",
-        default=env_value("TEMPORAL_ADDRESS") or DEFAULT_TEMPORAL_ADDRESS,
-        help="Temporal server address.",
+        help=(
+            "Temporal server address. Defaults to TEMPORAL_ADDRESS "
+            f"or {DEFAULT_TEMPORAL_ADDRESS} if unset or blank."
+        ),
     )
     parser.add_argument(
         "--temporal-namespace",
-        default=env_value("TEMPORAL_NAMESPACE") or DEFAULT_TEMPORAL_NAMESPACE,
-        help="Temporal namespace.",
+        help=(
+            "Temporal namespace. Defaults to TEMPORAL_NAMESPACE "
+            f"or {DEFAULT_TEMPORAL_NAMESPACE} if unset or blank."
+        ),
     )
 
 
@@ -111,11 +114,11 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     maintain.add_argument(
         "--batch-size",
         type=int,
-        default=DEFAULT_MAINTENANCE_BATCH_SIZE,
+        default=MEMORY_MAINTENANCE_DEFAULT_BATCH_SIZE,
         help=(
-            "Maximum pending observations to process in this run. "
-            "Use this to keep operational maintenance reviews small. "
-            f"Defaults to {DEFAULT_MAINTENANCE_BATCH_SIZE}."
+            "Pending observations per learning batch "
+            f"(1 to {MEMORY_MAINTENANCE_MAX_BATCH_SIZE}). "
+            f"Defaults to {MEMORY_MAINTENANCE_DEFAULT_BATCH_SIZE}."
         ),
     )
     _add_temporal_options(maintain)
@@ -149,9 +152,6 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 
 
 def _run_maintain(args: argparse.Namespace) -> int:
-    if args.batch_size is not None and args.batch_size < 1:
-        print("--batch-size must be positive.", file=sys.stderr)
-        return 1
     if args.timeout_seconds < 1:
         print("--timeout-seconds must be positive.", file=sys.stderr)
         return 1
@@ -165,14 +165,14 @@ def _run_maintain(args: argparse.Namespace) -> int:
 
 
 async def _start_memory_maintenance_workflow(args: argparse.Namespace) -> str:
-    client = await connect_temporal_client(
-        address=args.temporal_address,
-        namespace=args.temporal_namespace,
-    )
     request = MemoryMaintenanceRequest(
         timeout_seconds=args.timeout_seconds,
         batch_size=args.batch_size,
         mode=getattr(args, "mode", "learning"),
+    )
+    client = await connect_temporal_client(
+        address=args.temporal_address,
+        namespace=args.temporal_namespace,
     )
     try:
         await client.start_workflow(
@@ -228,17 +228,31 @@ async def _ensure_memory_schedule(args: argparse.Namespace) -> dict[str, object]
 
 
 def main(argv: list[str] | None = None) -> int:
-    # Read the file before constructing environment-derived command defaults.
-    env_parser = argparse.ArgumentParser(add_help=False)
-    env_parser.add_argument("--env-file", type=Path)
-    env_args, _ = env_parser.parse_known_args(argv)
-    bootstrap_agents_env()
-    if env_args.env_file is not None:
-        if not env_args.env_file.is_file():
-            print(f"Memory env file not found: {env_args.env_file}", file=sys.stderr)
-            return 1
-        load_dotenv_file(env_args.env_file, override=True)
     args = parse_args(argv)
+    try:
+        bootstrap_agents_env()
+        if args.env_file is not None:
+            if not args.env_file.is_file():
+                print(f"Memory env file not found: {args.env_file}", file=sys.stderr)
+                return 1
+            load_dotenv_file(args.env_file, override=True)
+        if args.timeout_seconds is None:
+            args.timeout_seconds = int_env(
+                "TEMPORAL_WORKFLOW_TIMEOUT_SECONDS",
+                DEFAULT_WORKFLOW_TIMEOUT_SECONDS,
+                minimum=1,
+            )
+        if args.temporal_address is None:
+            args.temporal_address = (
+                env_value("TEMPORAL_ADDRESS") or DEFAULT_TEMPORAL_ADDRESS
+            )
+        if args.temporal_namespace is None:
+            args.temporal_namespace = (
+                env_value("TEMPORAL_NAMESPACE") or DEFAULT_TEMPORAL_NAMESPACE
+            )
+    except (OSError, ValueError) as error:
+        print(error, file=sys.stderr)
+        return 1
     return args.handler(args)
 
 

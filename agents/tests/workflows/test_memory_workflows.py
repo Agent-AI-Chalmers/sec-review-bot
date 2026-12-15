@@ -154,6 +154,8 @@ def test_commit_input_enforces_source_kind_extraction_invariants(
 @pytest.mark.parametrize(
     ("overrides", "message"),
     [
+        ({"batch_size": 0}, "batch_size"),
+        ({"batch_size": 101}, "batch_size"),
         ({"mode": "unknown"}, "mode"),
         ({"mode": "observation"}, "mode"),
         ({"mode": "consolidation"}, "mode"),
@@ -163,7 +165,7 @@ def test_commit_input_enforces_source_kind_extraction_invariants(
         ),
     ],
 )
-def test_memory_maintenance_request_validates_mode(
+def test_memory_maintenance_request_rejects_invalid_options(
     overrides: dict[str, object],
     message: str,
 ) -> None:

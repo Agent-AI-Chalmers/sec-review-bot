@@ -37,21 +37,10 @@ MARKDOWN.inline.ruler.at("image", _with_source_offset(image))
 
 
 def iter_markdown_files(root: Path) -> list[Path]:
-    """Return existing tracked and unignored Markdown files in a git worktree."""
+    """Return existing Git-tracked Markdown files in a git worktree."""
 
     result = subprocess.run(
-        [
-            "git",
-            "-C",
-            str(root),
-            "ls-files",
-            "-z",
-            "--cached",
-            "--others",
-            "--exclude-standard",
-            "--",
-            "*.md",
-        ],
+        ["git", "-C", str(root), "ls-files", "-z", "--", "*.md"],
         check=True,
         capture_output=True,
     )

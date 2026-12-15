@@ -16,6 +16,8 @@ from sec_review_agents.temporal.support import (
 MEMORY_MAINTENANCE_PENDING_THRESHOLD = 10
 MEMORY_MAINTENANCE_PENDING_MAX_AGE = timedelta(days=1)
 MEMORY_MAINTENANCE_DEFAULT_BATCH_SIZE = 10
+# A learning activity reads one batch from Memory Catalog's GET /v1/learning-input.
+MEMORY_MAINTENANCE_MAX_BATCH_SIZE = 100
 # Manual and scheduled starts share this ID. Temporal rejects another start while
 # that workflow is running; the schedule also skips overlapping triggers.
 MEMORY_MAINTENANCE_WORKFLOW_ID = "memory-maintenance"
@@ -29,6 +31,15 @@ class MemoryMaintenanceRequest:
     mode: Literal["learning", "reorganization"] = "learning"
 
     def __post_init__(self) -> None:
+        if self.batch_size < 1:
+            raise ValueError("Memory maintenance batch_size must be positive.")
+        if (
+            self.mode == "learning"
+            and self.batch_size > MEMORY_MAINTENANCE_MAX_BATCH_SIZE
+        ):
+            raise ValueError(
+                f"Learning batch_size must be at most {MEMORY_MAINTENANCE_MAX_BATCH_SIZE}."
+            )
         if self.mode not in {"learning", "reorganization"}:
             raise ValueError("Memory maintenance mode is invalid.")
         if self.mode == "reorganization" and self.require_threshold:
@@ -89,8 +100,6 @@ async def prepare_memory_maintenance_activity(
         prepare_coordinated_memory_reorganization,
     )
 
-    if request.batch_size < 1:
-        raise ValueError("Memory maintenance batch_size must be positive.")
     if not memory_processing_enabled():
         return MemoryMaintenancePreparationResult(
             kind="complete",
@@ -287,8 +296,6 @@ class MemoryMaintenanceWorkflow:
     @workflow.run
     async def run(self, request: MemoryMaintenanceRequest) -> dict[str, Any]:
         activity_timeout = timedelta(seconds=request.timeout_seconds)
-        if request.batch_size < 1:
-            raise ValueError("Memory maintenance batch_size must be positive.")
         if request.mode == "learning":
             before = await _pending_summary(request)
             if request.require_threshold and not _threshold_reached(
@@ -346,6 +353,7 @@ class MemoryMaintenanceWorkflow:
 
 __all__ = [
     "MEMORY_MAINTENANCE_DEFAULT_BATCH_SIZE",
+    "MEMORY_MAINTENANCE_MAX_BATCH_SIZE",
     "MEMORY_MAINTENANCE_PENDING_MAX_AGE",
     "MEMORY_MAINTENANCE_PENDING_THRESHOLD",
     "MEMORY_MAINTENANCE_WORKFLOW_ID",

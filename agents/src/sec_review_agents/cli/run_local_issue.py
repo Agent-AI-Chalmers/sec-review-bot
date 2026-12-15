@@ -116,8 +116,11 @@ def parse_args() -> argparse.Namespace:
 
 
 def main() -> None:
-    bootstrap_agents_env()
     args = parse_args()
+    try:
+        bootstrap_agents_env()
+    except (OSError, ValueError) as error:
+        raise SystemExit(str(error)) from None
     issue_strategy: IssueReviewStrategy = args.strategy
     repo_path = Path(args.repo).resolve()
 

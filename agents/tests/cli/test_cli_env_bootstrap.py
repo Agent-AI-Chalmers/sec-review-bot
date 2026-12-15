@@ -64,16 +64,19 @@ def test_cli_mains_bootstrap_env_explicitly() -> None:
 
 
 @pytest.mark.parametrize(
-    "module_name",
+    "module_name,options",
     [
-        "run_local_issue",
-        "run_local_pr",
-        "run_local_repository",
-        "check_llm_deployments",
+        ("run_local_issue", ["--review-objective", "repair"]),
+        ("run_local_pr", ["--base-sha", "base", "--head-sha", "head"]),
+        ("run_local_repository", []),
+        ("check_llm_deployments", []),
     ],
 )
 def test_local_cli_loads_dotenv_without_overwriting_process_values(
-    module_name: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    module_name: str,
+    options: list[str],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Moving dotenv out of activities must preserve local entrypoint configuration."""
     module = importlib.import_module(f"sec_review_agents.cli.{module_name}")
@@ -94,5 +97,23 @@ def test_local_cli_loads_dotenv_without_overwriting_process_values(
         with pytest.raises(SystemExit) as stopped:
             module.main()
         assert stopped.value.code == 0
+        assert "AGENT_MEMORY_PROCESSING_ENABLED" not in os.environ
+
+        if module_name == "check_llm_deployments":
+            monkeypatch.setenv(
+                "MODEL_PROVIDERS_CONFIG_TOML", str(tmp_path / "missing.toml")
+            )
+        else:
+            options = [
+                "--repo",
+                str(tmp_path / "missing"),
+                "--output-dir",
+                str(tmp_path),
+                *options,
+            ]
+        monkeypatch.setattr(sys, "argv", [module_name, *options])
+        with pytest.raises(SystemExit) as failed:
+            module.main()
+        assert failed.value.code != 0
         assert os.environ["AGENT_MEMORY_PROCESSING_ENABLED"] == "false"
         assert os.environ["AGENT_MEMORY_CATALOG_TOKEN"] == "process-token"
