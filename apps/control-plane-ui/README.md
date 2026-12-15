@@ -145,7 +145,7 @@ Component tests mount components with application CSS and use native browser int
 
 <!-- doc-default: control-plane-ui.component-browser; source=apps/control-plane-ui/vitest.config.ts -->
 
-Component tests require Chrome. Install it with `pnpm exec playwright install --with-deps chrome`, or set `CONTROL_PLANE_UI_CHROME_PATH` to an installed executable. CI installs Chrome before the package checks and uploads component failure diagnostics from `test-results/components/`. `pnpm test` and `pnpm run test:component` both include these browser tests.
+Component tests require Chrome. Install it locally with `pnpm exec playwright install --with-deps chrome`, or set `CONTROL_PLANE_UI_CHROME_PATH` to an installed executable. CI uses the runner's preinstalled Chrome for both component tests and E2E. Component failure diagnostics are uploaded from `test-results/components/`. `pnpm test` and `pnpm run test:component` both include these browser tests.
 
 <!-- doc-default: control-plane-ui.e2e-build; source=apps/control-plane-ui/test/e2e/global-setup.ts -->
 
