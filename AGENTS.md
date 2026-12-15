@@ -146,6 +146,8 @@ Run targeted `--help` or fixture-based smoke checks for scripts affected by a ch
 
 Before editing maintained documentation, follow `docs/DOCUMENTATION_GUIDE.md`, including its rules for durable statements and mutable-fact markers.
 
+Run the Python checks below from the repository root with the [agents development environment](agents/README.md#install-and-activate-the-environment) active.
+
 After documentation moves or local Markdown link edits, run:
 
 ```bash

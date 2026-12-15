@@ -27,28 +27,20 @@ source .venv/bin/activate
 
 ## LLM 配置
 
-先在仓库根目录复制配置文件，再按照示例配置模型服务、访问凭据，以及各 Agent 使用的模型。任务涉及的每个 Agent 都必须配置模型。
+在仓库根目录复制配置文件。
 
 ```bash
 cp agents/.env.sample agents/.env
 cp agents/config/model-providers.sample.toml agents/config/model-providers.toml
 ```
 
-本地审查命令默认读取 `agents/.env` 和 `agents/config/model-providers.toml`。如需使用其他位置的模型配置文件，可设置 `MODEL_PROVIDERS_CONFIG_TOML`。
-
-本地 `run-local-*` CLI 和 `sec-review-agents-check-llm-deployments` 会加载 `agents/.env`，但不会覆盖进程里已有的环境变量。
-
-本地运行命令和开发启动脚本会自动读取 `agents/.env`。单独启动 Worker 时，请先通过 shell、进程管理器或 CI 设置环境变量。
-
-`[agent_deployment_bindings]` 用来把具体 Agent 显式绑定到某个模型部署。所有运行到的 Agent 都必须显式声明；未声明的 Agent 会 fail fast，不会继承默认模型。
-
 <!-- doc-default: profile.max_input_tokens; source=agents/src/sec_review_agents/llm/config.py -->
 
-每个 `[[deployments]]` 先写连接和调用参数，再用 `[deployments.profile]` 声明模型能力。必填的 `max_input_tokens` 是正整数，用于分块和自动压缩。其他字段遵循 LangChain 的 `ModelProfile`，按字段覆盖原生能力信息。OpenAI 和 Anthropic 部署都用 `reasoning_effort` 选择推理强度。如果配置了 `profile.reasoning_effort_levels`，所选强度必须在列表中。
+参照[示例配置](config/model-providers.sample.toml)填写模型服务地址和访问凭据。为每个部署设置 `profile.max_input_tokens`，并在 `[agent_deployment_bindings]` 中为任务涉及的每个 Agent 指定部署。系统没有默认部署。
 
-<!-- doc-default: DEFAULT_ANTHROPIC_MAX_TOKENS; source=agents/src/sec_review_agents/llm/factory.py -->
+本地运行默认读取 `agents/config/model-providers.toml`。如需使用其他文件，可设置 `MODEL_PROVIDERS_CONFIG_TOML`。
 
-可选的 `profile.max_output_tokens` 描述模型的输出容量。Anthropic 兼容部署将该值作为请求的 `max_tokens`，省略时使用 128,000 tokens。OpenAI 和 Google 部署沿用客户端默认行为。
+`run-local-*` 命令、`sec-review-agents-check-llm-deployments` 和开发启动脚本会加载 `agents/.env`，保留进程中已有的环境变量。单独启动 Worker 时，请先设置环境变量。
 
 ## 本地运行
 

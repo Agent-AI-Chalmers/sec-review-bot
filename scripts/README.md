@@ -13,14 +13,13 @@ This directory contains repository-level helper scripts. They are not part of th
 - `dev/`: local development process launchers.
 - `ops/`: maintenance, scheduling, and operational inspection scripts.
 - `experiments/`: model and memory extraction probes.
-- `replay/`: workflow and stage replay helpers.
 - `execution_statistics/` and `tests/`: statistics helpers and repository script tests, respectively.
 
 Repository-wide checks live in `checks/` and run as modules from the repository root.
 
 ## Check Entrypoints
 
-Run the check scripts from the repository root. They can be rerun safely:
+Activate the [agents development environment](../agents/README.md#install-and-activate-the-environment), then run these checks from the repository root.
 
 ```bash
 # Check local Markdown links.
@@ -58,7 +57,7 @@ Then run module-style helpers from the repository root:
 ```bash
 # from the repository root, sec-review-bot
 source agents/.venv/bin/activate
-python -m scripts.replay.repository_triage --help
+python -m scripts.ops.memory_ops --help
 ```
 
 ## Operational Probes

@@ -1,5 +1,30 @@
 import { expect, test } from './fixtures.js'
 
+test('a failed range change retries the visible range and allows a new selection', async ({
+  page,
+  fixtureRuntime
+}) => {
+  test.skip(!fixtureRuntime.server, 'Range changes use a local memory fixture.')
+  const requested = '**/api/memory/overview?range=90d'
+  await page.route(requested, (route) => route.fulfill({ status: 503, json: {} }), { times: 1 })
+  await page.goto('/memory')
+  const ninetyDays = page.getByText('90 days', { exact: true })
+  await ninetyDays.click()
+  const error = page.getByRole('alert')
+  const thirtyDays = page.getByRole('radio', { name: '30 days' })
+  await expect(error).toBeVisible()
+  await expect(thirtyDays).toBeChecked()
+
+  const retry = page.waitForRequest('**/api/memory/overview*')
+  await error.getByRole('button', { name: 'Retry' }).click()
+  expect(new URL((await retry).url()).searchParams.get('range')).toBe('30d')
+  await expect(error).toBeHidden()
+  await expect(thirtyDays).toBeChecked()
+
+  await ninetyDays.click()
+  await expect(page.getByRole('radio', { name: '90 days' })).toBeChecked()
+})
+
 test(
   'long editor lines wrap within a narrow memory workspace',
   { tag: '@mobile-only' },

@@ -31,8 +31,17 @@ export function Runs(): React.JSX.Element {
     openNextPage,
     openPreviousPage
   } = useRunsLocation()
-  const { data, blocked, error, auxiliaryError, refresh, refreshing, lastChecked } =
-    useRunsData(query)
+  const {
+    data,
+    blocked,
+    error,
+    auxiliaryError,
+    retry,
+    listRefreshing,
+    refresh,
+    refreshing,
+    lastChecked
+  } = useRunsData(query)
   const totalPages = canOpenNextPage(data?.next_cursor) ? page + 1 : page
   return (
     <Container size="lg" py="xl">
@@ -63,14 +72,14 @@ export function Runs(): React.JSX.Element {
         </Text>
       )}
       <RunFilters search={search} onChange={updateFilter} onClear={clearFilters} />
-      <Box aria-busy={refreshing}>
+      <Box aria-busy={listRefreshing}>
         {data === undefined && Boolean(error) ? (
           <ResourceLoadError
             fill
             title={t('runsUnavailable')}
             message={`${t('runsLoadFailed')} ${failureReason(error, t) ?? ''}`.trim()}
             actions={
-              <Button variant="default" loading={refreshing} onClick={() => void refresh()}>
+              <Button variant="default" loading={listRefreshing} onClick={() => void retry()}>
                 {t('retry')}
               </Button>
             }

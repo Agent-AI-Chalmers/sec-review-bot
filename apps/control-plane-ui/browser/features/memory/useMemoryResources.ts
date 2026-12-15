@@ -14,6 +14,7 @@ import type {
 import { usePagedResource, type PagedResource } from './usePagedResource.js'
 
 type OverviewRange = NonNullable<GetCatalogOverviewQuery['range']>
+const DEFAULT_OVERVIEW_RANGE: OverviewRange = '30d'
 
 interface MemoryResources extends RefreshState {
   automation: Resource<MemoryTreeAutomation>
@@ -33,8 +34,6 @@ interface MemoryResources extends RefreshState {
 
 /** Read catalog panels in one refresh cycle; range changes reload only the overview. */
 export function useMemoryResources(): MemoryResources {
-  // A retry uses the requested range, while visible data keeps its last successful range.
-  const overviewRangeRef = React.useRef<OverviewRange>('30d')
   const automation = useResource((signal) =>
     api<MemoryTreeAutomation>('/memory/tree/automation', { signal })
   )
@@ -85,11 +84,29 @@ export function useMemoryResources(): MemoryResources {
       return api<ObservationList>(`/memory/observations?${query}`, { signal })
     }
   )
-  const overview = useResource(async (signal) => {
-    const range = overviewRangeRef.current
-    const summary = await api<CatalogOverview>(`/memory/overview?range=${range}`, { signal })
-    return { summary, range }
-  })
+  const requestedRange = React.useRef<OverviewRange>(DEFAULT_OVERVIEW_RANGE)
+  const overview = useResource(loadOverview)
+  const overviewRange = overview.data?.range ?? DEFAULT_OVERVIEW_RANGE
+
+  async function loadOverview(signal: AbortSignal) {
+    const range = requestedRange.current
+    try {
+      const summary = await api<CatalogOverview>(`/memory/overview?range=${range}`, { signal })
+      return { summary, range }
+    } catch (error) {
+      // Retry and auto-refresh follow the visible trend unless a newer request took over.
+      if (!signal.aborted) {
+        requestedRange.current = overviewRange
+      }
+      throw error
+    }
+  }
+
+  const changeOverviewRange = async (range: OverviewRange): Promise<void> => {
+    requestedRange.current = range
+    await overview.reload()
+  }
+
   const load = React.useCallback(async (): Promise<void> => {
     await Promise.all([
       automation.reload(),
@@ -109,11 +126,6 @@ export function useMemoryResources(): MemoryResources {
   ])
   const { refresh, refreshing, lastChecked } = useRefresh(load)
 
-  const changeOverviewRange = async (range: OverviewRange): Promise<void> => {
-    overviewRangeRef.current = range
-    await overview.reload()
-  }
-
   return {
     automation,
     tree,
@@ -123,7 +135,7 @@ export function useMemoryResources(): MemoryResources {
     versionPages,
     observationPages,
     overview: { ...overview, data: overview.data?.summary },
-    overviewRange: overview.data?.range ?? overviewRangeRef.current,
+    overviewRange,
     changeOverviewRange,
     refresh,
     refreshing,

@@ -24,12 +24,16 @@ api_base = "https://your-openai-endpoint/v1"
 # Applies to OpenAI, Anthropic and Google deployments; omitted defaults to false.
 # require_finish_signal = true
 
+# Put request settings above [deployments.profile]. Each profile requires a
+# positive max_input_tokens for chunking and summarization. Other LangChain
+# ModelProfile fields override the model's built-in capabilities by key.
 [deployments.profile]
 # https://models.dev/api.json (openai/gpt-5.4-mini)
 # Reserve 128K of the 400K context window for output.
 max_input_tokens = 272_000
 max_output_tokens = 128_000
 reasoning_output = true
+# If both are set, reasoning_effort must appear in reasoning_effort_levels.
 reasoning_effort_levels = ["none", "low", "medium", "high", "xhigh"]
 
 [[deployments]]
@@ -50,11 +54,15 @@ api_base = "https://your-anthropic-endpoint/v1"
 # Official Claude API/help guidance lists 200K+ tokens for non-1M Claude API models:
 # https://support.claude.com/en/articles/8606395-how-large-is-the-claude-api-s-context-window
 max_input_tokens = 200_000
+# Anthropic-compatible clients send this as max_tokens (default shown below).
+# OpenAI and Google use their client defaults.
+# max_output_tokens = 128_000
 
 [[deployments]]
 name = "google_gemini"
 model = "google/gemini-2.5-pro"
 api_key = "your_google_api_key"
+# Omit reasoning_effort. The configuration loader rejects it for Google.
 # api_base is optional for Google; omit it for the default Gemini Developer API.
 # api_base = "https://your-google-endpoint"
 # timeout_ms = 120000

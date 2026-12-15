@@ -25,28 +25,20 @@ Use the interpreter pinned in `.python-version`; `pyproject.toml` limits install
 
 ## LLM Setup
 
-Copy the configuration files from the repository root, then follow the sample to configure model services, access credentials, and which model each Agent uses. Every Agent involved in a task must have a configured model.
+Copy the configuration files from the repository root.
 
 ```bash
 cp agents/.env.sample agents/.env
 cp agents/config/model-providers.sample.toml agents/config/model-providers.toml
 ```
 
-Local review commands read `agents/.env` and `agents/config/model-providers.toml` by default. Set `MODEL_PROVIDERS_CONFIG_TOML` to use a model configuration file at another location.
-
-The local `run-local-*` CLIs and `sec-review-agents-check-llm-deployments` load `agents/.env`, but never overwrite environment variables already set in the process.
-
-Local run commands and the development launcher automatically load `agents/.env`. When starting a Worker separately, set environment variables through the shell, a process manager, or CI first.
-
-`[agent_deployment_bindings]` explicitly binds agents to deployments. Every agent that can run must be declared; undeclared agents fail fast and do not inherit a default model.
-
 <!-- doc-default: profile.max_input_tokens; source=agents/src/sec_review_agents/llm/config.py -->
 
-Put connection and request settings first in each `[[deployments]]` entry, followed by `[deployments.profile]`. Set `max_input_tokens` to a positive integer for chunking and summarization. Other fields follow LangChain’s `ModelProfile` and override native capabilities by key. OpenAI and Anthropic deployments use `reasoning_effort` to select a level. If you declare `profile.reasoning_effort_levels`, the selected level must appear in that list.
+Use the [sample configuration](config/model-providers.sample.toml) to set up model endpoints and credentials. Set `profile.max_input_tokens` for each deployment and bind every agent your task uses in `[agent_deployment_bindings]`. There is no default deployment.
 
-<!-- doc-default: DEFAULT_ANTHROPIC_MAX_TOKENS; source=agents/src/sec_review_agents/llm/factory.py -->
+Local runs read `agents/config/model-providers.toml` by default. Set `MODEL_PROVIDERS_CONFIG_TOML` to use a different file.
 
-The optional `profile.max_output_tokens` describes output capacity. Anthropic-compatible deployments send this value as `max_tokens`, defaulting to 128,000 when omitted. OpenAI and Google deployments use their client defaults.
+The `run-local-*` commands, `sec-review-agents-check-llm-deployments`, and the development launcher load `agents/.env` without overriding existing environment variables. When starting a Worker separately, set its environment first.
 
 ## Local Runs
 

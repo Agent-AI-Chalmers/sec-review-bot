@@ -58,16 +58,40 @@ test('a failed return to latest keeps the displayed historical graph navigable',
   expect(result.current.graphTarget).toBeUndefined()
 })
 
-test('a failed range change keeps the range of the visible trend until retry succeeds', async () => {
+test('a failed range change restores the visible range for retries and refreshes', async () => {
   vi.mocked(api).mockResolvedValue({ trend_granularity: 'day' })
   const { result } = renderHook(() => useMemoryResources())
   await waitFor(() => expect(result.current.refreshing).toBe(false))
+  await act(() => result.current.changeOverviewRange('90d'))
   vi.mocked(api).mockRejectedValueOnce(new Error('offline'))
   await act(() => result.current.changeOverviewRange('all'))
   expect(result.current.overview.error).toBeDefined()
-  expect(result.current.overviewRange).toBe('30d')
-  vi.mocked(api).mockResolvedValueOnce({ trend_granularity: 'month' })
+  expect(result.current.overviewRange).toBe('90d')
+
   await act(() => result.current.overview.reload())
+  expect(api).toHaveBeenLastCalledWith('/memory/overview?range=90d', expect.anything())
+  expect(result.current.overview.error).toBeUndefined()
+  vi.mocked(api).mockClear()
+  await act(() => result.current.refresh())
+  expect(api).toHaveBeenCalledWith('/memory/overview?range=90d', expect.anything())
+})
+
+test('a late failure cannot undo a newer range change', async () => {
+  vi.mocked(api).mockResolvedValue({ trend_granularity: 'day' })
+  const { result } = renderHook(() => useMemoryResources())
+  await waitFor(() => expect(result.current.refreshing).toBe(false))
+  const stale = Promise.withResolvers<never>()
+  vi.mocked(api).mockReturnValueOnce(stale.promise)
+  let first!: Promise<void>
+  act(() => {
+    first = result.current.changeOverviewRange('90d')
+  })
+  await act(() => result.current.changeOverviewRange('all'))
+  stale.reject(new Error('offline'))
+  await act(() => first)
+
   expect(result.current.overviewRange).toBe('all')
+  expect(result.current.overview.error).toBeUndefined()
+  await act(() => result.current.overview.reload())
   expect(api).toHaveBeenLastCalledWith('/memory/overview?range=all', expect.anything())
 })
