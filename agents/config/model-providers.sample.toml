@@ -38,39 +38,36 @@ reasoning_effort_levels = ["none", "low", "medium", "high", "xhigh"]
 
 [[deployments]]
 name = "anthropic_strong"
-model = "anthropic/claude-3-7-sonnet-20250219"
+model = "anthropic/claude-sonnet-4-6"
 api_key = "your_anthropic_key"
-api_base = "https://your-anthropic-endpoint/v1"
-# Optional Anthropic-format reasoning controls. thinking_mode is sent as
-# thinking.type; reasoning_effort is sent as output_config.effort.
-# Supported reasoning_effort values: low, medium, high, xhigh, max.
-# thinking_mode = "enabled"
-# thinking_budget_tokens = 12_000  # required when thinking_mode is enabled
+# Omit api_base for the Claude API. Set it for an Anthropic-compatible endpoint.
+# api_base = "https://your-anthropic-endpoint"
+# Stream long responses when requesting the full output budget.
+streaming = true
 # reasoning_effort = "high"
 # timeout_ms = 120000
 # max_retries = 2
 
 [deployments.profile]
-# Official Claude API/help guidance lists 200K+ tokens for non-1M Claude API models:
-# https://support.claude.com/en/articles/8606395-how-large-is-the-claude-api-s-context-window
-max_input_tokens = 200_000
-# Anthropic-compatible clients send this as max_tokens (default shown below).
-# OpenAI and Google use their client defaults.
-# max_output_tokens = 128_000
+# https://models.dev/api.json (anthropic/claude-sonnet-4-6)
+max_input_tokens = 1_000_000
+# Anthropic-compatible clients send max_output_tokens as max_tokens.
+# Omit it to use 128,000. OpenAI and Google use their client defaults.
+max_output_tokens = 128_000
+reasoning_effort_levels = ["low", "medium", "high", "max"]
 
 [[deployments]]
 name = "google_gemini"
-model = "google/gemini-2.5-pro"
+model = "google/gemini-3.8-flash"
 api_key = "your_google_api_key"
 # Omit reasoning_effort. The configuration loader rejects it for Google.
-# api_base is optional for Google; omit it for the default Gemini Developer API.
+# api_base is optional for Google. Omit it for the default Gemini Developer API.
 # api_base = "https://your-google-endpoint"
 # timeout_ms = 120000
 # max_retries = 2
 
 [deployments.profile]
-# Official Google model page lists 1,048,576 maximum input tokens:
-# https://docs.cloud.google.com/vertex-ai/generative-ai/docs/models/gemini/2-5-pro
+# https://models.dev/api.json (google/gemini-3.8-flash)
 max_input_tokens = 1_048_576
 max_output_tokens = 65_536
 

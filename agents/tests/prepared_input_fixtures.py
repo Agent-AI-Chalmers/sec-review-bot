@@ -12,7 +12,6 @@ from sec_review_agents.workflows.review_intent import ReviewIntent
 
 def prepared_issue_input(**fields: Any) -> PreparedIssueInput:
     values: dict[str, Any] = {
-        "input_bundle_root_path": "/tmp/input-bundle",
         "artifact_root_path": "/tmp/artifacts",
         "workspace_snapshot_tar_path": "/tmp/input-bundle/workspace.snapshot.tar",
         "review_intent": ReviewIntent(objective="audit", test_changes="allow"),
@@ -27,7 +26,6 @@ def prepared_issue_input(**fields: Any) -> PreparedIssueInput:
 
 def prepared_pull_request_input(**fields: Any) -> PreparedPullRequestInput:
     values: dict[str, Any] = {
-        "input_bundle_root_path": "/tmp/input-bundle",
         "artifact_root_path": "/tmp/artifacts",
         "workspace_snapshot_tar_path": "/tmp/input-bundle/workspace.snapshot.tar",
         "review_intent": ReviewIntent(objective="audit", test_changes="allow"),
@@ -42,7 +40,6 @@ def prepared_pull_request_input(**fields: Any) -> PreparedPullRequestInput:
 
 def prepared_repository_input(**fields: Any) -> PreparedRepositoryInput:
     values: dict[str, Any] = {
-        "input_bundle_root_path": "/tmp/input-bundle",
         "artifact_root_path": "/tmp/artifacts",
         "workspace_snapshot_tar_path": "/tmp/input-bundle/workspace.snapshot.tar",
         "review_intent": ReviewIntent(objective="audit", test_changes="allow"),

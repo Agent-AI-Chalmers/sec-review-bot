@@ -1,4 +1,4 @@
-"""Build and publish immutable compressed trajectories from memory agents."""
+"""Build compressed trajectories from memory agents."""
 
 import shutil
 from compression.zstd import ZstdFile
@@ -9,7 +9,6 @@ from sec_review_agents.artifacts.reference import (
     ArtifactReference,
     local_artifact_reference,
 )
-from sec_review_agents.artifacts.s3_adapter import publish_immutable_s3_artifact
 from sec_review_agents.contract_versions import AGENT_TRAJECTORY_VERSION
 from sec_review_agents.runtime.trajectories import TRAJECTORY_SUFFIX
 from sec_review_agents.utils.files import slug_filename_component
@@ -58,33 +57,7 @@ def build_memory_agent_trajectory(
     )
 
 
-def publish_memory_agent_trajectory(
-    *,
-    agent_name: str,
-    trajectory_path: Path,
-    output_dir: Path,
-    remote: bool = True,
-) -> ArtifactReference:
-    """Build and optionally publish one memory-agent invocation trajectory."""
-    reference = build_memory_agent_trajectory(
-        trajectory_path=trajectory_path,
-        output_dir=output_dir,
-    )
-    if not remote:
-        return reference
-    key = memory_agent_trajectory_s3_key(
-        agent_name=agent_name,
-        digest=reference.digest,
-    )
-    return publish_immutable_s3_artifact(
-        reference,
-        key=key,
-        description="memory agent trajectory",
-    )
-
-
 __all__ = [
     "build_memory_agent_trajectory",
     "memory_agent_trajectory_s3_key",
-    "publish_memory_agent_trajectory",
 ]

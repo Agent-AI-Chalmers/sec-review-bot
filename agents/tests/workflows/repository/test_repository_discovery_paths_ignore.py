@@ -1,5 +1,4 @@
 from pathlib import Path
-from typing import Any
 
 import pytest
 
@@ -10,10 +9,8 @@ from sec_review_agents.scan_stages.discovery.stage import (
 from sec_review_agents.scan_stages.input import RepositoryScanScope
 
 
-def _input_data(root: Path, paths_ignore: list[str]) -> dict[str, Any]:
-    local_root = root / "local"
-    workspace = local_root / "workspace"
-    run_artifacts = local_root / "artifacts" / "run-test"
+def _workspace(root: Path) -> Path:
+    workspace = root / "workspace"
     workspace.mkdir(parents=True, exist_ok=True)
 
     (workspace / "src").mkdir(parents=True, exist_ok=True)
@@ -31,30 +28,17 @@ def _input_data(root: Path, paths_ignore: list[str]) -> dict[str, Any]:
         "module.exports = {}\n", encoding="utf-8"
     )
 
-    return {
-        "run_id": "run-test",
-        "input_bundle_root_path": str(local_root),
-        "artifact_paths": {"discovery": str(run_artifacts / "discovery")},
-        "scan_scope": RepositoryScanScope(
-            paths_ignore=paths_ignore, incremental_changed_files=[]
-        ),
-    }
+    return workspace
 
 
 def test_paths_ignore_filters_scannable_entries(tmp_path: Path) -> None:
-    input_data = _input_data(
-        tmp_path,
-        [
-            "frontend/src/assets",
-            "**/*.min.js",
-            "node_modules",
-        ],
-    )
-
     entries, skipped = _build_scan_manifest(
-        workspace_root=Path(input_data["input_bundle_root_path"]) / "workspace",
-        scan_scope=input_data["scan_scope"],
-        discovery_artifacts_path=Path(input_data["artifact_paths"]["discovery"]),
+        workspace_root=_workspace(tmp_path),
+        scan_scope=RepositoryScanScope(
+            paths_ignore=["frontend/src/assets", "**/*.min.js", "node_modules"],
+            incremental_changed_files=[],
+        ),
+        discovery_artifacts_path=tmp_path / "discovery",
     )
     entry_paths = {item.path for item in entries}
     skipped_paths = {item.path: item.reason for item in skipped}
@@ -65,12 +49,10 @@ def test_paths_ignore_filters_scannable_entries(tmp_path: Path) -> None:
 
 
 def test_empty_paths_ignore_keeps_regular_files(tmp_path: Path) -> None:
-    input_data = _input_data(tmp_path, [])
-
     entries, skipped = _build_scan_manifest(
-        workspace_root=Path(input_data["input_bundle_root_path"]) / "workspace",
-        scan_scope=input_data["scan_scope"],
-        discovery_artifacts_path=Path(input_data["artifact_paths"]["discovery"]),
+        workspace_root=_workspace(tmp_path),
+        scan_scope=RepositoryScanScope(paths_ignore=[], incremental_changed_files=[]),
+        discovery_artifacts_path=tmp_path / "discovery",
     )
     entry_paths = {item.path for item in entries}
     skipped_paths = {item.path: item.reason for item in skipped}
@@ -81,9 +63,7 @@ def test_empty_paths_ignore_keeps_regular_files(tmp_path: Path) -> None:
 
 
 def test_incremental_scan_manifest_scans_only_changed_files(tmp_path: Path) -> None:
-    local_root = tmp_path / "local"
-    workspace = local_root / "workspace"
-    run_artifacts = local_root / "artifacts" / "run-test"
+    workspace = tmp_path / "workspace"
     workspace.mkdir(parents=True, exist_ok=True)
     (workspace / "src").mkdir(parents=True, exist_ok=True)
     (workspace / "docs").mkdir(parents=True, exist_ok=True)
@@ -94,11 +74,8 @@ def test_incremental_scan_manifest_scans_only_changed_files(tmp_path: Path) -> N
     (workspace / "src" / "ignored.min.js").write_text("minified\n", encoding="utf-8")
     (workspace / "docs" / "readme.md").write_text("readme\n", encoding="utf-8")
 
-    input_data: dict[str, Any] = {
-        "run_id": "run-test",
-        "input_bundle_root_path": str(local_root),
-        "artifact_paths": {"discovery": str(run_artifacts / "discovery")},
-        "scan_scope": {
+    scope = RepositoryScanScope.model_validate(
+        {
             "paths_ignore": ["**/*.min.js"],
             "incremental_changed_files": [
                 {
@@ -118,15 +95,11 @@ def test_incremental_scan_manifest_scans_only_changed_files(tmp_path: Path) -> N
                 },
             ],
         },
-    }
-
-    input_data["scan_scope"] = RepositoryScanScope.model_validate(
-        input_data["scan_scope"]
     )
     entries, skipped = _build_incremental_scan_manifest(
-        workspace_root=Path(input_data["input_bundle_root_path"]) / "workspace",
-        scan_scope=input_data["scan_scope"],
-        discovery_artifacts_path=Path(input_data["artifact_paths"]["discovery"]),
+        workspace_root=workspace,
+        scan_scope=scope,
+        discovery_artifacts_path=tmp_path / "discovery",
     )
     entry_paths = {item.path for item in entries}
     skipped_reasons = {item.path: item.reason for item in skipped}
@@ -145,8 +118,7 @@ def test_incremental_discovery_rejects_a_status_outside_the_contract(
     scanned instead of skipped, because only `deleted` is recognized as gone -- and nothing
     reported the mismatch. Failing here names the disagreement.
     """
-    input_data = _input_data(tmp_path, [])
-    workspace = Path(input_data["input_bundle_root_path"]) / "workspace"
+    workspace = _workspace(tmp_path)
 
     with pytest.raises(ValueError, match="status"):
         _build_incremental_scan_manifest(
@@ -163,19 +135,15 @@ def test_incremental_discovery_rejects_a_status_outside_the_contract(
                     ],
                 }
             ),
-            discovery_artifacts_path=Path(input_data["artifact_paths"]["discovery"]),
+            discovery_artifacts_path=tmp_path / "discovery",
         )
 
 
 def test_incremental_discovery_skips_a_deleted_file(tmp_path: Path) -> None:
     """`deleted` is the one status that removes a file from discovery."""
-    input_data = _input_data(tmp_path, [])
-    workspace = Path(input_data["input_bundle_root_path"]) / "workspace"
+    workspace = _workspace(tmp_path)
     (workspace / "src" / "gone.ts").write_text("export const gone = 1\n", "utf8")
 
-    input_data["scan_scope"] = RepositoryScanScope.model_validate(
-        input_data["scan_scope"]
-    )
     entries, skipped = _build_incremental_scan_manifest(
         workspace_root=workspace,
         scan_scope=RepositoryScanScope.model_validate(
@@ -186,7 +154,7 @@ def test_incremental_discovery_skips_a_deleted_file(tmp_path: Path) -> None:
                 ],
             }
         ),
-        discovery_artifacts_path=Path(input_data["artifact_paths"]["discovery"]),
+        discovery_artifacts_path=tmp_path / "discovery",
     )
 
     assert entries == []
@@ -197,7 +165,7 @@ def test_incremental_discovery_skips_a_deleted_file(tmp_path: Path) -> None:
 def test_incremental_scope_preserves_discovery_path_normalization(
     tmp_path, changed_paths
 ):
-    input_data = _input_data(tmp_path, [])
+    workspace = _workspace(tmp_path)
     scope = RepositoryScanScope.model_validate(
         {
             "paths_ignore": [],
@@ -208,7 +176,7 @@ def test_incremental_scope_preserves_discovery_path_normalization(
         }
     )
     entries, skipped = _build_incremental_scan_manifest(
-        workspace_root=Path(input_data["input_bundle_root_path"]) / "workspace",
+        workspace_root=workspace,
         scan_scope=scope,
         discovery_artifacts_path=tmp_path / "artifacts",
     )

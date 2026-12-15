@@ -135,23 +135,9 @@ Compose 只把 Execution API 地址和 token 注入 Review Runs，用于初次�
 
 ### 3. 模型配置
 
-模型 deployment 配置见 [agents/config/model-providers.sample.toml](../../agents/config/model-providers.sample.toml)。Systemd worker 通过 `MODEL_PROVIDERS_CONFIG_TOML` 读取复制后的 `agents/config/model-providers.toml`。
+<!-- doc-default: MODEL_PROVIDERS_CONFIG_TOML; source=ops/systemd/install.sh -->
 
-所有运行到的 agent 都必须显式绑定模型 deployment：
-
-```toml
-[[deployments]]
-name = "anthropic_strong"
-model = "anthropic/claude-3-7-sonnet-20250219"
-api_key = "your_anthropic_key"
-api_base = "https://your-anthropic-endpoint/v1"
-
-[deployments.profile]
-max_input_tokens = 200_000
-
-[agent_deployment_bindings]
-issue-analyzer = "anthropic_strong"
-```
+参照[示例配置](../../agents/config/model-providers.sample.toml) 编辑 `agents/config/model-providers.toml`。保留需要的模型部署，填写凭据和模型的 token 上限，并在 `[agent_deployment_bindings]` 中为每个 Agent 绑定部署。systemd 启动的 Worker 通过 `MODEL_PROVIDERS_CONFIG_TOML` 读取该文件。
 
 修改模型配置或凭据后，可以探测 deployment 可用性：
 
@@ -231,13 +217,21 @@ PostgreSQL 初始化脚本只在 `.agent-postgres-state` 为空时执行。采�
 
 #### Langfuse tracing
 
-[Langfuse](https://langfuse.com/docs) 独立部署，强烈建议配置。核心审查执行不依赖它，但 LLM 调用追踪和 Review Runs 模型用量统计依赖它。它不属于本仓库的 Compose 控制平面。可以使用 [Langfuse Cloud](https://cloud.langfuse.com)，也可以单独运行[自托管 Langfuse](https://langfuse.com/self-hosting)。在 Langfuse 中创建 project 和 API keys 后，把下面三项一起写入 `ops/systemd/deployment.env`，再重新运行安装脚本：
+审查可以在未配置 [Langfuse](https://langfuse.com/docs) 的情况下运行。要同时启用调用追踪和模型用量统计，请在 [Langfuse Cloud](https://cloud.langfuse.com) 或[自托管的 Langfuse](https://langfuse.com/self-hosting) 中创建项目，并在以下两个文件中为同一项目配置全部三个变量。
+
+<!-- doc-default: worker.langfuse; source=ops/systemd/filter-environment.awk -->
+<!-- doc-default: review-runs.langfuse; source=compose.yaml -->
+
+- 宿主机上的 Worker 使用 `ops/systemd/deployment.env` 中的配置上报模型调用记录。
+- Review Runs 使用仓库根目录 `.env` 中的配置读取这些记录。如果这里的三项都留空，用量统计就不会启用。
 
 ```bash
 LANGFUSE_PUBLIC_KEY=your_public_key
 LANGFUSE_SECRET_KEY=your_secret_key
 LANGFUSE_BASE_URL=https://cloud.langfuse.com
 ```
+
+自托管 Langfuse 时，请分别填写各进程能访问的地址。Review Runs 容器里的 `localhost` 指向容器自身。要让已运行的部署应用新配置，请重新运行安装脚本并重启整套服务。
 
 #### Runtime diagnostics
 
@@ -384,6 +378,8 @@ sudo systemctl start sec-review-bot.target
 ```bash
 sudo systemctl disable --now sec-review-bot.target
 ```
+
+如果升级会改变 Temporal 中已准备好的审查输入格式，请暂停提交新任务，等现有审查完成后再统一更新所有 Execution Worker。Worker 必须能解码工作流历史中保存的输入，才能重放未完成的审查。
 
 修改代码后，重新构建镜像，再重启完整服务：
 

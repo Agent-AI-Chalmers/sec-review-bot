@@ -17,8 +17,8 @@ from sec_review_agents.memory.coordinated_maintenance import (
 from sec_review_agents.memory.extractor import preview_memory_observation_from_paths
 from sec_review_agents.memory.maintainer import maintain_memory_tree
 from sec_review_agents.memory.memory_tree_artifact import (
+    build_memory_tree_artifact,
     materialize_memory_tree,
-    publish_memory_tree_artifact,
 )
 from sec_review_agents.resources.loader import load_prompt_resource
 
@@ -194,10 +194,9 @@ async def test_maintainer_builds_candidate_tree_from_explicit_inputs(
     )
     assert (candidate / "observations" / "observation-0001.md").is_file()
 
-    reference = publish_memory_tree_artifact(
+    reference = build_memory_tree_artifact(
         memory_content_root=result.memory_tree_path,
         output_dir=tmp_path / "published",
-        remote=False,
     )
     materialized = materialize_memory_tree(
         reference,

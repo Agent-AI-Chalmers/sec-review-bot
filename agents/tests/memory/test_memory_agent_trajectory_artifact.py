@@ -1,7 +1,6 @@
 import os
 from compression.zstd import decompress
 from pathlib import Path
-from unittest.mock import patch
 
 import pytest
 
@@ -9,7 +8,6 @@ from sec_review_agents.artifacts.reference import ZSTD_MEDIA_TYPE
 from sec_review_agents.memory.trajectory_artifact import (
     build_memory_agent_trajectory,
     memory_agent_trajectory_s3_key,
-    publish_memory_agent_trajectory,
 )
 
 
@@ -45,21 +43,6 @@ def test_memory_agent_trajectory_requires_one_jsonl_file(tmp_path: Path) -> None
 
     with pytest.raises(ValueError, match="must be a JSONL file"):
         build_memory_agent_trajectory(
-            trajectory_path=trajectory,
-            output_dir=tmp_path / "output",
-        )
-
-
-def test_memory_agent_trajectory_requires_s3_configuration(tmp_path: Path) -> None:
-    trajectory = tmp_path / "trajectory.jsonl"
-    trajectory.write_text("{}\n", encoding="utf-8")
-
-    with (
-        patch.dict("os.environ", {}, clear=True),
-        pytest.raises(RuntimeError, match="SEC_REVIEW_ARTIFACT_S3_BUCKET"),
-    ):
-        publish_memory_agent_trajectory(
-            agent_name="memory-extractor",
             trajectory_path=trajectory,
             output_dir=tmp_path / "output",
         )

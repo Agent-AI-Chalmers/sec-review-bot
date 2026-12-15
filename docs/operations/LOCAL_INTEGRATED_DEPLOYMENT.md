@@ -133,23 +133,9 @@ Place the private key at `apps/github-integration/private-key.pem`. Compose moun
 
 ### 3. Model Configuration
 
-Model deployment configuration is documented in [agents/config/model-providers.sample.toml](../../agents/config/model-providers.sample.toml). The systemd worker reads the copied `agents/config/model-providers.toml` through `MODEL_PROVIDERS_CONFIG_TOML`.
+<!-- doc-default: MODEL_PROVIDERS_CONFIG_TOML; source=ops/systemd/install.sh -->
 
-Every agent that can run must be explicitly bound to a model deployment:
-
-```toml
-[[deployments]]
-name = "anthropic_strong"
-model = "anthropic/claude-3-7-sonnet-20250219"
-api_key = "your_anthropic_key"
-api_base = "https://your-anthropic-endpoint/v1"
-
-[deployments.profile]
-max_input_tokens = 200_000
-
-[agent_deployment_bindings]
-issue-analyzer = "anthropic_strong"
-```
+Edit `agents/config/model-providers.toml` using the [sample configuration](../../agents/config/model-providers.sample.toml). Keep the deployments you use, set their credentials and model limits, and bind each agent in `[agent_deployment_bindings]`. The systemd workers read this file through `MODEL_PROVIDERS_CONFIG_TOML`.
 
 After changing model configuration or credentials, probe deployment availability:
 
@@ -229,13 +215,21 @@ Most local deployments can keep the defaults. Rerun the installer after moving t
 
 #### Langfuse Tracing
 
-[Langfuse](https://langfuse.com/docs) is independently deployed and strongly recommended. Core review execution does not require it, but LLM-call tracing and Review Runs model-usage statistics do. It is not part of this repository's Compose control plane. Use [Langfuse Cloud](https://cloud.langfuse.com) or run a separate [self-hosted Langfuse deployment](https://langfuse.com/self-hosting), create a project and API keys there, then set all three variables together in `ops/systemd/deployment.env` and rerun the installer:
+[Langfuse](https://langfuse.com/docs) is optional for reviews. To enable both tracing and model-usage statistics, create a project in [Langfuse Cloud](https://cloud.langfuse.com) or a [self-hosted deployment](https://langfuse.com/self-hosting). Configure all three variables for the same project in both files.
+
+<!-- doc-default: worker.langfuse; source=ops/systemd/filter-environment.awk -->
+<!-- doc-default: review-runs.langfuse; source=compose.yaml -->
+
+- Host workers use `ops/systemd/deployment.env` to export model calls.
+- Review Runs uses the repository-root `.env` to read those calls. Leaving all three values empty there disables statistics.
 
 ```bash
 LANGFUSE_PUBLIC_KEY=your_public_key
 LANGFUSE_SECRET_KEY=your_secret_key
 LANGFUSE_BASE_URL=https://cloud.langfuse.com
 ```
+
+For self-hosted Langfuse, use a URL reachable from each process. The Review Runs container has its own `localhost`. Rerun the installer and restart the stack to apply changes to a running deployment.
 
 #### Runtime Diagnostics
 
@@ -382,6 +376,8 @@ Disable automatic startup and stop the complete service immediately:
 ```bash
 sudo systemctl disable --now sec-review-bot.target
 ```
+
+If an upgrade changes the format of prepared review inputs in Temporal, pause new submissions and let active reviews finish before replacing all Execution Workers together. A worker can replay a pending review only if it can decode the inputs stored in its workflow history.
 
 After changing code, rebuild the images and restart the complete service:
 
