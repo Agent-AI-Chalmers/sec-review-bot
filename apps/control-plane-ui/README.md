@@ -12,11 +12,7 @@ Internal web console for inspecting and operating review runs, execution archive
 
 <img src="test/e2e/visual.spec.ts-snapshots/runs-list-light-desktop-linux.png" alt="Runs list on a desktop viewport in the light theme" width="900">
 
-<!-- doc-default: control-plane-ui.runs-filters; source=apps/control-plane-ui/browser/features/runs/overview/RunFilters.tsx -->
-
 Filter runs by workflow, platform, lifecycle stage, or time range. On mobile, open **Filters** to edit the controls; applied conditions remain visible when the controls are collapsed. **Clear filters** removes the conditions and returns to the first page while keeping the page-size preference.
-
-<!-- doc-default: control-plane-ui.runs-query-state; source=apps/control-plane-ui/browser/features/runs/overview/useRunsData.ts -->
 
 Changing filters or pages replaces the results with a loading indicator. If the request fails, the filters and **Retry** remain available. Refreshing the same selection keeps the last results visible, even as a relative time range advances. A refresh error stays visible until a request succeeds.
 
@@ -125,15 +121,11 @@ These checks read CSS and TSX files outside the test import graph. After editing
 
 ### Test Coverage
 
-<!-- doc-default: control-plane-ui.test-projects; source=apps/control-plane-ui/package.json -->
-
 - `pnpm test`: runs logic and API tests in Node and UI component tests in Chrome.
 - `pnpm run test:logic`: runs logic and API tests. `pnpm run test:component` runs UI component tests in real Chrome with Vitest Browser Mode. During development, prefer a relevant test file, for example `pnpm test test/logic/api-error.test.ts`.
 - `pnpm run typecheck`: checks browser and server source types and reports type-test results. CI uses this command. Use `pnpm run test:types` to view the type-test results separately.
 - `pnpm run test:affected`: during development, reruns tests affected by source edits since their last recorded run. The first run establishes a baseline for all selected tests; append a file path to limit it, for example `pnpm run test:affected test/logic/api-error.test.ts`. This uses experimental dependency tracking. For contract, fixture, generated-file, environment, or configuration changes, explicitly run the relevant tests; finish with `pnpm test` and the other required checks.
 - `pnpm run test:e2e`: runs desktop and mobile Chrome browser tests for layout, editor wrapping, scrolling, downloads, and other browser behavior, as well as accessibility and visual checks.
-
-<!-- doc-default: control-plane-ui.test-layout; source=apps/control-plane-ui/vitest.config.ts -->
 
 Test ownership follows the directories below. `test:logic` runs the Node tests in `logic/`, `server/`, and `checks/`.
 
@@ -158,8 +150,6 @@ Component tests require Chrome. Install it with `pnpm exec playwright install --
 <!-- doc-default: control-plane-ui.e2e-build; source=apps/control-plane-ui/test/e2e/global-setup.ts -->
 
 Local browser tests build the frontend once into a temporary directory, then serve it with fresh mock API state for each test on a random port. Every local invocation, including a single-test run, performs a fresh production build; these E2E tests do not exercise Vite development mode. The temporary build is removed after the suite. Set `CONTROL_PLANE_UI_E2E_PORT` to use a fixed port when debugging.
-
-<!-- doc-default: control-plane-ui.production-browser-smoke; source=apps/control-plane-ui/test/e2e/production-build.spec.ts -->
 
 The production smoke checks Viewer startup, styles, Markdown rendering, and Memory editor initialization against the shared production build. It skips external deployments.
 

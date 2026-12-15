@@ -14,15 +14,11 @@ Use text as well as color to communicate state. An unsuccessful attempt is not n
 
 English and Chinese are equal UI languages. Maintain their labels and explanations together in [i18n.tsx](browser/shared/i18n.tsx). Keep code identifiers, run IDs, and failure codes intact; explain them in the surrounding language rather than translating their values.
 
-<!-- doc-default: control-plane-ui.state-presentation; source=apps/control-plane-ui/browser/features/runs/status.tsx -->
-
 Run summaries, filters, diagrams, and event history share state labels. [status.tsx](browser/features/runs/status.tsx) owns the visual tones. State, transition, and machine text is not UI text: it comes in both languages from the generated state-machine module, built from the contract and its [Chinese overlay](../../contracts/review-runs-api/v1/overlays/zh.yaml), so change it there. [Presentation tests](test/logic/state-presentation.test.ts) check that every surface shows the same label in each language.
 
 ## Visual foundations
 
 Reuse the definitions below. Update the shared definition for changes that apply across the console. Keep exceptions inside the feature that needs them, with an explanation when the reason is not apparent.
-
-<!-- doc-default: control-plane-ui.visual-foundations; source=apps/control-plane-ui/browser/app/theme.ts -->
 
 | Concern                                      | Maintained source                               |
 | -------------------------------------------- | ----------------------------------------------- |

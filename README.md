@@ -67,14 +67,6 @@ See [SYSTEM_ARCHITECTURE](docs/architecture/SYSTEM_ARCHITECTURE.md) for componen
 
 ## Runtime Stack
 
-<!-- doc-default: review-runs.http; source=services/review-runs/package.json -->
-<!-- doc-default: control-plane-ui.stack; source=apps/control-plane-ui/package.json -->
-<!-- doc-default: agents.runtime; source=agents/pyproject.toml -->
-<!-- doc-default: agents.graph; source=agents/src/sec_review_agents/runtime/agent_runtime_graph.py -->
-<!-- doc-default: agents.sandbox; source=agents/src/sec_review_agents/filesystem/backend_selection.py -->
-<!-- doc-default: deployment.compose; source=compose.yaml -->
-<!-- doc-default: deployment.systemd; source=ops/systemd/install.sh -->
-
 | Component          | Technology and role                                                                                                                                                                                                                                                                                       |
 | ------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Services           | The [TypeScript](https://www.typescriptlang.org/) services run on [Node.js](https://nodejs.org/). Review Runs, Execution Gateway and Memory Catalog expose HTTP APIs through [Fastify](https://fastify.dev/).                                                                                             |

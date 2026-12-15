@@ -26,11 +26,7 @@ pnpm run typecheck
 pnpm test
 ```
 
-<!-- doc-default: github-integration.dev; source=apps/github-integration/package.json -->
-
 `pnpm run dev` starts the development service and restarts it when imported modules change. `pnpm run server` builds and runs the service.
-
-<!-- doc-default: github-integration.test-projects; source=apps/github-integration/package.json -->
 
 `pnpm run typecheck` checks source code and type contracts for client requests and responses. Run `pnpm run test:types` to check the type contracts separately.
 

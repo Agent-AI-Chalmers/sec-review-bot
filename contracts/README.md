@@ -6,8 +6,6 @@ This directory maintains the interfaces and data-format agreements used between 
 
 ## Package Workspace
 
-<!-- doc-default: node-workspace; source=pnpm-workspace.yaml -->
-
 The contract tools and `contracts/codegen` belong to the repository-root pnpm workspace, sharing its lockfile with applications and services. Contracts owns codegen, and consumers explicitly declare `workspace:*` dependencies.
 
 Run from the repository root:

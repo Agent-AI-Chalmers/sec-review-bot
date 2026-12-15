@@ -67,8 +67,6 @@ The agent knows which MCP capabilities it needs. For sessions used within one ca
 
 The stage supplies execution conditions such as a backend and receives the result, without handling MCP transport configuration or sessions. This division lets the stage own the longer business operation while the agent owns its tool use.
 
-<!-- doc-default: sec_review_agents.mcp.client.managed_mcp_tools_async; source=agents/src/sec_review_agents/mcp/client.py -->
-
 [managed_mcp_tools_async](../../agents/src/sec_review_agents/mcp/client.py) loads and yields session-bound tools inside its context and cleans up sessions on exit. A graph using those tools should execute inside that context; returning the graph alone does not transfer the session lifetime to the caller.
 
 When a session depends on a borrowed backend, end the session before releasing that backend. If a connection later needs to span multiple agent calls, choose its owner based on that actual usage scope. There is no need to design a shared manager in advance.

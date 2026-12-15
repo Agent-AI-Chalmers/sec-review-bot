@@ -39,8 +39,6 @@ The main workflow runs deployment smoke on changes selected by the `smoke` area,
 
 ## Shared Node Setup
 
-<!-- doc-default: shared-node-setup; source=.github/actions/setup-node/action.yml -->
-
 [The Node setup action](../actions/setup-node/action.yml) owns pnpm setup, package-specific Node selection, dependency caching, and frozen-lockfile installation. Call it after checkout with a repository-relative package directory to select the Node version. The action uses the root lockfile for caching and installs the repository workspace once from the root, making dependencies available to all workspace packages.
 
 Package checks and service containers live in the workflows; change conditions stay in [the main CI workflow](../workflows/ci.yml). Changes to the shared action trigger its consuming areas through `changed-areas.yml`.
@@ -54,17 +52,11 @@ pnpm run check:boundaries
 node --test .github/ci/check-package-boundaries.test.mjs
 ```
 
-<!-- doc-default: node-package-boundaries; source=.github/ci/check-package-boundaries.mjs -->
-
 Applications and services must not depend on or import other repository packages. Contract tools may use `contracts/codegen`. The checker validates dependency declarations and uses the TypeScript AST to inspect literal references, including type imports, re-exports, dynamic imports, `require`, and file URLs; it also resolves TypeScript path aliases. Contract schemas and fixtures remain available as data. Package tests follow the same boundaries as production code. Computed paths assembled at runtime are outside this static check's coverage.
 
 ## Shared Python Setup
 
-<!-- doc-default: shared-python-setup; source=.github/actions/setup-python/action.yml -->
-
 [The Python setup action](../actions/setup-python/action.yml) uses uv to activate `agents/.venv` with the Python version pinned in `agents/.python-version`. It caches uv packages and managed Python installations.
-
-<!-- doc-default: ci.python-dependency-groups; source=.github/workflows/ci.yml -->
 
 Each [Python job](../workflows/ci.yml) installs its dependencies from `agents/uv.lock`. Agents and Repository Scripts use the `dev` group. Documentation installs only the `docs` group.
 
@@ -72,11 +64,7 @@ Each [Python job](../workflows/ci.yml) installs its dependencies from `agents/uv
 
 Review Runs and Memory Catalog each own a complete job in the main workflow: change conditions, PostgreSQL service configuration, package checks, and integration tests. They reuse Node environment setup, while their check sequences remain explicit and independently editable.
 
-<!-- doc-default: ci.typecheck-commands; source=.github/workflows/ci.yml -->
-
 The UI, GitHub Integration, and Review Runs `typecheck` commands include named compiler-only tests. CI uses those package commands instead of adding a second `test:types` step that would compile the same configuration again. The UI also checks its separate browser TypeScript configuration.
-
-<!-- doc-default: ci.component-browser; source=.github/workflows/ci.yml -->
 
 The UI package job installs Chrome for its Vitest component project before the normal package checks. Component tests use real application CSS and browser interactions; logic and API tests remain in Node. Component failure diagnostics are uploaded from `test-results/components/`. The separate browser matrix continues to run application E2E in desktop and mobile viewports.
 
@@ -97,8 +85,6 @@ Run `python3 .github/ci/test_ci.py` from the repository root. The automation job
 
 ## Changed-Area Model
 
-<!-- doc-default: ci.changes; source=.github/workflows/ci.yml -->
-
 On pull requests, the `changes` job checks file coverage before selecting which area jobs to run. An uncovered file fails CI Status even if no filter matches the pull request. Merge queue candidates run every area job.
 
 That decision lives in **`changed-areas.yml`**:
@@ -107,8 +93,6 @@ That decision lives in **`changed-areas.yml`**:
 - the globs under it select the area;
 - `ci.yml` reads the file **directly** (`filters: .github/ci/changed-areas.yml`);
 - each job gates on its area with `needs.changes.outputs.<area> == 'true'`.
-
-<!-- doc-default: ci.check-area-references; source=.github/ci/check-changed-areas.py -->
 
 GitHub Actions requires a static `outputs:` map on the `changes` job. `check-changed-areas.py` verifies that each output reads the matching filter and that each job named after an area checks its own output. Multiple jobs can use the same area.
 
@@ -139,8 +123,6 @@ It does not second-guess the model's own contents, since there is no rendered co
 | `validate-pr-title.py`       | The pull request title validator and local CLI.                               |
 
 ## Editing
-
-<!-- doc-default: ci.changed-areas-yaml; source=.github/ci/check-changed-areas.py -->
 
 Edit `changed-areas.yml`, then run `python3 .github/ci/check-changed-areas.py`. The checker uses Ruby's standard YAML library to read the filters and workflows.
 

@@ -16,8 +16,6 @@ bash smoke-tests/run.sh
 
 ## 测什么
 
-<!-- doc-default: smoke-tests.scenarios; source=smoke-tests/run.sh -->
-
 冒烟测试通过公开的 HTTP、S3 和 Temporal CLI 接口执行以下检查：
 
 | 场景               | 操作                                                                                                             | 预期结果                                                                        |

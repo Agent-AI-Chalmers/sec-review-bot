@@ -69,8 +69,6 @@ Agent 知道自己需要哪些 MCP 能力。对于仅供本次调用使用的会
 
 阶段提供 backend 等执行条件，接收 Agent 的结果，无需接触 MCP 的传输配置和会话管理。这样的分工允许阶段管理更长的业务过程，同时让 Agent 管理自己的工具使用过程。
 
-<!-- doc-default: sec_review_agents.mcp.client.managed_mcp_tools_async; source=agents/src/sec_review_agents/mcp/client.py -->
-
 [managed_mcp_tools_async](../../agents/src/sec_review_agents/mcp/client.py) 在上下文内加载并提供绑定会话的工具，退出时清理会话。依赖这些工具的 graph 应在上下文内执行；仅返回 graph 并不能把会话的生命周期一起交给调用者。
 
 如果会话依赖外部提供的 backend，就应先结束会话，再释放 backend。将来如果某种连接确实需要跨多次 Agent 调用共享，应根据那段实际使用范围重新确定拥有者，不必提前设计共享管理器。
