@@ -1,6 +1,5 @@
 """Two-stage issue ablation strategy for local comparison."""
 
-from collections.abc import Mapping
 from datetime import timedelta
 from pathlib import Path
 from typing import Any
@@ -14,7 +13,6 @@ from sec_review_agents.execution_archives.publication import (
 from sec_review_agents.review_stages.analysis.result import AnalysisStageResult
 from sec_review_agents.review_stages.mitigation.result import MitigationStageResult
 from sec_review_agents.review_stages.record import build_review_record
-from sec_review_agents.runtime.runtime_config import RuntimeContext
 from sec_review_agents.temporal.support import (
     ACTIVITY_HEARTBEAT_TIMEOUT,
     activity_retry_policy,
@@ -24,11 +22,6 @@ from sec_review_agents.workflows.issue.workflow import (
     analyze_issue_activity,
 )
 from sec_review_agents.workflows.prepared_input import PreparedIssueInput
-from sec_review_agents.workflows.review_intent import (
-    TEST_CHANGES_ALLOW,
-    ReviewObjective,
-    TestChangesPolicy,
-)
 from sec_review_agents.workflows.review_request import ReviewWorkflowRequest
 
 
@@ -156,48 +149,6 @@ class IssueTwoStageWorkflow:
         }
 
 
-async def execute_issue_two_stage(
-    *,
-    issue: Mapping[str, Any],
-    workspace_snapshot_tar_path: Path,
-    analyzer_artifacts_path: Path,
-    mitigator_artifacts_path: Path,
-    review_objective: ReviewObjective,
-    test_changes: TestChangesPolicy = TEST_CHANGES_ALLOW,
-    runtime_context: RuntimeContext | None = None,
-    setup_declaration_content: str | None = None,
-) -> dict[str, Any]:
-    """Run analyzer and self-checking mitigation, then publish their review record."""
-    from sec_review_agents.workflows.issue.analysis import analyze_issue
-    from sec_review_agents.workflows.issue.mitigation_self_check import (
-        mitigate_issue_with_self_check,
-    )
-
-    analysis_result = await analyze_issue(
-        issue=issue,
-        workspace_snapshot_tar_path=workspace_snapshot_tar_path,
-        analyzer_artifacts_path=analyzer_artifacts_path,
-        review_objective=review_objective,
-        runtime_context=runtime_context,
-        setup_declaration_content=setup_declaration_content,
-    )
-
-    mitigation_result = await mitigate_issue_with_self_check(
-        issue=issue,
-        workspace_snapshot_tar_path=workspace_snapshot_tar_path,
-        mitigator_artifacts_path=mitigator_artifacts_path,
-        analysis_result=analysis_result,
-        test_changes=test_changes,
-        runtime_context=runtime_context,
-        setup_declaration_content=setup_declaration_content,
-    )
-
-    return build_issue_two_stage_result(
-        analysis_result=analysis_result,
-        mitigation_result=mitigation_result,
-    )
-
-
 def build_issue_two_stage_review_record(
     *,
     analysis_result: AnalysisStageResult,
@@ -241,7 +192,6 @@ __all__ = [
     "build_issue_two_stage_result",
     "build_issue_two_stage_result_activity",
     "build_issue_two_stage_review_record",
-    "execute_issue_two_stage",
     "mitigate_issue_self_check_activity",
     "run_issue_two_stage_direct",
 ]

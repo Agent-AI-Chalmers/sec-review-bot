@@ -45,11 +45,7 @@ async def run_issue_single_agent(
     runtime_context: RuntimeContext | None = None,
     setup_declaration_content: str | None = None,
 ) -> SingleAgentFixOutcome:
-    """Run the single-agent stage and return its raw result.
-
-    Shared by the Temporal activity and the direct/public entrypoints so the
-    stage wiring lives in one place.
-    """
+    """Run the single-agent stage and return its raw result."""
     from sec_review_agents.agents.single_agent.issue import (
         build_issue_single_agent_backend_config,
         build_issue_single_agent_filesystem_system_prompt,
@@ -242,37 +238,6 @@ def build_issue_single_agent_result(
     }
 
 
-async def execute_issue_single_agent(
-    *,
-    issue: Mapping[str, Any],
-    workspace_snapshot_tar_path: Path,
-    single_agent_artifacts_path: Path,
-    review_objective: ReviewObjective,
-    test_changes: TestChangesPolicy,
-    runtime_context: RuntimeContext | None = None,
-    setup_declaration_content: str | None = None,
-) -> dict[str, Any]:
-    """Run the stage and project it into the public ablation result shape."""
-    single_agent_result = await run_issue_single_agent(
-        issue=issue,
-        workspace_snapshot_tar_path=workspace_snapshot_tar_path,
-        single_agent_artifacts_path=single_agent_artifacts_path,
-        review_objective=review_objective,
-        test_changes=test_changes,
-        runtime_context=runtime_context,
-        setup_declaration_content=setup_declaration_content,
-    )
-    result = build_issue_single_agent_result(single_agent_result=single_agent_result)
-    from sec_review_agents.utils.files import persist_json_artifact
-
-    persist_json_artifact(
-        single_agent_artifacts_path,
-        "single-agent-result",
-        result,
-    )
-    return result
-
-
 async def run_issue_single_agent_direct(
     request: ReviewWorkflowRequest,
 ) -> dict[str, Any]:
@@ -288,7 +253,6 @@ __all__ = [
     "build_issue_single_agent_result",
     "build_issue_single_agent_result_activity",
     "build_issue_single_agent_review_record",
-    "execute_issue_single_agent",
     "run_issue_single_agent_activity",
     "run_issue_single_agent_direct",
 ]

@@ -31,7 +31,7 @@ from sec_review_agents.review_stages.types import (
     Verdict,
 )
 from sec_review_agents.workflows.issue.single_agent import (
-    execute_issue_single_agent,
+    run_issue_single_agent_direct,
 )
 from sec_review_agents.workflows.repository.result import (
     RepositoryWorkflowResult,
@@ -94,7 +94,7 @@ def test_review_record_enum_allowlists_match_shared_schema() -> None:
 
 def test_issue_single_agent_workflow_return_annotation_is_public_payload() -> None:
     assert (
-        get_annotations(execute_issue_single_agent, format=Format.VALUE)["return"]
+        get_annotations(run_issue_single_agent_direct, format=Format.VALUE)["return"]
         == dict[str, Any]
     )
 
