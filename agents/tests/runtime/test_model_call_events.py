@@ -4,6 +4,7 @@ import asyncio
 from typing import Any, TypedDict
 
 import pytest
+import structlog
 from deepagents.backends import FilesystemBackend
 from deepagents.middleware.subagents import SubAgentMiddleware
 from langchain.agents import create_agent
@@ -12,7 +13,9 @@ from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import AIMessage, AIMessageChunk, HumanMessage, ToolMessage
 from langchain_core.outputs import ChatGeneration, ChatGenerationChunk, ChatResult
 from langgraph.graph import END, START, StateGraph
+from langgraph.types import Command, RetryPolicy
 from pydantic import BaseModel
+from structlog.testing import capture_logs
 
 from sec_review_agents.runtime.agent_runtime_graph import invoke_agent_runtime_graph
 from sec_review_agents.runtime.trajectories import (
@@ -28,6 +31,18 @@ class Output(BaseModel):
 class State(TypedDict, total=False):
     messages: list
     structured_response: Output
+
+
+@pytest.fixture
+def debug_execution_logs(monkeypatch):
+    # The normal INFO filtering wrapper drops debug before capture_logs sees it.
+    monkeypatch.setattr(
+        "sec_review_agents.observability.diagnostics.logger",
+        structlog.wrap_logger(
+            structlog.PrintLogger(),
+            wrapper_class=structlog.make_filtering_bound_logger(0),
+        ),
+    )
 
 
 class Model(BaseChatModel):
@@ -204,6 +219,132 @@ async def test_unfinished_or_usage_less_calls_are_preserved(tmp_path, behavior):
             behavior
         ]
     )
+
+
+@pytest.mark.asyncio
+async def test_failed_model_stream_emits_correlated_diagnostics(
+    tmp_path, debug_execution_logs
+):
+    """Exercise upstream v2 error delivery, rather than assuming its event shape."""
+
+    async def work(state):
+        await Model(role="child", behavior="failure").ainvoke("private input")
+
+    with capture_logs() as logs, pytest.raises(RuntimeError, match="model failed"):
+        await invoke(work, tmp_path / "trajectory.jsonl")
+    errors = [entry for entry in logs if entry["event"] == "agent_execution_error"]
+    model_error = next(
+        entry for entry in errors if entry["execution_event"] == "on_chat_model_error"
+    )
+    assert model_error["error_type"] == "RuntimeError"
+    assert model_error["status"] == "failed"
+    assert model_error["run_id"]
+    assert model_error["parent_ids"]
+    assert model_error["agent_name"] == "probe"
+    warnings = [entry for entry in errors if entry["log_level"] == "warning"]
+    assert warnings == [model_error]
+    chain_errors = [
+        entry for entry in errors if entry["execution_event"] == "on_chain_error"
+    ]
+    assert chain_errors
+    assert all(entry["log_level"] == "debug" for entry in chain_errors)
+    assert (
+        len([entry for entry in logs if entry["event"] == "agent_invoke_failed"]) == 1
+    )
+    assert "private input" not in str(errors)
+    assert "model failed" not in str(errors)
+
+
+@pytest.mark.asyncio
+async def test_plain_node_failure_retains_terminal_error_and_trajectory_status(
+    tmp_path, debug_execution_logs
+):
+    async def work(state):
+        raise ValueError("node failed")
+
+    path = tmp_path / "trajectory.jsonl"
+    with capture_logs() as logs, pytest.raises(ValueError, match="node failed"):
+        await invoke(work, path)
+    diagnostics = [entry for entry in logs if entry["event"] == "agent_execution_error"]
+    assert diagnostics
+    assert all(entry["log_level"] == "debug" for entry in diagnostics)
+    failures = [entry for entry in logs if entry["event"] == "agent_invoke_failed"]
+    assert len(failures) == 1
+    assert failures[0]["log_level"] == "error"
+    events = read_trajectory_events(path)
+    assert not any(entry["event"] == "agent_execution_error" for entry in events)
+    assert events[-1]["event"] == "model_calls_end"
+    assert events[-1]["status"] == "failed"
+
+
+@pytest.mark.asyncio
+async def test_recovered_node_retries_remain_debug_diagnostics(debug_execution_logs):
+    """Recovery retains attempt details without turning a success into a warning."""
+    attempts = 0
+
+    async def work(state):
+        nonlocal attempts
+        attempts += 1
+        if attempts < 3:
+            raise ValueError("retry this node")
+        return {"structured_response": Output(answer="OK")}
+
+    graph = StateGraph(State)  # ty: ignore[invalid-argument-type]
+    graph.add_node(
+        "work",
+        work,
+        retry_policy=RetryPolicy(
+            max_attempts=3, initial_interval=0.001, jitter=False, retry_on=ValueError
+        ),
+    )
+    graph.add_edge(START, "work")
+    graph.add_edge("work", END)
+    with capture_logs() as logs:
+        result = await invoke_agent_runtime_graph(
+            agent=graph.compile(),
+            response_format=Output,
+            agent_name="retry-probe",
+            user_prompt="synthetic",
+        )
+    assert result == Output(answer="OK")
+    assert attempts == 3
+    diagnostics = [entry for entry in logs if entry["event"] == "agent_execution_error"]
+    assert len(diagnostics) == 2
+    assert all(entry["log_level"] == "debug" for entry in diagnostics)
+    assert not any(entry["event"] == "agent_invoke_failed" for entry in logs)
+
+
+@pytest.mark.asyncio
+async def test_parent_command_routing_is_not_reported_as_failure():
+    """LangGraph raises ParentCommand internally even without an explicit raise."""
+
+    async def route_to_parent(state):
+        return Command(graph=Command.PARENT, goto="finish")
+
+    child = StateGraph(State)  # ty: ignore[invalid-argument-type]
+    child.add_node("route_to_parent", route_to_parent)
+    child.add_edge(START, "route_to_parent")
+    parent = StateGraph(State)  # ty: ignore[invalid-argument-type]
+    parent.add_node("child", child.compile())
+    parent.add_node(
+        "finish", lambda state: {"structured_response": Output(answer="OK")}
+    )
+    parent.add_edge(START, "child")
+    parent.add_edge("finish", END)
+    with capture_logs() as logs:
+        result = await invoke_agent_runtime_graph(
+            agent=parent.compile(),
+            response_format=Output,
+            agent_name="parent-command-probe",
+            user_prompt="synthetic",
+        )
+    assert result == Output(answer="OK")
+    diagnostics = [entry for entry in logs if entry["event"] == "agent_execution_error"]
+    assert diagnostics
+    assert all(entry["error_type"] == "ParentCommand" for entry in diagnostics)
+    assert all(entry["status"] == "control_flow" for entry in diagnostics)
+    assert all(entry["log_level"] == "info" for entry in diagnostics)
+    assert not any(entry["event"] == "agent_invoke_failed" for entry in logs)
 
 
 @pytest.mark.asyncio

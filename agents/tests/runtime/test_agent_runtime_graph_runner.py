@@ -1,11 +1,16 @@
+from asyncio import CancelledError
 from pathlib import Path
 from typing import Any
 from unittest.mock import Mock, patch, sentinel
 
 import pytest
+import structlog
 from langchain_core.callbacks import BaseCallbackHandler
 from langchain_core.callbacks.manager import CallbackManager
+from langgraph.errors import GraphInterrupt, ParentCommand
+from langgraph.types import Command
 from pydantic import BaseModel
+from structlog.testing import capture_logs
 
 from sec_review_agents.observability.tracing import TracingConfig
 from sec_review_agents.runtime.agent_runtime_graph import invoke_agent_runtime_graph
@@ -302,6 +307,82 @@ async def test_invoke_logs_failure_and_reraises() -> None:
         )
 
     failed_mock.assert_called_once()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("kind", "error", "status", "level"),
+    [
+        ("on_chat_model_error", RuntimeError("private error"), "failed", "warning"),
+        ("on_llm_error", RuntimeError("private error"), "failed", "warning"),
+        ("on_tool_error", RuntimeError("private error"), "failed", "warning"),
+        ("on_retriever_error", RuntimeError("private error"), "failed", "warning"),
+        ("on_chain_error", RuntimeError("private error"), "failed", "debug"),
+        ("on_chain_error", CancelledError("private error"), "cancelled", "info"),
+        ("on_chain_error", GraphInterrupt(()), "interrupted", "info"),
+        (
+            "on_chain_error",
+            ParentCommand(Command(graph=Command.PARENT, goto="finish")),
+            "control_flow",
+            "info",
+        ),
+    ],
+)
+async def test_execution_errors_are_diagnostic_without_replacing_the_result(
+    kind, error, status, level, monkeypatch
+) -> None:
+    """Recovered child failures and control flow must not fail a successful invocation."""
+    monkeypatch.setattr(
+        "sec_review_agents.observability.diagnostics.logger",
+        structlog.wrap_logger(
+            structlog.PrintLogger(),
+            wrapper_class=structlog.make_filtering_bound_logger(0),
+        ),
+    )
+
+    async def astream(*args, **kwargs):
+        yield {
+            "event": kind,
+            "run_id": "child-call",
+            "parent_ids": ["graph-run", "child-node"],
+            "name": "evidence_lookup",
+            "data": {"error": error, "input": "private input"},
+        }
+        async for event in _stream(
+            {"model": {"structured_response": ProbeOutput(status="ok")}}
+        )():
+            yield event
+
+    agent = Mock()
+    agent.astream_events = astream
+    with (
+        patch(
+            "sec_review_agents.runtime.agent_runtime_graph.compute_graph_recursion_limit",
+            return_value=None,
+        ),
+        capture_logs() as logs,
+    ):
+        result = await invoke_agent_runtime_graph(
+            agent=agent,
+            response_format=ProbeOutput,
+            agent_name="test-agent",
+            user_prompt="private prompt",
+        )
+    assert result == ProbeOutput(status="ok")
+    errors = [entry for entry in logs if entry["event"] == "agent_execution_error"]
+    assert errors == [
+        {
+            "event": "agent_execution_error",
+            "log_level": level,
+            "agent_name": "test-agent",
+            "execution_event": kind,
+            "run_id": "child-call",
+            "parent_ids": ["graph-run", "child-node"],
+            "run_name": "evidence_lookup",
+            "status": status,
+            "error_type": type(error).__name__,
+        }
+    ]
 
 
 @pytest.mark.asyncio

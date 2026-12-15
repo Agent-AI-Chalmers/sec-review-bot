@@ -1,9 +1,11 @@
 import time
-from collections.abc import Sequence
+from asyncio import CancelledError
+from collections.abc import Mapping, Sequence
 from typing import Any
 
 from deepagents.backends.protocol import BackendProtocol
 from langchain.agents.middleware import AgentMiddleware
+from langgraph.errors import GraphBubbleUp, GraphInterrupt
 from langgraph.graph.state import CompiledStateGraph
 
 from sec_review_agents.observability.log_config import logger
@@ -13,6 +15,46 @@ from sec_review_agents.utils.serialization import json_safe
 def log_diagnostic(event: str, /, **fields: Any) -> None:
     safe_fields = {k: json_safe(v) for k, v in fields.items() if v is not None}
     logger.info(event, **safe_fields)
+
+
+def log_agent_execution_error(*, agent_name: str, event: Mapping[str, Any]) -> None:
+    if event["event"] not in {
+        "on_chain_error",
+        "on_chat_model_error",
+        "on_llm_error",
+        "on_tool_error",
+        "on_retriever_error",
+    }:
+        return
+    error = event["data"].get("error")
+    if isinstance(error, CancelledError):
+        status = "cancelled"
+    elif isinstance(error, GraphBubbleUp):
+        # ParentCommand routes to a parent graph; not all bubble-ups are pauses.
+        status = "interrupted" if isinstance(error, GraphInterrupt) else "control_flow"
+    else:
+        status = "failed"
+    if status != "failed":
+        log = logger.info
+    elif event["event"] == "on_chain_error":
+        # Propagation repeats child failures at each chain. Keep those details at
+        # debug without retaining exceptions for deduplication. Pure node failures
+        # still reach the invocation's terminal error log unless they recover.
+        log = logger.debug
+    else:
+        # A failed model/tool call may recover; this is not invocation failure.
+        log = logger.warning
+    # Error messages, inputs and interrupt values can contain task evidence.
+    log(
+        "agent_execution_error",
+        agent_name=agent_name,
+        execution_event=event["event"],
+        run_id=event["run_id"],
+        parent_ids=event.get("parent_ids", []),
+        run_name=event.get("name"),
+        status=status,
+        error_type=type(error).__name__,
+    )
 
 
 def log_stage_started(*, stage: str, **fields: Any) -> float:

@@ -292,6 +292,8 @@ class TrajectoryWriter:
     def write_execution_event(self, event: Mapping[str, Any]) -> None:
         """Persist each response once; call ends reference its message ID."""
         kind = event["event"]
+        # Per-execution errors belong to diagnostic logs, not the trajectory
+        # contract. The invocation's model_calls_end still records final status.
         if kind not in {
             "on_chat_model_start",
             "on_chat_model_end",

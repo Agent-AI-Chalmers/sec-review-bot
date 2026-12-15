@@ -14,6 +14,7 @@ from pydantic import BaseModel
 
 from sec_review_agents.observability.diagnostics import (
     log_agent_configuration,
+    log_agent_execution_error,
     log_agent_invocation_failed,
     log_agent_invocation_started,
     log_agent_invocation_succeeded,
@@ -162,6 +163,7 @@ async def invoke_agent_runtime_graph[T: BaseModel](
     async def invoke_agent() -> Any:
         structured_result: Any | None = None
         tool_diagnostics = ToolResultDiagnostics(agent_name=agent_name)
+        # v2 is the LangChain event schema, not the LangGraph package version.
         # Execution events include model calls absent from parent state updates.
         async for event in agent.astream_events(
             {"messages": [user_message]},
@@ -169,6 +171,7 @@ async def invoke_agent_runtime_graph[T: BaseModel](
             version="v2",
             stream_mode="updates",
         ):
+            log_agent_execution_error(agent_name=agent_name, event=event)
             if trajectory_writer is not None:
                 trajectory_writer.write_execution_event(event)
             # Child outputs must not replace the root conversation or structured result.
