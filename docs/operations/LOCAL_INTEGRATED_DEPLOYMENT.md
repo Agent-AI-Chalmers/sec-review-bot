@@ -229,13 +229,21 @@ Most local deployments can keep the defaults. Rerun the installer after moving t
 
 #### Langfuse Tracing
 
-[Langfuse](https://langfuse.com/docs) is independently deployed and strongly recommended. Core review execution does not require it, but LLM-call tracing and Review Runs model-usage statistics do. It is not part of this repository's Compose control plane. Use [Langfuse Cloud](https://cloud.langfuse.com) or run a separate [self-hosted Langfuse deployment](https://langfuse.com/self-hosting), create a project and API keys there, then set all three variables together in `ops/systemd/deployment.env` and rerun the installer:
+[Langfuse](https://langfuse.com/docs) is optional for reviews. To enable both tracing and model-usage statistics, create a project in [Langfuse Cloud](https://cloud.langfuse.com) or a [self-hosted deployment](https://langfuse.com/self-hosting). Configure all three variables for the same project in both files.
+
+<!-- doc-default: worker.langfuse; source=ops/systemd/filter-environment.awk -->
+<!-- doc-default: review-runs.langfuse; source=compose.yaml -->
+
+- Host workers use `ops/systemd/deployment.env` to export model calls.
+- Review Runs uses the repository-root `.env` to read those calls. Leaving all three values empty there disables statistics.
 
 ```bash
 LANGFUSE_PUBLIC_KEY=your_public_key
 LANGFUSE_SECRET_KEY=your_secret_key
 LANGFUSE_BASE_URL=https://cloud.langfuse.com
 ```
+
+For self-hosted Langfuse, use a URL reachable from each process. The Review Runs container has its own `localhost`. Rerun the installer and restart the stack to apply changes to a running deployment.
 
 #### Runtime Diagnostics
 

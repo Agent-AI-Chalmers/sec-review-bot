@@ -231,13 +231,21 @@ PostgreSQL 初始化脚本只在 `.agent-postgres-state` 为空时执行。采�
 
 #### Langfuse tracing
 
-[Langfuse](https://langfuse.com/docs) 独立部署，强烈建议配置。核心审查执行不依赖它，但 LLM 调用追踪和 Review Runs 模型用量统计依赖它。它不属于本仓库的 Compose 控制平面。可以使用 [Langfuse Cloud](https://cloud.langfuse.com)，也可以单独运行[自托管 Langfuse](https://langfuse.com/self-hosting)。在 Langfuse 中创建 project 和 API keys 后，把下面三项一起写入 `ops/systemd/deployment.env`，再重新运行安装脚本：
+审查可以在未配置 [Langfuse](https://langfuse.com/docs) 的情况下运行。要同时启用调用追踪和模型用量统计，请在 [Langfuse Cloud](https://cloud.langfuse.com) 或[自托管的 Langfuse](https://langfuse.com/self-hosting) 中创建项目，并在以下两个文件中为同一项目配置全部三个变量。
+
+<!-- doc-default: worker.langfuse; source=ops/systemd/filter-environment.awk -->
+<!-- doc-default: review-runs.langfuse; source=compose.yaml -->
+
+- 宿主机上的 Worker 使用 `ops/systemd/deployment.env` 中的配置上报模型调用记录。
+- Review Runs 使用仓库根目录 `.env` 中的配置读取这些记录。如果这里的三项都留空，用量统计就不会启用。
 
 ```bash
 LANGFUSE_PUBLIC_KEY=your_public_key
 LANGFUSE_SECRET_KEY=your_secret_key
 LANGFUSE_BASE_URL=https://cloud.langfuse.com
 ```
+
+自托管 Langfuse 时，请分别填写各进程能访问的地址。Review Runs 容器里的 `localhost` 指向容器自身。要让已运行的部署应用新配置，请重新运行安装脚本并重启整套服务。
 
 #### Runtime diagnostics
 
