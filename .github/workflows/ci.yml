@@ -101,9 +101,16 @@ jobs:
       # runner), not bash — bash is a superset and would accept syntax dash rejects.
       - name: Check systemd scripts
         run: |
+          sh -n ops/init-local-deployment-config.sh
           sh -n ops/systemd/install.sh
-          sh -n ops/systemd/test-filter-environment.sh
-          sh ops/systemd/test-filter-environment.sh
+          sh -n ops/systemd/test-worker-environments.sh
+          # Hosted runners may have no login session for systemd-run --user.
+          runner_uid=$(id -u)
+          export XDG_RUNTIME_DIR="/run/user/$runner_uid"
+          if ! systemctl --user show --property=Version > /dev/null 2>&1; then
+            sudo -n systemctl start "user@$runner_uid.service"
+          fi
+          sh ops/systemd/test-worker-environments.sh
 
       - name: Compile the RustFS init script
         run: python3 -m py_compile ops/rustfs-init/init.py

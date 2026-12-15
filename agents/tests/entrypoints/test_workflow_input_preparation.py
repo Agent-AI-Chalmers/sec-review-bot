@@ -672,6 +672,19 @@ def test_workflow_artifact_root_rejects_configured_root_escape(monkeypatch) -> N
         )
 
 
+def test_default_artifact_root_rejects_run_symlink_outside_root(
+    monkeypatch, tmp_path: Path
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv(input_preparation.ARTIFACT_ROOT_ENV, raising=False)
+    root = tmp_path / ".agent-artifacts"
+    root.mkdir()
+    (root / "run-issue").symlink_to(tmp_path, target_is_directory=True)
+
+    with pytest.raises(ValueError, match="resolves outside"):
+        input_preparation.workflow_artifact_root(run_id="run-issue")
+
+
 @pytest.mark.parametrize(
     ("payload", "workflow", "message"),
     [

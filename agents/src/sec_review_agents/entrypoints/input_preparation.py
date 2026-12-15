@@ -203,19 +203,12 @@ def _materialize_input_bundle(
 
 def workflow_artifact_root(*, run_id: str) -> Path:
     configured_root = env_value(ARTIFACT_ROOT_ENV)
-    if configured_root is not None:
-        artifact_root = Path(configured_root).expanduser().resolve()
-        run_artifact_root = (artifact_root / run_id).resolve()
-        # Keep this check even though public run_id is slug-shaped; this is the
-        # filesystem boundary for any future caller of workflow_artifact_root.
-        try:
-            run_artifact_root.relative_to(artifact_root)
-        except ValueError as error:
-            raise ValueError(
-                f"Execution run_id resolves outside {ARTIFACT_ROOT_ENV}."
-            ) from error
-        return run_artifact_root
-    return Path(".agent-artifacts").resolve() / run_id
+    root = Path(configured_root or ".agent-artifacts").expanduser().resolve()
+    run_root = (root / run_id).resolve()
+    # A valid run ID can still name a symlink outside the artifact directory.
+    if not run_root.is_relative_to(root):
+        raise ValueError(f"Execution run_id resolves outside {ARTIFACT_ROOT_ENV}.")
+    return run_root
 
 
 def _resolve_run_input_root(*, run_id: str) -> Path:

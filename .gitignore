@@ -28,7 +28,7 @@ dist
 compose.memory.env
 *.pem
 agents/config/model-providers.toml
-ops/systemd/deployment.env
+ops/systemd/*.env
 
 # workdir
 .agent-workspace
