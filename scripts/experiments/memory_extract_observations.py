@@ -85,8 +85,11 @@ def _write_observation(path: Path, content: str) -> None:
 
 async def main() -> int:
     """Run one preview extraction attempt over the supplied trajectory sequence."""
-    bootstrap_agents_env()
     args = _parse_args()
+    try:
+        bootstrap_agents_env()
+    except (OSError, ValueError) as error:
+        raise SystemExit(str(error)) from None
     output_dir = args.output_dir.expanduser().resolve()
     output_dir.mkdir(parents=True, exist_ok=False)
     run_label = slug_filename_component(

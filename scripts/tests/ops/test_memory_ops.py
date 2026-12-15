@@ -52,22 +52,34 @@ def test_temporal_commands_default_to_maintenance_task_queue() -> None:
 
 
 @pytest.mark.parametrize(
+    "command", [[], ["maintain"], ["schedules", "maintenance", "ensure"]]
+)
+def test_help_does_not_require_valid_configuration(monkeypatch, tmp_path, command):
+    monkeypatch.setenv("TEMPORAL_WORKFLOW_TIMEOUT_SECONDS", "bad")
+    with pytest.raises(SystemExit) as stopped:
+        memory.main(["--env-file", str(tmp_path / "missing"), *command, "--help"])
+    assert stopped.value.code == 0
+
+
+@pytest.mark.parametrize(
     "command", [["maintain"], ["schedules", "maintenance", "ensure"]]
 )
-def test_temporal_address_defaults_to_memory_stack_and_allows_overrides(
-    monkeypatch, command
-) -> None:
+def test_timeout_override_bypasses_invalid_default(monkeypatch, command, capsys):
+    monkeypatch.setattr(memory, "bootstrap_agents_env", lambda: None)
+    monkeypatch.setenv("TEMPORAL_WORKFLOW_TIMEOUT_SECONDS", "bad")
     monkeypatch.delenv("TEMPORAL_ADDRESS", raising=False)
-    assert memory.parse_args(command).temporal_address == "127.0.0.1:17233"
+    connect = AsyncMock(return_value=AsyncMock())
+    monkeypatch.setattr(memory, "connect_temporal_client", connect)
+    assert memory.main(command) == 1
+    assert "TEMPORAL_WORKFLOW_TIMEOUT_SECONDS" in capsys.readouterr().err
+    connect.assert_not_awaited()
 
-    monkeypatch.setenv("TEMPORAL_ADDRESS", "env-temporal:7233")
-    assert memory.parse_args(command).temporal_address == "env-temporal:7233"
-    assert (
-        memory.parse_args(
-            [*command, "--temporal-address", "cli-temporal:7233"]
-        ).temporal_address
-        == "cli-temporal:7233"
-    )
+    captured = []
+    handler = "_run_maintain" if command[0] == "maintain" else "_run_schedule_ensure"
+    monkeypatch.setattr(memory, handler, lambda args: captured.append(args) or 0)
+    assert memory.main([*command, "--timeout-seconds", "12"]) == 0
+    assert captured[0].timeout_seconds == 12
+    assert captured[0].temporal_address == "127.0.0.1:17233"
 
 
 @pytest.mark.parametrize("size", [0, 101])

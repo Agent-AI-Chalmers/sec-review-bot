@@ -166,11 +166,7 @@ def _run_dev_workers(args: argparse.Namespace) -> int:
         # An explicitly selected file must win over agents/.env, which is
         # loaded during CLI bootstrap and may target another environment.
         load_dotenv_file(args.env_file, override=True)
-    try:
-        return _supervise_dev_workers()
-    except (OSError, ValueError, RuntimeError) as error:
-        print(str(error), file=sys.stderr)
-        return 1
+    return _supervise_dev_workers()
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -181,8 +177,12 @@ def main(argv: list[str] | None = None) -> int:
         help="Load local worker configuration from this dotenv file.",
     )
     args = parser.parse_args(argv)
-    bootstrap_agents_env()
-    return _run_dev_workers(args)
+    try:
+        bootstrap_agents_env()
+        return _run_dev_workers(args)
+    except (OSError, ValueError, RuntimeError) as error:
+        print(str(error), file=sys.stderr)
+        return 1
 
 
 if __name__ == "__main__":

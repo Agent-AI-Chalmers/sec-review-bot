@@ -54,7 +54,10 @@ def run_local_temporal_workflow(bundle: ReviewBundle) -> dict[str, Any]:
 
 
 async def _run_local_temporal_workflow(bundle: ReviewBundle) -> dict[str, Any]:
-    config = LocalTemporalConfig.from_env()
+    try:
+        config = LocalTemporalConfig.from_env()
+    except ValueError as error:
+        raise SystemExit(str(error)) from None
     client = await connect_temporal_client(
         address=config.address,
         namespace=config.namespace,

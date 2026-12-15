@@ -123,8 +123,11 @@ def _resolve_incremental_refs(
 
 
 def main() -> None:
-    bootstrap_agents_env()
     args = parse_args()
+    try:
+        bootstrap_agents_env()
+    except (OSError, ValueError) as error:
+        raise SystemExit(str(error)) from None
     scan_mode = str(args.scan_mode)
     repo_path = Path(args.repo).resolve()
 

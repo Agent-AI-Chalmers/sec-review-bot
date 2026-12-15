@@ -68,6 +68,14 @@ def _prepared_issue_bundle(tmp_path: Path) -> ReviewBundle:
     )
 
 
+def test_invalid_temporal_timeout_exits_before_connecting(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("TEMPORAL_WORKFLOW_TIMEOUT_SECONDS", "invalid")
+    with pytest.raises(SystemExit, match="TEMPORAL_WORKFLOW_TIMEOUT_SECONDS"):
+        local_temporal.run_local_temporal_workflow(_issue_bundle(None))
+
+
 def test_local_issue_strategy_routes_to_temporal_workflow() -> None:
     assert temporal_run_for_bundle(_issue_bundle("default")) is IssueReviewWorkflow.run
     assert (
