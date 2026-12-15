@@ -128,14 +128,16 @@ export async function openAuthenticatedRuns(
   await page.goto('/runs', { waitUntil: 'domcontentloaded' })
 
   const accessToken = page.getByLabel('Access token')
-  // The heading mounts before authentication is known. The list and parked queue
-  // share a refresh cycle; either response can still replace it with sign-in.
-  const runsReady = page.locator('[aria-busy="false"]').filter({
-    has: page
-      .getByRole('table')
-      .or(page.getByText('No runs yet', { exact: true }))
-      .or(page.getByRole('alert'))
-  })
+  // The list can render before parked runs return a 401. Refresh covers both requests.
+  const runsReady = page
+    .getByRole('main')
+    .filter({ has: page.getByRole('button', { name: 'Refresh', exact: true, disabled: false }) })
+    .filter({
+      has: page
+        .getByRole('table')
+        .or(page.getByText('No runs yet', { exact: true }))
+        .or(page.getByRole('alert'))
+    })
   await accessToken.or(runsReady).first().waitFor()
   if (await accessToken.isVisible()) {
     if (token === undefined) {
