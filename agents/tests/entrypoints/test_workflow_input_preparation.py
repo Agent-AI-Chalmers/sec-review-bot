@@ -91,7 +91,6 @@ def test_prepare_run_input_derives_bundle_and_artifact_paths(tmp_path: Path) -> 
     finally:
         monkeypatch.undo()
 
-    assert prepared.input_bundle_root_path == str(run_input_root)
     assert prepared.artifact_root_path == str(artifact_root)
     assert prepared.analyzer_artifacts_path == str(artifact_root / "analyzer")
     assert prepared.mitigator_artifacts_path == str(artifact_root / "mitigator")
@@ -272,7 +271,6 @@ def test_issue_workflow_input_preparation_derives_stage_artifacts() -> None:
     )
     assert isinstance(prepared, PreparedIssueInput)
 
-    assert prepared.input_bundle_root_path == "/tmp/local-issue/artifacts/input-bundle"
     assert not hasattr(prepared, "run_id")
     assert prepared.artifact_root_path == "/tmp/local-issue/artifacts"
     assert prepared.analyzer_artifacts_path == "/tmp/local-issue/artifacts/analyzer"

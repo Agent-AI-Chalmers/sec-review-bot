@@ -81,11 +81,9 @@ def prepare_workflow_input(
     scan_target = input_data.get("scan_target") or {}
     if workflow == "repository-review":
         _validate_repository_incremental_range(input_data)
-    bundle_paths = _read_bundle_paths(bundle_root)
     common: dict[str, Any] = {
-        "input_bundle_root_path": str(bundle_root),
         "artifact_root_path": str(artifact_root),
-        "workspace_snapshot_tar_path": bundle_paths["workspace_snapshot_tar_path"],
+        "workspace_snapshot_tar_path": str(_workspace_snapshot_path(bundle_root)),
         "review_intent": require_review_intent(input_data.get("review_intent")),
         "setup_declaration": input_data.get("setup_declaration"),
     }
@@ -238,35 +236,14 @@ def _resolve_run_input_root(*, run_id: str) -> Path:
     return run_input_root
 
 
-def _read_bundle_paths(local_root: Path) -> dict[str, str]:
+def _workspace_snapshot_path(local_root: Path) -> Path:
     manifest_path = local_root / INPUT_BUNDLE_MANIFEST_NAME
     if not manifest_path.is_file():
         raise ValueError(f"Input bundle manifest not found: {manifest_path}")
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
     validate_execution_api_input_bundle_manifest(manifest)
 
-    bundle_paths: dict[str, str] = {
-        "workspace_snapshot_tar_path": str(
-            _resolve_bundle_path(
-                local_root,
-                _read_required_manifest_path(
-                    manifest.get("workspace"), "workspace.snapshot"
-                ),
-            )
-        ),
-    }
-
-    return bundle_paths
-
-
-def _read_required_manifest_path(value: object, label: str) -> str:
-    if not isinstance(value, dict):
-        raise ValueError(f"Input bundle manifest requires {label}.")
-    leaf = label.rsplit(".", 1)[-1]
-    path_value = value.get(leaf)
-    if isinstance(path_value, str) and path_value.strip():
-        return path_value.strip()
-    raise ValueError(f"Input bundle manifest requires {label}.")
+    return _resolve_bundle_path(local_root, manifest["workspace"]["snapshot"])
 
 
 def _resolve_bundle_path(local_root: Path, value: str) -> Path:

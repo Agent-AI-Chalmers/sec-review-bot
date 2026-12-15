@@ -17,7 +17,6 @@ class PreparedReviewInput(BaseModel):
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
-    input_bundle_root_path: Annotated[str, Field(pattern=r"\S")]
     artifact_root_path: Annotated[str, Field(pattern=r"\S")]
     workspace_snapshot_tar_path: Annotated[str, Field(pattern=r"\S")]
     review_intent: ReviewIntent

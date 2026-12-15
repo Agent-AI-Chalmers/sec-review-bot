@@ -377,6 +377,8 @@ Disable automatic startup and stop the complete service immediately:
 sudo systemctl disable --now sec-review-bot.target
 ```
 
+If an upgrade changes the format of prepared review inputs in Temporal, pause new submissions and let active reviews finish before replacing all Execution Workers together. A worker can replay a pending review only if it can decode the inputs stored in its workflow history.
+
 After changing code, rebuild the images and restart the complete service:
 
 ```bash

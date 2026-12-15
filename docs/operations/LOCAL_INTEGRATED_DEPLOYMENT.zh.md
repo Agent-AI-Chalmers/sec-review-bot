@@ -379,6 +379,8 @@ sudo systemctl start sec-review-bot.target
 sudo systemctl disable --now sec-review-bot.target
 ```
 
+如果升级会改变 Temporal 中已准备好的审查输入格式，请暂停提交新任务，等现有审查完成后再统一更新所有 Execution Worker。Worker 必须能解码工作流历史中保存的输入，才能重放未完成的审查。
+
 修改代码后，重新构建镜像，再重启完整服务：
 
 ```bash

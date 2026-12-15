@@ -157,7 +157,6 @@ def test_local_input_layout_survives_validated_execution_preparation(
     for _ in range(2):
         request = build_local_workflow_request(bundle, timeout_seconds=60)
         prepared = request.prepared_input
-        assert Path(prepared.input_bundle_root_path) == root / "input"
         assert Path(prepared.workspace_snapshot_tar_path).read_bytes() == before
         assert list(root.rglob("workspace.snapshot.tar")) == [
             root / "input" / "workspace.snapshot.tar"
