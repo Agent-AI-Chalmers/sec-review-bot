@@ -24,13 +24,14 @@ from sec_review_agents.utils.env import (
     load_dotenv_file,
 )
 from sec_review_agents.workflows.memory.maintenance import (
+    MEMORY_MAINTENANCE_DEFAULT_BATCH_SIZE,
+    MEMORY_MAINTENANCE_MAX_BATCH_SIZE,
     MEMORY_MAINTENANCE_WORKFLOW_ID,
     MemoryMaintenanceRequest,
     MemoryMaintenanceWorkflow,
 )
 from temporalio.exceptions import WorkflowAlreadyStartedError
 
-DEFAULT_MAINTENANCE_BATCH_SIZE = 10
 # Match the isolated local Memory stack in compose.memory.env.sample.
 DEFAULT_TEMPORAL_ADDRESS = "127.0.0.1:17233"
 
@@ -111,11 +112,11 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     maintain.add_argument(
         "--batch-size",
         type=int,
-        default=DEFAULT_MAINTENANCE_BATCH_SIZE,
+        default=MEMORY_MAINTENANCE_DEFAULT_BATCH_SIZE,
         help=(
-            "Maximum pending observations to process in this run. "
-            "Use this to keep operational maintenance reviews small. "
-            f"Defaults to {DEFAULT_MAINTENANCE_BATCH_SIZE}."
+            "Pending observations per learning batch "
+            f"(1 to {MEMORY_MAINTENANCE_MAX_BATCH_SIZE}). "
+            f"Defaults to {MEMORY_MAINTENANCE_DEFAULT_BATCH_SIZE}."
         ),
     )
     _add_temporal_options(maintain)
@@ -149,9 +150,6 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 
 
 def _run_maintain(args: argparse.Namespace) -> int:
-    if args.batch_size is not None and args.batch_size < 1:
-        print("--batch-size must be positive.", file=sys.stderr)
-        return 1
     if args.timeout_seconds < 1:
         print("--timeout-seconds must be positive.", file=sys.stderr)
         return 1
@@ -165,14 +163,14 @@ def _run_maintain(args: argparse.Namespace) -> int:
 
 
 async def _start_memory_maintenance_workflow(args: argparse.Namespace) -> str:
-    client = await connect_temporal_client(
-        address=args.temporal_address,
-        namespace=args.temporal_namespace,
-    )
     request = MemoryMaintenanceRequest(
         timeout_seconds=args.timeout_seconds,
         batch_size=args.batch_size,
         mode=getattr(args, "mode", "learning"),
+    )
+    client = await connect_temporal_client(
+        address=args.temporal_address,
+        namespace=args.temporal_namespace,
     )
     try:
         await client.start_workflow(

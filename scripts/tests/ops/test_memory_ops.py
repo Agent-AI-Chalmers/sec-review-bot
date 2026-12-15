@@ -70,6 +70,28 @@ def test_temporal_address_defaults_to_memory_stack_and_allows_overrides(
     )
 
 
+@pytest.mark.parametrize("size", [0, 101])
+def test_invalid_learning_batch_stops_before_temporal(monkeypatch, size, capsys):
+    connect = AsyncMock()
+    monkeypatch.setattr(memory, "connect_temporal_client", connect)
+    assert memory.main(["maintain", "--batch-size", str(size)]) == 1
+    connect.assert_not_awaited()
+    assert "batch_size" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("size", [None, 1, 100])
+def test_learning_batch_reaches_workflow(monkeypatch, size):
+    client = AsyncMock()
+    monkeypatch.setattr(
+        memory, "connect_temporal_client", AsyncMock(return_value=client)
+    )
+    options = [] if size is None else ["--batch-size", str(size)]
+    assert memory.main(["maintain", *options]) == 0
+    request = client.start_workflow.await_args.args[1]
+    expected = MemoryMaintenanceRequest(timeout_seconds=request.timeout_seconds)
+    assert request.batch_size == (expected.batch_size if size is None else size)
+
+
 @pytest.mark.asyncio
 async def test_manual_maintenance_starts_singleton_workflow(monkeypatch) -> None:
     start = AsyncMock()
