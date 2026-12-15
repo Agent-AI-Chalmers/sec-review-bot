@@ -87,30 +87,29 @@ Repository review workflow 使用 GitHub Actions OIDC 向 App 鉴权。workflow 
 
 ## 部署配置
 
-集成部署使用四份源配置。Compose `.env` 还承载对象存储 endpoint 和服务凭据；这些凭据只传递给各自需要的服务：
-
-- 根目录 `.env`：Compose 控制平面；
-- `apps/github-integration/.env`：GitHub Integration；
-- `agents/config/model-providers.toml`：模型 deployment；
-- `ops/systemd/deployment.env`：安装前的 systemd 部署配置。
-
-安装脚本会将这些设置与当前 checkout 推导出的路径合并，把供 operator 检查的合并配置保存在 `/etc/sec-review-bot/deployment.env`，并在同一目录生成 Compose、execution worker 和 memory worker 各自使用的生效文件。
-
-先在仓库根目录创建这四份配置：
+首次部署时，在仓库根目录运行初始化脚本。
 
 ```bash
 ops/init-local-deployment-config.sh
 ```
 
-初始化命令会复制维护中的 sample，为内部服务生成彼此独立的凭据，同步 Compose 与宿主 Worker 共同使用的值，并将四个文件的权限设为 `0600`。它不会覆盖已有配置。执行完成后，只需填写 GitHub App 身份、webhook secret、私钥和模型 deployment；Langfuse 等可选外部服务仍需填写各自的凭据。systemd 安装脚本会将部署设置与仓库路径合并后写入 `/etc`，见下文。
+<!-- doc-default: deployment.config; source=ops/init-local-deployment-config.sh -->
 
-`agents/.env` 供 `run-local-*` 和其他本地 CLI 使用，不会被 Compose 或 systemd Worker 在启动或执行 activity 时自动读取。systemd units 通过 `EnvironmentFile` 配置接收部署设置。
+初始化脚本为 Compose 创建根目录 `.env`，同时创建 `apps/github-integration/.env`、`agents/config/model-providers.toml` 和 `ops/systemd/` 下的 Worker 配置文件。所有文件的权限均为 `0600`，脚本不会覆盖已有文件。随后请填写 GitHub App 身份、Webhook 密钥、私钥、模型部署以及 Langfuse 等外部服务的凭据。
+
+`run-local-*` 等本地命令会读取 `agents/.env`。Compose 和 systemd 启动的 Worker 不会自动加载这个文件。
 
 ### 1. Compose `.env`
 
 Compose 层默认值在 [compose.env.sample](../../compose.env.sample)。这个文件只管 Compose 怎么启动容器、挂载哪些本地目录、暴露哪些端口。
 
-初始化命令会用彼此独立的随机值填充服务 token 与 PostgreSQL/RustFS 凭据，并把宿主 Worker 所需的 Memory Catalog token 和各角色存储凭据同步写入 `ops/systemd/deployment.env`，无需手工复制。安装脚本会把该源文件投影为独立的 worker 环境文件，因此 execution 与 memory 进程只会收到各自的凭据。集成部署默认使用 `.agent-temporal-state`、`.agent-rustfs-state` 和 `.agent-postgres-state`。Compose 支持通过 `SEC_REVIEW_TEMPORAL_STATE_DIR`、`SEC_REVIEW_RUSTFS_STATE_DIR` 和 `SEC_REVIEW_POSTGRES_STATE_DIR` 为独立的 Memory 开发环境指定其他路径。
+<!-- doc-default: deployment.credentials; source=ops/init-local-deployment-config.sh -->
+
+初始化脚本为各服务生成独立的 token 以及 PostgreSQL 和 RustFS 密码，并将 Memory Catalog 的 Worker token 和各角色的存储凭据写入对应的 Worker 配置。请将 operator token `AGENT_MEMORY_CATALOG_OPERATOR_TOKEN` 仅放在根目录 `.env`，供 Control Plane UI 和 Memory Catalog 使用。
+
+<!-- doc-default: deployment.state; source=compose.yaml -->
+
+集成部署默认使用 `.agent-temporal-state`、`.agent-rustfs-state` 和 `.agent-postgres-state`。Compose 支持通过 `SEC_REVIEW_TEMPORAL_STATE_DIR`、`SEC_REVIEW_RUSTFS_STATE_DIR` 和 `SEC_REVIEW_POSTGRES_STATE_DIR` 为独立的 Memory 开发环境指定其他路径。
 
 RustFS 按存储职责分配凭据：
 
@@ -135,9 +134,9 @@ Compose 只把 Execution API 地址和 token 注入 Review Runs，用于初次�
 
 ### 3. 模型配置
 
-<!-- doc-default: MODEL_PROVIDERS_CONFIG_TOML; source=ops/systemd/install.sh -->
+<!-- doc-default: MODEL_PROVIDERS_CONFIG_TOML; source=agents/src/sec_review_agents/llm/config.py -->
 
-参照[示例配置](../../agents/config/model-providers.sample.toml) 编辑 `agents/config/model-providers.toml`。保留需要的模型部署，填写凭据和模型的 token 上限，并在 `[agent_deployment_bindings]` 中为每个 Agent 绑定部署。systemd 启动的 Worker 通过 `MODEL_PROVIDERS_CONFIG_TOML` 读取该文件。
+参照[示例配置](../../agents/config/model-providers.sample.toml) 编辑 `agents/config/model-providers.toml`。保留需要的模型部署，填写凭据和模型的 token 上限，并在 `[agent_deployment_bindings]` 中为每个 Agent 绑定部署。Worker 默认读取该文件。
 
 修改模型配置或凭据后，可以探测 deployment 可用性：
 
@@ -149,15 +148,25 @@ uv run sec-review-agents-check-llm-deployments --fail-fast
 
 ### 4. systemd 集成服务配置
 
-`ops/systemd/deployment.env` 是供用户编辑的源配置。每次运行安装脚本时，都会将该文件与当前 checkout 推导出的路径合并，并替换 `/etc/sec-review-bot/deployment.env`、`/etc/sec-review-bot/compose.env`、`/etc/sec-review-bot/execution-worker.env` 和 `/etc/sec-review-bot/memory-worker.env`。每个 unit 读取自己的 role-scoped 文件。
+<!-- doc-default: systemd.execution; source=ops/systemd/sec-review-execution-worker@.service.in -->
+<!-- doc-default: systemd.extraction; source=ops/systemd/sec-review-memory-extraction-worker@.service.in -->
+<!-- doc-default: systemd.maintenance; source=ops/systemd/sec-review-memory-maintenance-worker.service.in -->
 
-`SEC_REVIEW_BOT_DIR` 和 `SEC_REVIEW_AGENTS_DIR` 由安装脚本负责，不要把它们加入可编辑的源文件。安装脚本会删除旧值，并根据自身所在的仓库重新生成。Input archive 改由 RustFS 交换，因此 integration 容器和宿主 Worker 不再共享 `.agent-input-bundles`。
+请编辑 `ops/systemd/` 下的配置文件。每个 Worker 先加载 `workers.env`，再加载对应角色的配置文件。同名配置以后者为准。共享文件只放所有宿主机 Worker 都需要的设置。启动进程前，systemd 会移除另一角色的存储凭据和 Memory Catalog 的 operator token。
 
-安装脚本还会生成内部使用的 `SEC_REVIEW_SERVICE_UID` 和 `SEC_REVIEW_SERVICE_GID`。在 Compose 启动前，它会为该 service user 创建仓库内的状态目录。这样可以避免 Docker 自动创建无法由非 root 容器写入的 root-owned bind mount 源目录，并让 Temporal 容器以同一用户写入 SQLite 数据库。
+| 源文件及示例                                                            | 配置内容                                                                          |
+| ----------------------------------------------------------------------- | --------------------------------------------------------------------------------- |
+| [`workers.env`](../../ops/systemd/workers.env.sample)                   | Temporal 连接、S3 endpoint、Memory Catalog Worker token、记忆处理、诊断、Langfuse |
+| [`execution-worker.env`](../../ops/systemd/execution-worker.env.sample) | 执行队列与并发、沙箱、记忆读取以及执行角色的存储凭据                              |
+| [`memory-worker.env`](../../ops/systemd/memory-worker.env.sample)       | 记忆提取并发，以及提取和维护共用的存储凭据                                        |
 
-运行时解包的输入和生成的 artifact 默认分别写入当前 checkout 的 `.agent-run-inputs` 与 `.agent-artifacts`，模型配置默认读取 `agents/config/model-providers.toml`。大多数部署应保留这些默认值。如果需要移动这些目录或从其他位置读取模型配置，可以在 `ops/systemd/deployment.env` 中填写绝对路径 `SEC_REVIEW_AGENT_RUN_INPUT_ROOT`、`SEC_REVIEW_AGENT_ARTIFACT_ROOT` 或 `MODEL_PROVIDERS_CONFIG_TOML`；安装脚本会保留这些独立 worker 路径的非空 override。
+<!-- doc-default: systemd.environment; source=ops/systemd/install.sh -->
 
-如果 [`ops/systemd/deployment.env.sample`](../../ops/systemd/deployment.env.sample) 新增了选项，需要手动把相关选项加入 `ops/systemd/deployment.env`。
+安装脚本将 Worker 配置文件以 `0600` 权限复制到 `/etc/sec-review-bot/`，并在此生成 `compose.env`，其中只包含仓库路径和服务用户的 UID、GID。脚本会在 Docker 启动前为该用户创建本地状态目录。移动仓库或修改 Worker 配置后，请重新运行安装脚本并重启服务。
+
+<!-- doc-default: worker.paths; source=agents/src/sec_review_agents/entrypoints/input_preparation.py -->
+
+Worker 从仓库根目录启动，默认将输入解包到 `.agent-run-inputs`，将产物写入 `.agent-artifacts`。如需更改这些路径或模型配置文件的位置，请在 `workers.env` 中将 `SEC_REVIEW_AGENT_RUN_INPUT_ROOT`、`SEC_REVIEW_AGENT_ARTIFACT_ROOT` 或 `MODEL_PROVIDERS_CONFIG_TOML` 设为绝对路径。
 
 核心字段：
 
@@ -177,7 +186,6 @@ uv run sec-review-agents-check-llm-deployments --fail-fast
 | `SEC_REVIEW_MEMORY_S3_ACCESS_KEY`、`SEC_REVIEW_MEMORY_S3_SECRET_KEY`       | Memory Extraction Worker 和 Memory Maintenance Worker 共用的存储凭据；可读取执行归档，并读写 memory version 和压缩后的 memory-agent trajectory。 |
 | `AGENT_MEMORY_CATALOG_URL`                                                 | Memory Catalog 协调状态 API；Compose 默认是 `http://127.0.0.1:8092`。                                                                            |
 | `AGENT_MEMORY_CATALOG_TOKEN`                                               | Extraction 和自动 maintenance 使用的 worker 凭据；不提供 PostgreSQL 直连权限。                                                                   |
-| `AGENT_MEMORY_CATALOG_OPERATOR_TOKEN`                                      | Control Plane UI 用于 memory 读取与人工控制操作的 operator 凭据。                                                                                |
 
 #### 产物与存储凭据
 
@@ -219,10 +227,10 @@ PostgreSQL 初始化脚本只在 `.agent-postgres-state` 为空时执行。采�
 
 审查可以在未配置 [Langfuse](https://langfuse.com/docs) 的情况下运行。要同时启用调用追踪和模型用量统计，请在 [Langfuse Cloud](https://cloud.langfuse.com) 或[自托管的 Langfuse](https://langfuse.com/self-hosting) 中创建项目，并在以下两个文件中为同一项目配置全部三个变量。
 
-<!-- doc-default: worker.langfuse; source=ops/systemd/filter-environment.awk -->
+<!-- doc-default: worker.langfuse; source=ops/systemd/workers.env.sample -->
 <!-- doc-default: review-runs.langfuse; source=compose.yaml -->
 
-- 宿主机上的 Worker 使用 `ops/systemd/deployment.env` 中的配置上报模型调用记录。
+- 宿主机上的 Worker 使用 `ops/systemd/workers.env` 中的配置上报模型调用记录。
 - Review Runs 使用仓库根目录 `.env` 中的配置读取这些记录。如果这里的三项都留空，用量统计就不会启用。
 
 ```bash
@@ -235,6 +243,8 @@ LANGFUSE_BASE_URL=https://cloud.langfuse.com
 
 #### Runtime diagnostics
 
+在 `ops/systemd/workers.env` 中设置共享的诊断选项。
+
 ```bash
 AGENT_LOG_LEVEL=INFO
 AGENT_MODEL_TURN_DIAGNOSTICS=1
@@ -243,6 +253,8 @@ AGENT_GRAPH_RECURSION_BUFFER=8
 ```
 
 #### Repository workflow 并发
+
+在 `ops/systemd/execution-worker.env` 中设置仓库审查的并发上限。
 
 ```bash
 AGENT_DISCOVERY_MAX_CONCURRENCY=1
@@ -255,27 +267,40 @@ AGENT_CASE_PROCESSING_MAX_CONCURRENCY=1
 
 系统正常运行需要 Docker。
 
-`deployment.env.sample` 默认使用通用 sandbox 镜像，并关闭可选 external-tool prompt 与 MCP：
+<!-- doc-default: worker.sandbox; source=agents/src/sec_review_agents/filesystem/docker_runtime.py -->
+<!-- doc-default: worker.external-tools; source=agents/src/sec_review_agents/external_tools/resolver.py -->
+<!-- doc-default: AGENT_MCP_ENABLED; source=agents/src/sec_review_agents/features.py -->
+
+沙箱默认使用通用镜像，并关闭可选的 CLI 工具提示词和 MCP 集成。
 
 ```bash
+# ops/systemd/execution-worker.env
 AGENT_SANDBOX_BACKEND=docker
 AGENT_DOCKER_IMAGE=mcr.microsoft.com/devcontainers/universal:6-noble
 AGENT_DOCKER_NETWORK_MODE=none
+
+# ops/systemd/workers.env
 AGENT_JOERN_ENABLED=false
 AGENT_PLAYWRIGHT_ENABLED=false
 AGENT_MCP_ENABLED=false
 ```
 
-要通过仓库提供的 Docker 镜像使用 Joern 和 Playwright CLI，先构建 workspace tools 镜像，再修改 `ops/systemd/deployment.env`：
+如需使用 Joern 和 Playwright，请构建工具镜像，在 `execution-worker.env` 中指定镜像，并在 `workers.env` 中启用对应的 CLI 工具提示词。
 
 ```bash
 docker build -f agents/docker/workspace-tools.Dockerfile -t sec-review-bot-workspace:tools agents
+```
+
+```bash
+# ops/systemd/execution-worker.env
 AGENT_DOCKER_IMAGE=sec-review-bot-workspace:tools
+
+# ops/systemd/workers.env
 AGENT_JOERN_ENABLED=true
 AGENT_PLAYWRIGHT_ENABLED=true
 ```
 
-同一镜像也支持可选的 CodeGraph 和 Playwright MCP 集成。需要时单独启用：
+同一镜像也支持 CodeGraph 和 Playwright MCP 集成。需要时在 `workers.env` 中单独启用。
 
 ```bash
 AGENT_MCP_ENABLED=true
@@ -309,7 +334,7 @@ docker info
 docker compose --profile app build
 ```
 
-检查 `ops/systemd/deployment.env` 后，安装 systemd units。参数指定实际运行 Compose 和 worker 的普通宿主机用户：
+检查 `ops/systemd/` 下的 Worker 配置后，安装 systemd unit。参数指定运行 Compose 和 Worker 的普通宿主机用户。
 
 ```bash
 sudo ops/systemd/install.sh "$USER"

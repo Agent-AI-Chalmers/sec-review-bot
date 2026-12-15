@@ -24,48 +24,32 @@ case "$service_user" in
     ;;
 esac
 
-script_dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
-repository_root=$(CDPATH= cd -- "$script_dir/../.." && pwd)
+script_dir=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
+repository_root=$(CDPATH='' cd -- "$script_dir/../.." && pwd)
 service_uid=$(id -u "$service_user")
 service_gid=$(id -g "$service_user")
 unit_dir=/etc/systemd/system
 config_dir=/etc/sec-review-bot
-deployment_env=$config_dir/deployment.env
-compose_env=$config_dir/compose.env
-execution_worker_env=$config_dir/execution-worker.env
-memory_worker_env=$config_dir/memory-worker.env
-deployment_env_source=$script_dir/deployment.env
-# Render into a private temporary file so a rendering failure cannot truncate
-# the previously installed configuration under /etc.
-rendered_deployment_env=$(mktemp)
-rendered_compose_env=$(mktemp)
-rendered_execution_worker_env=$(mktemp)
-rendered_memory_worker_env=$(mktemp)
-trap 'rm -f "$rendered_deployment_env" "$rendered_compose_env" "$rendered_execution_worker_env" "$rendered_memory_worker_env"' EXIT HUP INT TERM
+
+set -- "$script_dir/workers.env" "$script_dir/execution-worker.env" "$script_dir/memory-worker.env"
+for file in "$@"; do
+  if [ ! -f "$file" ]; then
+    echo "Missing worker configuration: $file" >&2
+    echo "For a new deployment, run ops/init-local-deployment-config.sh." >&2
+    echo "See $file.sample for the expected settings." >&2
+    exit 1
+  fi
+done
 
 # Fail before installing units that cannot run under the selected service user.
-if [ ! -x "$repository_root/agents/.venv/bin/sec-review-execution-worker" ] ||
-  [ ! -x "$repository_root/agents/.venv/bin/sec-review-memory-extraction-worker" ] ||
-  [ ! -x "$repository_root/agents/.venv/bin/sec-review-memory-maintenance-worker" ]; then
-  echo "Missing execution, memory extraction, or memory maintenance worker executable." >&2
-  echo "Run 'uv sync --frozen --no-dev' in $repository_root/agents first." >&2
-  exit 1
-fi
-if ! /usr/sbin/runuser -u "$service_user" -- \
-  test -x "$repository_root/agents/.venv/bin/sec-review-execution-worker"; then
-  echo "The service user cannot execute the execution worker." >&2
-  exit 1
-fi
-if ! /usr/sbin/runuser -u "$service_user" -- \
-  test -x "$repository_root/agents/.venv/bin/sec-review-memory-extraction-worker"; then
-  echo "The service user cannot execute the memory extraction worker." >&2
-  exit 1
-fi
-if ! /usr/sbin/runuser -u "$service_user" -- \
-  test -x "$repository_root/agents/.venv/bin/sec-review-memory-maintenance-worker"; then
-  echo "The service user cannot execute the memory maintenance worker." >&2
-  exit 1
-fi
+for role in execution memory-extraction memory-maintenance; do
+  worker=$repository_root/agents/.venv/bin/sec-review-$role-worker
+  if ! /usr/sbin/runuser -u "$service_user" -- test -x "$worker"; then
+    echo "Missing or inaccessible worker executable for $service_user: $worker" >&2
+    echo "Run 'uv sync --frozen --no-dev' in $repository_root/agents first." >&2
+    exit 1
+  fi
+done
 if ! /usr/sbin/runuser -u "$service_user" -- \
   /usr/bin/env docker info > /dev/null 2>&1; then
   echo "The service user cannot access the Docker daemon." >&2
@@ -77,112 +61,28 @@ install -d -m 0755 "$config_dir"
 # missing directories as root, and non-root containers cannot initialize them.
 # Re-running the installer also restores these default directories to the
 # selected service user after an earlier root-owned deployment.
-install -d -m 0755 -o "$service_uid" -g "$service_gid" \
-  "$repository_root/.agent-temporal-state" \
-  "$repository_root/.agent-rustfs-state" \
-  "$repository_root/.agent-postgres-state" \
-  "$repository_root/.agent-artifacts" \
-  "$repository_root/.agent-run-inputs"
-# GNU install preserves the owner of directories that already exist. Correct
-# the bind-mount roots explicitly without traversing potentially large state.
-chown "$service_uid:$service_gid" \
-  "$repository_root/.agent-temporal-state" \
-  "$repository_root/.agent-rustfs-state" \
-  "$repository_root/.agent-postgres-state" \
-  "$repository_root/.agent-artifacts" \
-  "$repository_root/.agent-run-inputs"
-if [ ! -f "$deployment_env_source" ]; then
-  echo "Missing deployment config: $deployment_env_source" >&2
-  echo "Copy deployment.env.sample to deployment.env and fill in its values first." >&2
-  exit 1
-fi
-# Checkout paths shared with Compose must move together. Artifact and model
-# paths have repository-local defaults, but remain independent worker choices.
-# The renderer therefore has three policies: replace installer-owned values,
-# preserve non-empty optional overrides, and copy every unrelated source line.
-awk -v repository_root="$repository_root" \
-  -v service_uid="$service_uid" \
-  -v service_gid="$service_gid" '
-    BEGIN {
-        fixed["SEC_REVIEW_BOT_DIR"] = 1
-        fixed["SEC_REVIEW_AGENTS_DIR"] = 1
-        fixed["SEC_REVIEW_SERVICE_UID"] = 1
-        fixed["SEC_REVIEW_SERVICE_GID"] = 1
-        optional["SEC_REVIEW_AGENT_ARTIFACT_ROOT"] = 1
-        optional["SEC_REVIEW_AGENT_RUN_INPUT_ROOT"] = 1
-        optional["MODEL_PROVIDERS_CONFIG_TOML"] = 1
-    }
-    {
-        # systemd ignores leading whitespace before an EnvironmentFile
-        # assignment. Normalize only the lookup copy.
-        key = $0
-        sub(/^[ \t\r]+/, "", key)
-        sub(/=.*/, "", key)
-        if (fixed[key]) next
-        if (optional[key]) {
-            # Empty optional assignments mean "use the checkout default".
-            value = $0
-            sub(/^[^=]*=/, "", value)
-            if (value != "") configured[key] = key "=" value
-            next
-        }
-        retained[++retained_count] = $0
-    }
-    END {
-        print "SEC_REVIEW_BOT_DIR=" repository_root
-        print "SEC_REVIEW_AGENTS_DIR=" repository_root "/agents"
-        print "SEC_REVIEW_SERVICE_UID=" service_uid
-        print "SEC_REVIEW_SERVICE_GID=" service_gid
+for dir in .agent-temporal-state .agent-rustfs-state .agent-postgres-state .agent-artifacts .agent-run-inputs; do
+  install -d -m 0755 "$repository_root/$dir"
+  chown "$service_uid:$service_gid" "$repository_root/$dir"
+done
 
-        if (configured["SEC_REVIEW_AGENT_ARTIFACT_ROOT"] != "") {
-            print configured["SEC_REVIEW_AGENT_ARTIFACT_ROOT"]
-        } else {
-            print "SEC_REVIEW_AGENT_ARTIFACT_ROOT=" \
-                repository_root "/.agent-artifacts"
-        }
-        if (configured["SEC_REVIEW_AGENT_RUN_INPUT_ROOT"] != "") {
-            print configured["SEC_REVIEW_AGENT_RUN_INPUT_ROOT"]
-        } else {
-            print "SEC_REVIEW_AGENT_RUN_INPUT_ROOT=" \
-                repository_root "/.agent-run-inputs"
-        }
-        if (configured["MODEL_PROVIDERS_CONFIG_TOML"] != "") {
-            print configured["MODEL_PROVIDERS_CONFIG_TOML"]
-        } else {
-            print "MODEL_PROVIDERS_CONFIG_TOML=" \
-                repository_root "/agents/config/model-providers.toml"
-        }
+# Compose reads its own .env in the checkout. Only its launcher needs these values.
+compose_env=$(mktemp)
+trap 'rm -f "$compose_env"' EXIT
+cat > "$compose_env" << EOF
+SEC_REVIEW_BOT_DIR=$repository_root
+SEC_REVIEW_SERVICE_UID=$service_uid
+SEC_REVIEW_SERVICE_GID=$service_gid
+EOF
+install -m 0600 "$compose_env" "$config_dir/compose.env"
+install -m 0600 "$@" "$config_dir/"
 
-        for (line_number = 1; line_number <= retained_count; line_number++) {
-            print retained[line_number]
-        }
-    }
-' "$deployment_env_source" > "$rendered_deployment_env"
-# Keep the completed merged source private for operator inspection.
-install -m 0600 "$rendered_deployment_env" "$deployment_env"
-
-filter_environment() {
-  awk -v role="$1" -f "$script_dir/filter-environment.awk" \
-    "$rendered_deployment_env" > "$2"
-}
-
-filter_environment compose "$rendered_compose_env"
-filter_environment execution-worker "$rendered_execution_worker_env"
-filter_environment memory-worker "$rendered_memory_worker_env"
-
-install -m 0600 "$rendered_compose_env" "$compose_env"
-install -m 0600 "$rendered_execution_worker_env" "$execution_worker_env"
-install -m 0600 "$rendered_memory_worker_env" "$memory_worker_env"
-
-# Unit templates contain only the service-user placeholder. Deployment values
-# remain in the EnvironmentFile so changing them does not rewrite unit files.
+# WorkingDirectory is a systemd path. Escape specifiers as well as sed replacements.
+unit_root=$(printf '%s' "$repository_root" | sed 's/%/%%/g; s/[\\&|]/\\&/g')
 render_unit() {
-  source_path=$1
-  target_path=$2
-  escaped_service_user=$(printf '%s' "$service_user" | sed 's/[&|]/\\&/g')
-  sed "s|@SEC_REVIEW_BOT_USER@|$escaped_service_user|g" \
-    "$source_path" > "$target_path"
-  chmod 0644 "$target_path"
+  sed -e "s|@SEC_REVIEW_BOT_USER@|$service_user|g" \
+    -e "s|@SEC_REVIEW_BOT_DIR@|$unit_root|g" "$1" > "$2"
+  chmod 0644 "$2"
 }
 
 install -m 0644 \
@@ -204,7 +104,6 @@ render_unit \
 systemctl daemon-reload
 
 echo "Installed Sec Review Bot systemd units for user '$service_user'."
-echo "Installed $deployment_env from $deployment_env_source with repository paths."
 echo "Installed role-scoped environment files under $config_dir."
-echo "Review it, then run:"
+echo "To start a new deployment, run:"
 echo "  systemctl enable --now sec-review-bot.target"

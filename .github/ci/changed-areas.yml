@@ -41,6 +41,9 @@ ops:
   - 'smoke-tests/**'
   - 'compose.env.sample'
   - 'compose.memory.env.sample'
+  # The deployment initializer test uses the same application samples as a new checkout.
+  - 'agents/config/model-providers.sample.toml'
+  - 'apps/github-integration/.env.sample'
   # A CI change can affect how ops is validated.
   - '.github/workflows/ci.yml'
 

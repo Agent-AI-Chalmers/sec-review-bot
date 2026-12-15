@@ -85,30 +85,29 @@ The repository review workflow authenticates to the App with GitHub Actions OIDC
 
 ## Deployment Configuration
 
-The integrated deployment uses four source configuration files. Compose `.env` also carries the object-storage endpoint and service credentials; these credentials are passed to the appropriate service only:
-
-- repository-root `.env`: Compose control plane;
-- `apps/github-integration/.env`: GitHub Integration;
-- `agents/config/model-providers.toml`: model deployments;
-- `ops/systemd/deployment.env`: systemd deployment configuration before installation.
-
-The installer combines these settings with checkout-derived paths, keeps the merged operator copy at `/etc/sec-review-bot/deployment.env`, and writes role-scoped effective files for Compose, execution workers, and memory workers in the same directory.
-
-Create the configuration files from the repository root:
+For a new deployment, run the initializer from the repository root.
 
 ```bash
 ops/init-local-deployment-config.sh
 ```
 
-The initialization command copies the maintained samples, generates independent internal credentials, synchronizes values shared by Compose and the host workers, and gives all four files mode `0600`. It refuses to overwrite an existing configuration. After it completes, configure the GitHub App identity, webhook secret, private key, and model deployments. Optional external services such as Langfuse still require their own credentials. The systemd installer combines the deployment settings with repository paths and writes the result to `/etc` as described below.
+<!-- doc-default: deployment.config; source=ops/init-local-deployment-config.sh -->
 
-`agents/.env` is used by `run-local-*` and other local CLIs. Compose and systemd Workers do not load it automatically, either at startup or from activities. The systemd units receive deployment settings through their `EnvironmentFile` configuration.
+The initializer creates the root `.env` for Compose, `apps/github-integration/.env`, `agents/config/model-providers.toml` and the worker files in `ops/systemd/` with mode `0600`. It refuses to overwrite existing files. Fill in the GitHub App identity, webhook secret, private key, model deployments and any external credentials such as Langfuse.
+
+Local commands such as `run-local-*` read `agents/.env`. Compose and systemd workers do not load that file.
 
 ### 1. Compose `.env`
 
 Compose-level defaults are documented in [compose.env.sample](../../compose.env.sample). This file controls how Compose starts containers, mounts local directories, and exposes ports.
 
-The initialization command fills the service tokens and PostgreSQL/RustFS credentials with independently generated values. It also copies the Memory Catalog and role-specific storage credentials needed by host workers into `ops/systemd/deployment.env`; no manual token synchronization is required. The installer projects that source into separate worker environment files, so execution and memory processes receive only their own credentials. The integrated deployment uses `.agent-temporal-state`, `.agent-rustfs-state`, and `.agent-postgres-state` by default. Compose supports `SEC_REVIEW_TEMPORAL_STATE_DIR`, `SEC_REVIEW_RUSTFS_STATE_DIR`, and `SEC_REVIEW_POSTGRES_STATE_DIR` overrides for the separate Memory development environment.
+<!-- doc-default: deployment.credentials; source=ops/init-local-deployment-config.sh -->
+
+The initializer generates independent service tokens and PostgreSQL and RustFS passwords. It copies the Memory Catalog worker token and each storage credential to the workers that need them. Keep the operator token `AGENT_MEMORY_CATALOG_OPERATOR_TOKEN` in the root `.env` for Control Plane UI and Memory Catalog.
+
+<!-- doc-default: deployment.state; source=compose.yaml -->
+
+The integrated deployment uses `.agent-temporal-state`, `.agent-rustfs-state` and `.agent-postgres-state` by default. Compose supports `SEC_REVIEW_TEMPORAL_STATE_DIR`, `SEC_REVIEW_RUSTFS_STATE_DIR` and `SEC_REVIEW_POSTGRES_STATE_DIR` overrides for the separate Memory development environment.
 
 RustFS credentials are assigned by storage responsibility:
 
@@ -133,9 +132,9 @@ Place the private key at `apps/github-integration/private-key.pem`. Compose moun
 
 ### 3. Model Configuration
 
-<!-- doc-default: MODEL_PROVIDERS_CONFIG_TOML; source=ops/systemd/install.sh -->
+<!-- doc-default: MODEL_PROVIDERS_CONFIG_TOML; source=agents/src/sec_review_agents/llm/config.py -->
 
-Edit `agents/config/model-providers.toml` using the [sample configuration](../../agents/config/model-providers.sample.toml). Keep the deployments you use, set their credentials and model limits, and bind each agent in `[agent_deployment_bindings]`. The systemd workers read this file through `MODEL_PROVIDERS_CONFIG_TOML`.
+Edit `agents/config/model-providers.toml` using the [sample configuration](../../agents/config/model-providers.sample.toml). Keep the deployments you use, set their credentials and model limits, and bind each agent in `[agent_deployment_bindings]`. Workers read this file by default.
 
 After changing model configuration or credentials, probe deployment availability:
 
@@ -147,15 +146,25 @@ uv run sec-review-agents-check-llm-deployments --fail-fast
 
 ### 4. systemd Integrated Service Configuration
 
-`ops/systemd/deployment.env` is the editable source configuration. Every time the installer runs, it combines that file with paths derived from the current checkout and replaces `/etc/sec-review-bot/deployment.env`, `/etc/sec-review-bot/compose.env`, `/etc/sec-review-bot/execution-worker.env`, and `/etc/sec-review-bot/memory-worker.env`. Each unit reads its role-scoped file.
+<!-- doc-default: systemd.execution; source=ops/systemd/sec-review-execution-worker@.service.in -->
+<!-- doc-default: systemd.extraction; source=ops/systemd/sec-review-memory-extraction-worker@.service.in -->
+<!-- doc-default: systemd.maintenance; source=ops/systemd/sec-review-memory-maintenance-worker.service.in -->
 
-The installer owns `SEC_REVIEW_BOT_DIR` and `SEC_REVIEW_AGENTS_DIR`. Do not add them to the editable source file. The installer removes stale values and regenerates them from its own repository location. Input archives are exchanged through RustFS, so the integration container and host worker no longer share `.agent-input-bundles`.
+Edit the files in `ops/systemd/`. Each worker loads `workers.env` first and its role file second. Values in the role file take precedence. Use the shared file only for settings intended for all host workers. The units explicitly remove the other role's storage credentials and the Memory Catalog operator token before startup.
 
-The installer also generates the internal `SEC_REVIEW_SERVICE_UID` and `SEC_REVIEW_SERVICE_GID` values. Before Compose starts, it creates the repository-local state directories for that service user. This prevents Docker from creating unwritable root-owned bind-mount sources and lets the Temporal container write its SQLite database as the same user.
+| Source file and sample                                                  | Settings                                                                                                        |
+| ----------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------- |
+| [`workers.env`](../../ops/systemd/workers.env.sample)                   | Temporal connection, storage endpoint, Memory Catalog worker token, memory processing, diagnostics and Langfuse |
+| [`execution-worker.env`](../../ops/systemd/execution-worker.env.sample) | Execution queue and concurrency, sandbox, memory consumption and execution storage credentials                  |
+| [`memory-worker.env`](../../ops/systemd/memory-worker.env.sample)       | Extraction concurrency and storage credentials shared by extraction and maintenance                             |
 
-Materialized run inputs and generated artifacts default to `.agent-run-inputs` and `.agent-artifacts`. Model configuration defaults to `agents/config/model-providers.toml` in the current checkout. Most installations should keep these defaults. To move them, set an absolute `SEC_REVIEW_AGENT_RUN_INPUT_ROOT`, `SEC_REVIEW_AGENT_ARTIFACT_ROOT`, or `MODEL_PROVIDERS_CONFIG_TOML` in `ops/systemd/deployment.env`; the installer preserves non-empty overrides for these independent worker paths.
+<!-- doc-default: systemd.environment; source=ops/systemd/install.sh -->
 
-If [`ops/systemd/deployment.env.sample`](../../ops/systemd/deployment.env.sample) gains new options, add the relevant options to `ops/systemd/deployment.env` manually.
+The installer copies the worker files to `/etc/sec-review-bot/` with mode `0600`. It generates `compose.env` there with only the checkout path and the service user's UID and GID, and creates the local state directories for that user before Docker starts. Rerun the installer after moving the checkout or editing the worker files, then restart the target.
+
+<!-- doc-default: worker.paths; source=agents/src/sec_review_agents/entrypoints/input_preparation.py -->
+
+Workers start in the checkout root. Materialized inputs go to `.agent-run-inputs` and generated artifacts to `.agent-artifacts`. To change these paths or the model configuration file, set `SEC_REVIEW_AGENT_RUN_INPUT_ROOT`, `SEC_REVIEW_AGENT_ARTIFACT_ROOT` or `MODEL_PROVIDERS_CONFIG_TOML` to an absolute path in `workers.env`.
 
 Core fields:
 
@@ -175,7 +184,6 @@ Core fields:
 | `SEC_REVIEW_MEMORY_S3_ACCESS_KEY`, `SEC_REVIEW_MEMORY_S3_SECRET_KEY`       | Shared storage credential for both memory workers; it can read execution archives and read/write memory versions and compressed memory-agent trajectories.                       |
 | `AGENT_MEMORY_CATALOG_URL`                                                 | Memory Catalog coordination API; the Compose default is `http://127.0.0.1:8092`.                                                                                                 |
 | `AGENT_MEMORY_CATALOG_TOKEN`                                               | Worker credential for extraction and automatic maintenance; it grants no direct PostgreSQL access.                                                                               |
-| `AGENT_MEMORY_CATALOG_OPERATOR_TOKEN`                                      | Operator credential used by Control Plane UI for memory reads and manual control operations.                                                                                     |
 
 #### Artifacts And Storage Credentials
 
@@ -217,10 +225,10 @@ Most local deployments can keep the defaults. Rerun the installer after moving t
 
 [Langfuse](https://langfuse.com/docs) is optional for reviews. To enable both tracing and model-usage statistics, create a project in [Langfuse Cloud](https://cloud.langfuse.com) or a [self-hosted deployment](https://langfuse.com/self-hosting). Configure all three variables for the same project in both files.
 
-<!-- doc-default: worker.langfuse; source=ops/systemd/filter-environment.awk -->
+<!-- doc-default: worker.langfuse; source=ops/systemd/workers.env.sample -->
 <!-- doc-default: review-runs.langfuse; source=compose.yaml -->
 
-- Host workers use `ops/systemd/deployment.env` to export model calls.
+- Host workers use `ops/systemd/workers.env` to export model calls.
 - Review Runs uses the repository-root `.env` to read those calls. Leaving all three values empty there disables statistics.
 
 ```bash
@@ -233,6 +241,8 @@ For self-hosted Langfuse, use a URL reachable from each process. The Review Runs
 
 #### Runtime Diagnostics
 
+Set shared diagnostics in `ops/systemd/workers.env`.
+
 ```bash
 AGENT_LOG_LEVEL=INFO
 AGENT_MODEL_TURN_DIAGNOSTICS=1
@@ -241,6 +251,8 @@ AGENT_GRAPH_RECURSION_BUFFER=8
 ```
 
 #### Repository Workflow Concurrency
+
+Set repository review limits in `ops/systemd/execution-worker.env`.
 
 ```bash
 AGENT_DISCOVERY_MAX_CONCURRENCY=1
@@ -253,27 +265,40 @@ Concurrency values limit only the number of tasks in progress, not TPM/RPM rates
 
 Docker is required for normal system operation.
 
-`deployment.env.sample` uses the general-purpose sandbox image and disables optional external-tool prompts and MCP by default:
+<!-- doc-default: worker.sandbox; source=agents/src/sec_review_agents/filesystem/docker_runtime.py -->
+<!-- doc-default: worker.external-tools; source=agents/src/sec_review_agents/external_tools/resolver.py -->
+<!-- doc-default: AGENT_MCP_ENABLED; source=agents/src/sec_review_agents/features.py -->
+
+The default sandbox uses a general-purpose image. Optional CLI prompts and MCP integrations are disabled by default.
 
 ```bash
+# ops/systemd/execution-worker.env
 AGENT_SANDBOX_BACKEND=docker
 AGENT_DOCKER_IMAGE=mcr.microsoft.com/devcontainers/universal:6-noble
 AGENT_DOCKER_NETWORK_MODE=none
+
+# ops/systemd/workers.env
 AGENT_JOERN_ENABLED=false
 AGENT_PLAYWRIGHT_ENABLED=false
 AGENT_MCP_ENABLED=false
 ```
 
-To expose the Joern and Playwright CLIs through the provided Docker image, build the workspace tools image and update `ops/systemd/deployment.env`:
+Build the workspace tools image to use Joern and Playwright. Set the image in `execution-worker.env` and enable the CLI prompts in `workers.env`.
 
 ```bash
 docker build -f agents/docker/workspace-tools.Dockerfile -t sec-review-bot-workspace:tools agents
+```
+
+```bash
+# ops/systemd/execution-worker.env
 AGENT_DOCKER_IMAGE=sec-review-bot-workspace:tools
+
+# ops/systemd/workers.env
 AGENT_JOERN_ENABLED=true
 AGENT_PLAYWRIGHT_ENABLED=true
 ```
 
-The same image also supports the optional CodeGraph and Playwright MCP integrations. Enable them separately when required:
+The same image supports CodeGraph and Playwright MCP integrations. Enable them separately in `workers.env` when needed.
 
 ```bash
 AGENT_MCP_ENABLED=true
@@ -307,7 +332,7 @@ docker info
 docker compose --profile app build
 ```
 
-Review `ops/systemd/deployment.env`, then install the systemd units. The argument identifies the regular host user that runs Compose and the worker:
+Review the worker files in `ops/systemd/` and install the systemd units. Pass the regular host user that runs Compose and the workers.
 
 ```bash
 sudo ops/systemd/install.sh "$USER"
