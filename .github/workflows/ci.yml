@@ -105,9 +105,10 @@ jobs:
           sh -n ops/systemd/install.sh
           sh -n ops/systemd/test-worker-environments.sh
           # Hosted runners may have no login session for systemd-run --user.
-          export XDG_RUNTIME_DIR="/run/user/$(id -u)"
+          runner_uid=$(id -u)
+          export XDG_RUNTIME_DIR="/run/user/$runner_uid"
           if ! systemctl --user show --property=Version > /dev/null 2>&1; then
-            sudo -n systemctl start "user@$(id -u).service"
+            sudo -n systemctl start "user@$runner_uid.service"
           fi
           sh ops/systemd/test-worker-environments.sh
 
