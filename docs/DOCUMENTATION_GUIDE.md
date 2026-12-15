@@ -18,9 +18,13 @@ Do not delete a number just because it may change later. Keep values readers nee
 
 ## Mutable Facts
 
-Keep useful information even when it may change, and add an HTML comment immediately before the paragraph, list item, or table containing it. Record the source so maintainers can check it later. These comments are searchable in the Markdown source but hidden on the rendered GitHub page.
+Keep information readers need. Mark its source only when the fact is likely to change with the implementation or external conditions and an outdated statement could lead readers to misconfigure the system, make an operational mistake, or misunderstand system behavior.
 
-Use this marker for repository-owned defaults and mutable implementation choices:
+For example, “Execution Worker runs commands in a Docker sandbox” describes a component’s role and usually needs no marker. Mark the statement that `AGENT_DOCKER_NETWORK_MODE` defaults to `none` because operators use that default to decide whether to configure networking explicitly.
+
+Record the source in an HTML comment immediately before the relevant paragraph, list item, or table so maintainers can check it later. These comments are searchable in the Markdown source but hidden on the rendered GitHub page.
+
+When a repository-owned default or implementation choice needs a marker, use this format:
 
 ```md
 <!-- doc-default: <stable-key>; source=<repository-relative-path> -->
@@ -68,7 +72,7 @@ When reviewing maintained documentation:
 
 1. Remove unnecessary counts and check that examples are not presented as a complete list.
 2. Keep defaults, limits, dates, and measurement results that readers need to configure, operate, or understand the system.
-3. Add or update source markers for information that may change, and check the cited sources.
+3. Identify facts that could mislead readers if stale, add or update markers as needed, and verify the cited sources.
 4. Check statements about system behavior against the implementation and relevant contracts.
 5. Keep English and Chinese documents consistent in meaning, heading structure, and source markers.
 6. Run the documentation checks listed in `AGENTS.md`.
