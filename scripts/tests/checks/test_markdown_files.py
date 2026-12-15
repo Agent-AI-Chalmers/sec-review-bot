@@ -12,6 +12,8 @@ from scripts.checks.translated_doc_headings import translated_doc_paths
 @pytest.fixture
 def repo(tmp_path):
     subprocess.run(["git", "init", "-q"], cwd=tmp_path, check=True)
+    (tmp_path / "README.md").touch()
+    subprocess.run(["git", "add", "README.md"], cwd=tmp_path, check=True)
     return tmp_path
 
 
@@ -22,8 +24,21 @@ def test_markdown_scans_preserve_git_paths_without_unquoting_by_hand(repo):
     draft.touch()
     subprocess.run(["git", "add", tracked.name], cwd=repo, check=True)
 
-    assert iter_markdown_files(repo) == sorted([tracked, draft])
+    assert iter_markdown_files(repo) == sorted([repo / "README.md", tracked])
     assert translated_doc_paths(repo) == [tracked]
+
+
+def test_checks_include_drafts_only_after_git_add(repo):
+    draft = repo / "draft.md"
+    draft.write_text("[missing](missing.md) is\ncontinued")
+    assert missing_links(repo) == []
+    assert wrapping_findings(repo, min_width=1, min_lines=2) == []
+
+    subprocess.run(["git", "add", draft.name], cwd=repo, check=True)
+    assert missing_links(repo) == ["draft.md -> missing.md"]
+    assert wrapping_findings(repo, min_width=1, min_lines=2) == [
+        Finding(Path("draft.md"), 1, "[missing](missing.md) is continued")
+    ]
 
 
 def test_link_and_wrapping_checks_respect_the_opening_fence(repo):
