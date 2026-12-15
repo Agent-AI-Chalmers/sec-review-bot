@@ -325,9 +325,6 @@ jobs:
         with:
           directory: apps/control-plane-ui
 
-      - name: Install Chrome for component tests
-        run: pnpm exec playwright install --with-deps chrome
-
       - name: Check
         run: |
           pnpm run format:check

@@ -147,7 +147,7 @@ pnpm run build
 
 <!-- doc-default: control-plane-ui.component-browser; source=apps/control-plane-ui/vitest.config.ts -->
 
-组件测试需要 Chrome。可运行 `pnpm exec playwright install --with-deps chrome` 安装，或通过 `CONTROL_PLANE_UI_CHROME_PATH` 指定已有的可执行文件。CI 在包检查前安装 Chrome，并上传 `test-results/components/` 中的组件失败诊断。`pnpm test` 和 `pnpm run test:component` 均包含这些浏览器测试。
+组件测试需要 Chrome。本地可运行 `pnpm exec playwright install --with-deps chrome` 安装，或通过 `CONTROL_PLANE_UI_CHROME_PATH` 指定已有的可执行文件。CI 的组件测试和 E2E 均使用 runner 预装的 Chrome。组件失败诊断从 `test-results/components/` 上传。`pnpm test` 和 `pnpm run test:component` 均包含这些浏览器测试。
 
 <!-- doc-default: control-plane-ui.e2e-build; source=apps/control-plane-ui/test/e2e/global-setup.ts -->
 
