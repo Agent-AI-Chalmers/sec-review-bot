@@ -1,11 +1,3 @@
-import type { TrajectoryMessageView } from './trajectory-model.js'
-
-export interface MinimapSegment {
-  message: TrajectoryMessageView
-  top: number
-  height: number
-}
-
 export const MINIMAP_HEIGHT = 300
 const MINIMAP_GROUP_HEIGHT = 240
 const MINIMAP_TICK_GAP = 10
@@ -103,19 +95,4 @@ export function nearestSegment(
   const previousDistance = Math.abs(previous.top + previous.height / 2 - center)
   const candidateDistance = Math.abs(candidate.top + candidate.height / 2 - center)
   return previousDistance <= candidateDistance ? low - 1 : low
-}
-
-export function sameSegments(left: MinimapSegment[], right: MinimapSegment[]): boolean {
-  if (left.length !== right.length) {
-    return false
-  }
-  return left.every((segment, index) => {
-    const other = right[index]
-    return (
-      other !== undefined &&
-      segment.message === other.message &&
-      segment.top === other.top &&
-      segment.height === other.height
-    )
-  })
 }

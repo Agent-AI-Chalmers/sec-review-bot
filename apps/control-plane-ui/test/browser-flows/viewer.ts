@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { Buffer } from 'node:buffer'
 
-import type { Page } from '@playwright/test'
+import { expect, type Page } from '@playwright/test'
 
 export async function runViewerFlow({ page }: { page: Page }) {
   await page.goto('/viewer', { waitUntil: 'domcontentloaded' })
@@ -221,23 +221,17 @@ export async function runViewerFlow({ page }: { page: Page }) {
     await page.getByRole('button', { name: 'Edit input' }).click()
     await page.getByLabel('Paste trajectory JSONL').fill(denseTrajectory)
     await page.getByRole('button', { name: 'Render' }).click()
-    await page.getByText('Dense message 130', { exact: true }).waitFor()
-    await page.waitForFunction(
-      () => document.querySelectorAll('.trajectory-minimap-segment').length > 1,
-      null,
-      { timeout: 5_000 }
-    )
+    await expect(slider).toHaveAttribute('aria-valuemax', '130')
+    await slider.press('End')
+    await expect(
+      page.locator('.trajectory-timeline').getByText('Dense message 130', { exact: true })
+    ).toBeInViewport()
     const denseMarkCount = await page.locator('.trajectory-minimap-segment').count()
     assert.ok(denseMarkCount <= 26, `dense minimap must cap its marks: ${denseMarkCount}`)
     assert.strictEqual(
       await page.locator('.trajectory-minimap-segment[data-current="true"]').count(),
       1,
       'exactly one current mark must be drawn after bucketing'
-    )
-    assert.strictEqual(
-      await page.getByRole('slider', { name: 'Trajectory position' }).getAttribute('aria-valuemax'),
-      '130',
-      'the slider must keep addressing every dense message'
     )
   }
 

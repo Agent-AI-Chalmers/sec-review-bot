@@ -15,6 +15,7 @@ import { messageKey, timelineAnchors } from './trajectory-navigation.js'
 import { rolePresentation, TRAJECTORY_ROLES } from './trajectory-roles.js'
 import { TrajectoryMessage } from './TrajectoryMessage.js'
 import { TrajectoryMinimap, type MinimapPlacement } from './TrajectoryMinimap.js'
+import { useTimelineWindow } from './useTimelineWindow.js'
 
 export function TrajectoryTimeline({
   events,
@@ -41,7 +42,39 @@ export function TrajectoryTimeline({
       ),
     [document.messages, query, roles]
   )
-  const anchors = React.useMemo(() => timelineAnchors(timelineId, filtered), [timelineId, filtered])
+  // Each expand-all or collapse-all command supersedes manual choices, including offscreen rows.
+  const choices = React.useMemo(() => new Map<string, boolean>(), [document, force])
+  const list = useTimelineWindow(timelineRef, filtered, minimapPlacement === 'container', force)
+  const anchors = React.useMemo(
+    () =>
+      timelineAnchors(
+        timelineId,
+        filtered,
+        list
+          ? (index, onCallReady) => {
+              list.scrollToIndex(index, {
+                align: 'center',
+                onSettled(reached) {
+                  if (reached) {
+                    onCallReady?.()
+                  }
+                }
+              })
+            }
+          : undefined
+      ),
+    [timelineId, filtered, list]
+  )
+  const renderMessage = (message: (typeof filtered)[number]) => (
+    <TrajectoryMessage
+      key={messageKey(message)}
+      choices={choices}
+      message={message}
+      anchors={anchors}
+      force={force}
+      query={query.trim()}
+    />
+  )
   const toggleRole = (role: TrajectoryRole): void =>
     setRoles((current) =>
       current.includes(role) ? current.filter((item) => item !== role) : [...current, role]
@@ -102,15 +135,30 @@ export function TrajectoryTimeline({
       </Paper>
       <div className="trajectory-layout">
         <Stack id={timelineId} gap="sm" className="trajectory-timeline" ref={timelineRef}>
-          {filtered.map((message) => (
-            <TrajectoryMessage
-              key={messageKey(message)}
-              message={message}
-              anchors={anchors}
-              force={force}
-              query={query.trim()}
-            />
-          ))}
+          {list ? (
+            <div
+              style={{ height: list.getTotalSize(), position: 'relative', overflowAnchor: 'none' }}
+            >
+              {list.getVirtualItems().map((row) => (
+                <div
+                  key={row.key}
+                  ref={list.measureElement}
+                  data-index={row.index}
+                  style={{
+                    position: 'absolute',
+                    left: 0,
+                    top: 0,
+                    width: '100%',
+                    transform: `translateY(${row.start - list.options.scrollMargin}px)`
+                  }}
+                >
+                  {renderMessage(filtered[row.index])}
+                </div>
+              ))}
+            </div>
+          ) : (
+            filtered.map(renderMessage)
+          )}
         </Stack>
         {!narrowTrajectory && minimapPlacement === 'container' && (
           <div className="trajectory-minimap-layer">
