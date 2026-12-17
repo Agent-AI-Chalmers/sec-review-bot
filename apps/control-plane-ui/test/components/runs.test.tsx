@@ -7,6 +7,7 @@ import { page } from 'vitest/browser'
 import { Runs } from '../../browser/features/runs/overview/Runs.js'
 import { RunsTable } from '../../browser/features/runs/overview/RunsTable.js'
 import { useRunsData } from '../../browser/features/runs/overview/useRunsData.js'
+import { ConsoleQueries } from '../../browser/shared/queries.js'
 import { useNow } from '../../browser/shared/useNow.js'
 import { createRunFixtures } from '../../mock-api/runs/generate.js'
 import { renderComponent } from './render.js'
@@ -115,7 +116,7 @@ test('refreshing a rolling range advances the window once and keeps the table vi
   const table = await screen.findByRole('table')
   now.mockReturnValue(Date.parse('2026-12-01T12:01:00Z'))
   await act(async () => {
-    document.dispatchEvent(new Event('visibilitychange'))
+    document.dispatchEvent(new Event('visibilitychange', { bubbles: true }))
   })
   expect(table).toBeVisible()
   expect(requests.map((query) => query.get('from'))).toEqual([
@@ -154,6 +155,7 @@ test('changing pages reuses parked runs and manual refresh updates both reads', 
   const list = vi.fn(() => Response.json({ runs: [], next_cursor: null }))
   vi.stubGlobal('fetch', async (path: string) => (path === '/api/runs/parked' ? parked() : list()))
   const { result, rerender } = renderHook((query: string) => useRunsData(query), {
+    wrapper: ConsoleQueries,
     initialProps: 'limit=20'
   })
   await waitFor(() => expect(result.current.data).toBeDefined())
@@ -165,13 +167,13 @@ test('changing pages reuses parked runs and manual refresh updates both reads', 
   expect(parked).toHaveBeenCalledTimes(2)
   expect(list).toHaveBeenCalledTimes(3)
   act(() => {
-    document.dispatchEvent(new Event('visibilitychange'))
+    document.dispatchEvent(new Event('visibilitychange', { bubbles: true }))
   })
   await waitFor(() => expect(parked).toHaveBeenCalledTimes(3))
   expect(list).toHaveBeenCalledTimes(4)
 })
 
-test('a page change supersedes a slow poll and its queued refresh', async () => {
+test('duplicate focus events share a poll and changing pages cancels it', async () => {
   const poll = Promise.withResolvers<Response>()
   const next = Promise.withResolvers<Response>()
   const list = vi
@@ -183,13 +185,15 @@ test('a page change supersedes a slow poll and its queued refresh', async () => 
     path === '/api/runs/parked' ? Response.json({ blocks: [] }) : list(path, init)
   )
   const { result, rerender } = renderHook((query: string) => useRunsData(query), {
+    wrapper: ConsoleQueries,
     initialProps: 'limit=20'
   })
   await waitFor(() => expect(result.current.data?.next_cursor).toBe('second'))
   act(() => {
-    document.dispatchEvent(new Event('visibilitychange'))
-    document.dispatchEvent(new Event('visibilitychange'))
+    document.dispatchEvent(new Event('visibilitychange', { bubbles: true }))
+    document.dispatchEvent(new Event('visibilitychange', { bubbles: true }))
   })
+  await waitFor(() => expect(list).toHaveBeenCalledTimes(2))
   rerender('limit=20&cursor=second')
   expect(result.current.data).toBeUndefined()
   expect(list.mock.calls[2]?.[0]).toBe('/api/runs?limit=20&cursor=second')
@@ -198,7 +202,7 @@ test('a page change supersedes a slow poll and its queued refresh', async () => 
   // Even a transport that ignores cancellation cannot finish the new page's refresh.
   await act(async () => poll.resolve(new Response(null, { status: 503 })))
   expect(result.current.refreshing).toBe(true)
-  expect(result.current.error).toBeUndefined()
+  expect(result.current.error).toBeNull()
   await act(async () => next.resolve(Response.json({ runs: [], next_cursor: null })))
   await waitFor(() => expect(result.current.refreshing).toBe(false))
   expect(result.current.data?.next_cursor).toBeNull()
@@ -223,13 +227,81 @@ test('a refresh failure stays visible until the next successful response', async
   await screen.findByText('No runs yet')
   const refresh = () =>
     act(() => {
-      document.dispatchEvent(new Event('visibilitychange'))
+      document.dispatchEvent(new Event('visibilitychange', { bubbles: true }))
     })
   refresh()
   expect(await screen.findByRole('alert')).toBeVisible()
   refresh()
-  expect(list).toHaveBeenCalledTimes(3)
+  await waitFor(() => expect(list).toHaveBeenCalledTimes(3))
   expect(screen.getByRole('alert')).toBeVisible()
   await act(async () => retry.resolve(Response.json({ runs: [], next_cursor: null })))
   await waitFor(() => expect(screen.queryByRole('alert')).not.toBeInTheDocument())
+})
+
+test('retrying an initial failure returns to loading without stale rows', async () => {
+  const pending = Promise.withResolvers<Response>()
+  const list = vi
+    .fn<() => Promise<Response>>()
+    .mockResolvedValueOnce(new Response(null, { status: 503 }))
+    .mockReturnValueOnce(pending.promise)
+  vi.stubGlobal('fetch', async (path: string) =>
+    path === '/api/runs/parked' ? Response.json({ blocks: [] }) : list()
+  )
+  const { result } = renderHook(() => useRunsData('limit=20'), { wrapper: ConsoleQueries })
+  await waitFor(() => expect(result.current.error).toBeInstanceOf(Error))
+  act(() => {
+    void result.current.retry()
+  })
+  await waitFor(() => expect(result.current.listRefreshing).toBe(true))
+  expect(result.current.data).toBeUndefined()
+  pending.resolve(Response.json({ runs: [], next_cursor: null }))
+  await waitFor(() => expect(result.current.data).toBeDefined())
+  expect(result.current.error).toBeNull()
+})
+
+test('leaving Runs cancels both reads and a new visit starts without previous rows', async () => {
+  const signals: AbortSignal[] = []
+  vi.stubGlobal('fetch', async (path: string, init: RequestInit) => {
+    signals.push(init.signal!)
+    if (signals.length <= 2) {
+      return Response.json(
+        path === '/api/runs/parked'
+          ? { blocks: [{ run_id: 'parked-1' }] }
+          : { runs: [], next_cursor: 'more' }
+      )
+    }
+    return new Promise<Response>(() => {})
+  })
+  const first = renderHook(() => useRunsData('limit=20'), { wrapper: ConsoleQueries })
+  await waitFor(() => expect(first.result.current.data?.next_cursor).toBe('more'))
+  await waitFor(() => expect(first.result.current.blocked).toHaveLength(1))
+  act(() => {
+    void first.result.current.refresh()
+  })
+  first.unmount()
+  expect(signals.slice(2).map((signal) => signal.aborted)).toEqual([true, true])
+  const second = renderHook(() => useRunsData('limit=20'), { wrapper: ConsoleQueries })
+  expect(second.result.current.data).toBeUndefined()
+  expect(second.result.current.blocked).toEqual([])
+})
+
+test('an immediate return can only reuse rows for the same query and revalidates them', async () => {
+  const list = vi
+    .fn<() => Promise<Response>>()
+    .mockResolvedValueOnce(Response.json({ runs: [], next_cursor: 'second' }))
+    .mockReturnValue(new Promise<Response>(() => {}))
+  vi.stubGlobal('fetch', async (path: string) =>
+    path === '/api/runs/parked' ? Response.json({ blocks: [] }) : list()
+  )
+  const { result, rerender } = renderHook((query: string) => useRunsData(query), {
+    wrapper: ConsoleQueries,
+    initialProps: 'limit=20'
+  })
+  await waitFor(() => expect(result.current.data?.next_cursor).toBe('second'))
+  rerender('limit=20&cursor=second')
+  expect(result.current.data).toBeUndefined()
+  rerender('limit=20')
+  expect(result.current.data?.next_cursor).toBe('second')
+  expect(result.current.listRefreshing).toBe(true)
+  expect(list).toHaveBeenCalledTimes(3)
 })

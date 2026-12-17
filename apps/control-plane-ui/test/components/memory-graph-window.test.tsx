@@ -3,6 +3,7 @@ import { afterEach, expect, test, vi } from 'vitest'
 
 import { useMemoryResources } from '../../browser/features/memory/useMemoryResources.js'
 import { api } from '../../browser/shared/api-client.js'
+import { ConsoleQueries } from '../../browser/shared/queries.js'
 
 vi.mock('../../browser/shared/api-client.js', () => ({ api: vi.fn() }))
 afterEach(() => vi.clearAllMocks())
@@ -18,7 +19,7 @@ test.each([
       ? { versions: [{ version: newest }], next_before_version: null }
       : { versions: [], next_before_version: null }
   )
-  const { result } = renderHook(() => useMemoryResources())
+  const { result } = renderHook(() => useMemoryResources(), { wrapper: ConsoleQueries })
   await waitFor(() => expect(result.current.refreshing).toBe(false))
   await act(async () => {
     await result.current.showGraph(target)
@@ -29,7 +30,7 @@ test.each([
   )
   vi.mocked(api).mockClear()
   await act(async () => {
-    await result.current.graphVersions.reload()
+    await result.current.graphVersions.refetch()
   })
   expect(api).toHaveBeenCalledWith(
     `/memory/versions?limit=50&before_version=${before}`,
@@ -47,30 +48,30 @@ test('a failed return to latest keeps the displayed historical graph navigable',
     versions: [{ version: 10 }],
     next_before_version: null
   }))
-  const { result } = renderHook(() => useMemoryResources())
+  const { result } = renderHook(() => useMemoryResources(), { wrapper: ConsoleQueries })
   await waitFor(() => expect(result.current.refreshing).toBe(false))
   await act(() => result.current.showGraph(10))
   vi.mocked(api).mockRejectedValueOnce(new Error('offline'))
   await act(() => result.current.showGraph())
-  expect(result.current.graphVersions.error).toBeDefined()
+  expect(result.current.graphVersions.error).toBeInstanceOf(Error)
   expect(result.current.graphTarget).toBe(10)
-  await act(() => result.current.graphVersions.reload())
+  await act(() => result.current.graphVersions.refetch())
   expect(result.current.graphTarget).toBeUndefined()
 })
 
 test('a failed range change restores the visible range for retries and refreshes', async () => {
   vi.mocked(api).mockResolvedValue({ trend_granularity: 'day' })
-  const { result } = renderHook(() => useMemoryResources())
+  const { result } = renderHook(() => useMemoryResources(), { wrapper: ConsoleQueries })
   await waitFor(() => expect(result.current.refreshing).toBe(false))
   await act(() => result.current.changeOverviewRange('90d'))
   vi.mocked(api).mockRejectedValueOnce(new Error('offline'))
   await act(() => result.current.changeOverviewRange('all'))
-  expect(result.current.overview.error).toBeDefined()
+  expect(result.current.overview.error).toBeInstanceOf(Error)
   expect(result.current.overviewRange).toBe('90d')
 
-  await act(() => result.current.overview.reload())
+  await act(() => result.current.overview.refetch())
   expect(api).toHaveBeenLastCalledWith('/memory/overview?range=90d', expect.anything())
-  expect(result.current.overview.error).toBeUndefined()
+  expect(result.current.overview.error).toBeNull()
   vi.mocked(api).mockClear()
   await act(() => result.current.refresh())
   expect(api).toHaveBeenCalledWith('/memory/overview?range=90d', expect.anything())
@@ -78,7 +79,7 @@ test('a failed range change restores the visible range for retries and refreshes
 
 test('a late failure cannot undo a newer range change', async () => {
   vi.mocked(api).mockResolvedValue({ trend_granularity: 'day' })
-  const { result } = renderHook(() => useMemoryResources())
+  const { result } = renderHook(() => useMemoryResources(), { wrapper: ConsoleQueries })
   await waitFor(() => expect(result.current.refreshing).toBe(false))
   const stale = Promise.withResolvers<never>()
   vi.mocked(api).mockReturnValueOnce(stale.promise)
@@ -91,7 +92,58 @@ test('a late failure cannot undo a newer range change', async () => {
   await act(() => first)
 
   expect(result.current.overviewRange).toBe('all')
-  expect(result.current.overview.error).toBeUndefined()
-  await act(() => result.current.overview.reload())
+  expect(result.current.overview.error).toBeNull()
+  await act(() => result.current.overview.refetch())
   expect(api).toHaveBeenLastCalledWith('/memory/overview?range=all', expect.anything())
+})
+
+test('a catalog write replaces even a tree read that has not returned its first version', async () => {
+  const old = Promise.withResolvers<{ version: number }>()
+  let reads = 0
+  vi.mocked(api).mockImplementation(async (url) => {
+    if (url === '/memory/tree') {
+      reads++
+      return reads === 1 ? old.promise : { version: 2 }
+    }
+    return { versions: [] }
+  })
+  const { result } = renderHook(() => useMemoryResources(), { wrapper: ConsoleQueries })
+  await waitFor(() => expect(reads).toBe(1))
+  act(() => {
+    void result.current.refresh()
+  })
+  await waitFor(() => expect(result.current.tree.data?.version).toBe(2))
+  await act(async () => old.resolve({ version: 1 }))
+  expect(result.current.tree.data?.version).toBe(2)
+})
+
+test('a version jump supersedes the pending first graph window', async () => {
+  const first = Promise.withResolvers<unknown>()
+  let initialSignal: AbortSignal | undefined
+  vi.mocked(api).mockImplementation(async (url, options) => {
+    if (url === '/memory/versions?limit=50') {
+      initialSignal = options?.signal
+      return first.promise
+    }
+    if (url === '/memory/versions?limit=1') {
+      return { versions: [{ version: 200 }] }
+    }
+    if (url === '/memory/versions?limit=50&before_version=126') {
+      return { versions: [{ version: 100 }] }
+    }
+    return {}
+  })
+  const { result } = renderHook(useMemoryResources, { wrapper: ConsoleQueries })
+  expect(initialSignal?.aborted).toBe(false)
+  let jumped!: Promise<void>
+  act(() => {
+    jumped = result.current.showGraph(100)
+  })
+  expect(initialSignal?.aborted).toBe(true)
+  await act(() => jumped)
+  await waitFor(() => expect(result.current.graphTarget).toBe(100))
+
+  await act(async () => first.resolve({ versions: [{ version: 200 }] }))
+  expect(result.current.graphTarget).toBe(100)
+  expect(result.current.graphVersions.data?.versions[0]?.version).toBe(100)
 })

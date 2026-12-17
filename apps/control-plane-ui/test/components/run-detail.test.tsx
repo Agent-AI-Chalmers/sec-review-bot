@@ -5,6 +5,7 @@ import { expect, test, vi } from 'vitest'
 
 import { Detail } from '../../browser/features/runs/detail/Detail.js'
 import { useRunDetail } from '../../browser/features/runs/detail/useRunDetail.js'
+import { ConsoleQueries } from '../../browser/shared/queries.js'
 import { createRunFixtures } from '../../mock-api/runs/generate.js'
 import { renderComponent } from './render.js'
 
@@ -38,7 +39,7 @@ test('run detail updates elapsed time until the run finishes and then stops all 
 
     run = { ...finished, run_id: active.run_id }
     act(() => {
-      document.dispatchEvent(new Event('visibilitychange'))
+      document.dispatchEvent(new Event('visibilitychange', { bubbles: true }))
     })
     expect(await screen.findByText('Published')).toBeVisible()
     expect(vi.getTimerCount()).toBe(0)
@@ -58,19 +59,19 @@ test('a slow poll cannot overwrite the refresh after an operator decision', asyn
   vi.stubGlobal('fetch', async (path: string) =>
     path === '/api/runs/example' ? getRun() : Response.json({ publication_steps: [], events: [] })
   )
-  const { result } = renderHook(() => useRunDetail('example'))
+  const { result } = renderHook(() => useRunDetail('example'), { wrapper: ConsoleQueries })
   await waitFor(() => expect(result.current.run?.execution.status).toBe('disconnected'))
   act(() => {
-    document.dispatchEvent(new Event('visibilitychange'))
+    document.dispatchEvent(new Event('visibilitychange', { bubbles: true }))
   })
   await waitFor(() => expect(getRun).toHaveBeenCalledTimes(2))
   await act(async () => {
     const afterDecision = result.current.load()
-    expect(getRun).toHaveBeenCalledTimes(2)
-    poll.resolve(Response.json({ run: { execution: { status: 'disconnected' } } }))
+    expect(getRun).toHaveBeenCalledTimes(3)
     await afterDecision
+    poll.resolve(Response.json({ run: { execution: { status: 'disconnected' } } }))
   })
-  expect(result.current.run?.execution.status).toBe('queued')
+  await waitFor(() => expect(result.current.run?.execution.status).toBe('queued'))
 })
 
 test('navigating to another run does not wait for the previous detail requests', async () => {
@@ -85,6 +86,7 @@ test('navigating to another run does not wait for the previous detail requests',
     return Response.json({ publication_steps: [], events: [] })
   })
   const { result, rerender } = renderHook((id: string) => useRunDetail(id), {
+    wrapper: ConsoleQueries,
     initialProps: 'old'
   })
   rerender('new')

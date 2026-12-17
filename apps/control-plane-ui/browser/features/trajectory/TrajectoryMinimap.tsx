@@ -8,31 +8,13 @@ import {
   minimapBuckets,
   minimapMarkWidth,
   minimapTicks,
-  nearestSegment,
-  sameSegments,
-  type MinimapSegment
+  nearestSegment
 } from './trajectory-minimap.js'
 import type { TrajectoryMessageView } from './trajectory-model.js'
-import {
-  messageKey,
-  scrollToTrajectoryElement,
-  type TimelineAnchors
-} from './trajectory-navigation.js'
+import { messageKey, scrollParent, type TimelineAnchors } from './trajectory-navigation.js'
 import { rolePresentation } from './trajectory-roles.js'
 
 export type MinimapPlacement = 'viewport' | 'container'
-
-function scrollParent(element: HTMLElement): HTMLElement | undefined {
-  let ancestor = element.parentElement
-  while (ancestor) {
-    const style = getComputedStyle(ancestor)
-    if (/(auto|scroll)/.test(style.overflowY)) {
-      return ancestor
-    }
-    ancestor = ancestor.parentElement
-  }
-  return undefined
-}
 
 function messagePreview(message: TrajectoryMessageView): string {
   const value = message.content || message.reasoning || message.name || message.role
@@ -75,98 +57,73 @@ export function TrajectoryMinimap({
   placement: MinimapPlacement
 }): React.JSX.Element {
   const t = useMessages()
-  const [segments, setSegments] = React.useState<MinimapSegment[]>([])
+
   const [current, setCurrent] = React.useState(0)
   const [hovered, setHovered] = React.useState<number | null>(null)
   const [topOffset, setTopOffset] = React.useState<number | null>(null)
 
+  const keyboardIndex = React.useRef<number | null>(null)
+
   // A layout effect measures the scrollport before the first paint, so the
   // modal rail never shows its 50vh fallback for a frame.
   React.useLayoutEffect(() => {
+    keyboardIndex.current = null
     const timeline = timelineRef.current
     if (!timeline) {
       return
     }
     const scroller = scrollParent(timeline)
     const scrollTarget = scroller ?? window
-    let layoutFrame = 0
-    let scrollFrame = 0
-    let measured: MinimapSegment[] = []
-
-    const updateCurrent = (): void => {
-      if (measured.length === 0) {
-        return
+    let frame = 0
+    const indices = new Map(messages.map((message, index) => [messageKey(message), index]))
+    // Marks span the filtered document. Only mounted rows have real geometry.
+    const update = () => {
+      frame = 0
+      const height = scroller?.clientHeight ?? window.innerHeight
+      setTopOffset(Math.max(8, (height - MINIMAP_HEIGHT) / 2))
+      const center = (scroller?.getBoundingClientRect().top ?? 0) + height / 2
+      const rows = Array.from(
+        timeline.querySelectorAll<HTMLElement>('[data-trajectory-message-key]')
+      )
+      const nearest = nearestSegment(
+        rows.map((row) => row.getBoundingClientRect()),
+        center
+      )
+      const key = rows[nearest]?.dataset.trajectoryMessageKey
+      if (key) {
+        setCurrent(indices.get(key) ?? 0)
       }
-      const timelineRect = timeline.getBoundingClientRect()
-      if (timelineRect.height <= 0) {
-        return
+    }
+    const schedule = () => {
+      if (!frame) {
+        frame = requestAnimationFrame(update)
       }
-      const viewportTop = scroller ? scroller.getBoundingClientRect().top : 0
-      const viewportHeight = scroller ? scroller.clientHeight : window.innerHeight
-      const center = (viewportTop - timelineRect.top + viewportHeight / 2) / timelineRect.height
-      const next = nearestSegment(measured, center)
-      setCurrent((value) => (value === next ? value : next))
     }
-
-    const updateTop = (): void => {
-      const height = scroller ? scroller.clientHeight : window.innerHeight
-      const next = Math.max(8, (height - MINIMAP_HEIGHT) / 2)
-      setTopOffset((value) => (value === next ? value : next))
+    const resetKeyboard = () => {
+      keyboardIndex.current = null
     }
-
-    const measure = (): void => {
-      layoutFrame = 0
-      updateTop()
-      const timelineRect = timeline.getBoundingClientRect()
-      if (timelineRect.height <= 0) {
-        return
-      }
-      const byKey = new Map(messages.map((message) => [messageKey(message), message]))
-      const next: MinimapSegment[] = []
-      for (const node of timeline.querySelectorAll<HTMLElement>(
-        ':scope > [data-trajectory-message-key]'
-      )) {
-        const message = byKey.get(node.dataset.trajectoryMessageKey ?? '')
-        if (!message) {
-          continue
-        }
-        const rect = node.getBoundingClientRect()
-        next.push({
-          message,
-          top: (rect.top - timelineRect.top) / timelineRect.height,
-          height: rect.height / timelineRect.height
-        })
-      }
-      measured = next
-      setSegments((value) => (sameSegments(value, next) ? value : next))
-      updateCurrent()
+    scrollTarget.addEventListener('wheel', resetKeyboard, { passive: true })
+    scrollTarget.addEventListener('pointerdown', resetKeyboard)
+    const observer = new ResizeObserver(schedule)
+    observer.observe(timeline)
+    if (scroller) {
+      observer.observe(scroller)
     }
-
-    const scheduleMeasure = (): void => {
-      cancelAnimationFrame(layoutFrame)
-      layoutFrame = requestAnimationFrame(measure)
-    }
-    const scheduleCurrent = (): void => {
-      cancelAnimationFrame(scrollFrame)
-      scrollFrame = requestAnimationFrame(updateCurrent)
-    }
-
-    const resizeObserver = new ResizeObserver(scheduleMeasure)
-    resizeObserver.observe(timeline)
-    scrollTarget.addEventListener('scroll', scheduleCurrent, { passive: true })
-    window.addEventListener('resize', scheduleMeasure)
-    measure()
-    return (): void => {
-      cancelAnimationFrame(layoutFrame)
-      cancelAnimationFrame(scrollFrame)
-      resizeObserver.disconnect()
-      scrollTarget.removeEventListener('scroll', scheduleCurrent)
-      window.removeEventListener('resize', scheduleMeasure)
+    scrollTarget.addEventListener('scroll', schedule, { passive: true })
+    window.addEventListener('resize', schedule)
+    update()
+    return () => {
+      cancelAnimationFrame(frame)
+      observer.disconnect()
+      scrollTarget.removeEventListener('wheel', resetKeyboard)
+      scrollTarget.removeEventListener('pointerdown', resetKeyboard)
+      scrollTarget.removeEventListener('scroll', schedule)
+      window.removeEventListener('resize', schedule)
     }
   }, [messages, timelineRef])
 
-  const ticks = minimapTicks(segments.length)
-  if (segments.length === 0) {
+  const ticks = minimapTicks(messages.length)
+  if (messages.length === 0) {
     return (
       <nav
         className={`trajectory-minimap trajectory-minimap-${placement}`}
@@ -179,15 +136,15 @@ export function TrajectoryMinimap({
     )
   }
 
-  const active = Math.min(current, segments.length - 1)
-  const dense = segments.length > MAX_MINIMAP_MARKS
-  const buckets = dense ? minimapBuckets(segments.length, ticks) : []
+  const active = Math.min(current, messages.length - 1)
+  const dense = messages.length > MAX_MINIMAP_MARKS
+  const buckets = dense ? minimapBuckets(messages.length, ticks) : []
   const currentBucket = dense
     ? buckets.find((bucket) => bucket.start <= active && active <= bucket.end)
     : undefined
-  const hoveredIndex = hovered === null ? null : Math.min(hovered, segments.length - 1)
-  const hoveredMessage = hoveredIndex === null ? undefined : segments[hoveredIndex]?.message
-  const currentMessage = segments[active]?.message
+  const hoveredIndex = hovered === null ? null : Math.min(hovered, messages.length - 1)
+  const hoveredMessage = hoveredIndex === null ? undefined : messages[hoveredIndex]
+  const currentMessage = messages[active]
   const currentLabel = currentMessage
     ? `${t(rolePresentation(currentMessage.role).key)}: ${messagePreview(currentMessage)}`
     : undefined
@@ -198,21 +155,19 @@ export function TrajectoryMinimap({
     }
     return Math.max(
       0,
-      Math.min(segments.length - 1, Math.round((clientY - rect.top - ticks.start) / ticks.gap))
+      Math.min(messages.length - 1, Math.round((clientY - rect.top - ticks.start) / ticks.gap))
     )
   }
 
   const navigate = (index: number): void => {
-    const message = segments[index]?.message
+    const message = messages[index]
     if (!message) {
       return
     }
-    // The rail is a direct ordering control: jump instantly and let the scroll
-    // listener derive the current message. A smooth scroll would keep firing
-    // scroll events while a second key press still uses the old index.
+    keyboardIndex.current = index
     const target = anchors.messages.get(message.id)
     if (target) {
-      scrollToTrajectoryElement(target, 'auto')
+      anchors.navigate(target, 'auto')
     }
   }
 
@@ -233,7 +188,7 @@ export function TrajectoryMinimap({
         aria-controls={timelineId}
         aria-orientation="vertical"
         aria-valuemin={1}
-        aria-valuemax={segments.length}
+        aria-valuemax={messages.length}
         aria-valuenow={active + 1}
         aria-valuetext={currentLabel}
         onClick={(event) => {
@@ -244,14 +199,25 @@ export function TrajectoryMinimap({
         }}
         onMouseLeave={() => setHovered(null)}
         onFocus={() => setHovered(active)}
-        onBlur={() => setHovered(null)}
+        onBlur={() => {
+          keyboardIndex.current = null
+          setHovered(null)
+        }}
         onKeyDown={(event) => {
-          const last = segments.length - 1
+          if (event.key === 'PageUp' || event.key === 'PageDown') {
+            // Native paging moves the viewport independently of the last rail target.
+            keyboardIndex.current = null
+            setHovered(null)
+            return
+          }
+          // Key repeats can arrive before the previous row is mounted.
+          const from = keyboardIndex.current ?? active
+          const last = messages.length - 1
           let next: number | undefined
           if (event.key === 'ArrowUp' || event.key === 'ArrowLeft') {
-            next = Math.max(0, active - 1)
+            next = Math.max(0, from - 1)
           } else if (event.key === 'ArrowDown' || event.key === 'ArrowRight') {
-            next = Math.min(last, active + 1)
+            next = Math.min(last, from + 1)
           } else if (event.key === 'Home') {
             next = 0
           } else if (event.key === 'End') {
@@ -296,11 +262,11 @@ export function TrajectoryMinimap({
               )}
             </>
           ) : (
-            segments.map((segment, index) => {
+            messages.map((message, index) => {
               const preview = index === hoveredIndex
               return (
                 <MinimapMark
-                  key={messageKey(segment.message)}
+                  key={messageKey(message)}
                   top={ticks.start + index * ticks.gap}
                   width={minimapMarkWidth(index === active, preview)}
                   current={index === active}

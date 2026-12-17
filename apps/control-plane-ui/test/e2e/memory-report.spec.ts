@@ -196,7 +196,9 @@ test('restore confirmation keeps its base version and retry identity across refr
   await expect(dialog).toBeVisible()
 
   version = 59
-  await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')))
+  await page.evaluate(() =>
+    document.dispatchEvent(new Event('visibilitychange', { bubbles: true }))
+  )
   await expect(page.locator('[data-version-node="59"]')).toHaveAttribute('data-current', 'true')
   const confirm = dialog.getByRole('button', { name: 'Set as current' })
   try {

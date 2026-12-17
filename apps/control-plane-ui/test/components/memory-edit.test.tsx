@@ -81,7 +81,7 @@ test.each([
       currentVersion = 3
       const readsBefore = treeReads
       await act(async () => {
-        document.dispatchEvent(new Event('visibilitychange'))
+        document.dispatchEvent(new Event('visibilitychange', { bubbles: true }))
       })
       await waitFor(() => expect(treeReads).toBeGreaterThan(readsBefore))
       await act(async () => {
@@ -95,7 +95,7 @@ test.each([
     currentVersion = 3
     const readsBefore = treeReads
     await act(async () => {
-      document.dispatchEvent(new Event('visibilitychange'))
+      document.dispatchEvent(new Event('visibilitychange', { bubbles: true }))
     })
     await waitFor(() => expect(treeReads).toBeGreaterThan(readsBefore))
     const commit = screen.getByRole('button', { name: 'Commit version' })

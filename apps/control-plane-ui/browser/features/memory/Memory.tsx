@@ -1,4 +1,5 @@
 import { Alert, Button, Container, Tabs, Title } from '@mantine/core'
+import { useMutation } from '@tanstack/react-query'
 import React from 'react'
 
 import {
@@ -13,6 +14,7 @@ import { ResourceLoadError } from '../../shared/ResourceLoadError.js'
 import { LoadingState } from '../../shared/StateMessage.js'
 import { TrajectoryViewer, type TrajectoryTarget } from '../trajectory/TrajectoryViewer.js'
 import type {
+  MemoryTreeAutomation,
   MemoryTreeAutomationOperation,
   MemoryTreeRestoreOperation,
   MemoryTreeVersion
@@ -31,8 +33,8 @@ import type { PagedResource } from './usePagedResource.js'
 type Version = MemoryTreeVersion
 type RestoreRequest = Omit<MemoryTreeRestoreOperation, 'actor'>
 
-function operationId(): string {
-  return crypto.randomUUID()
+function isConflict(error: unknown): boolean {
+  return error instanceof ApiError && error.status === 409
 }
 
 export function Memory(): React.JSX.Element {
@@ -62,13 +64,50 @@ export function Memory(): React.JSX.Element {
   const [versionView, setVersionView] = React.useState('graph')
   const [highlightedVersion, setHighlightedVersion] = React.useState<number>()
   const [highlightedObservation, setHighlightedObservation] = React.useState<string>()
-  const [error, setError] = React.useState('')
-  const [editError, setEditError] = React.useState('')
-  const [restoreError, setRestoreError] = React.useState<
-    'memoryRestoreConflict' | 'memoryRestoreFailed'
-  >()
-  const [queryFailure, setQueryFailure] = React.useState<unknown>()
-  const [busy, setBusy] = React.useState(false)
+
+  const toggle = useMutation({
+    mutationFn: ({ state, version }: MemoryTreeAutomation) => {
+      const action = state === 'enabled' ? 'pause' : 'resume'
+      return apiPost(`/memory/tree/automation/${action}`, {
+        operation_id: crypto.randomUUID(),
+        expected_version: version
+      } satisfies MemoryTreeAutomationOperation)
+    },
+    onSuccess: refresh,
+    throwOnError: isUnauthorizedApiError
+  })
+  const beginEdit = useMutation({
+    mutationFn: editor.begin,
+    throwOnError: isUnauthorizedApiError
+  })
+  const commitEdit = useMutation({
+    mutationFn: editor.commit,
+    onSuccess: refresh,
+    throwOnError: isUnauthorizedApiError
+  })
+  const restore = useMutation({
+    mutationFn: (request: RestoreRequest) => apiPost('/memory/restore', request),
+    onSuccess: () => {
+      setRestoreRequest(undefined)
+      return refresh()
+    },
+    onError: (error) => (isConflict(error) ? refresh() : undefined),
+    throwOnError: isUnauthorizedApiError
+  })
+  const busy = toggle.isPending || beginEdit.isPending || commitEdit.isPending || restore.isPending
+  const error = toggle.isError
+    ? t(isConflict(toggle.error) ? 'memoryAutomationConflict' : 'memoryAutomationFailed')
+    : beginEdit.isError
+      ? t('memoryLoadFailed')
+      : ''
+  const editError = commitEdit.isError
+    ? t(isConflict(commitEdit.error) ? 'memoryVersionConflict' : 'memoryEditFailed')
+    : ''
+  const restoreError = restore.isError
+    ? isConflict(restore.error)
+      ? 'memoryRestoreConflict'
+      : 'memoryRestoreFailed'
+    : undefined
 
   const revealVersion = (version: number): void => {
     setActiveTab('versions')
@@ -98,115 +137,21 @@ export function Memory(): React.JSX.Element {
     })
   }
 
-  const automationAction = async (action: 'pause' | 'resume'): Promise<void> => {
-    if (automation.data === undefined) {
-      return
-    }
-    setBusy(true)
-    setError('')
-    try {
-      const request = {
-        operation_id: operationId(),
-        expected_version: automation.data.version
-      } satisfies MemoryTreeAutomationOperation
-      await apiPost(`/memory/tree/automation/${action}`, request)
-      await refresh()
-    } catch (failure) {
-      if (isUnauthorizedApiError(failure)) {
-        setQueryFailure(failure)
-      }
-      setError(
-        failure instanceof ApiError && failure.status === 409
-          ? t('memoryAutomationConflict')
-          : t('memoryAutomationFailed')
-      )
-    } finally {
-      setBusy(false)
-    }
-  }
-  const beginEdit = async (): Promise<void> => {
-    if (activeVersion === undefined) {
-      return
-    }
-    setBusy(true)
-    setEditError('')
-    setError('')
-    try {
-      await editor.begin(activeVersion)
-    } catch (failure) {
-      if (isUnauthorizedApiError(failure)) {
-        setQueryFailure(failure)
-      } else {
-        setError(t('memoryLoadFailed'))
-      }
-    } finally {
-      setBusy(false)
-    }
-  }
-  const commitEdit = async (): Promise<void> => {
-    if (editor.session === undefined) {
-      return
-    }
-    setBusy(true)
-    setEditError('')
-    try {
-      await editor.commit()
-      await refresh()
-    } catch (failure) {
-      if (isUnauthorizedApiError(failure)) {
-        setQueryFailure(failure)
-      }
-      setEditError(
-        failure instanceof ApiError && failure.status === 409
-          ? t('memoryVersionConflict')
-          : t('memoryEditFailed')
-      )
-    } finally {
-      setBusy(false)
-    }
-  }
-  const restore = async (): Promise<void> => {
-    if (restoreRequest === undefined || restoreError === 'memoryRestoreConflict') {
-      return
-    }
-    setBusy(true)
-    setRestoreError(undefined)
-    try {
-      await apiPost('/memory/restore', restoreRequest)
-      setRestoreRequest(undefined)
-      await refresh()
-    } catch (failure) {
-      if (isUnauthorizedApiError(failure)) {
-        setQueryFailure(failure)
-      }
-      if (failure instanceof ApiError && failure.status === 409) {
-        setRestoreError('memoryRestoreConflict')
-        await refresh()
-      } else {
-        setRestoreError('memoryRestoreFailed')
-      }
-    } finally {
-      setBusy(false)
-    }
-  }
-
   // A session that expired is the app's problem, not this tab's: render throws it to the
   // error boundary so every surface agrees on what an expired console session looks like.
-  const queryError =
-    queryFailure ??
-    [
-      automation.error,
-      tree.error,
-      graphVersions.error,
-      versionPages.resource.error,
-      observationPages.resource.error,
-      overview.error
-    ].find(isUnauthorizedApiError)
+  const queryError = [
+    automation.error,
+    tree.error,
+    graphVersions.error,
+    versionPages.resource.error,
+    observationPages.resource.error,
+    overview.error
+  ].find(isUnauthorizedApiError)
   throwIfUnauthorized(queryError)
 
   // A failure the boundary should handle is not also rendered as a per-panel message.
   const failureText = (failure: unknown, message: Message): string =>
-    failure === undefined || isUnauthorizedApiError(failure) ? '' : t(message)
+    failure === null || isUnauthorizedApiError(failure) ? '' : t(message)
   const automationError = failureText(automation.error, 'memoryAutomationLoadFailed')
   const treeError = failureText(tree.error, 'memoryTreeLoadFailed')
   const graphVersionsError = failureText(graphVersions.error, 'memoryVersionsLoadFailed')
@@ -237,8 +182,8 @@ export function Memory(): React.JSX.Element {
         automation={automation.data}
         activeVersion={activeVersion}
         busy={busy}
-        automationLoading={automation.loading}
-        treeLoading={tree.loading}
+        automationLoading={automation.isFetching}
+        treeLoading={tree.isFetching}
         automationError={unavailable ? '' : automationError}
         treeError={unavailable ? '' : treeError}
         refresh={refresh}
@@ -246,10 +191,17 @@ export function Memory(): React.JSX.Element {
         lastChecked={lastChecked}
         onToggleAutomation={() => {
           if (automation.data) {
-            void automationAction(automation.data.state === 'enabled' ? 'pause' : 'resume')
+            beginEdit.reset()
+            toggle.mutate(automation.data)
           }
         }}
-        onEdit={() => void beginEdit()}
+        onEdit={() => {
+          if (activeVersion !== undefined) {
+            toggle.reset()
+            commitEdit.reset()
+            beginEdit.mutate(activeVersion)
+          }
+        }}
       />
       {unavailable ? (
         <ResourceLoadError
@@ -282,7 +234,7 @@ export function Memory(): React.JSX.Element {
                 }
               />
             )}
-            {overview.loading && overview.data === undefined && (
+            {overview.isFetching && overview.data === undefined && (
               <LoadingState message={t('loading')} />
             )}
             {overview.data && (
@@ -301,10 +253,10 @@ export function Memory(): React.JSX.Element {
                 setHighlightedVersion(undefined)
                 void showGraph()
               }}
-              graphLoading={graphVersions.loading}
+              graphLoading={graphVersions.isFetching}
               graphError={graphVersionsError}
               listVersions={versionPages.resource.data?.page.versions ?? []}
-              listLoading={versionPages.resource.loading}
+              listLoading={versionPages.resource.isFetching}
               listError={versionPageError}
               pagination={pagination(
                 versionPages,
@@ -322,10 +274,10 @@ export function Memory(): React.JSX.Element {
                 if (activeVersion === undefined) {
                   return
                 }
-                setRestoreError(undefined)
+                restore.reset()
                 // Refreshes must not authorize this confirmation against a different tree.
                 setRestoreRequest({
-                  operation_id: operationId(),
+                  operation_id: crypto.randomUUID(),
                   expected_active_version: activeVersion,
                   restored_version: version
                 })
@@ -336,7 +288,7 @@ export function Memory(): React.JSX.Element {
           <Tabs.Panel value="observations" pt="md">
             <MemoryObservationList
               observations={observationPages.resource.data?.page.observations ?? []}
-              loading={observationPages.resource.loading}
+              loading={observationPages.resource.isFetching}
               error={observationsError}
               pagination={pagination(
                 observationPages,
@@ -373,7 +325,11 @@ export function Memory(): React.JSX.Element {
         version={restoreRequest?.restored_version}
         busy={busy}
         onClose={() => setRestoreRequest(undefined)}
-        onConfirm={() => void restore()}
+        onConfirm={() => {
+          if (restoreRequest && restoreError !== 'memoryRestoreConflict') {
+            restore.mutate(restoreRequest)
+          }
+        }}
       />
       {editor.session !== undefined && (
         <MemoryEditorDialog
@@ -383,7 +339,7 @@ export function Memory(): React.JSX.Element {
           busy={busy}
           onFilesChange={editor.changeFiles}
           onClose={editor.close}
-          onCommit={() => void commitEdit()}
+          onCommit={() => commitEdit.mutate()}
         />
       )}
     </Container>

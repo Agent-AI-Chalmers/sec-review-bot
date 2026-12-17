@@ -36,7 +36,7 @@ export function Detail(): React.JSX.Element {
     }
   }, [titleRunId])
   throwIfUnauthorized(error)
-  if (error !== undefined && run === undefined) {
+  if (error !== null && run === undefined) {
     // A missing run is not a service failure, and the generic error page would
     // misreport it as one — including for a hand-edited or stale link.
     if (error instanceof ApiError && error.status === 404) {
@@ -91,7 +91,7 @@ export function Detail(): React.JSX.Element {
                 {failureReason(error, t) && ` ${failureReason(error, t)}`}
               </Text>
             )}
-            <RunDecisions run={run} events={events} now={now} onDone={load} />
+            <RunDecisions key={run.run_id} run={run} events={events} now={now} onDone={load} />
             <RunProgress run={run} steps={steps} events={events} now={now} />
           </Stack>
         </>

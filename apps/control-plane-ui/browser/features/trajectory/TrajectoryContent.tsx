@@ -1,10 +1,10 @@
 import { Button } from '@mantine/core'
-import React from 'react'
+import { useQuery } from '@tanstack/react-query'
+import type React from 'react'
 
 import type { TrajectoryContentResponse } from '../../../shared/artifact-content.js'
 import { api, throwIfUnauthorized } from '../../shared/api-client.js'
 import { useMessages } from '../../shared/i18n.js'
-import { useResource } from '../../shared/resource.js'
 import { ResourceLoadError } from '../../shared/ResourceLoadError.js'
 import { LoadingState } from '../../shared/StateMessage.js'
 import type { MinimapPlacement } from './TrajectoryMinimap.js'
@@ -25,20 +25,23 @@ function RemoteTimeline({
   minimapPlacement = 'viewport'
 }: TrajectoryContentProps): React.JSX.Element {
   const t = useMessages()
-  const { reload, data, error, loading } = useResource((signal) =>
-    api<TrajectoryContentResponse>(contentHref, { signal })
-  )
-  React.useEffect(() => {
-    void reload()
-  }, [reload])
+  const {
+    data,
+    error,
+    isFetching: loading,
+    refetch
+  } = useQuery({
+    queryKey: ['trajectory', contentHref],
+    queryFn: ({ signal }) => api<TrajectoryContentResponse>(contentHref, { signal })
+  })
   throwIfUnauthorized(error)
-  if (error !== undefined) {
+  if (error !== null) {
     return (
       <div className="content-load-state">
         <ResourceLoadError
           message={t('trajectoryLoadFailed')}
           actions={
-            <Button variant="default" loading={loading} onClick={() => void reload()}>
+            <Button variant="default" loading={loading} onClick={() => void refetch()}>
               {t('retry')}
             </Button>
           }

@@ -5,72 +5,25 @@ import React from 'react'
 import { usePreferences } from '../app/preferences.js'
 import { ICON_SIZE } from './design.js'
 import { formatDate, useLanguage, useMessages } from './i18n.js'
-import { RefreshQueue } from './refresh-queue.js'
 
-export interface RefreshState {
+interface RefreshState {
   refresh: () => Promise<void>
   refreshing: boolean
   lastChecked: Date | undefined
 }
 
-/** Serialize refreshes of one query. A new load callback starts a separate query. */
-export function useRefresh(
-  load: (signal: AbortSignal) => Promise<void>,
-  enabled = true
-): RefreshState {
+export function usePolling() {
   const { autoRefresh, refreshInterval } = usePreferences()
-  const [refreshing, setRefreshing] = React.useState(false)
-  const [lastChecked, setLastChecked] = React.useState<Date>()
-  const queueRef = React.useRef<RefreshQueue | null>(null)
-  const refresh = React.useCallback(async (): Promise<void> => {
-    await queueRef.current?.request()
-  }, [])
-  React.useEffect(() => {
-    const controller = new AbortController()
-    const { signal } = controller
-    const queue = new RefreshQueue(
-      () => (signal.aborted ? Promise.resolve() : load(signal)),
-      (running) => {
-        if (!signal.aborted) {
-          setRefreshing(running)
-        }
-      },
-      () => {
-        if (!signal.aborted) {
-          setLastChecked(new Date())
-        }
-      }
-    )
-    queueRef.current = queue
-    setLastChecked(undefined)
-    void queue.request()
-    return () => {
-      controller.abort()
-      queueRef.current = null
-    }
-  }, [load])
-  React.useEffect(() => {
-    if (!autoRefresh || !enabled) {
-      return
-    }
-    const check = (): void => {
-      if (document.visibilityState === 'visible') {
-        void refresh()
-      }
-    }
-    const timer = window.setInterval(check, refreshInterval)
-    const onVisibilityChange = (): void => {
-      if (document.visibilityState === 'visible') {
-        void refresh()
-      }
-    }
-    document.addEventListener('visibilitychange', onVisibilityChange)
-    return (): void => {
-      window.clearInterval(timer)
-      document.removeEventListener('visibilitychange', onVisibilityChange)
-    }
-  }, [autoRefresh, enabled, refresh, refreshInterval])
-  return { refresh, refreshing, lastChecked }
+  return {
+    refetchInterval: autoRefresh ? refreshInterval : false,
+    refetchOnWindowFocus: autoRefresh,
+    refetchOnReconnect: autoRefresh
+  } as const
+}
+
+export function lastChecked(...queries: { dataUpdatedAt: number; errorUpdatedAt: number }[]) {
+  const time = Math.max(...queries.map((q) => Math.max(q.dataUpdatedAt, q.errorUpdatedAt)))
+  return time ? new Date(time) : undefined
 }
 
 export function RefreshControls({

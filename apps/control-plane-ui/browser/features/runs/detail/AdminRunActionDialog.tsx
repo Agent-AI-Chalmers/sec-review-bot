@@ -1,4 +1,5 @@
 import { Button, Group, Modal, Stack, Text, Textarea, TextInput } from '@mantine/core'
+import { useMutation } from '@tanstack/react-query'
 import React from 'react'
 
 import { useMessages, type Message } from '../../../shared/i18n.js'
@@ -20,65 +21,46 @@ export interface AdminRunActionConfig {
   testId?: string
 }
 
-/**
- * One operator decision on a parked run.
- *
- * The credential is entered here, held only in this component's state, and sent with the single
- * request, so closing the dialog (or the tab) leaves nothing behind that could act later. Every
- * decision shares that rule, the reset-on-open, the submit state and the failure wording; a
- * caller supplies only what the decision says about itself.
- */
 export function AdminRunActionDialog({
   runId,
   config,
-  opened,
   onClose,
   onDone
 }: {
   runId: string
   config: AdminRunActionConfig
-  opened: boolean
   onClose: () => void
   onDone: () => void | Promise<void>
 }): React.JSX.Element {
   const t = useMessages()
   const [reason, setReason] = React.useState('')
-  const [adminToken, setAdminToken] = React.useState('')
-  const [submitting, setSubmitting] = React.useState(false)
-  const [failure, setFailure] = React.useState<string | null>(null)
-
-  // Reset whenever the dialog opens for a different run, so a token typed for one decision is
-  // never silently reused for the next.
-  React.useEffect(() => {
-    if (!opened) {
-      return
-    }
-    setReason('')
-    setAdminToken('')
-    setFailure(null)
-    setSubmitting(false)
-  }, [opened, runId])
-
-  const submit = async (): Promise<void> => {
-    setSubmitting(true)
-    setFailure(null)
-    try {
-      await adminRunAction(runId, config.action, {
-        adminToken: adminToken.trim(),
+  // Each decision requires a fresh credential. Closing unmounts the input, and
+  // keeping the token out of mutation variables prevents retention in history.
+  const token = React.useRef<HTMLInputElement>(null)
+  const [hasToken, setHasToken] = React.useState(false)
+  const { mutate, isPending, error } = useMutation({
+    mutationFn: () =>
+      adminRunAction(runId, config.action, {
+        adminToken: token.current!.value.trim(),
         ...(config.requiresReason ? { reason: reason.trim() } : {})
-      })
+      }),
+    onSuccess: async () => {
       await onDone()
-    } catch (error) {
-      setFailure(t(abandonFailureMessageKey(error)))
-    } finally {
-      setSubmitting(false)
+      onClose()
     }
-  }
-
-  const incomplete = adminToken.trim() === '' || (config.requiresReason && reason.trim() === '')
+  })
+  const incomplete = !hasToken || (config.requiresReason && reason.trim() === '')
 
   return (
-    <Modal opened={opened} onClose={onClose} title={t(config.title)} centered>
+    <Modal
+      opened
+      onClose={onClose}
+      withCloseButton={!isPending}
+      closeOnEscape={!isPending}
+      closeOnClickOutside={!isPending}
+      title={t(config.title)}
+      centered
+    >
       <Stack gap="sm">
         <Text size="sm">
           {t(config.explainer)}
@@ -91,6 +73,7 @@ export function AdminRunActionDialog({
           <Textarea
             label={t('abandonReasonLabel')}
             description={t('abandonReasonHint')}
+            disabled={isPending}
             value={reason}
             onChange={(event) => setReason(event.currentTarget.value)}
             autosize
@@ -102,26 +85,25 @@ export function AdminRunActionDialog({
           label={t('abandonTokenLabel')}
           description={t('abandonTokenHint')}
           type="password"
-          value={adminToken}
-          onChange={(event) => setAdminToken(event.currentTarget.value)}
+          ref={token}
+          disabled={isPending}
+          onChange={(event) => setHasToken(event.currentTarget.value.trim() !== '')}
           required
         />
-        {failure !== null && (
+        {error !== null && (
           <Text role="alert" c="red" size="sm">
-            {failure}
+            {t(abandonFailureMessageKey(error))}
           </Text>
         )}
         <Group justify="flex-end" gap="xs">
-          <Button variant="default" onClick={onClose}>
+          <Button variant="default" disabled={isPending} onClick={onClose}>
             {t('cancel')}
           </Button>
           <Button
             {...(config.confirmColor === undefined ? {} : { color: config.confirmColor })}
-            loading={submitting}
+            loading={isPending}
             disabled={incomplete}
-            onClick={() => {
-              void submit()
-            }}
+            onClick={() => mutate()}
             {...(config.testId === undefined ? {} : { 'data-testid': config.testId })}
           >
             {t(config.confirmLabel)}

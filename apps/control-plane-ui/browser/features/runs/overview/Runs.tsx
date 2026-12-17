@@ -65,7 +65,7 @@ export function Runs(): React.JSX.Element {
           {failureReason(error, t) && ` ${failureReason(error, t)}`}
         </Text>
       )}
-      {auxiliaryError !== undefined && data !== undefined && (
+      {auxiliaryError !== null && data !== undefined && (
         <Text role="alert" c="red" mb="md">
           {t('parkedRunsError')}
           {failureReason(auxiliaryError, t) && ` ${failureReason(auxiliaryError, t)}`}

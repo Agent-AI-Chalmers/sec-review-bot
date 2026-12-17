@@ -1,22 +1,25 @@
 import { Badge, Button, Code, Collapse, Group, Text } from '@mantine/core'
 import { IconArrowDown, IconChevronDown, IconChevronRight, IconTool } from '@tabler/icons-react'
-import React from 'react'
+import type React from 'react'
 
 import { ICON_SIZE } from '../../shared/design.js'
 import { useMessages } from '../../shared/i18n.js'
 import { DiffView } from './DiffView.js'
+import { useSectionOpen } from './section-state.js'
 import { ToolArguments } from './ToolArguments.js'
 import type { ToolCallView } from './trajectory-model.js'
-import { scrollToTrajectoryElement, type TimelineAnchors } from './trajectory-navigation.js'
+import type { TimelineAnchors } from './trajectory-navigation.js'
 import { HighlightText } from './TrajectoryText.js'
 
 function ToolCall({
   call,
   query,
+  navigate,
   result
 }: {
   call: ToolCallView
   query: string
+  navigate: TimelineAnchors['navigate']
   result: string | undefined
 }): React.JSX.Element {
   const t = useMessages()
@@ -44,7 +47,7 @@ function ToolCall({
             variant="subtle"
             size="compact-xs"
             leftSection={<IconArrowDown size={ICON_SIZE.sm} />}
-            onClick={() => scrollToTrajectoryElement(result)}
+            onClick={() => navigate(result)}
           >
             {t('trajectoryJumpResult')}
           </Button>
@@ -77,15 +80,7 @@ export function TrajectoryToolCalls({
   query: string
 }): React.JSX.Element {
   const t = useMessages()
-  const [opened, setOpened] = React.useState(force >= 0)
-  const previousForce = React.useRef(force)
-  React.useEffect(() => {
-    if (force === previousForce.current) {
-      return
-    }
-    previousForce.current = force
-    setOpened(force > 0)
-  }, [force])
+  const { opened, toggle } = useSectionOpen('calls', true, force)
   return (
     <div className="trajectory-tool-calls">
       <Button
@@ -102,7 +97,7 @@ export function TrajectoryToolCalls({
             <IconChevronRight size={ICON_SIZE.sm} />
           )
         }
-        onClick={() => setOpened((current) => !current)}
+        onClick={toggle}
       >
         <Group gap={6} wrap="nowrap">
           <IconTool size={ICON_SIZE.sm} />
@@ -118,6 +113,7 @@ export function TrajectoryToolCalls({
               <ToolCall
                 call={call}
                 query={query}
+                navigate={anchors.navigate}
                 result={call.resultMessageId && anchors.messages.get(call.resultMessageId)}
               />
             </div>

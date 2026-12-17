@@ -1,12 +1,12 @@
 import { ActionIcon, Alert, Button, Group, Modal, SegmentedControl, Tooltip } from '@mantine/core'
 import { IconExternalLink } from '@tabler/icons-react'
+import { useQuery } from '@tanstack/react-query'
 import React from 'react'
 
 import type { MemoryTreeContentResponse } from '../../../shared/artifact-content.js'
 import { api, throwIfUnauthorized } from '../../shared/api-client.js'
 import { ICON_SIZE } from '../../shared/design.js'
 import { type Language, type Translator, useLanguage, useMessages } from '../../shared/i18n.js'
-import { useResource } from '../../shared/resource.js'
 import { ResourceLoadError } from '../../shared/ResourceLoadError.js'
 import { LoadingState } from '../../shared/StateMessage.js'
 import { DiffEditor } from '../workspace/DiffEditor.js'
@@ -84,7 +84,7 @@ export function MemoryDiffLoadError({
   reload
 }: {
   loading: boolean
-  reload: () => Promise<void>
+  reload: () => Promise<unknown>
 }): React.JSX.Element {
   const t = useMessages()
   return (
@@ -112,14 +112,17 @@ export function MemoryVersionDiffContent(props: DiffProps): React.JSX.Element {
 }
 
 function useVersionFiles(version: number | null) {
-  return useResource(async (signal) => {
-    if (version === null) {
-      return {}
+  return useQuery({
+    queryKey: ['memory', 'version', version, 'files'],
+    queryFn: async ({ signal }) => {
+      if (version === null) {
+        return {}
+      }
+      const content = await api<MemoryTreeContentResponse>(`/memory/versions/${version}/content`, {
+        signal
+      })
+      return content.files
     }
-    const content = await api<MemoryTreeContentResponse>(`/memory/versions/${version}/content`, {
-      signal
-    })
-    return content.files
   })
 }
 
@@ -129,17 +132,13 @@ function VersionDiff(props: DiffProps): React.JSX.Element {
   // After a restore, the recorded parent may be older than version - 1.
   const before = useVersionFiles(predecessorVersion)
   const after = useVersionFiles(version)
-  React.useEffect(() => {
-    void before.reload()
-    void after.reload()
-  }, [before.reload, after.reload])
   // A failed read on one side must not hide a later session expiry on the other.
   throwIfUnauthorized(before.error)
   throwIfUnauthorized(after.error)
-  if (before.error !== undefined || after.error !== undefined) {
-    const retryable = [before, after].filter((side) => side.error !== undefined && !side.loading)
+  if (before.error !== null || after.error !== null) {
+    const retryable = [before, after].filter((side) => side.error !== null && !side.isFetching)
     const retry = async () => {
-      await Promise.all(retryable.map((side) => side.reload()))
+      await Promise.all(retryable.map((side) => side.refetch()))
     }
     return <MemoryDiffLoadError loading={retryable.length === 0} reload={retry} />
   }

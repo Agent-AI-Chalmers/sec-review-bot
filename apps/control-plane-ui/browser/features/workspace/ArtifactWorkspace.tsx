@@ -1,11 +1,11 @@
 import { ActionIcon, Button, Group, Tooltip } from '@mantine/core'
 import { IconDownload, IconExternalLink } from '@tabler/icons-react'
+import { useQuery } from '@tanstack/react-query'
 import React from 'react'
 
 import { throwIfUnauthorized } from '../../shared/api-client.js'
 import { ICON_SIZE } from '../../shared/design.js'
 import { useMessages, type Message } from '../../shared/i18n.js'
-import { useResource } from '../../shared/resource.js'
 import { ResourceLoadError } from '../../shared/ResourceLoadError.js'
 import { LoadingState } from '../../shared/StateMessage.js'
 import { FileWorkspace } from './FileWorkspace.js'
@@ -49,7 +49,10 @@ export function ArtifactWorkspace({
   fullPage?: boolean
 }): React.JSX.Element {
   const t = useMessages()
-  const artifact = useResource(source.load)
+  const artifact = useQuery({
+    queryKey: ['artifact', source.pageHref],
+    queryFn: ({ signal }) => source.load(signal)
+  })
   const [selectedFile, setSelectedFile] = React.useState('')
 
   const names = React.useMemo(
@@ -63,11 +66,6 @@ export function ArtifactWorkspace({
     [artifact.data]
   )
 
-  // Load on entry; a failed preview can be retried explicitly without leaving the artifact.
-  React.useEffect(() => {
-    void artifact.reload()
-  }, [artifact.reload])
-
   // Opening on the artifact's own entry point is the difference between a workspace the
   // reader can use and one that opens on whichever file happens to sort first.
   React.useEffect(() => {
@@ -79,7 +77,7 @@ export function ArtifactWorkspace({
 
   throwIfUnauthorized(artifact.error)
 
-  if (artifact.error !== undefined) {
+  if (artifact.error !== null) {
     return (
       <div className="content-load-state">
         <ResourceLoadError
@@ -88,8 +86,8 @@ export function ArtifactWorkspace({
             <Group justify="center">
               <Button
                 variant="default"
-                loading={artifact.loading}
-                onClick={() => void artifact.reload()}
+                loading={artifact.isFetching}
+                onClick={() => void artifact.refetch()}
               >
                 {t('retry')}
               </Button>

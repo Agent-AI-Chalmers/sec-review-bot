@@ -5,6 +5,7 @@ import React from 'react'
 import { CopyAction } from '../../shared/CopyAction.js'
 import { ICON_SIZE } from '../../shared/design.js'
 import { useMessages } from '../../shared/i18n.js'
+import { useSectionOpen } from './section-state.js'
 import { TrajectoryText } from './TrajectoryText.js'
 
 export function TrajectorySection({
@@ -29,15 +30,7 @@ export function TrajectorySection({
   const t = useMessages()
   const [mode, setMode] = React.useState('preview')
   const hasPreview = kind === 'message' || kind === 'reasoning'
-  const [opened, setOpened] = React.useState(force === 0 ? openedInitially : force > 0)
-  const previousForce = React.useRef(force)
-  React.useEffect(() => {
-    if (force === previousForce.current) {
-      return
-    }
-    previousForce.current = force
-    setOpened(force > 0)
-  }, [force])
+  const { opened, toggle } = useSectionOpen(kind, openedInitially, force)
   return (
     <div className="trajectory-section" data-trajectory-section={kind}>
       <Group justify="space-between" wrap="nowrap" className="trajectory-section-header">
@@ -47,7 +40,7 @@ export function TrajectorySection({
           size="compact-sm"
           className="trajectory-section-toggle"
           aria-expanded={opened}
-          onClick={() => setOpened((current) => !current)}
+          onClick={toggle}
         >
           <Group gap={6} wrap="nowrap">
             {opened ? (
