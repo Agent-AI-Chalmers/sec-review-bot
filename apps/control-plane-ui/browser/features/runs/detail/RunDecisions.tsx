@@ -6,7 +6,7 @@ import { ICON_SIZE } from '../../../shared/design.js'
 import { useMessages } from '../../../shared/i18n.js'
 import type { Run, RunEvent } from '../api.js'
 import { canResumeRun, failureCodeLabel, formatDuration, parkedSince } from '../format.js'
-import { AdminRunActionDialog } from './AdminRunActionDialog.js'
+import { AdminRunActionDialog, type AdminRunActionConfig } from './AdminRunActionDialog.js'
 
 export function RunDecisions({
   run,
@@ -20,9 +20,7 @@ export function RunDecisions({
   onDone: () => Promise<void>
 }): React.JSX.Element {
   const t = useMessages()
-  const [abandoning, setAbandoning] = React.useState(false)
-  const [resuming, setResuming] = React.useState(false)
-  const [givingUp, setGivingUp] = React.useState(false)
+  const [decision, setDecision] = React.useState<AdminRunActionConfig>()
   // What the reason code means, looked up once. The banner names the conflict only through this
   // sentence, so an unrecognised code renders plainly instead of guessing at a cause.
   const disconnectExplanation = run.preparation.disconnect_reason
@@ -46,61 +44,14 @@ export function RunDecisions({
   const parkedAt: string | null = parkedAxis === null ? null : parkedSince(run, parkedAxis, events)
   return (
     <>
-      <AdminRunActionDialog
-        runId={run.run_id}
-        config={{
-          action: 'abandon',
-          title: 'abandonTitle',
-          explainer: 'abandonExplainer',
-          ...(run.execution.status === 'succeeded' || run.execution.status === 'failed'
-            ? { extraExplainer: t('abandonExplainerKeepsResult') }
-            : {}),
-          confirmLabel: 'abandonConfirm',
-          confirmColor: 'red',
-          requiresReason: true
-        }}
-        opened={abandoning}
-        onClose={() => setAbandoning(false)}
-        onDone={async () => {
-          setAbandoning(false)
-          await onDone()
-        }}
-      />
-      <AdminRunActionDialog
-        runId={run.run_id}
-        config={{
-          action: 'resume',
-          title: 'resumeTitle',
-          explainer: 'resumeExplainer',
-          confirmLabel: 'resumeConfirm',
-          requiresReason: false,
-          testId: 'resume-run-confirm'
-        }}
-        opened={resuming}
-        onClose={() => setResuming(false)}
-        onDone={async () => {
-          setResuming(false)
-          await onDone()
-        }}
-      />
-      <AdminRunActionDialog
-        runId={run.run_id}
-        config={{
-          action: 'give-up',
-          title: 'giveUpTitle',
-          explainer: 'giveUpExplainer',
-          confirmLabel: 'giveUpConfirm',
-          confirmColor: 'orange',
-          requiresReason: true,
-          testId: 'give-up-confirm'
-        }}
-        opened={givingUp}
-        onClose={() => setGivingUp(false)}
-        onDone={async () => {
-          setGivingUp(false)
-          await onDone()
-        }}
-      />
+      {decision && (
+        <AdminRunActionDialog
+          runId={run.run_id}
+          config={decision}
+          onClose={() => setDecision(undefined)}
+          onDone={onDone}
+        />
+      )}
       {/* Every axis that can park must reach this banner, or a parked run shows no
                 decision at all - the queue names it and the detail page offers nothing. */}
       {(run.preparation.status === 'disconnected' ||
@@ -209,7 +160,16 @@ export function RunDecisions({
                   <Button
                     variant="default"
                     size="xs"
-                    onClick={() => setResuming(true)}
+                    onClick={() =>
+                      setDecision({
+                        action: 'resume',
+                        title: 'resumeTitle',
+                        explainer: 'resumeExplainer',
+                        confirmLabel: 'resumeConfirm',
+                        requiresReason: false,
+                        testId: 'resume-run-confirm'
+                      })
+                    }
                     data-testid="resume-run"
                   >
                     {t('resumeRun')}
@@ -223,7 +183,20 @@ export function RunDecisions({
                     color="red"
                     variant="filled"
                     size="xs"
-                    onClick={() => setAbandoning(true)}
+                    onClick={() =>
+                      setDecision({
+                        action: 'abandon',
+                        title: 'abandonTitle',
+                        explainer: 'abandonExplainer',
+                        ...(run.execution.status === 'succeeded' ||
+                        run.execution.status === 'failed'
+                          ? { extraExplainer: t('abandonExplainerKeepsResult') }
+                          : {}),
+                        confirmLabel: 'abandonConfirm',
+                        confirmColor: 'red',
+                        requiresReason: true
+                      })
+                    }
                     data-testid="abandon-run"
                     className="blocked-run-action"
                   >
@@ -234,7 +207,17 @@ export function RunDecisions({
                     color="red"
                     variant="filled"
                     size="xs"
-                    onClick={() => setGivingUp(true)}
+                    onClick={() =>
+                      setDecision({
+                        action: 'give-up',
+                        title: 'giveUpTitle',
+                        explainer: 'giveUpExplainer',
+                        confirmLabel: 'giveUpConfirm',
+                        confirmColor: 'orange',
+                        requiresReason: true,
+                        testId: 'give-up-confirm'
+                      })
+                    }
                     data-testid="give-up-run"
                     className="blocked-run-action"
                   >

@@ -1,6 +1,7 @@
+import { useQuery, type UseQueryResult } from '@tanstack/react-query'
 import React from 'react'
 
-import { useResource, type Resource } from '../../shared/resource.js'
+import { usePolling } from '../../shared/refresh.js'
 
 /** One page request: its filter, page size, and the cursors walked to reach it. */
 export interface PageQuery<Filter, Cursor> {
@@ -11,7 +12,7 @@ export interface PageQuery<Filter, Cursor> {
 }
 
 export interface PagedResource<Filter, Cursor, Page> {
-  resource: Resource<{ page: Page; query: PageQuery<Filter, Cursor> }>
+  resource: UseQueryResult<{ page: Page; query: PageQuery<Filter, Cursor> } | null>
   /** The query of the displayed page, or the initial query before any load. */
   query: PageQuery<Filter, Cursor>
   /** One-based position of the displayed page. */
@@ -30,6 +31,7 @@ export interface PagedResource<Filter, Cursor, Page> {
  * requested page.
  */
 export function usePagedResource<Filter, Cursor, Page>(
+  key: string,
   initial: Omit<PageQuery<Filter, Cursor>, 'trail'>,
   loadPage: (query: PageQuery<Filter, Cursor>, signal: AbortSignal) => Promise<Page>
 ): PagedResource<Filter, Cursor, Page> {
@@ -37,14 +39,21 @@ export function usePagedResource<Filter, Cursor, Page>(
     ...initial,
     trail: []
   })
-  const resource = useResource(async (signal) => {
-    const query = requested.current
-    return { page: await loadPage(query, signal), query }
+  const resource = useQuery({
+    ...usePolling(),
+    queryKey: ['catalog', key],
+    // Allow a filter switch before the first page arrives without recording a completed check.
+    initialData: null,
+    initialDataUpdatedAt: 0,
+    queryFn: async ({ signal }) => {
+      const query = requested.current
+      return { page: await loadPage(query, signal), query }
+    }
   })
   const query = resource.data?.query ?? requested.current
   const open = async (next: PageQuery<Filter, Cursor>): Promise<void> => {
     requested.current = next
-    await resource.reload()
+    await resource.refetch()
   }
   return {
     resource,

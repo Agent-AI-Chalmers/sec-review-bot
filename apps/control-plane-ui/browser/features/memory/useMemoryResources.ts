@@ -1,8 +1,8 @@
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import React from 'react'
 
 import { api } from '../../shared/api-client.js'
-import { useRefresh, type RefreshState } from '../../shared/refresh.js'
-import { useResource, type Resource } from '../../shared/resource.js'
+import { usePolling, lastChecked } from '../../shared/refresh.js'
 import type {
   MemoryTreeAutomation,
   MemoryTree,
@@ -11,53 +11,52 @@ import type {
   CatalogOverview,
   GetCatalogOverviewQuery
 } from './api-types.generated.js'
-import { usePagedResource, type PagedResource } from './usePagedResource.js'
+import { usePagedResource } from './usePagedResource.js'
 
 type OverviewRange = NonNullable<GetCatalogOverviewQuery['range']>
 const DEFAULT_OVERVIEW_RANGE: OverviewRange = '30d'
 
-interface MemoryResources extends RefreshState {
-  automation: Resource<MemoryTreeAutomation>
-  tree: Resource<MemoryTree>
-  /** The graph window, centered on a navigation target or starting at latest. */
-  graphVersions: Resource<MemoryTreeVersionList>
-  /** One page of version history for the list view. */
-  versionPages: PagedResource<null, number, MemoryTreeVersionList>
-  /** One page of observations, optionally filtered to one consuming version. */
-  observationPages: PagedResource<number | undefined, string, ObservationList>
-  graphTarget: number | undefined
-  showGraph: (target?: number) => Promise<void>
-  overview: Resource<CatalogOverview>
-  overviewRange: OverviewRange
-  changeOverviewRange: (range: OverviewRange) => Promise<void>
-}
-
-/** Read catalog panels in one refresh cycle; range changes reload only the overview. */
-export function useMemoryResources(): MemoryResources {
-  const automation = useResource((signal) =>
-    api<MemoryTreeAutomation>('/memory/tree/automation', { signal })
-  )
-  const tree = useResource((signal) => api<MemoryTree>('/memory/tree', { signal }))
+export function useMemoryResources() {
+  const client = useQueryClient()
+  const polling = usePolling()
+  const automation = useQuery({
+    ...polling,
+    queryKey: ['catalog', 'automation'],
+    queryFn: ({ signal }) => api<MemoryTreeAutomation>('/memory/tree/automation', { signal })
+  })
+  const tree = useQuery({
+    ...polling,
+    queryKey: ['catalog', 'tree'],
+    queryFn: ({ signal }) => api<MemoryTree>('/memory/tree', { signal })
+  })
+  // A null seed lets refetch replace an in-flight first read. Timestamp zero keeps it out of Last checked.
   const graphTargetRef = React.useRef<number | undefined>(undefined)
-  const graphVersions = useResource(async (signal) => {
-    const target = graphTargetRef.current
-    const query = new URLSearchParams({ limit: String(GRAPH_VERSION_WINDOW) })
-    if (target !== undefined) {
-      const latest = await api<MemoryTreeVersionList>('/memory/versions?limit=1', { signal })
-      const newest = latest.versions[0]?.version ?? 0
-      // Catalog assigns contiguous versions with max(version) + 1 and retains history.
-      // Prefer 25 newer and 24 older neighbors; transfer unused space at either end.
-      const upper = Math.min(newest, Math.max(GRAPH_VERSION_WINDOW, target + 25))
-      query.set('before_version', String(upper + 1))
+  const graphVersions = useQuery({
+    ...polling,
+    queryKey: ['catalog', 'graph'],
+    initialData: null,
+    initialDataUpdatedAt: 0,
+    queryFn: async ({ signal }) => {
+      const target = graphTargetRef.current
+      const query = new URLSearchParams({ limit: String(GRAPH_VERSION_WINDOW) })
+      if (target !== undefined) {
+        const latest = await api<MemoryTreeVersionList>('/memory/versions?limit=1', { signal })
+        const newest = latest.versions[0]?.version ?? 0
+        // Catalog assigns contiguous versions with max(version) + 1 and retains history.
+        // Prefer 25 newer and 24 older neighbors; transfer unused space at either end.
+        const upper = Math.min(newest, Math.max(GRAPH_VERSION_WINDOW, target + 25))
+        query.set('before_version', String(upper + 1))
+      }
+      const page = await api<MemoryTreeVersionList>(`/memory/versions?${query}`, { signal })
+      return { page, target }
     }
-    const page = await api<MemoryTreeVersionList>(`/memory/versions?${query}`, { signal })
-    return { page, target }
   })
   const showGraph = async (target?: number): Promise<void> => {
     graphTargetRef.current = target
-    await graphVersions.reload()
+    await graphVersions.refetch()
   }
   const versionPages = usePagedResource<null, number, MemoryTreeVersionList>(
+    'versions',
     { filter: null, limit: DEFAULT_PAGE_SIZE },
     ({ limit, trail }, signal) => {
       const query = new URLSearchParams({ limit: String(limit) })
@@ -71,6 +70,7 @@ export function useMemoryResources(): MemoryResources {
     }
   )
   const observationPages = usePagedResource<number | undefined, string, ObservationList>(
+    'observations',
     { filter: undefined, limit: DEFAULT_PAGE_SIZE },
     ({ filter, limit, trail }, signal) => {
       const query = new URLSearchParams({ limit: String(limit) })
@@ -85,7 +85,13 @@ export function useMemoryResources(): MemoryResources {
     }
   )
   const requestedRange = React.useRef<OverviewRange>(DEFAULT_OVERVIEW_RANGE)
-  const overview = useResource(loadOverview)
+  const overview = useQuery({
+    ...polling,
+    queryKey: ['catalog', 'overview'],
+    initialData: null,
+    initialDataUpdatedAt: 0,
+    queryFn: ({ signal }) => loadOverview(signal)
+  })
   const overviewRange = overview.data?.range ?? DEFAULT_OVERVIEW_RANGE
 
   async function loadOverview(signal: AbortSignal) {
@@ -104,27 +110,23 @@ export function useMemoryResources(): MemoryResources {
 
   const changeOverviewRange = async (range: OverviewRange): Promise<void> => {
     requestedRange.current = range
-    await overview.reload()
+    await overview.refetch()
   }
 
-  const load = React.useCallback(async (): Promise<void> => {
-    await Promise.all([
-      automation.reload(),
-      tree.reload(),
-      graphVersions.reload(),
-      versionPages.resource.reload(),
-      observationPages.resource.reload(),
-      overview.reload()
-    ])
-  }, [
-    automation.reload,
-    graphVersions.reload,
-    observationPages.resource.reload,
-    overview.reload,
-    versionPages.resource.reload,
-    tree.reload
-  ])
-  const { refresh, refreshing, lastChecked } = useRefresh(load)
+  const panels = [
+    automation,
+    tree,
+    graphVersions,
+    versionPages.resource,
+    observationPages.resource,
+    overview
+  ]
+  const refresh = async () => {
+    // Invalidation alone reuses an in-flight first read, even after a successful write.
+    const catalog = { queryKey: ['catalog'] }
+    await client.cancelQueries(catalog)
+    await client.invalidateQueries(catalog)
+  }
 
   return {
     automation,
@@ -138,8 +140,8 @@ export function useMemoryResources(): MemoryResources {
     overviewRange,
     changeOverviewRange,
     refresh,
-    refreshing,
-    lastChecked
+    refreshing: panels.some((panel) => panel.isFetching),
+    lastChecked: lastChecked(...panels)
   }
 }
 

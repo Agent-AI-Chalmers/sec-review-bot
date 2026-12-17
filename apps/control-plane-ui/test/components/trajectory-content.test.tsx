@@ -53,9 +53,7 @@ for (const staleOutcome of ['success', 'failure'] as const) {
       .mockReturnValueOnce(first.promise)
       .mockReturnValueOnce(second.promise)
     vi.stubGlobal('fetch', fetch)
-    const { rerender, unmount } = renderComponent(
-      <TrajectoryContent contentHref="/first/trajectory" />
-    )
+    const { rerender } = renderComponent(<TrajectoryContent contentHref="/first/trajectory" />)
     await waitFor(() => expect(fetch).toHaveBeenCalledTimes(1))
     const firstSignal = fetch.mock.calls[0]?.[1]?.signal
     rerender(<TrajectoryContent contentHref="/second/trajectory" />)
@@ -80,10 +78,6 @@ for (const staleOutcome of ['success', 'failure'] as const) {
       '/api/first/trajectory',
       '/api/second/trajectory'
     ])
-
-    const secondSignal = fetch.mock.calls[1]?.[1]?.signal
-    unmount()
-    expect(secondSignal?.aborted).toBe(true)
   })
 }
 
@@ -101,4 +95,16 @@ test('a failed trajectory load can recover when the content address changes', as
   rerender(<TrajectoryContent contentHref="/available/trajectory" />)
   expect(await screen.findByText('Recovered trajectory')).toBeVisible()
   expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+})
+
+test('closing a trajectory cancels its pending content request', async () => {
+  const pending = Promise.withResolvers<Response>()
+  const fetch = vi.fn<typeof globalThis.fetch>().mockReturnValue(pending.promise)
+  vi.stubGlobal('fetch', fetch)
+  const { unmount } = renderComponent(<TrajectoryContent contentHref="/pending/trajectory" />)
+  await waitFor(() => expect(fetch).toHaveBeenCalledTimes(1))
+  const signal = fetch.mock.calls[0]?.[1]?.signal
+  expect(signal?.aborted).toBe(false)
+  unmount()
+  expect(signal?.aborted).toBe(true)
 })

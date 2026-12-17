@@ -5,6 +5,7 @@ import {
   usePagedResource,
   type PagedResource
 } from '../../browser/features/memory/usePagedResource.js'
+import { ConsoleQueries } from '../../browser/shared/queries.js'
 
 afterEach(() => {
   vi.unstubAllGlobals()
@@ -18,11 +19,16 @@ interface Page {
 function pagedHook(
   load: (filter: number | undefined, cursor?: string) => Promise<Page>
 ): RenderHookResult<PagedResource<number | undefined, string, Page>, unknown> {
-  return renderHook(() =>
-    usePagedResource<number | undefined, string, Page>(
-      { filter: undefined, limit: 20 },
-      ({ filter, trail }) => load(filter, trail.at(-1))
-    )
+  return renderHook(
+    () => {
+      const paged = usePagedResource<number | undefined, string, Page>(
+        'test',
+        { filter: undefined, limit: 20 },
+        ({ filter, trail }) => load(filter, trail.at(-1))
+      )
+      return { ...paged, resource: { ...paged.resource } }
+    },
+    { wrapper: ConsoleQueries }
   )
 }
 
@@ -35,14 +41,12 @@ test('a failed filter switch keeps the displayed filter, page, and cursor togeth
       : Promise.resolve({ rows: ['unfiltered'], next: 'unfiltered-next' })
   )
   const { result } = pagedHook(load)
-  await act(async () => {
-    await result.current.resource.reload()
-  })
+  await waitFor(() => expect(result.current.resource.data).toBeTruthy())
   await act(async () => {
     await result.current.openFirst({ filter: 2 })
   })
 
-  await waitFor(() => expect(result.current.resource.error).toBeDefined())
+  await waitFor(() => expect(result.current.resource.error).toBeInstanceOf(Error))
   expect(result.current.query.filter).toBeUndefined()
   expect(result.current.resource.data?.page.rows).toEqual(['unfiltered'])
 
@@ -60,9 +64,7 @@ test('previous returns along the walked cursor trail', async () => {
     })
   )
   const { result } = pagedHook(load)
-  await act(async () => {
-    await result.current.resource.reload()
-  })
+  await waitFor(() => expect(result.current.resource.data).toBeTruthy())
   await act(async () => {
     await result.current.openNext('first+')
   })
@@ -75,4 +77,36 @@ test('previous returns along the walked cursor trail', async () => {
   })
   expect(result.current.pageNumber).toBe(2)
   expect(result.current.resource.data?.page.rows).toEqual(['first+'])
+})
+
+test('a filter change supersedes the pending first page', async () => {
+  const first = Promise.withResolvers<Page>()
+  let initialSignal: AbortSignal | undefined
+  const { result } = renderHook(
+    () =>
+      usePagedResource<number | undefined, string, Page>(
+        'test',
+        { filter: undefined, limit: 20 },
+        async ({ filter }, signal) => {
+          if (filter === undefined) {
+            initialSignal = signal
+            return first.promise
+          }
+          return { rows: [`version ${filter}`], next: null }
+        }
+      ),
+    { wrapper: ConsoleQueries }
+  )
+  expect(initialSignal?.aborted).toBe(false)
+  let changed!: Promise<void>
+  act(() => {
+    changed = result.current.openFirst({ filter: 2 })
+  })
+  expect(initialSignal?.aborted).toBe(true)
+  await act(() => changed)
+  await waitFor(() => expect(result.current.resource.data?.page.rows).toEqual(['version 2']))
+
+  await act(async () => first.resolve({ rows: ['unfiltered'], next: null }))
+  expect(result.current.query.filter).toBe(2)
+  expect(result.current.resource.data?.page.rows).toEqual(['version 2'])
 })

@@ -1,13 +1,13 @@
 import { ActionIcon, Container, Group, Title, Tooltip } from '@mantine/core'
 import { IconDownload } from '@tabler/icons-react'
-import React from 'react'
+import { useQuery } from '@tanstack/react-query'
+import type React from 'react'
 import { useParams } from 'react-router-dom'
 
 import { api, throwIfUnauthorized } from '../../shared/api-client.js'
 import { ICON_SIZE } from '../../shared/design.js'
 import { useMessages } from '../../shared/i18n.js'
 import { NotFound } from '../../shared/NotFound.js'
-import { useResource } from '../../shared/resource.js'
 import { LoadingState } from '../../shared/StateMessage.js'
 import { TrajectoryContent } from '../trajectory/TrajectoryContent.js'
 import type { TrajectoryTarget } from '../trajectory/TrajectoryViewer.js'
@@ -71,15 +71,15 @@ function VersionComparison({ version }: { version: number }): React.JSX.Element 
   const {
     data: record,
     error,
-    loading,
-    reload
-  } = useResource((signal) => api<MemoryTreeVersion>(`/memory/versions/${version}`, { signal }))
-  React.useEffect(() => {
-    void reload()
-  }, [reload])
+    isFetching: loading,
+    refetch
+  } = useQuery({
+    queryKey: ['memory', 'version', version],
+    queryFn: ({ signal }) => api<MemoryTreeVersion>(`/memory/versions/${version}`, { signal })
+  })
   throwIfUnauthorized(error)
-  if (error !== undefined) {
-    return <MemoryDiffLoadError loading={loading} reload={reload} />
+  if (error !== null) {
+    return <MemoryDiffLoadError loading={loading} reload={refetch} />
   }
   if (!record) {
     return (
