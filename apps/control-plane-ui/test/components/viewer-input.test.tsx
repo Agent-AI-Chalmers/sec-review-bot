@@ -7,7 +7,7 @@ import { Viewer } from '../../browser/features/viewer/Viewer.js'
 import { messages } from '../../browser/shared/i18n.js'
 import { renderComponent } from './render.js'
 
-test('a newly rendered trajectory starts without filters from the previous input', () => {
+test('rendering a new trajectory resets filters and section choices even when message IDs match', () => {
   renderComponent(<Viewer />)
   const draft = screen.getByRole('textbox')
   const replace = (content: string) => {
@@ -20,13 +20,18 @@ test('a newly rendered trajectory starts without filters from the previous input
   }
   replace('First recording')
   fireEvent.click(screen.getByRole('button', { name: 'Render' }))
+  const message = () => screen.getByRole('button', { name: 'Message' })
+  fireEvent.click(message())
+  expect(message()).toHaveAttribute('aria-expanded', 'false')
   const search = screen.getByPlaceholderText(messages.en.trajectorySearch)
   fireEvent.change(search, { target: { value: 'First' } })
   fireEvent.click(screen.getByRole('button', { name: 'Edit input' }))
   replace('Second recording')
   expect(search).toHaveValue('First')
+  expect(message()).toHaveAttribute('aria-expanded', 'false')
   fireEvent.click(screen.getByRole('button', { name: 'Render' }))
   expect(screen.getByPlaceholderText(messages.en.trajectorySearch)).toHaveValue('')
+  expect(message()).toHaveAttribute('aria-expanded', 'true')
   expect(screen.getByText('Second recording')).toBeVisible()
 })
 

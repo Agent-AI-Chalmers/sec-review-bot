@@ -42,7 +42,7 @@ export function usePagedResource<Filter, Cursor, Page>(
   const resource = useQuery({
     ...usePolling(),
     queryKey: ['catalog', key],
-    // Allow a filter switch before the first page arrives without recording a completed check.
+    // A cached null lets refetch cancel the first page on a filter change. Zero keeps it unchecked.
     initialData: null,
     initialDataUpdatedAt: 0,
     queryFn: async ({ signal }) => {

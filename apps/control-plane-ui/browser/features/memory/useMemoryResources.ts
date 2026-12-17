@@ -29,7 +29,8 @@ export function useMemoryResources() {
     queryKey: ['catalog', 'tree'],
     queryFn: ({ signal }) => api<MemoryTree>('/memory/tree', { signal })
   })
-  // A null seed lets refetch replace an in-flight first read. Timestamp zero keeps it out of Last checked.
+  // Graph and overview need a defined cache value (null) so refetch can cancel the first read.
+  // Timestamp zero excludes the seed from Last checked.
   const graphTargetRef = React.useRef<number | undefined>(undefined)
   const graphVersions = useQuery({
     ...polling,
@@ -136,6 +137,7 @@ export function useMemoryResources() {
     showGraph,
     versionPages,
     observationPages,
+    // The panel sees undefined until the cached value contains a summary.
     overview: { ...overview, data: overview.data?.summary },
     overviewRange,
     changeOverviewRange,

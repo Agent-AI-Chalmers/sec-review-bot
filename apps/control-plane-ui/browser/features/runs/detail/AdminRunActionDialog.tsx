@@ -34,8 +34,8 @@ export function AdminRunActionDialog({
 }): React.JSX.Element {
   const t = useMessages()
   const [reason, setReason] = React.useState('')
-  // Closing the dialog unmounts the input. Keep the token there so mutation history
-  // cannot retain it or supply it to a later decision.
+  // Each decision requires a fresh credential. Closing unmounts the input, and
+  // keeping the token out of mutation variables prevents retention in history.
   const token = React.useRef<HTMLInputElement>(null)
   const [hasToken, setHasToken] = React.useState(false)
   const { mutate, isPending, error } = useMutation({

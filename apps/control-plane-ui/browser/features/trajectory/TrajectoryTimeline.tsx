@@ -32,7 +32,15 @@ export function TrajectoryTimeline({
   const document = React.useMemo(() => buildTrajectoryDocument(events), [events])
   const [query, setQuery] = React.useState('')
   const [roles, setRoles] = React.useState<TrajectoryRole[]>(TRAJECTORY_ROLES)
-  const [force, setForce] = React.useState(0)
+  const [{ force, choices }, setSections] = React.useState(() => ({
+    force: 0,
+    choices: new Map<string, boolean>()
+  }))
+  const setAll = (expanded: boolean): void => {
+    // Replace manual choices for mounted and offscreen rows together.
+    const next = Math.abs(force) + 1
+    setSections({ force: expanded ? next : -next, choices: new Map() })
+  }
   const timelineRef = React.useRef<HTMLDivElement>(null)
   const filtered = React.useMemo(
     () =>
@@ -42,8 +50,6 @@ export function TrajectoryTimeline({
       ),
     [document.messages, query, roles]
   )
-  // Each expand-all or collapse-all command supersedes manual choices, including offscreen rows.
-  const choices = React.useMemo(() => new Map<string, boolean>(), [document, force])
   const list = useTimelineWindow(timelineRef, filtered, minimapPlacement === 'container', force)
   const anchors = React.useMemo(
     () =>
@@ -116,18 +122,10 @@ export function TrajectoryTimeline({
               value={query}
               onChange={(event) => setQuery(event.currentTarget.value)}
             />
-            <Button
-              variant="default"
-              size="sm"
-              onClick={() => setForce((value) => Math.abs(value) + 1)}
-            >
+            <Button variant="default" size="sm" onClick={() => setAll(true)}>
               {t('expandAll')}
             </Button>
-            <Button
-              variant="default"
-              size="sm"
-              onClick={() => setForce((value) => -(Math.abs(value) + 1))}
-            >
+            <Button variant="default" size="sm" onClick={() => setAll(false)}>
               {t('collapseAll')}
             </Button>
           </Group>

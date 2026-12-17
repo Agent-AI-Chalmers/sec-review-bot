@@ -31,7 +31,7 @@ export function useRunDetail(runId: string) {
   const { run, steps = [], events = [] } = data ?? {}
   // A successful decision supersedes any in-flight read of the previous state.
   const load = async () => {
-    await refetch({ cancelRefetch: true })
+    await refetch()
   }
   return { run, steps, events, error, load, terminal: run ? isRunTerminal(run) : false }
 }

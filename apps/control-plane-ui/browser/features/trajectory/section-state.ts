@@ -9,19 +9,14 @@ export const MessageSections = React.createContext<{
 export function useSectionOpen(kind: string, initial: boolean, force: number) {
   const sections = React.useContext(MessageSections)
   const key = `${sections?.seq}:${kind}`
-  const [opened, setOpened] = React.useState(
-    () => sections?.choices.get(key) ?? (force === 0 ? initial : force > 0)
-  )
-  const previousForce = React.useRef(force)
-  React.useEffect(() => {
-    if (previousForce.current !== force) {
-      previousForce.current = force
-      setOpened(force > 0)
-    }
-  }, [force])
+  const choices = sections?.choices
+  const [manual, setManual] = React.useState(() => ({ choices, opened: choices?.get(key) }))
+  const opened =
+    (manual.choices === choices ? manual.opened : choices?.get(key)) ??
+    (force === 0 ? initial : force > 0)
   const toggle = () => {
-    sections?.choices.set(key, !opened)
-    setOpened(!opened)
+    choices?.set(key, !opened)
+    setManual({ choices, opened: !opened })
   }
   return { opened, toggle }
 }
