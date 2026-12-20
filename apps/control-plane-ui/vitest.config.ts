@@ -32,7 +32,6 @@ export default defineConfig({
           typecheck: {
             enabled: true,
             only: true,
-            tsconfig: 'tsconfig.server.json',
             include: ['test/types/**/*.test-d.ts']
           }
         }

@@ -11,9 +11,9 @@ function fixture(name: string): string {
 function rowsOf(text: string): Array<[string, string]> {
   const files = parseUnifiedDiff(text)
   expect(files).toHaveLength(1)
-  return files[0].hunks.flatMap((hunk) =>
-    hunk.rows.map((row) => [row.kind, row.text] as [string, string])
-  )
+  return files
+    .flatMap((file) => file.hunks)
+    .flatMap((hunk) => hunk.rows.map((row) => [row.kind, row.text] as [string, string]))
 }
 
 test('unified diff keeps changes whose content starts with -- or ++', () => {
@@ -58,7 +58,14 @@ test('a deleted file keeps the old path and is marked deleted', () => {
     ['/workspace/keep.txt', undefined],
     ['/workspace/gone.txt', 'deleted']
   ])
-  expect(files[1].hunks[0].rows.map((row) => row.kind)).toStrictEqual(['remove', 'remove'])
+  expect(files[1]?.hunks[0]?.rows.map((row) => row.kind)).toStrictEqual(['remove', 'remove'])
+})
+
+test('unified diff paths end at the first tab even with Unicode separators in metadata', () => {
+  const files = parseUnifiedDiff(
+    ['--- /dev/null\tx\u2028y', '+++ b/new.txt\tx\u2029y', '@@ -0,0 +1 @@', '+hello'].join('\n')
+  )
+  expect(files).toMatchObject([{ path: 'new.txt', status: 'added' }])
 })
 
 test('a new file with /dev/null on the old side is marked added', () => {
@@ -67,9 +74,8 @@ test('a new file with /dev/null on the old side is marked added', () => {
       '\n'
     )
   )
-  expect(files).toHaveLength(1)
-  expect(files[0].status).toBe('added')
-  expect(files[0].hunks[0].rows).toStrictEqual([{ kind: 'add', text: 'hello' }])
+  expect(files).toMatchObject([{ status: 'added' }])
+  expect(files[0]?.hunks[0]?.rows).toStrictEqual([{ kind: 'add', text: 'hello' }])
 })
 
 test('Begin Patch move and delete keep the operation metadata', () => {
@@ -85,16 +91,15 @@ test('Begin Patch move and delete keep the operation metadata', () => {
       '*** End Patch'
     ].join('\n')
   )
-  expect(files).toHaveLength(2)
-  expect(files[0].path).toBe('/workspace/new.py')
-  expect(files[0].movedFrom).toBe('/workspace/old.py')
-  expect(files[0].hunks[0].rows).toStrictEqual([
+  expect(files).toMatchObject([
+    { path: '/workspace/new.py', movedFrom: '/workspace/old.py' },
+    { path: '/workspace/gone.py', status: 'deleted' }
+  ])
+  expect(files[0]?.hunks[0]?.rows).toStrictEqual([
     { kind: 'remove', text: 'x = 1' },
     { kind: 'add', text: 'x = 2' }
   ])
-  expect(files[1].path).toBe('/workspace/gone.py')
-  expect(files[1].status).toBe('deleted')
-  expect(files[1].hunks[0].rows).toHaveLength(0)
+  expect(files[1]?.hunks[0]?.rows).toHaveLength(0)
 })
 
 test('Begin Patch update content without @@ is rejected, not dropped', () => {
@@ -118,9 +123,7 @@ test('operation-only files survive the empty-hunk filter', () => {
   const files = parseUnifiedDiff(
     ['*** Begin Patch', '*** Delete File: /workspace/gone.py', '*** End Patch'].join('\n')
   )
-  expect(files).toHaveLength(1)
-  expect(files[0].path).toBe('/workspace/gone.py')
-  expect(files[0].status).toBe('deleted')
+  expect(files).toMatchObject([{ path: '/workspace/gone.py', status: 'deleted' }])
 })
 
 test('a hunk whose counts end early is rejected', () => {
@@ -171,10 +174,10 @@ test('plain text without hunks is not treated as a diff', () => {
 
 test('a real OpenCode edit diff parses into one file', () => {
   const files = parseUnifiedDiff(fixture('opencode-edit.diff'))
-  expect(files).toHaveLength(1)
-  expect(files[0].path).toBe('/workspace/shescape/src/win.js')
-  expect(files[0].hunks).toHaveLength(1)
-  const rows = files[0].hunks[0].rows
+  expect(files).toMatchObject([{ path: '/workspace/shescape/src/win.js' }])
+  const hunks = files.flatMap((file) => file.hunks)
+  expect(hunks).toHaveLength(1)
+  const rows = hunks.flatMap((hunk) => hunk.rows)
   expect.assert(rows.some((row) => row.kind === 'remove' && row.text.includes('arg.replace(/"/g')))
   expect.assert(rows.some((row) => row.kind === 'add' && row.text.includes('match ===')))
 })

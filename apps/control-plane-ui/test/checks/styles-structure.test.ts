@@ -20,7 +20,7 @@ const expectedLoadOrder = [
 const responsiveFile = 'responsive.css'
 
 function importedStyles(source: string): string[] {
-  return [...source.matchAll(/@import\s+['"]\.\/styles\/([^'"]+)['"];?/g)].map(([, file]) => file)
+  return [...source.matchAll(/@import\s+['"]\.\/styles\/([^'"]+)['"];?/g)].map(([, file]) => file!)
 }
 
 function matchingBrace(source: string, openingBrace: number): number {

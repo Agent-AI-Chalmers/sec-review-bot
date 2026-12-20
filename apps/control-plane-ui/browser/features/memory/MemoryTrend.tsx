@@ -77,11 +77,12 @@ export function MemoryTrend({ overview }: { overview: CatalogOverview }): React.
             ? 'memory-overview-line memory-overview-line-extracted'
             : 'memory-overview-line memory-overview-line-observed'
           // A polyline has no stroke until it has two vertices.
-          return trendPoints.length === 1 ? (
+          const single = trendPoints.length === 1 ? trendPoints[0] : undefined
+          return single ? (
             <circle
               key={field}
               cx={padding.left + plotWidth / 2}
-              cy={plotY(trendPoints[0][field])}
+              cy={plotY(single[field])}
               r={extracted ? 5 : 2.5}
               className={className}
             />

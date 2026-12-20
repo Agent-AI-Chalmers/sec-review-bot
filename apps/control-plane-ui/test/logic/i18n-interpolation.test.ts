@@ -25,8 +25,7 @@ test('multiple numeric parameters render in both languages', () => {
 test('both catalogs have matching keys and interpolation parameters', () => {
   expect(Object.keys(messages.en).sort()).toStrictEqual(Object.keys(messages.zh).sort())
   for (const key of Object.keys(messages.en) as (keyof typeof messages.en)[]) {
-    const parameters = (text: string): string[] =>
-      [...new Set([...text.matchAll(/\{(\w+)\}/g)].map((match) => match[1]))].sort()
+    const parameters = (text: string): string[] => [...new Set(text.match(/\{\w+\}/g) ?? [])].sort()
     expect(parameters(messages.en[key]), key).toStrictEqual(parameters(messages.zh[key]))
   }
 })

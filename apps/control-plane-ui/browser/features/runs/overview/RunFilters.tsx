@@ -84,7 +84,7 @@ export function RunFilters({
   for (const [name, label] of [
     ['from', t('filterFrom')],
     ['to', t('filterTo')]
-  ]) {
+  ] as const) {
     const value = search.get(name)
     if (value) {
       activeFilters.push(`${label}: ${value}`)

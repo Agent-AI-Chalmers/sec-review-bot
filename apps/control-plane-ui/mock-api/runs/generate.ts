@@ -333,6 +333,15 @@ function remoteUrlFor(stepKey: string, index: number): string {
 // Ordered by lifecycle, then repeated with rotating workflows so the list shows
 // a realistic spread rather than one run per state.
 export const SCENARIOS = scenarioData as readonly Scenario[]
+
+function scenarioFor(index: number): Scenario {
+  const scenario = SCENARIOS[index % SCENARIOS.length]
+  if (!scenario) {
+    throw new Error('Run fixtures require at least one scenario')
+  }
+  return scenario
+}
+
 const iso = (milliseconds: number): string => new Date(milliseconds).toISOString()
 
 /**
@@ -749,11 +758,11 @@ function noticesFor(
 export function createRunFixtures(now: number) {
   const BASE_TIME = now - 20 * 60 * 1000
   const runs: FixtureRun[] = Array.from({ length: RUN_COUNT }, (_, index) => {
-    const scenario = SCENARIOS[index % SCENARIOS.length]
+    const scenario = scenarioFor(index)
     // Rotate the workflow offset as scenarios advance, so every (scenario, workflow) pair occurs
     // regardless of how many scenarios there are. A plain `index % len` freezes the pairing when
     // the two lengths share a factor, which silently dropped some combinations from the fixtures.
-    const workflow = WORKFLOWS[(index + Math.floor(index / WORKFLOWS.length)) % WORKFLOWS.length]
+    const workflow = WORKFLOWS[(index + Math.floor(index / WORKFLOWS.length)) % WORKFLOWS.length]!
     const run_id = runId(index)
     const source = sourceFor(index)
     // An active run has necessarily been admitted a short time ago (it is still in flight), so
@@ -888,10 +897,7 @@ export function createRunFixtures(now: number) {
   // parking one of its steps: the axis is derived from its strongest step, so the steps have to
   // exist before the axis can be described.
   const stepsByRun = new Map<string, FixtureStep[]>(
-    runs.map((run, index) => [
-      run.run_id,
-      stepsFor(SCENARIOS[index % SCENARIOS.length], run.workflow, index)
-    ])
+    runs.map((run, index) => [run.run_id, stepsFor(scenarioFor(index), run.workflow, index)])
   )
 
   // One published run shows a step that failed once and succeeded on its retry, so the timeline has
@@ -902,8 +908,8 @@ export function createRunFixtures(now: number) {
     (run) =>
       run.publication.status === 'published' && (stepsByRun.get(run.run_id)?.length ?? 0) >= 2
   )
-  if (retriedRun !== undefined) {
-    const retriedStep = stepsByRun.get(retriedRun.run_id)![1]
+  const retriedStep = retriedRun && stepsByRun.get(retriedRun.run_id)?.[1]
+  if (retriedStep) {
     retriedStep.attempt_count = 2
   }
 
@@ -914,21 +920,13 @@ export function createRunFixtures(now: number) {
   )
     .filter((index) => index >= 0)
     .slice(0, 2)
-  const BLOCKED_RUN_COUNT = 2
-  const blockedIndexes = new Set<number>()
   // Every run parked on any axis, including the execution and publication cases below.
   const parkedIndexes = new Set<number>()
-  for (let position = 0; position < BLOCKED_RUN_COUNT; position += 1) {
-    const scenarioIndex = BLOCKED_SCENARIO_INDEXES[position]
-    if (scenarioIndex === undefined) {
-      break
-    }
-    const index = runs.findIndex((_, runIndex) => runIndex % SCENARIOS.length === scenarioIndex)
-    if (index < 0) {
-      break
-    }
+  for (const index of BLOCKED_SCENARIO_INDEXES) {
     const run = runs[index]
-    blockedIndexes.add(index)
+    if (!run) {
+      break
+    }
     run.preparation.status = 'disconnected'
     // A run in this state has necessarily been claimed at least once, so the phase has a start.
     if (run.preparation.started_at === null) {
@@ -962,7 +960,7 @@ export function createRunFixtures(now: number) {
       run.execution.status === 'succeeded'
   )
   if (executionParkedIndex >= 0) {
-    const run = runs[executionParkedIndex]
+    const run = runs[executionParkedIndex]!
     parkedIndexes.add(executionParkedIndex)
     // Execution is the parked axis; preparation completed normally, so the run got this far.
     run.execution.status = 'disconnected'
@@ -977,7 +975,7 @@ export function createRunFixtures(now: number) {
     run.failure_code = null
     run.notices = noticesFor(
       {
-        ...SCENARIOS[executionParkedIndex % SCENARIOS.length],
+        ...scenarioFor(executionParkedIndex),
         execution_status: 'disconnected',
         execution_attention_notice: 'pending'
       },
@@ -991,7 +989,7 @@ export function createRunFixtures(now: number) {
     (run, index) => !parkedIndexes.has(index) && run.publication.status === 'published'
   )
   if (publicationParkedIndex >= 0) {
-    const run = runs[publicationParkedIndex]
+    const run = runs[publicationParkedIndex]!
     parkedIndexes.add(publicationParkedIndex)
     // The axis follows its strongest step, so a disconnected axis without a disconnected step
     // describes a state the store cannot produce: every step succeeded, so nothing is unsettled
@@ -1011,7 +1009,7 @@ export function createRunFixtures(now: number) {
     run.failure_code = null
     run.notices = noticesFor(
       {
-        ...SCENARIOS[publicationParkedIndex % SCENARIOS.length],
+        ...scenarioFor(publicationParkedIndex),
         publication_status: 'disconnected',
         publication_attention_notice: 'pending'
       },

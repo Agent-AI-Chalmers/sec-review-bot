@@ -19,7 +19,7 @@ export function useTimelineWindow(
   )
   const options = {
     count: messages.length,
-    getItemKey: React.useCallback((index: number) => messageKey(messages[index]), [messages]),
+    getItemKey: React.useCallback((index: number) => messageKey(messages[index]!), [messages]),
     scrollMargin: margin,
     estimateSize: () => 260,
     gap: 12,

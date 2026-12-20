@@ -697,7 +697,7 @@ test('abandoning a contradictory preparation uses the current production reason'
 
 // Configure after importing the plugin: module caching must not freeze scenario time.
 test('each mock server uses one configured clock for runs and memory', async () => {
-  const dates = ['2026-11-12T12:00:00Z', '2027-01-15T09:00:00Z']
+  const dates = ['2026-11-12T12:00:00Z', '2027-01-15T09:00:00Z'] as const
   const createdAt: number[] = []
   try {
     for (const date of dates) {
@@ -734,7 +734,9 @@ test('each mock server uses one configured clock for runs and memory', async () 
         await fixture.close()
       }
     }
-    expect(createdAt[1] - createdAt[0]).toBe(Date.parse(dates[1]) - Date.parse(dates[0]))
+    const [firstCreated, secondCreated] = createdAt
+    expect.assert(firstCreated !== undefined && secondCreated !== undefined)
+    expect(secondCreated - firstCreated).toBe(Date.parse(dates[1]) - Date.parse(dates[0]))
   } finally {
     vi.unstubAllEnvs()
   }

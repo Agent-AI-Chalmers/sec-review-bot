@@ -281,10 +281,8 @@ function linkToolResults(messages: TrajectoryMessageView[]): void {
           return { result, common }
         })
         .sort((a, b) => b.common - a.common)
-      const result =
-        scored.length === 1 || (scored.length > 1 && scored[0].common > scored[1].common)
-          ? scored[0]?.result
-          : undefined
+      const [best, second] = scored
+      const result = best && (!second || best.common > second.common) ? best.result : undefined
       if (result) {
         proposed.set(call, result)
         resultRequests.set(result.id, (resultRequests.get(result.id) ?? 0) + 1)
@@ -340,7 +338,7 @@ function totalRecordedUsage(
   }
   // Keep known usage for interrupted calls only when their response is unambiguous.
   for (const [callId, ids] of responses) {
-    if (!selected.has(callId) && ids.length === 1) {
+    if (!selected.has(callId) && ids.length === 1 && ids[0] !== undefined) {
       selected.set(callId, ids[0])
     }
   }
@@ -379,24 +377,25 @@ export function buildTrajectoryDocument(events: TrajectoryEvent[]): TrajectoryDo
     (event): event is TrajectoryMessageEvent => event.event === 'message'
   )
 
-  const messages = messageEvents.map(projectMessage)
   // Repeated effective instructions are observations, not new instructions.
   // Keep every record, and link only within a known execution branch. Compare
   // raw content so distinct non-text blocks are never merged by text projection.
   const systems = new Map<string, { content: string; id: string }>()
-  for (const [index, message] of messages.entries()) {
-    if (message.role !== 'system' || (message.parentIds?.length ?? 0) < 2) {
-      continue
+  const messages = messageEvents.map((event) => {
+    const message = projectMessage(event)
+    if (message.role !== 'system' || !message.parentIds || message.parentIds.length < 2) {
+      return message
     }
-    const branch = JSON.stringify([message.agent, message.source, message.parentIds!.slice(0, -1)])
-    const content = JSON.stringify(messageEvents[index].message.content)
+    const branch = JSON.stringify([message.agent, message.source, message.parentIds.slice(0, -1)])
+    const content = JSON.stringify(event.message.content)
     const previous = systems.get(branch)
     if (previous?.content === content) {
       message.repeatedSystemId = previous.id
     } else {
       systems.set(branch, { content, id: message.id })
     }
-  }
+    return message
+  })
   linkToolResults(messages)
   return { messages, totalUsage: totalRecordedUsage(events, messages) }
 }

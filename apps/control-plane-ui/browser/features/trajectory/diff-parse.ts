@@ -41,6 +41,11 @@ export interface DiffFile {
 
 const HUNK_HEADER = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/
 
+function headerPath(line: string): string {
+  const tab = line.indexOf('\t', 4)
+  return line.slice(4, tab < 0 ? undefined : tab).trim()
+}
+
 function stripPrefix(path: string) {
   return path.replace(/^[ab]\//, '')
 }
@@ -202,7 +207,7 @@ export function parsePatch(text: string): ParsedPatch {
         invalid = true
         break
       }
-      const path = line.slice(4).split('\t')[0].trim()
+      const path = headerPath(line)
       if (path === '/dev/null') {
         // A deletion keeps the old-side path; otherwise it has no name.
         if (pendingOldPath) {
@@ -227,7 +232,7 @@ export function parsePatch(text: string): ParsedPatch {
         invalid = true
         break
       }
-      const path = line.slice(4).split('\t')[0].trim()
+      const path = headerPath(line)
       pendingOldPath = path === '/dev/null' ? undefined : path
       pendingOldIsNull = path === '/dev/null'
       awaitingNewHeader = true

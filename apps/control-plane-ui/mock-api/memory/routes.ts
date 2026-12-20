@@ -275,6 +275,9 @@ export function createMemoryHandler(
       }
     } else {
       const sample = historySamples[sampleIndex++]
+      if (!sample) {
+        throw new Error(`Missing memory history sample for version ${version}`)
+      }
       const extractionId = `fixture-history-${sampleIndex}`
       consumedVersionByObservation.set(`observation-${extractionId}-1`, version)
       extractionRecords.push({
@@ -320,17 +323,16 @@ export function createMemoryHandler(
       source
     })
   }
-  for (; sampleIndex < historySamples.length; sampleIndex += 1) {
-    const sample = historySamples[sampleIndex]
+  for (const [index, sample] of historySamples.entries().drop(sampleIndex)) {
     extractionRecords.push({
-      extraction_id: `fixture-history-${sampleIndex + 1}`,
+      extraction_id: `fixture-history-${index + 1}`,
       source_workflow: 'repository-review',
       source_run_id: sourceRuns['repository-review'].runId,
-      source_unit_id: `case-${sampleIndex + 1}`,
+      source_unit_id: `case-${index + 1}`,
       execution_archive_digest: sourceRuns['repository-review'].archiveDigest,
       trajectory_reference: trajectoryReference,
       observations: [{ observation_id: 'extraction-1', body_markdown: sample.body }],
-      created_at: new Date(BASE_TIME - (historySamples.length - sampleIndex) * 60_000).toISOString()
+      created_at: new Date(BASE_TIME - (historySamples.length - index) * 60_000).toISOString()
     })
   }
   // The operator restored the predecessor after inspecting the latest reorganization.

@@ -550,7 +550,7 @@ test('memory artifact routes select the declared source for downloads and conten
   for (const [path, content] of [
     ['/versions/2/trajectory/content', 'Maintenance trajectory'],
     ['/extractions/extract-1/trajectory/content', 'Extraction trajectory']
-  ]) {
+  ] as const) {
     const response = await fixture.get(path)
     expect(response.status).toBe(200)
     expect(await response.json()).toStrictEqual({
@@ -588,7 +588,7 @@ test('invalid artifact identities and extraction tree requests never reach Catal
     '/versions/01/content',
     '/versions/abc/trajectory',
     '/extractions/invalid%2Fid/trajectory'
-  ]) {
+  ] as const) {
     const response = await fixture.get(path)
     expect(response.status, path).toBe(404)
     expect(await response.json()).toStrictEqual({
@@ -651,5 +651,5 @@ test('reorganization trajectories support verified download and content preview'
   const content = (await preview.json()) as {
     events: { message: { content: string } }[]
   }
-  expect(content.events[0].message.content).toBe('Maintenance trajectory')
+  expect(content.events[0]?.message.content).toBe('Maintenance trajectory')
 })

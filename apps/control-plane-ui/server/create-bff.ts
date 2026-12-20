@@ -39,9 +39,9 @@ export function createControlPlaneUiBffServer({
   reviewRunsUrl: string
   reviewRunsToken: string
   accessToken: string
-  memoryCatalogUrl?: string
-  memoryCatalogOperatorToken?: string
-  artifactStore?: ArtifactStore
+  memoryCatalogUrl?: string | undefined
+  memoryCatalogOperatorToken?: string | undefined
+  artifactStore?: ArtifactStore | undefined
   artifactDownloadIdleTimeoutMs?: number
   reviewRunsRequestTimeoutMs?: number
   memoryCatalogRequestTimeoutMs?: number

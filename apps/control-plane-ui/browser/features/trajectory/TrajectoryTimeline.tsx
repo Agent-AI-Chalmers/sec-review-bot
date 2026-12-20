@@ -150,7 +150,7 @@ export function TrajectoryTimeline({
                     transform: `translateY(${row.start - list.options.scrollMargin}px)`
                   }}
                 >
-                  {renderMessage(filtered[row.index])}
+                  {renderMessage(filtered[row.index]!)}
                 </div>
               ))}
             </div>

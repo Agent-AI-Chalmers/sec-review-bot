@@ -1,8 +1,17 @@
 {
-  // Let type-aware lint discover this project without changing the package build entrypoints.
-  "extends": "../tsconfig.server.json",
   "compilerOptions": {
-    "noEmit": true
+    "target": "ES2025",
+    "lib": ["ES2025"],
+    "module": "NodeNext",
+    "strict": true,
+    "noUncheckedIndexedAccess": true,
+    "exactOptionalPropertyTypes": true,
+    "outDir": "../dist-server",
+    "rootDir": "..",
+    "skipLibCheck": true,
+    "types": ["node"],
+    "noImplicitOverride": true,
+    "isolatedModules": true
   },
-  "include": ["./**/*.ts"]
+  "include": ["./**/*.ts", "../test/server/**/*.ts"]
 }

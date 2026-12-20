@@ -123,7 +123,7 @@ function phaseSections(
     )
   ].map(([key, phaseGroups]) => ({
     key,
-    label: phaseLabel(phaseGroups[0], t),
+    label: phaseLabel(phaseGroups[0]!, t),
     groups: phaseGroups
   }))
 }
@@ -189,7 +189,7 @@ function summarizeAgents(
   }
   return {
     groups: [...grouped.values()].map((agentGroups) => {
-      const first = agentGroups[0]
+      const first = agentGroups[0]!
       return {
         ...first,
         case_id: null,
@@ -215,13 +215,12 @@ function summarizeAgents(
   }
 }
 
-function isOnlyInitialReview(sections: UsageSection[]) {
-  return (
-    sections.length === 1 &&
-    sections[0]?.groups.every(
-      (group) => group.agent_phase === 'initial' && group.batch_index === null
-    ) === true
-  )
+function soleInitialReview(sections: UsageSection[]): UsageSection | undefined {
+  const [section] = sections
+  return sections.length === 1 &&
+    section?.groups.every((group) => group.agent_phase === 'initial' && group.batch_index === null)
+    ? section
+    : undefined
 }
 
 function SummaryMetrics({
@@ -519,7 +518,7 @@ function RepositoryBreakdown({
             >
               {[...caseGroups].map(([caseId, caseUsageGroups]) => {
                 const sections = phaseSections(caseUsageGroups, t)
-                const onlyInitialReview = isOnlyInitialReview(sections)
+                const onlyInitialReview = soleInitialReview(sections)
                 return (
                   <Accordion.Item key={caseId} value={caseId} className="statistics-unit">
                     <Accordion.Control className="statistics-unit-control">
@@ -535,7 +534,7 @@ function RepositoryBreakdown({
                         {onlyInitialReview ? (
                           <StatisticsTable
                             section={{
-                              ...sections[0],
+                              ...onlyInitialReview,
                               key: `case:${caseId}:initial`,
                               label: ''
                             }}
@@ -604,8 +603,8 @@ function PhaseBreakdown({
   openStages: string[]
   onStagesChange: (value: string[]) => void
 }): React.JSX.Element {
-  if (isOnlyInitialReview(sections)) {
-    const section = sections[0]
+  const section = soleInitialReview(sections)
+  if (section) {
     return (
       <StatisticsTable
         section={{ ...section, label: '' }}

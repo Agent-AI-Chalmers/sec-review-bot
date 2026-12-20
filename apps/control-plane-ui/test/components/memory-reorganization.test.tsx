@@ -172,6 +172,7 @@ test.each(['list', 'graph'])(
     const links = await screen.findAllByRole('button', {
       name: 'View observation'
     })
+    expect.assert(links[1])
     await userEvent.click(links[1])
     expect(onRevealObservation).toHaveBeenCalledWith(3, 'extraction-2')
   }

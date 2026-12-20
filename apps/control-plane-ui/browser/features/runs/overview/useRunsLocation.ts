@@ -69,8 +69,12 @@ export function runsRequestQuery(query: string): string {
     return query
   }
   params.delete('range')
+  const duration = RANGE_MINUTES[range]
+  if (typeof duration !== 'number') {
+    throw new RangeError('Unknown run range')
+  }
   const minute = Math.floor(Date.now() / 60_000)
-  params.set('from', new Date((minute - RANGE_MINUTES[range]) * 60_000).toISOString())
+  params.set('from', new Date((minute - duration) * 60_000).toISOString())
   return params.toString()
 }
 

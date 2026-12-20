@@ -118,8 +118,8 @@ export function createMemoryArtifactRoutes({
   artifactStore,
   artifactDownloadIdleTimeoutMs
 }: {
-  catalog?: MemoryCatalogClient
-  artifactStore?: ArtifactStore
+  catalog: MemoryCatalogClient | undefined
+  artifactStore: ArtifactStore | undefined
   artifactDownloadIdleTimeoutMs: number
 }): MemoryArtifactRoutes {
   const handle = async (request: IncomingMessage, response: ServerResponse): Promise<boolean> => {
@@ -130,7 +130,7 @@ export function createMemoryArtifactRoutes({
       /^\/api\/memory\/(versions|extractions)\/([^/?]+)\/(artifact|trajectory|content|trajectory\/content)$/.exec(
         request.url ?? ''
       )
-    if (match === null) {
+    if (!match?.[1] || !match[2] || !match[3]) {
       return false
     }
     if (catalog === undefined || artifactStore === undefined) {

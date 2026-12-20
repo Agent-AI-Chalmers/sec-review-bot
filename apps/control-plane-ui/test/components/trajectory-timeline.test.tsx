@@ -683,7 +683,9 @@ test('usage details expose totals and token subsets', async () => {
   ]
   renderComponent(<TrajectoryTimeline events={usageEvents} />)
 
-  await user.click(screen.getAllByRole('button', { name: 'Usage details' })[0])
+  const [usage] = screen.getAllByRole('button', { name: 'Usage details' })
+  expect.assert(usage)
+  await user.click(usage)
 
   const details = await waitFor(() => {
     const element = document.querySelector<HTMLElement>('.trajectory-usage-details')
@@ -855,15 +857,17 @@ test.each(['light', 'dark'] as const)(
       '.trajectory-tool-call[data-result-status="error"]'
     )
     expect(calls).toHaveLength(5)
-    const badge = calls[0].querySelector<HTMLElement>('.mantine-Badge-root')!
+    const badge = calls[0]?.querySelector<HTMLElement>('.mantine-Badge-root')
+    expect.assert(badge)
     const badgeStyle = (element: Element) => ({
       background: getComputedStyle(element).backgroundColor,
       foreground: getComputedStyle(element).color,
       variant: element.getAttribute('data-variant')
     })
     const isRed = (color: string) => {
-      const channels = (color.match(/[\d.]+/g) ?? []).map(Number)
-      return channels[0] > channels[1] && channels[0] > channels[2]
+      const [red, green, blue] = (color.match(/[\d.]+/g) ?? []).map(Number)
+      expect.assert(red !== undefined && green !== undefined && blue !== undefined)
+      return red > green && red > blue
     }
     await waitFor(() => {
       const expected = badgeStyle(badge)

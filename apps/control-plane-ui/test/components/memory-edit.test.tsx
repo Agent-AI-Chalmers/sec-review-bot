@@ -108,10 +108,10 @@ test.each([
       expected_active_version: baseVersion,
       files: { 'MEMORY.md': 'First edit' }
     })
-    const first = vi.mocked(apiPost).mock.calls[0][1]
+    const first = vi.mocked(apiPost).mock.lastCall?.[1]
     await userEvent.click(commit)
     await waitFor(() => expect(apiPost).toHaveBeenCalledTimes(2))
-    expect(vi.mocked(apiPost).mock.calls[1][1]).toEqual(first)
+    expect(apiPost).toHaveBeenLastCalledWith('/memory/edit', first)
     await waitFor(() => expect(commit).toBeEnabled())
     await userEvent.fill(content, 'Changed edit')
     await userEvent.click(commit)
@@ -121,7 +121,8 @@ test.each([
       expected_active_version: baseVersion,
       files: { 'MEMORY.md': 'Changed edit' }
     })
-    expect(vi.mocked(apiPost).mock.calls[2][1]).not.toEqual(
+    expect(apiPost).not.toHaveBeenLastCalledWith(
+      '/memory/edit',
       expect.objectContaining({
         operation_id: (first as { operation_id: string }).operation_id
       })
@@ -148,7 +149,8 @@ test.each([
       expected_active_version: 3,
       files: { 'MEMORY.md': 'First edit' }
     })
-    expect(vi.mocked(apiPost).mock.calls[3][1]).not.toEqual(
+    expect(apiPost).not.toHaveBeenLastCalledWith(
+      '/memory/edit',
       expect.objectContaining({
         operation_id: (first as { operation_id: string }).operation_id
       })

@@ -20,6 +20,7 @@ for (const language of ['en', 'zh'] as const) {
       description: language === 'en' ? 'Full lifecycle explanation.' : '完整生命周期说明。'
     }
     machine.details.pending = detail
+    expect.assert(runs[0])
 
     renderComponent(
       <StateMachineDiagram

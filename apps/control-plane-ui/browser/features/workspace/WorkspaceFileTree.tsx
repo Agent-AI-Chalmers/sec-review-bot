@@ -85,6 +85,7 @@ function FileTreeItem({
       </div>
     )
   }
+  const marker = fileMarkers[node.path]
   return (
     <UnstyledButton
       className="file-workspace-node file-workspace-file"
@@ -100,14 +101,9 @@ function FileTreeItem({
         <IconFile size={ICON_SIZE.md} />
       )}
       <span>{node.name}</span>
-      {fileMarkers[node.path] && (
-        <Badge
-          size="xs"
-          variant="light"
-          color={fileMarkers[node.path]?.color}
-          className="file-workspace-marker"
-        >
-          {fileMarkers[node.path]?.label}
+      {marker && (
+        <Badge size="xs" variant="light" color={marker.color} className="file-workspace-marker">
+          {marker.label}
         </Badge>
       )}
     </UnstyledButton>
