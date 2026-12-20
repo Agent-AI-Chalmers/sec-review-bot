@@ -11,13 +11,12 @@
     "format:check": "oxfmt --check .",
     "lint": "oxlint . --deny-warnings",
     "lint:fix": "oxlint . --fix --deny-warnings",
-    "lint:contract": "spectral lint ../v1/openapi.yaml --ruleset ../../.spectral.yaml",
+    "lint:contract": "lint-openapi ../v1/openapi.yaml",
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "test": "vitest run"
   },
   "dependencies": {
     "@sec-review-bot/contract-codegen": "workspace:*",
-    "@stoplight/spectral-cli": "^6.17.1",
     "yaml": "^2.9.1"
   },
   "devDependencies": {
