@@ -333,7 +333,7 @@ export async function createApp(options: {
   app.setErrorHandler((error, _request, reply) => {
     const statusCode = errorStatusCode(error)
     const code =
-      statusCode === 400
+      statusCode === 400 || statusCode === 413
         ? 'INVALID_BODY'
         : statusCode === 401
           ? 'UNAUTHORIZED'

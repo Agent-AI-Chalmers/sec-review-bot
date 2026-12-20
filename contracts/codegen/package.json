@@ -3,6 +3,9 @@
   "version": "0.0.1",
   "private": true,
   "license": "Apache-2.0",
+  "bin": {
+    "lint-openapi": "./src/lint-openapi-cli.ts"
+  },
   "type": "module",
   "exports": {
     ".": {
@@ -22,6 +25,9 @@
   "dependencies": {
     "@kubb/core": "5.42.0",
     "@kubb/plugin-ts": "6.0.14",
+    "@stoplight/spectral-core": "1.24.1",
+    "@stoplight/spectral-parsers": "1.0.5",
+    "@stoplight/spectral-rulesets": "1.23.1",
     "kubb": "5.42.0",
     "oxfmt": "catalog:",
     "yaml": "2.9.1"

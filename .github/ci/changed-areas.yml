@@ -188,7 +188,6 @@ documentation:
   # Root formatting inputs outside workspace packages, plus checkers and setup.
   - '.github/**'
   - '.sec-review/**'
-  - 'contracts/spectral-functions/**'
   - 'ops/**'
   - 'scripts/**'
   - 'compose.yaml'
