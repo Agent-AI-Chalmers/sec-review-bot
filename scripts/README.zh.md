@@ -32,7 +32,7 @@ python -m scripts.checks.markdown_wrapping
 python -m scripts.checks.translated_doc_headings
 ```
 
-Markdown 格式由 markdownlint 检查，配置在仓库根目录的 `.markdownlint-cli2.jsonc`。在仓库根目录运行 `pnpm run lint:md`。
+Markdown 格式由 rumdl 检查，配置在仓库根目录的 `.rumdl.toml`。在仓库根目录运行 `pnpm run lint:md`。
 
 工作区包以外的仓库级文件由根目录的 `.oxfmtrc.json` 格式化。在仓库根目录运行 `pnpm run format:root:check`。
 

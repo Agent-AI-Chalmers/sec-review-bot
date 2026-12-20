@@ -13,8 +13,8 @@
     "contracts:check": "pnpm --filter \"./contracts/**\" --if-present run check",
     "contracts:generate": "pnpm --filter \"./contracts/**\" --if-present run generate",
     "format": "pnpm -r --if-present run format",
-    "lint:md": "git ls-files -z \"*.md\" | xargs -0 markdownlint-cli2",
-    "lint:md:fix": "git ls-files -z \"*.md\" | xargs -0 markdownlint-cli2 --fix",
+    "lint:md": "git ls-files -z \"*.md\" | xargs -0 rumdl check",
+    "lint:md:fix": "git ls-files -z \"*.md\" | xargs -0 rumdl check --fix",
     "format:root": "git ls-files -z | xargs -0 oxfmt --write --no-error-on-unmatched-pattern",
     "format:root:check": "git ls-files -z | xargs -0 oxfmt --check --no-error-on-unmatched-pattern",
     "lint:zh": "git ls-files -z \"*.zh.md\" | xargs -0 autocorrect --lint",
@@ -24,10 +24,10 @@
   "devDependencies": {
     "autocorrect-node": "2.14.0",
     "lefthook": "2.3.3",
-    "markdownlint-cli2": "0.25.0",
     "oxc-parser": "0.163.0",
     "oxc-resolver": "11.25.0",
-    "oxfmt": "catalog:"
+    "oxfmt": "catalog:",
+    "rumdl": "0.4.1"
   },
   "engines": {
     "node": ">=26.15.1 <27"

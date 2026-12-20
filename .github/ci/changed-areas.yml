@@ -198,7 +198,7 @@ documentation:
   - 'pnpm-lock.yaml'
   - '.editorconfig'
   - '.gitignore'
-  - '.markdownlint-cli2.jsonc'
+  - '.rumdl.toml'
   - '.oxfmtrc.json'
   - '.autocorrectrc'
   - 'lefthook.yml'
