@@ -8,7 +8,7 @@
     "dev:mock": "CONTROL_PLANE_UI_MOCK_API=1 vite",
     "build": "rm -rf dist-server && vite build && tsc -p tsconfig.server.build.json",
     "server": "node dist-server/server/main.js",
-    "typecheck": "tsc --noEmit && pnpm run test:types",
+    "typecheck": "tsc --noEmit && tsc --noEmit -p server && pnpm run test:types",
     "test": "vitest run --project logic --project components",
     "test:logic": "vitest run --project logic",
     "test:component": "vitest run --project components",

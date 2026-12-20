@@ -100,14 +100,14 @@ class ErrorBoundary extends React.Component<
   },
   { error?: unknown }
 > {
-  state: { error?: unknown } = {}
+  override state: { error?: unknown } = {}
   static getDerivedStateFromError(error: unknown): { error: unknown } {
     return { error }
   }
-  componentDidMount(): void {
+  override componentDidMount(): void {
     this.report()
   }
-  componentDidUpdate(): void {
+  override componentDidUpdate(): void {
     this.report()
   }
   report(): void {
@@ -115,7 +115,7 @@ class ErrorBoundary extends React.Component<
       this.state.error instanceof ApiError && this.state.error.status === 401
     )
   }
-  render(): React.ReactNode {
+  override render(): React.ReactNode {
     if (this.state.error instanceof ApiError && this.state.error.status === 401) {
       return <Login />
     }

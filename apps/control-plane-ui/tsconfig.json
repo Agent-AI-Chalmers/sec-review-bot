@@ -8,16 +8,16 @@
     "jsx": "react-jsx",
     "noEmit": true,
     "skipLibCheck": true,
-    "exactOptionalPropertyTypes": true
+    "exactOptionalPropertyTypes": true,
+    "noImplicitOverride": true,
+    "isolatedModules": true
   },
   "include": [
     "browser",
     "shared",
     "scripts",
     "mock-api",
-    "test/components",
-    "test/e2e",
-    "test/browser-flows",
+    "test",
     "playwright.config.ts",
     "vite.config.ts",
     "vitest.config.ts"
