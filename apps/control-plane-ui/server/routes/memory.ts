@@ -58,8 +58,8 @@ export function createMemoryRoutes({
   artifactStore,
   artifactDownloadIdleTimeoutMs
 }: {
-  catalog?: MemoryCatalogClient
-  artifactStore?: ArtifactStore
+  catalog: MemoryCatalogClient | undefined
+  artifactStore: ArtifactStore | undefined
   artifactDownloadIdleTimeoutMs: number
 }): MemoryRoutes {
   const writes = createMemoryWriteRoutes({ catalog, artifactStore })

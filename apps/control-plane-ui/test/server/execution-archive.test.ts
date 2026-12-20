@@ -36,7 +36,7 @@ async function bundle(
       const header = {
         name: item.name,
         type: item.type ?? 'file',
-        linkname: item.linkname,
+        ...(item.linkname === undefined ? {} : { linkname: item.linkname }),
         size: body?.length ?? 0,
         mtime: new Date(0),
         uid: 0,

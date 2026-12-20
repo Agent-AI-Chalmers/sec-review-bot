@@ -36,7 +36,7 @@ export function createRunArtifactRoutes({
   artifactDownloadIdleTimeoutMs
 }: {
   reviewRuns: ReviewRunsClient
-  artifactStore?: ArtifactStore
+  artifactStore: ArtifactStore | undefined
   artifactDownloadIdleTimeoutMs: number
 }): RunArtifactRoutes {
   const preview = async (response: ServerResponse, runId: string): Promise<void> => {

@@ -151,8 +151,8 @@ export function createMemoryWriteRoutes({
   catalog,
   artifactStore
 }: {
-  catalog?: MemoryCatalogClient
-  artifactStore?: ArtifactStore
+  catalog: MemoryCatalogClient | undefined
+  artifactStore: ArtifactStore | undefined
 }): MemoryWriteRoutes {
   const writeMemory = async (
     request: IncomingMessage,

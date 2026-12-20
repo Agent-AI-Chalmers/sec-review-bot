@@ -118,8 +118,8 @@ export function createMemoryArtifactRoutes({
   artifactStore,
   artifactDownloadIdleTimeoutMs
 }: {
-  catalog?: MemoryCatalogClient
-  artifactStore?: ArtifactStore
+  catalog: MemoryCatalogClient | undefined
+  artifactStore: ArtifactStore | undefined
   artifactDownloadIdleTimeoutMs: number
 }): MemoryArtifactRoutes {
   const handle = async (request: IncomingMessage, response: ServerResponse): Promise<boolean> => {
