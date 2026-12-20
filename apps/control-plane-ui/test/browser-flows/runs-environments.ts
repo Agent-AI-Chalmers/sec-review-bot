@@ -6,10 +6,13 @@ async function readContrast(page: Page) {
   return page.evaluate(() => {
     const parseColour = (value: string) => {
       const match = value.match(/rgba?\(([^)]+)\)/)
-      if (match === null) {
+      if (!match?.[1]) {
         return null
       }
       const [r, g, b, a = 1] = match[1].split(',').map((part) => Number.parseFloat(part))
+      if (r === undefined || g === undefined || b === undefined) {
+        return null
+      }
       return { r, g, b, a }
     }
     const luminance = ({ r, g, b }: { r: number; g: number; b: number }) => {

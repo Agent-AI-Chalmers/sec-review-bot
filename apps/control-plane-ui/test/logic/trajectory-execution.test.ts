@@ -188,6 +188,7 @@ for (const provenance of ['ancestry', 'agent', 'both'] as const) {
       }
     ])
     const left = document.messages[0]
+    expect.assert(left)
     expect(left.toolCalls[0]?.resultMessageId).toBe(undefined)
     expect(left.toolCalls[0]?.diff).toBe(undefined)
     expect(left.searchable).not.toMatch(/sibling-only-diff/)

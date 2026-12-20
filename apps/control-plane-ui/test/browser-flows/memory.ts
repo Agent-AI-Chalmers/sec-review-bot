@@ -366,14 +366,14 @@ export async function runMemoryOverviewFlow({
     options?: { timeoutMs?: number; intervalMs?: number }
   ) => Promise<void>
 }) {
-  const memoryEndpoints = [
-    '/api/memory/tree/automation',
-    '/api/memory/tree',
-    '/api/memory/versions',
-    '/api/memory/observations',
-    '/api/memory/overview'
-  ]
-  const memoryRequestCounts = Object.fromEntries(memoryEndpoints.map((endpoint) => [endpoint, 0]))
+  const memoryRequestCounts = {
+    '/api/memory/tree/automation': 0,
+    '/api/memory/tree': 0,
+    '/api/memory/versions': 0,
+    '/api/memory/observations': 0,
+    '/api/memory/overview': 0
+  }
+  const memoryEndpoints = Object.keys(memoryRequestCounts) as (keyof typeof memoryRequestCounts)[]
   const countMemoryRequest = (request: import('@playwright/test').Request) => {
     const pathname = new URL(request.url()).pathname
     const endpoint = memoryEndpoints.find(
@@ -557,13 +557,15 @@ export async function runMemoryVersionFlow({
         }
       })
     )
+    const first = currentActionLayout[0]
     assert.ok(
-      currentActionLayout.length >= 2 &&
+      first &&
+        currentActionLayout.length >= 2 &&
         currentActionLayout.every(
           (layout) =>
-            Math.abs(layout.left - currentActionLayout[0].left) < 2 &&
-            layout.width === currentActionLayout[0].width &&
-            Math.abs((layout.iconOffset ?? 0) - (currentActionLayout[0].iconOffset ?? 0)) < 2
+            Math.abs(layout.left - first.left) < 2 &&
+            layout.width === first.width &&
+            Math.abs((layout.iconOffset ?? 0) - (first.iconOffset ?? 0)) < 2
         ),
       `${name} set-current and already-current actions must keep the same geometry: ${JSON.stringify(currentActionLayout)}`
     )

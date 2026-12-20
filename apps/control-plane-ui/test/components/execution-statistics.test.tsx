@@ -52,8 +52,10 @@ test.each([
   'missing IDs do not remove %s calls from expanded totals',
   async (agent, stage, id, other) => {
     const user = userEvent.setup()
+    const base = (observedRun as Run).execution_statistics?.groups[0]
+    expect.assert(base)
     const group = {
-      ...(observedRun as Run).execution_statistics!.groups[0],
+      ...base,
       agent_name: agent,
       agent_phase: null,
       token_usage: {
@@ -85,7 +87,8 @@ test.each([
 
 test('distinct provider and model pairs expand independently even when names contain colons', async () => {
   const user = userEvent.setup()
-  const group = (observedRun as Run).execution_statistics!.groups[0]
+  const group = (observedRun as Run).execution_statistics?.groups[0]
+  expect.assert(group)
   const groups = [
     { ...group, provider: 'local', model: 'team:model' },
     { ...group, provider: 'local:team', model: 'model' }
@@ -98,7 +101,7 @@ test('distinct provider and model pairs expand independently even when names con
   await user.click(within(drawer).getByRole('button', { name: /Scan stage/ }))
   const rows = await within(drawer).findAllByRole('row', { name: /repository-triager/ })
   expect(rows).toHaveLength(2)
-  await user.click(rows[0])
+  await user.click(rows[0]!)
   expect(rows[0]).toHaveAttribute('aria-expanded', 'true')
   expect(rows[1]).toHaveAttribute('aria-expanded', 'false')
 })

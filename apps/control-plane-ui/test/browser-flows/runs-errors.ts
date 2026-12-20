@@ -22,7 +22,11 @@ export async function runFixtureAdminFlow({
   const parkedRunId = await page.evaluate(async () => {
     const response = await fetch('/api/runs/parked')
     const body = (await response.json()) as { blocks: { run_id: string }[] }
-    return body.blocks[0].run_id
+    const [block] = body.blocks
+    if (!block) {
+      throw new Error('Expected a parked run')
+    }
+    return block.run_id
   })
   await page
     .getByTestId('parked-runs')

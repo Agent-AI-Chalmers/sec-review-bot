@@ -9,7 +9,10 @@ test('preview fixtures keep sessions isolated while sharing the build @desktop-o
   const occupied = Number(new URL(fixtureRuntime.baseURL).port || 80)
   const other = await startFixturePreview(occupied < 65535 ? occupied : undefined)
   try {
-    const otherURL = other.resolvedUrls!.local[0]
+    const otherURL = other.resolvedUrls?.local[0]
+    if (!otherURL) {
+      throw new Error('Preview server did not publish a local URL')
+    }
     expect(new URL(otherURL).origin).not.toBe(fixtureRuntime.baseURL)
     expect((await request.get('/api/runs?limit=20')).status()).toBe(200)
     expect((await request.delete('/api/session')).status()).toBe(204)

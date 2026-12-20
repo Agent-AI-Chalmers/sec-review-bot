@@ -45,6 +45,7 @@ export async function runRunsTimelineFlow({
 
   const timestamp = /\d{1,2}\/\d{1,2}\/\d{4}, \d{2}:\d{2}:\d{2}/
   const [created, preparation, execution, publication] = steps
+  assert.ok(created && preparation && execution && publication)
   assert.match(created.body, timestamp, `${name} Created must show a timestamp`)
   assert.match(preparation.body, timestamp, `${name} Preparation must show a timestamp`)
   assert.match(execution.body, timestamp, `${name} Execution must show a timestamp`)
@@ -68,12 +69,12 @@ export async function runRunsTimelineFlow({
     .map((step) => timestamp.exec(step.body)?.[0])
     .filter((text) => text !== undefined)
     .map((text) => Date.parse(text))
-  for (let index = 1; index < instants.length; index += 1) {
-    assert.ok(
-      instants[index] >= instants[index - 1],
-      `${name} timeline timestamps must not go backwards`
-    )
-  }
+  assert.ok(instants.every(Number.isFinite))
+  assert.deepStrictEqual(
+    instants,
+    instants.toSorted((a, b) => a - b),
+    `${name} timeline timestamps must not go backwards`
+  )
   assert.strictEqual(
     await page.locator('.run-progress-timeline .status-text').count(),
     0,
@@ -118,7 +119,7 @@ export async function runRunsTimelineFlow({
   )
   assert.strictEqual(ruledOut.length, 4, `${name} ruled-out timeline changed`)
   assert.doesNotMatch(
-    ruledOut[3],
+    ruledOut[3]!,
     timestamp,
     `${name} a ruled-out publication must show no timestamp`
   )

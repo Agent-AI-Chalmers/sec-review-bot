@@ -33,5 +33,5 @@ test('a catalog with one month of history shows both trend values', () => {
   for (const shape of series) {
     expect(shape.getTotalLength()).toBeGreaterThan(0)
   }
-  expect(series[0].getBBox().y).toBeLessThan(series[1].getBBox().y)
+  expect(series.item(0).getBBox().y).toBeLessThan(series.item(1).getBBox().y)
 })

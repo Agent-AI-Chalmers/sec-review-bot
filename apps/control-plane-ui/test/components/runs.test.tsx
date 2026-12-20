@@ -47,6 +47,7 @@ test('last activity ages while the displayed rows stay unchanged', () => {
     const now = Date.parse('2026-11-12T12:00:00Z')
     vi.setSystemTime(now)
     const run = createRunFixtures(now).runs[0]
+    expect.assert(run)
     const row = {
       ...run,
       source_platform: 'github' as const,

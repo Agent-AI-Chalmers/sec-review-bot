@@ -47,7 +47,7 @@ function linkedFile(
   // Literal query/fragment delimiters end the path. Encoded ones are filename characters.
   let path: string
   try {
-    path = decodeURIComponent(href.split(/[?#]/, 1)[0])
+    path = decodeURIComponent(href.split(/[?#]/, 1)[0]!)
   } catch {
     return undefined
   }

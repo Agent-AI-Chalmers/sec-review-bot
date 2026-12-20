@@ -159,8 +159,10 @@ test('missing call IDs do not attach results to a synthetic position', () => {
       message: { id: 'other', role: 'tool', tool_call_id: 'tool-call-1', content: 'Done' }
     }
   ])
-  expect(document.messages[0].toolCalls[0].resultMessageId).toBeUndefined()
-  expect(document.messages[1].requestAnchorId).toBeUndefined()
+  const [request, response] = document.messages
+  expect.assert(request?.toolCalls[0] && response)
+  expect(request.toolCalls[0].resultMessageId).toBeUndefined()
+  expect(response.requestAnchorId).toBeUndefined()
 })
 
 test('tool use blocks remain readable and searchable unless the call is rendered separately', () => {
@@ -180,6 +182,7 @@ test('tool use blocks remain readable and searchable unless the call is rendered
       }
     }
   ]).messages
+  expect.assert(messages[0])
   expect(messages[0].content).not.toContain('first')
   expect(messages[0].content).toContain('second')
   expect(messages[0].searchable).toContain('third')
@@ -212,6 +215,7 @@ test('Responses function calls render once, while unmatched blocks remain inspec
       }
     }
   ])
+  expect.assert(document.messages[0]?.toolCalls[0])
   expect(document.messages[0].content).not.toMatch(/ls-1/)
   expect(document.messages[0].content).toMatch(/unmatched/)
   expect(document.messages[0].toolCalls[0].args).toStrictEqual({
@@ -226,8 +230,9 @@ test('failed analysis fixture preserves empty arguments, errors and repeated pro
   const document = buildTrajectoryDocument(events)
   const systems = document.messages.filter((message) => message.role === 'system')
   expect(systems).toHaveLength(5)
-  expect(systems[0].repeatedSystemId).toBe(undefined)
-  expect.assert(systems.slice(1).every((message) => message.repeatedSystemId === systems[0].id))
+  const firstSystem = systems[0]!
+  expect(firstSystem.repeatedSystemId).toBe(undefined)
+  expect.assert(systems.slice(1).every((message) => message.repeatedSystemId === firstSystem.id))
   const response = document.messages.find((message) => message.seq === 10)!
   expect(response.content).toBe('')
   expect(response.toolCalls).toHaveLength(5)
@@ -237,6 +242,7 @@ test('failed analysis fixture preserves empty arguments, errors and repeated pro
     expect.assert(call.resultMessageId)
   }
   const final = document.messages.find((message) => message.seq === 29)!
+  expect.assert(final.toolCalls[0])
   expect(final.toolCalls[0].args).toStrictEqual({
     path: '/workspace/project/src'
   })
