@@ -161,6 +161,28 @@ test('the contract authenticates and validates extraction registration', async (
   await app.close()
 })
 
+test('oversized request bodies return a client error code instead of INTERNAL_ERROR', async () => {
+  const app = await createApp({
+    store: storeWithVersionFailure(new Error('handler must not run')),
+    ...auth
+  })
+  try {
+    const response = await app.inject({
+      method: 'POST',
+      url: '/v1/extractions',
+      headers: { ...workerHeaders, 'content-type': 'application/json' },
+      payload: JSON.stringify({ padding: 'x'.repeat(1024 * 1024 + 1) })
+    })
+    expect(response.statusCode).toBe(413)
+    expect(response.json()).toStrictEqual({
+      error: 'Request body is too large',
+      code: 'INVALID_BODY'
+    })
+  } finally {
+    await app.close()
+  }
+})
+
 test('worker and operator credentials are restricted to their write roles', async () => {
   const store = storeWithVersionFailure(new Error('not used'))
   const app = await createApp({ store, ...auth })
