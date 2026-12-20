@@ -6,9 +6,9 @@ pre-commit:
     oxfmt:
       glob: '*.{md,yml,yaml,json,jsonc,mjs,cjs,js,jsx,mts,cts,ts,tsx,css,toml}'
       run: pnpm exec oxfmt --check --no-error-on-unmatched-pattern -- {staged_files}
-    markdownlint:
+    rumdl:
       glob: '*.md'
-      run: pnpm exec markdownlint-cli2 {staged_files}
+      run: pnpm exec rumdl check {staged_files}
     autocorrect:
       glob: '*.zh.md'
       run: pnpm exec autocorrect --lint {staged_files}

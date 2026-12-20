@@ -140,7 +140,6 @@ pull request 会先传自身 base 再传窗口 base，且在 `synchronize` 时�
 
 1. **在无法建立 push 窗口时回退到完整窗口**：`previous_head_sha` 缺失、compare 返回空变更集合，或 compare 以 `404` 失败。只有 compare 的 `404` 触发这一错误回退，其他错误仍然失败。
 2. **绝不混用窗口**。一个 run 如果 suggestion 文件集合与审查窗口来自不同窗口，应被拒绝而不是发布，因为 suggestion 锚定会静默丢弃 Agent 审查过的变更。
-
 3. **当 push 窗口不是快进时回退到完整窗口。** 前一个 head 不是当前 head 的祖先时，compare 响应会在两侧都报告提交（`behind_by`），这正是 force-push 留下的状态。这样的窗口已不再描述增量变更，工作区也无从包含被丢弃的 head，因此 run 改为覆盖整个 pull request。
 
 祖先判定读取的是 compare 响应本来就返回的字段，不产生额外请求。GitHub 仍未文档化被 force-push 的提交能保持可解析多久，因此上述 404 回退仍然需要。

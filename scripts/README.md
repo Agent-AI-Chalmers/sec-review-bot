@@ -32,7 +32,7 @@ python -m scripts.checks.markdown_wrapping
 python -m scripts.checks.translated_doc_headings
 ```
 
-Markdown style is checked by markdownlint, configured in the root `.markdownlint-cli2.jsonc`. Run `pnpm run lint:md` from the repository root.
+Markdown style is checked by rumdl, configured in the root `.rumdl.toml`. Run `pnpm run lint:md` from the repository root.
 
 Repository-level files outside workspace packages are formatted by the root `.oxfmtrc.json`. Run `pnpm run format:root:check` from the repository root.
 

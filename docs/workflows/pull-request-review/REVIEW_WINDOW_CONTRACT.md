@@ -138,7 +138,6 @@ The implementation also provides these guards:
 
 1. **Fall back to the full window** when the push window cannot be established: `previous_head_sha` missing, the compare call returning an empty change set, or the compare call failing with `404`. Only compare `404` triggers this error fallback; other errors still fail preparation.
 2. **Never mix windows.** A run whose suggestion file set comes from a different window than its review window is rejected rather than published, because the suggestion anchoring would silently drop changes the agents reviewed.
-
 3. **Fall back to the full window when the push window is not a fast-forward.** The compare response reports commits on both sides (`behind_by`) when the previous head is not an ancestor of the current head, which is what a force-push leaves behind. Such a window no longer describes an incremental change, and the workspace cannot even contain the discarded head, so the run covers the whole pull request instead.
 
 The ancestry check reads a field the compare response already returns, so it costs no extra request. GitHub still does not document how long a force-pushed commit stays resolvable, which is why the 404 fallback above is still needed.

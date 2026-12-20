@@ -1,0 +1,21 @@
+# Check tracked documentation with `pnpm run lint:md`; Git supplies the file list.
+[global]
+# Prose is not hard-wrapped; markdown_wrapping.py owns line-shape policy.
+# README files open with a centered hero block instead of a first-line heading.
+disable = ["MD013", "MD041"]
+cache = false
+# Apply exclusions to explicitly named files, including staged files in hooks.
+force-exclude = true
+# Prompts, skills, and fixtures are runtime inputs, not maintained documentation.
+exclude = [
+  "agents/src/sec_review_agents/resources/**",
+  "agents/tests/**/fixtures/**",
+  "agents/tests/mcp/cases/**"
+]
+
+[MD033]
+allowed-elements = ["div", "p", "img"]
+
+[MD036]
+# Chinese warning sentences are emphasized prose, not substitute headings.
+punctuation = ".,;:!?。！？：；，"
