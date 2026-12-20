@@ -33,7 +33,7 @@ test('memory writes require configured catalog access', async () => {
       ['GET', '/api/memory/maintenance-control'],
       ['POST', '/api/memory/pause'],
       ['POST', '/api/memory/resume']
-    ]) {
+    ] as const) {
       const obsolete = await fetch(`${base}${path}`, {
         method,
         headers: { cookie, origin: base }
@@ -164,9 +164,11 @@ test('memory edit creates a version while restore only moves the pointer', async
       '/v1/memory-tree/versions/publications/confirm',
       '/v1/memory-tree/versions'
     ])
-    expect(requests[0].body).toStrictEqual(requests[1].body)
-    expect(requests[0].body).toStrictEqual(requests[2].body)
-    const editSource = requests[0].body.source as Record<string, unknown>
+    const [reserve, confirm, commit] = requests
+    expect.assert(reserve && confirm && commit)
+    expect(reserve.body).toStrictEqual(confirm.body)
+    expect(reserve.body).toStrictEqual(commit.body)
+    const editSource = reserve.body.source as Record<string, unknown>
     expect(editSource.actor).toBe(undefined)
     expect(editSource.operation_id).toBe('edit-1')
 
@@ -184,8 +186,8 @@ test('memory edit creates a version while restore only moves the pointer', async
       ).status
     ).toBe(201)
     expect(uploads, 'restore must not publish another object').toBe(1)
-    expect(requests[3].path).toBe('/v1/memory-tree/restore')
-    expect(requests[3].body).toStrictEqual({
+    expect(requests[3]?.path).toBe('/v1/memory-tree/restore')
+    expect(requests[3]?.body).toStrictEqual({
       operation_id: 'restore-1',
       expected_active_version: 3,
       restored_version: 1
@@ -564,8 +566,8 @@ for (const failedPhase of ['reserve', 'confirm', 'commit'] as const) {
       '/v1/memory-tree/versions/publications/reserve',
       '/v1/memory-tree/versions/publications/confirm',
       '/v1/memory-tree/versions'
-    ]
-    const failedIndex = { reserve: 0, confirm: 1, commit: 2 }[failedPhase]
+    ] as const
+    const failedIndex = ({ reserve: 0, confirm: 1, commit: 2 } as const)[failedPhase]
     const fixture = await memoryWriteFixture(t, {
       catalogStatus: 409,
       catalogFailurePath: paths[failedIndex]

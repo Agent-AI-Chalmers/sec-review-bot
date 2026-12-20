@@ -130,7 +130,7 @@ export function createMemoryArtifactRoutes({
       /^\/api\/memory\/(versions|extractions)\/([^/?]+)\/(artifact|trajectory|content|trajectory\/content)$/.exec(
         request.url ?? ''
       )
-    if (match === null) {
+    if (!match?.[1] || !match[2] || !match[3]) {
       return false
     }
     if (catalog === undefined || artifactStore === undefined) {

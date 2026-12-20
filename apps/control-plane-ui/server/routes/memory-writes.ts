@@ -223,10 +223,11 @@ export function createMemoryWriteRoutes({
     const match = /^\/api\/memory\/(?:tree\/automation\/(pause|resume)|(edit|restore))$/.exec(
       request.url ?? ''
     )
-    if (match === null) {
+    const action = match?.[1] ?? match?.[2]
+    if (action === undefined) {
       return false
     }
-    await writeMemory(request, response, match[1] ?? match[2])
+    await writeMemory(request, response, action)
     return true
   }
   return { handle }
