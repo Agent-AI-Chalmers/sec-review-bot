@@ -1,28 +1,13 @@
-import { execFileSync } from 'node:child_process'
-import { mkdtemp, rm, writeFile } from 'node:fs/promises'
-import { createRequire } from 'node:module'
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 
+import { ScriptTarget } from 'typescript/ast'
+import { createFileSystemWithLib } from 'typescript/fs'
+import { API, formatDiagnostics } from 'typescript/sync'
 import { expect, test } from 'vitest'
 
 import { renderOpenApiTypes } from '../src/index.js'
-
-const RESPONSE_TYPE_ASSERTIONS = `
-type Equal<A, B> = (<T>() => T extends A ? 1 : 2) extends (<T>() => T extends B ? 1 : 2) ? true : false
-type Assert<T extends true> = T
-type Success = Assert<Equal<OperationResponseById['withSuccess'], Shared | Other | void>>
-type Single = Assert<Equal<OperationResponseById['singleSuccess'], Shared>>
-type NoContent = Assert<Equal<OperationResponseById['noContent'], void>>
-type Referenced = Assert<Equal<OperationResponseById['referenced'], Shared>>
-type Status200 = Assert<Equal<WithSuccessResponseBodyByStatus['200'], Shared>>
-type ErrorStatus = Assert<Equal<WithSuccessResponseBodyByStatus['400'], Failure>>
-type HealthSchema = Assert<Equal<HealthResponse, { status: 'ok' }>>
-type HealthBody = Assert<Equal<OperationResponseById['health'], HealthResponse>>
-type Hyphenated = Assert<Equal<OperationResponseById['get-item'], Shared>>
-type HyphenatedOptions = Assert<Equal<OperationOptionsById['get-item'], GetItemOptions>>
-type Options = Assert<Equal<OperationOptionsById['referenced']['path'], { itemId: string }>>
-`
 
 const response = (schema: string) => ({
   description: schema,
@@ -121,28 +106,34 @@ test('operation maps expose only successful bodies under distinct names', async 
     }
   })
   try {
-    const output = path.join(directory, 'types.ts')
-    await writeFile(output, types + RESPONSE_TYPE_ASSERTIONS)
-    const require = createRequire(import.meta.url)
-    const compiler = path.join(
-      path.dirname(require.resolve('typescript/package.json')),
-      'bin',
-      'tsc'
-    )
-    execFileSync(
-      process.execPath,
-      [
-        compiler,
-        '--noEmit',
-        '--strict',
-        '--skipLibCheck',
-        '--target',
-        'ESNext',
-        '--ignoreConfig',
-        output
-      ],
-      { encoding: 'utf8' }
-    )
+    const output = path.resolve(import.meta.dirname, 'fixtures/generated.ts')
+    const assertionsPath = path.resolve(import.meta.dirname, 'fixtures/response-type-assertions.ts')
+    const assertions = await readFile(assertionsPath, 'utf8')
+    using api = new API()
+    using snapshot = api.createSnapshot({
+      fileSystem: createFileSystemWithLib([
+        [output, types],
+        [assertionsPath, assertions]
+      ]),
+      createPrograms: [
+        {
+          rootFiles: [assertionsPath],
+          compilerOptions: {
+            noEmit: true,
+            strict: true,
+            target: ScriptTarget.ESNext
+          }
+        }
+      ]
+    })
+    using program = snapshot.operation.createdPrograms[0]
+    const diagnostics = [
+      ...program.getGlobalDiagnostics(),
+      ...program.getProgramDiagnostics(),
+      ...program.getSyntacticDiagnostics(),
+      ...program.getSemanticDiagnostics()
+    ]
+    expect(diagnostics, formatDiagnostics(diagnostics, api)).toEqual([])
   } finally {
     await rm(directory, { recursive: true, force: true })
   }

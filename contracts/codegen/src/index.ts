@@ -123,7 +123,7 @@ ${responses.join('\n')}
 }
 
 async function renderKubbTypes(specPath: string): Promise<string> {
-  const kubb = createKubb({
+  using kubb = createKubb({
     input: specPath,
     output: { path: 'generated' },
     storage: memoryStorage(),
@@ -141,24 +141,20 @@ async function renderKubbTypes(specPath: string): Promise<string> {
       })
     ]
   })
-  try {
-    const result = await kubb.safeBuild()
-    const errors = result.diagnostics.filter((diagnostic) => diagnostic.severity === 'error')
-    if (errors.length) {
-      throw new Error(`Kubb generation failed: ${JSON.stringify(errors)}`)
-    }
-    const outputPath = result.files[0]?.path
-    if (outputPath === undefined || result.files.length !== 1) {
-      throw new Error(`Kubb generated ${result.files.length} files; expected one`)
-    }
-    const rendered = await result.storage.readItem(outputPath)
-    if (typeof rendered !== 'string') {
-      throw new Error(`Kubb did not generate text at ${outputPath}`)
-    }
-    return rendered
-  } finally {
-    kubb.dispose()
+  const result = await kubb.safeBuild()
+  const errors = result.diagnostics.filter((diagnostic) => diagnostic.severity === 'error')
+  if (errors.length) {
+    throw new Error(`Kubb generation failed: ${JSON.stringify(errors)}`)
   }
+  const outputPath = result.files[0]?.path
+  if (outputPath === undefined || result.files.length !== 1) {
+    throw new Error(`Kubb generated ${result.files.length} files; expected one`)
+  }
+  const rendered = await result.storage.readItem(outputPath)
+  if (typeof rendered !== 'string') {
+    throw new Error(`Kubb did not generate text at ${outputPath}`)
+  }
+  return rendered
 }
 
 /** The TypeScript projection of an OpenAPI contract: Kubb's declarations, unchanged, followed
