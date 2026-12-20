@@ -7,6 +7,9 @@ import { readFileSync } from 'node:fs'
 import path from 'node:path'
 
 import { parseSync } from 'oxc-parser'
+import { ScriptTarget } from 'typescript/ast'
+import { createFileSystemWithLib } from 'typescript/fs'
+import { API, formatDiagnostics } from 'typescript/sync'
 import { expect, test } from 'vitest'
 import { parse } from 'yaml'
 
@@ -104,6 +107,36 @@ test('the Execution API projection remains limited to workflow inputs', async ()
   assertHasWorkflowInputs(names)
   expect(names.has('ReviewRecord')).toBe(false)
   expect(names.has('FileChange')).toBe(false)
+})
+
+test('generated workflow mappings support correctly typed consumer requests', async () => {
+  const consumerPath = path.resolve(import.meta.dirname, 'fixtures/workflow-input-consumer.ts')
+  const output = path.resolve(import.meta.dirname, 'fixtures/generated.ts')
+  using api = new API()
+  using snapshot = api.createSnapshot({
+    fileSystem: createFileSystemWithLib([
+      [output, await renderExecutionApiTypes(REVIEW_RUNS_OUTPUT_PATH)],
+      [consumerPath, readFileSync(consumerPath, 'utf8')]
+    ]),
+    createPrograms: [
+      {
+        rootFiles: [consumerPath],
+        compilerOptions: {
+          noEmit: true,
+          strict: true,
+          target: ScriptTarget.ESNext
+        }
+      }
+    ]
+  })
+  using program = snapshot.operation.createdPrograms[0]
+  const diagnostics = [
+    ...program.getGlobalDiagnostics(),
+    ...program.getProgramDiagnostics(),
+    ...program.getSyntacticDiagnostics(),
+    ...program.getSemanticDiagnostics()
+  ]
+  expect(diagnostics, formatDiagnostics(diagnostics, api)).toEqual([])
 })
 
 const ACTUAL_OUTPUTS: Record<string, string[]> = {
