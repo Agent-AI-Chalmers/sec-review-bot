@@ -3,7 +3,6 @@
     "target": "ES2025",
     "lib": ["ES2025"],
     "module": "NodeNext",
-    "moduleResolution": "NodeNext",
     "strict": true,
     "jsx": "react-jsx",
     "outDir": "dist-server",

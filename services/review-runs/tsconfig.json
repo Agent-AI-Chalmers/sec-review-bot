@@ -2,26 +2,16 @@
   "compilerOptions": {
     "target": "ES2025",
     "module": "NodeNext",
-    "moduleResolution": "NodeNext",
     "lib": ["ES2025"],
     "outDir": "dist",
     "strict": true,
     "noUncheckedIndexedAccess": true,
     "exactOptionalPropertyTypes": true,
     "noImplicitOverride": true,
-    "noPropertyAccessFromIndexSignature": false,
-    "forceConsistentCasingInFileNames": true,
     "isolatedModules": true,
     "skipLibCheck": true,
-    // The contract tests read a schema from `contracts/` as a typed module so a key-set
-    // comparison can tie this package's response type to the checked-in contract. Only
-    // test files import JSON; the build includes `src` alone.
-    "resolveJsonModule": true,
     "sourceMap": true,
-    "declaration": false,
-    "types": ["node"],
-    "noImplicitAny": true,
-    "useUnknownInCatchVariables": true
+    "types": ["node"]
   },
   "include": ["src/**/*.ts", "test/**/*.ts", "scripts/**/*.ts", "vitest.config.ts"],
   "exclude": ["dist", "node_modules"]
