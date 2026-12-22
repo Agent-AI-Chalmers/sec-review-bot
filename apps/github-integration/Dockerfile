@@ -13,7 +13,7 @@ WORKDIR /repo
 COPY --from=workspace package.json pnpm-lock.yaml pnpm-workspace.yaml ./
 COPY package.json apps/github-integration/package.json
 RUN pnpm config set registry "${NPM_CONFIG_REGISTRY}" \
-    && pnpm --filter ./apps/github-integration... install --frozen-lockfile
+    && CI=true pnpm --filter ./apps/github-integration... install --frozen-lockfile
 
 WORKDIR /repo/apps/github-integration
 

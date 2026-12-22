@@ -18,8 +18,7 @@
     "format:root": "git ls-files -z | xargs -0 oxfmt --write --no-error-on-unmatched-pattern",
     "format:root:check": "git ls-files -z | xargs -0 oxfmt --check --no-error-on-unmatched-pattern",
     "lint:zh": "git ls-files -z \"*.zh.md\" | xargs -0 autocorrect --lint",
-    "lint:zh:fix": "git ls-files -z \"*.zh.md\" | xargs -0 autocorrect --fix",
-    "prepare": "lefthook install || true"
+    "lint:zh:fix": "git ls-files -z \"*.zh.md\" | xargs -0 autocorrect --fix"
   },
   "devDependencies": {
     "autocorrect-node": "2.14.0",

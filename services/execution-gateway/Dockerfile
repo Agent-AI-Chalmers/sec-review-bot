@@ -13,7 +13,7 @@ WORKDIR /repo
 COPY --from=workspace package.json pnpm-lock.yaml pnpm-workspace.yaml ./
 COPY package.json services/execution-gateway/package.json
 RUN pnpm config set registry "${NPM_CONFIG_REGISTRY}" \
-    && pnpm --filter ./services/execution-gateway... install --frozen-lockfile
+    && CI=true pnpm --filter ./services/execution-gateway... install --frozen-lockfile
 
 WORKDIR /repo/services/execution-gateway
 
