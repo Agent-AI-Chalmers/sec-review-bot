@@ -15,7 +15,7 @@ from typing import Any, TypedDict
 from sec_review_agents.utils.env import bool_env
 
 
-class RuntimeContext(TypedDict, total=False):
+class RuntimeContext(TypedDict, total=False, closed=True):
     workspace_image: str
     workspace_path: str
 

@@ -555,9 +555,7 @@ class TriageWorkbenchState:
         }
 
     def _unprocessed_item_ids(self) -> list[str]:
-        processed = {
-            item_id for group in self.groups.values() for item_id in group.item_ids
-        }
+        processed = {*group.item_ids for group in self.groups.values()}
         return [
             item_id for item_id in self.ordered_item_ids if item_id not in processed
         ]
