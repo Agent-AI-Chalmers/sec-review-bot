@@ -430,9 +430,7 @@ class DeliveryWorkbenchState:
                 return group_id
 
     def _unprocessed_item_ids(self) -> list[str]:
-        assigned_item_ids = {
-            item_id for group in self.groups.values() for item_id in group.item_ids
-        }
+        assigned_item_ids = {*group.item_ids for group in self.groups.values()}
         return [
             item_id
             for item_id in self.ordered_item_ids

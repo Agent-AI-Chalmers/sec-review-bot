@@ -12,7 +12,7 @@ WORKDIR /repo
 COPY --from=workspace package.json pnpm-lock.yaml pnpm-workspace.yaml ./
 COPY package.json apps/control-plane-ui/package.json
 RUN pnpm config set registry "${NPM_CONFIG_REGISTRY}" \
-    && pnpm --filter ./apps/control-plane-ui... install --frozen-lockfile
+    && CI=true pnpm --filter ./apps/control-plane-ui... install --frozen-lockfile
 
 WORKDIR /repo/apps/control-plane-ui
 COPY . ./

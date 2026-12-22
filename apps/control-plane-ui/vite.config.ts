@@ -7,7 +7,7 @@ export default function createViteConfig(): UserConfig {
   return {
     plugins: [react(), ...(process.env.CONTROL_PLANE_UI_MOCK_API === '1' ? [mockApi()] : [])],
     build: {
-      target: 'es2025',
+      target: 'es2026',
       rolldownOptions: {
         output: {
           codeSplitting: {

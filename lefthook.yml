@@ -1,5 +1,5 @@
 # Fast checks on staged files only. CI runs the full repository-wide checks.
-# Hooks install with `pnpm install` through the root `prepare` script.
+# Hooks install through the Lefthook package postinstall; CI=true skips installation.
 pre-commit:
   parallel: true
   commands:

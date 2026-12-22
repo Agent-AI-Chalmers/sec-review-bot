@@ -8,6 +8,9 @@ from sec_review_agents.scan_stages.input import (
     RepositoryChangedFile,
     RepositoryScanScope,
 )
+from sec_review_agents.workflows.repository_case.workflow import (
+    RepositoryCaseReviewRequest,
+)
 from sec_review_agents.workflows.review_intent import ReviewIntent
 from sec_review_agents.workflows.review_request import ReviewWorkflowRequest
 from tests.prepared_input_fixtures import (
@@ -18,6 +21,15 @@ from tests.prepared_input_fixtures import (
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "runtime_context",
+    [
+        {},
+        {"workspace_image": "review-workspace:custom"},
+        {"workspace_path": "/app/repo"},
+        {"workspace_image": "review-workspace:custom", "workspace_path": "/app/repo"},
+    ],
+)
 @pytest.mark.parametrize(
     "prepared",
     [
@@ -31,13 +43,13 @@ from tests.prepared_input_fixtures import (
         ),
     ],
 )
-async def test_temporal_request_restores_prepared_variant(prepared):
+async def test_temporal_request_restores_prepared_variant(prepared, runtime_context):
     request = ReviewWorkflowRequest(
         workflow=prepared.workflow,
         run_id="prepared-roundtrip",
         prepared_input=prepared,
         timeout_seconds=30,
-        runtime_context={},
+        runtime_context=runtime_context,
     )
     (restored,) = await pydantic_data_converter.decode(
         await pydantic_data_converter.encode([request]), [ReviewWorkflowRequest]
@@ -45,6 +57,71 @@ async def test_temporal_request_restores_prepared_variant(prepared):
     assert restored == request
     assert type(restored.prepared_input) is type(prepared)
     assert isinstance(restored.prepared_input.review_intent, ReviewIntent)
+
+
+@pytest.mark.asyncio
+async def test_temporal_request_rejects_unknown_runtime_keys():
+    """Decoding must preserve the closed override policy used by local submission."""
+    prepared = prepared_issue_input()
+    payload = {
+        "workflow": prepared.workflow,
+        "run_id": "invalid-runtime",
+        "prepared_input": prepared.model_dump(mode="json"),
+        "timeout_seconds": 30,
+        "runtime_context": {"workspace_path": "/app/repo", "unexpected": True},
+    }
+    with pytest.raises(ValidationError) as error:
+        await pydantic_data_converter.decode(
+            await pydantic_data_converter.encode([payload]), [ReviewWorkflowRequest]
+        )
+    assert any(
+        item["type"] == "extra_forbidden"
+        and item["loc"] == ("runtime_context", "unexpected")
+        for item in error.value.errors()
+    )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "runtime_context",
+    [{}, {"workspace_image": "review-workspace:custom", "workspace_path": "/app/repo"}],
+)
+async def test_repository_case_runtime_context_crosses_temporal_boundary(
+    runtime_context,
+):
+    """Child case requests must retain overrides without admitting new config keys."""
+    request = RepositoryCaseReviewRequest.model_validate(
+        {
+            "run_id": "case-runtime-roundtrip",
+            "case_execution_input": {
+                "case_id": "case-1",
+                "review_input": "Prepared case review.",
+                "workspace_snapshot_tar_path": "/tmp/workspace.snapshot.tar",
+                "scan_mode": "full",
+                "test_changes": "allow",
+            },
+            "cases_artifacts_path": "/tmp/cases",
+            "published_trajectories_path": "/tmp/cases/case-1/trajectories",
+            "timeout_seconds": 30,
+            "runtime_context": runtime_context,
+        }
+    )
+    (restored,) = await pydantic_data_converter.decode(
+        await pydantic_data_converter.encode([request]), [RepositoryCaseReviewRequest]
+    )
+    assert restored == request
+    payload = request.model_dump(mode="json")
+    payload["runtime_context"]["unexpected"] = True
+    with pytest.raises(ValidationError) as error:
+        await pydantic_data_converter.decode(
+            await pydantic_data_converter.encode([payload]),
+            [RepositoryCaseReviewRequest],
+        )
+    assert any(
+        item["type"] == "extra_forbidden"
+        and item["loc"] == ("runtime_context", "unexpected")
+        for item in error.value.errors()
+    )
 
 
 @pytest.mark.asyncio

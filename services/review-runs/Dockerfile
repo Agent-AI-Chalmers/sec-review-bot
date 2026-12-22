@@ -13,7 +13,7 @@ WORKDIR /repo
 COPY --from=workspace package.json pnpm-lock.yaml pnpm-workspace.yaml ./
 COPY package.json services/review-runs/package.json
 RUN pnpm config set registry "${NPM_CONFIG_REGISTRY}" \
-    && pnpm --filter ./services/review-runs... install --frozen-lockfile
+    && CI=true pnpm --filter ./services/review-runs... install --frozen-lockfile
 
 WORKDIR /repo/services/review-runs
 

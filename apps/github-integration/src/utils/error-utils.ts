@@ -25,7 +25,7 @@ export function errorCode(error: unknown): string | null {
 }
 
 export function asErrorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error)
+  return Error.isError(error) ? error.message : String(error)
 }
 
 function toGitHubErrorResponse(value: unknown): GitHubErrorResponse | undefined {
@@ -48,7 +48,7 @@ function toGitHubErrorResponse(value: unknown): GitHubErrorResponse | undefined 
 }
 
 export function asErrorWithResponse(error: unknown): ErrorWithResponse {
-  if (error instanceof Error) {
+  if (Error.isError(error)) {
     const withMaybeGitHubFields = error as Error & {
       response?: unknown
       status?: unknown

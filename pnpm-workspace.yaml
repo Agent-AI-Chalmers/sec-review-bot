@@ -18,7 +18,6 @@ catalog:
 
 allowBuilds:
   esbuild: true
-  # Hooks are installed by the root `prepare` script, not by the package install script.
-  lefthook: false
+  lefthook: true
   '@scarf/scarf': false
   protobufjs: false

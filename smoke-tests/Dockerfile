@@ -10,7 +10,7 @@ WORKDIR /repo
 # Cache dependency installation independently of probe source changes.
 COPY --from=workspace package.json pnpm-lock.yaml pnpm-workspace.yaml ./
 COPY package.json smoke-tests/package.json
-RUN pnpm --filter @sec-review-bot/smoke-tests... install --frozen-lockfile --ignore-scripts
+RUN CI=true pnpm --filter @sec-review-bot/smoke-tests... install --frozen-lockfile
 
 WORKDIR /repo/smoke-tests
 

@@ -17,7 +17,7 @@ from sec_review_agents.filesystem.local_backend import LocalFilesystemBackend
 from sec_review_agents.filesystem.path_views import PathView
 
 
-class BackendConfig(TypedDict):
+class BackendConfig(TypedDict, closed=True):
     """Fresh construction inputs; the stage completes this invocation's mounts.
 
     Omitted fields use create_backend_with_path_views defaults:
