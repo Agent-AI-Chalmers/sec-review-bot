@@ -322,25 +322,21 @@ export function aggregateExecutionStatistics(
       provider,
       model
     ])
-    let group = groups.get(key)
-    if (group === undefined) {
-      group = {
-        agentName,
-        caseId,
-        deliveryId,
-        agentPhase,
-        feedbackRetryIndex,
-        batchIndex,
-        chunkId,
-        provider,
-        model,
-        modelCallCount: 0,
-        usageReportedCallCount: 0,
-        sums: emptyTokenSums(),
-        reported: emptyTokenSums()
-      }
-      groups.set(key, group)
-    }
+    const group = groups.getOrInsertComputed(key, () => ({
+      agentName,
+      caseId,
+      deliveryId,
+      agentPhase,
+      feedbackRetryIndex,
+      batchIndex,
+      chunkId,
+      provider,
+      model,
+      modelCallCount: 0,
+      usageReportedCallCount: 0,
+      sums: emptyTokenSums(),
+      reported: emptyTokenSums()
+    }))
     group.modelCallCount += 1
     const parsed = tokenUsage(call)
     if (parsed !== null) {

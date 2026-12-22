@@ -444,9 +444,7 @@ function RepositoryBreakdown({
 
   for (const group of groups) {
     if (group.case_id !== null) {
-      const existing = caseGroups.get(group.case_id) ?? []
-      existing.push(group)
-      caseGroups.set(group.case_id, existing)
+      caseGroups.getOrInsertComputed(group.case_id, () => []).push(group)
     } else if (group.agent_name === 'repository-delivery-planner') {
       deliveryStageGroups.push(group)
     } else if (group.delivery_id !== null || group.agent_name === 'patch-synthesizer') {
