@@ -21,10 +21,11 @@ PROBE = llm_probe(
 @pytest.mark.parametrize("style", ["crlf", "no-final-newline", "mixed"])
 @pytest.mark.asyncio
 async def test_llm_edits_with_upstream_newline_semantics(tmp_path: Path, style: str):
-    """Exercise real filesystem middleware with upstream LF normalization.
+    """Exercise real filesystem middleware with upstream newline preservation.
 
     Each parameter is one agent run, potentially containing several model calls.
     No newline coaching is supplied: the agent must use read results/tool errors.
+    Pure CRLF must survive; mixed endings may normalize after a fallback match.
     """
     original = b"# settings\r\nretries = 1\r\ntimeout = 10\r\nenabled = False\r\n"
     if style == "no-final-newline":
@@ -38,6 +39,8 @@ async def test_llm_edits_with_upstream_newline_semantics(tmp_path: Path, style: 
         .replace(b"timeout = 10", b"timeout = 30")
         .replace(b"enabled = False", b"enabled = True")
     )
+    if style == "mixed":
+        expected = expected.replace(b"\r\n", b"\n")
     backend = LocalFilesystemBackend(tmp_path)
     model = create_chat_model(
         agent_name="newline-edit-probe", deployment_override=llm_test_deployment()
@@ -74,6 +77,7 @@ async def test_llm_edits_with_upstream_newline_semantics(tmp_path: Path, style: 
             "messages": [m.model_dump(mode="json") for m in messages],
             "expected_hex": expected.hex(),
             "actual_hex": path.read_bytes().hex(),
+            "normalize_for_comparison": style == "mixed",
         }
         report_path = tmp_path / "probe.json"
         report_path.write_text(
@@ -100,4 +104,7 @@ async def test_llm_edits_with_upstream_newline_semantics(tmp_path: Path, style: 
     assert all(call["name"] in {"read_file", "edit_file"} for call in calls)
     assert 3 <= len(edits) <= 6
     assert len(errors) <= 2
-    assert path.read_bytes() == expected.replace(b"\r\n", b"\n")
+    actual = path.read_bytes()
+    if style == "mixed":
+        actual = actual.replace(b"\r\n", b"\n")
+    assert actual == expected

@@ -84,11 +84,31 @@ async def test_read_only_mount_rejects_all_mutations(tmp_path: Path):
     assert path.read_text() == "keep"
 
 
-def test_local_read_and_edit_follow_upstream(tmp_path: Path):
+@pytest.mark.parametrize(
+    ("original", "old", "new", "expected"),
+    [
+        (b"old\r\n", "old\n", "new\n", b"new\r\n"),
+        (b"old\r\nlast", "old\nlast", "new\nlast", b"new\r\nlast"),
+        (b"old\r\nkeep\n", "old", "new", b"new\r\nkeep\n"),
+        (b"old\r\nkeep\n", "old\nkeep\n", "new\nkeep\n", b"new\nkeep\n"),
+        (b"old\n", "old\n", "new\n", b"new\n"),
+    ],
+    ids=["crlf", "no-final-newline", "mixed-exact", "mixed-fallback", "lf"],
+)
+def test_local_edit_preserves_upstream_newline_semantics(
+    tmp_path: Path, original: bytes, old: str, new: str, expected: bytes
+):
+    """LF reads must remain editable without rewriting pure CRLF files.
+
+    Mixed endings survive exact matches; normalized fallback may convert to LF.
+    """
     path = tmp_path / "file"
-    path.write_bytes(b"old\r\n")
+    path.write_bytes(original)
     backend = LocalFilesystemBackend(tmp_path)
     result = backend.read("/file")
-    assert result.file_data == {"content": "old\n", "encoding": "utf-8"}
-    assert backend.edit("/file", "old\n", "new\n").error is None
-    assert path.read_bytes() == b"new\n"
+    assert result.file_data == {
+        "content": original.decode().replace("\r\n", "\n"),
+        "encoding": "utf-8",
+    }
+    assert backend.edit("/file", old, new).error is None
+    assert path.read_bytes() == expected

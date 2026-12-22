@@ -1,4 +1,4 @@
-ARG UV_IMAGE=ghcr.io/astral-sh/uv:0.13
+ARG UV_IMAGE=ghcr.io/astral-sh/uv:0.14
 
 FROM ${UV_IMAGE} AS uv
 

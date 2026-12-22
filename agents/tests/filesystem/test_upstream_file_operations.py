@@ -76,7 +76,7 @@ def routed_backend(tmp_path):
 @pytest.mark.parametrize(
     ("pattern", "expected"),
     [
-        ("*.env", {"app.env"}),
+        ("*.env", {".env", "app.env"}),
         (".*env", {".env"}),
         ("**/*.py", {"app.py", "nested/test.py"}),
         ("!(app).py", set()),
@@ -85,7 +85,10 @@ def routed_backend(tmp_path):
 async def test_routed_glob_keeps_hidden_file_boundaries(
     routed_backend, pattern: str, expected: set[str]
 ):
-    """Shell helpers must preserve glob behavior after translating workspace routes."""
+    """Route mapping must retain upstream glob semantics, including explicit dots.
+
+    In ``*.env``, the leading star may match nothing before the literal dot.
+    """
     backend, workspace, root, _ = routed_backend
     for name in [".env", "app.env", "app.py", "nested/test.py", ".hidden/secret.py"]:
         target = workspace / name
