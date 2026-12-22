@@ -2,7 +2,7 @@ ARG UV_IMAGE=ghcr.io/astral-sh/uv:0.14
 
 FROM ${UV_IMAGE} AS uv
 
-FROM python:3.14-slim
+FROM python:3.15-slim
 
 ENV PYTHONUNBUFFERED=1 \
     UV_LINK_MODE=copy \

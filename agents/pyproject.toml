@@ -4,7 +4,7 @@ version = "0.1.0"
 description = "Python review runner and stage workflow implementation for sec-review-agents"
 readme = "README.md"
 license = "Apache-2.0"
-requires-python = "==3.14.*"
+requires-python = "==3.15.*"
 dependencies = [
   "deepagents>=0.7.55",
   "langfuse>=5.3.0",
@@ -78,7 +78,7 @@ markers = [
 ]
 
 [tool.ruff]
-target-version = "py314"
+target-version = "py315"
 # Keep the chosen line width explicit rather than relying on tool defaults.
 line-length = 88
 
@@ -94,7 +94,7 @@ ignore = [
 exclude = ["*.md", "*.ipynb", ".agent-artifacts"]
 
 [tool.ty.environment]
-python-version = "3.14"
+python-version = "3.15"
 
 [tool.ty.src]
 exclude = ["tests/**/cases/*/workspace"]

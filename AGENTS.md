@@ -68,7 +68,7 @@ Add a test docstring when the protected policy, regression risk, or reason for a
 
 ### Python Code Style
 
-Python targets 3.14. Do not add `from __future__ import annotations`; PEP 649 gives 3.14 lazy annotations, and postponed annotations can still confuse runtime metadata such as `TypedDict.__required_keys__`. See [PEP 649](https://peps.python.org/pep-0649/).
+Do not add `from __future__ import annotations`; PEP 649 gives 3.14 lazy annotations, and postponed annotations can still confuse runtime metadata such as `TypedDict.__required_keys__`. See [PEP 649](https://peps.python.org/pep-0649/).
 
 Follow [PEP 585](https://peps.python.org/pep-0585/) type style: prefer built-in generics such as `list[str]`/`dict[str, int]`, and import ABC generics such as `Callable`, `Iterable`, `Mapping`, and `Sequence` from `collections.abc`; keep typing-only constructs in `typing`.
 
