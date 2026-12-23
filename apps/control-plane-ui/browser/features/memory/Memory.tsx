@@ -82,6 +82,7 @@ export function Memory(): React.JSX.Element {
   })
   const commitEdit = useMutation({
     mutationFn: editor.commit,
+    onError: (error) => (isConflict(error) ? refresh() : undefined),
     onSuccess: refresh,
     throwOnError: isUnauthorizedApiError
   })
@@ -101,8 +102,10 @@ export function Memory(): React.JSX.Element {
       ? t('memoryLoadFailed')
       : ''
   const editError = commitEdit.isError
-    ? t(isConflict(commitEdit.error) ? 'memoryVersionConflict' : 'memoryEditFailed')
-    : ''
+    ? isConflict(commitEdit.error)
+      ? 'memoryVersionConflict'
+      : 'memoryEditFailed'
+    : undefined
   const restoreError = restore.isError
     ? isConflict(restore.error)
       ? 'memoryRestoreConflict'

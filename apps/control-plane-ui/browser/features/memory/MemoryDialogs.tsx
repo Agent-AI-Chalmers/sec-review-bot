@@ -24,7 +24,7 @@ export function MemoryEditorDialog({
   files: Record<string, string>
   initialFiles: Record<string, string>
   busy: boolean
-  error: string
+  error: 'memoryVersionConflict' | 'memoryEditFailed' | undefined
   onFilesChange: (files: Record<string, string>) => void
   onClose: () => void
   onCommit: () => void
@@ -76,14 +76,18 @@ export function MemoryEditorDialog({
         </div>
         {error && (
           <Alert color="red" mb="md">
-            {error}
+            {t(error)}
           </Alert>
         )}
         <Group justify="end" className="file-workspace-editor-actions">
           <Button variant="default" disabled={busy} onClick={requestClose}>
             {t('cancel')}
           </Button>
-          <Button loading={busy} disabled={!dirty} onClick={onCommit}>
+          <Button
+            loading={busy}
+            disabled={!dirty || error === 'memoryVersionConflict'}
+            onClick={onCommit}
+          >
             {t('commitVersion')}
           </Button>
         </Group>

@@ -4,7 +4,7 @@ import { afterEach, expect, test, vi } from 'vitest'
 import { userEvent } from 'vitest/browser'
 
 import { Memory } from '../../browser/features/memory/Memory.js'
-import { api, apiPost } from '../../browser/shared/api-client.js'
+import { api, apiPost, ApiError } from '../../browser/shared/api-client.js'
 import { renderComponent } from './render.js'
 
 vi.mock('../../browser/shared/api-client.js', async (importOriginal) => ({
@@ -158,3 +158,35 @@ test.each([
   },
   15_000
 )
+
+test('a version conflict preserves the draft but blocks another stale commit', async () => {
+  let version = 1
+  vi.mocked(api).mockImplementation(async (path) => {
+    if (path === '/memory/tree') {
+      return { version }
+    }
+    if (path === '/memory/tree/automation') {
+      return { state: 'paused', version: 1 }
+    }
+    if (path.endsWith('/content')) {
+      return { files: { 'MEMORY.md': 'Original' } }
+    }
+    return {}
+  })
+  vi.mocked(apiPost).mockRejectedValue(new ApiError(409))
+  renderComponent(<Memory />)
+  const edit = await screen.findByRole('button', { name: 'Edit current memory' })
+  await userEvent.click(edit)
+  const content = await screen.findByRole('textbox', { name: 'Memory content' })
+  await userEvent.fill(content, 'My draft')
+  version = 2
+  const commit = screen.getByRole('button', { name: 'Commit version' })
+  await userEvent.click(commit)
+  await within(screen.getByRole('dialog')).findByRole('alert')
+  expect(content).toHaveValue('My draft')
+  expect(commit).toBeDisabled()
+  await userEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+  await userEvent.click(await screen.findByRole('button', { name: 'Discard changes' }))
+  await userEvent.click(edit)
+  await waitFor(() => expect(api).toHaveBeenCalledWith('/memory/versions/2/content'))
+})

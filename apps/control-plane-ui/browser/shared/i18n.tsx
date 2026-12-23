@@ -183,7 +183,7 @@ export const messages = {
     memoryAutomationConflict: 'Memory automation changed elsewhere. Refresh and confirm again.',
     memoryAutomationFailed: 'The memory automation change failed.',
     memoryVersionConflict:
-      'The active version changed. Your text was kept; reload the latest tree before confirming.',
+      'The active version changed. Copy your draft before closing this editor. Refresh and reopen the editor to apply your changes to the latest version.',
     memoryEditFailed: 'The edit could not be committed.',
     memoryRestoreConflict:
       'The active version changed. Refresh before changing the current version.',
@@ -639,7 +639,8 @@ export const messages = {
     memoryOverviewLoadFailed: '无法加载记忆概览。',
     memoryAutomationConflict: '记忆自动更新状态已被其他操作修改，请刷新后重新确认。',
     memoryAutomationFailed: '记忆自动更新操作失败。',
-    memoryVersionConflict: '当前版本已变更。你的编辑内容已保留，请加载最新记忆树后重新确认。',
+    memoryVersionConflict:
+      '当前版本已变更。请先复制草稿，再关闭编辑器。刷新页面并重新打开编辑器后，将修改应用到最新版本。',
     memoryEditFailed: '无法提交此次编辑。',
     memoryRestoreConflict: '当前版本已发生变化，请刷新后再切换。',
     memoryRestoreFailed: '无法切换当前版本。',

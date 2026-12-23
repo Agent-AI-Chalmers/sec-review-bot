@@ -195,8 +195,10 @@ Set `MEMORY_CATALOG_URL` and `MEMORY_CATALOG_OPERATOR_TOKEN` to manage memory in
 
 The BFF accesses Catalog and object storage and verifies artifact size and SHA-256 digest before returning artifacts. The browser receives no storage URIs or credentials.
 
-After an edit fails, keeping the editor open with unchanged content allows retries of the same operation using the original operation ID. Closing or reloading the editor starts a new operation. Editing and restoring do not change memory-tree automation state.
+Editing and restoring leave automatic memory updates unchanged. If either operation fails, the dialog shows the error. Keep the editor open to preserve your draft. Unless there is a version conflict, you can retry the edit there.
 
 <!-- doc-default: control-plane-ui.memory-recovery; source=apps/control-plane-ui/browser/features/memory/Memory.tsx -->
 
-Memory edit and restore failures appear inside their operation dialogs. Editing preserves the draft for retries. File creation rejects existing paths, and renaming a file to its current path leaves it unchanged. On narrow screens, version and observation lists keep identity and actions together, and selecting a graph node brings its details into view. Failed artifact previews can be retried without leaving the page.
+A version conflict disables submission in the open dialog. For an edit, copy your draft before closing the editor. Refresh the page, reopen the latest tree and reapply your changes. For a restore, close the dialog and select the version again after the list refreshes.
+
+File creation rejects existing paths, and renaming a file to its current path leaves it unchanged. On narrow screens, version and observation lists keep identity and actions together, and selecting a graph node brings its details into view. Failed artifact previews can be retried without leaving the page.
