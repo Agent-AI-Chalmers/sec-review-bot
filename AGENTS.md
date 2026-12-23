@@ -154,10 +154,10 @@ After documentation moves or local Markdown link edits, run:
 python -m scripts.checks.markdown_links
 ```
 
-For translated Markdown updates, run the repository-wide heading structure check:
+For translated Markdown updates, check heading structure, fact markers, and shell examples:
 
 ```bash
-python -m scripts.checks.translated_doc_headings
+python -m scripts.checks.translated_doc_consistency
 ```
 
 For agent-facing Markdown such as skills and memory notes, prefer semantic paragraphs over fixed-column hard wrapping. To check likely hard-wrapped prose, run:

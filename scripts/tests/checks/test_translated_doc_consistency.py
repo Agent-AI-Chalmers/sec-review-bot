@@ -1,7 +1,7 @@
 from pathlib import Path
 
 import pytest
-from scripts.checks.translated_doc_headings import pair_failures
+from scripts.checks.translated_doc_consistency import pair_failures
 
 
 def check_pair(tmp_path: Path, english: str, translated: str) -> list[str]:
@@ -126,29 +126,69 @@ def test_missing_or_changed_shell_commands_fail(tmp_path, translated_command):
     )
 
 
-def test_shell_comments_wrapping_and_block_splitting_can_be_translated(tmp_path):
-    assert not check_pair(
-        tmp_path,
-        '# Run\n```bash\n# English\ntool \\\n  --mode learning # note\nother "#literal"\n```\n',
-        "# 运行\n```sh\n# 中文\ntool --mode learning # 说明\n```\n\n```shell\nother '#literal'\n```\n",
-    )
+def test_shell_examples_allow_standalone_comments_and_blank_lines(tmp_path):
+    english = "~~~bash\n# Install\ncd agents\nuv sync\n~~~\n"
+    translated = "~~~bash\n# 进入项目\ncd agents\n\n# 安装依赖\nuv sync\n~~~\n"
+    assert not check_pair(tmp_path, english, translated)
+
+    [error] = check_pair(tmp_path, english, translated.replace("uv sync", "uv lock"))
+    assert "README.md:4" in error and "uv sync" in error
+    assert "README.zh.md:6" in error and "uv lock" in error
 
 
-@pytest.mark.parametrize("argument", ["'#old'", "url#old", "'old\\\nvalue'"])
-def test_hashes_and_quoted_data_remain_part_of_shell_examples(tmp_path, argument):
+@pytest.mark.parametrize("missing", [True, False])
+def test_shell_line_added_or_omitted_identifies_the_unmatched_command(
+    tmp_path, missing
+):
+    complete = "~~~sh\nfirst\nsecond\nthird\n~~~\n"
+    shorter = "~~~sh\nfirst\nthird\n~~~\n"
+    source, translation = (complete, shorter) if missing else (shorter, complete)
+    [error] = check_pair(tmp_path, source, translation)
+    assert ("README.md:3" if missing else "README.zh.md:3") in error
+    assert "second" in error
+    assert "third" not in error
+
+
+def test_missing_shell_block_does_not_shift_later_examples(tmp_path):
+    first = "~~~sh\ncd agents\nuv sync\n~~~\n"
+    second = "~~~sh\n# Check formatting\ncd agents\nuv run ruff format --check\n~~~\n"
+    third = "~~~sh\ncd agents\nuv run pytest\n~~~\n"
+    [error] = check_pair(tmp_path, first + second + third, first + third)
+    assert "README.md:7" in error and "cd agents" in error
+    assert "README.md:8" in error and "uv run ruff format --check" in error
+    assert "README.md:11" not in error and "uv run pytest" not in error
+
+
+@pytest.mark.parametrize(
+    ("source", "translation"),
+    [
+        (
+            'echo "$(case x in x) echo "a  b";; esac)"',
+            'echo "$(case x in x) echo "a b";; esac)"',
+        ),
+        ('echo "a # old"', 'echo "a # new"'),
+        ("tool # note", "tool # 说明"),
+        ("tool \\\n  --flag", "tool --flag"),
+    ],
+)
+def test_shell_command_lines_must_match_verbatim(tmp_path, source, translation):
     assert check_pair(
-        tmp_path,
-        f"# Run\n```bash\ntool {argument}\n```\n",
-        f"# 运行\n```bash\ntool {argument.replace('old', 'new')}\n```\n",
+        tmp_path, f"~~~sh\n{source}\n~~~\n", f"~~~sh\n{translation}\n~~~\n"
     )
 
 
-def test_command_boundaries_and_order_are_preserved(tmp_path):
-    assert check_pair(
+def test_matching_shell_examples_are_not_syntax_checked(tmp_path):
+    example = "~~~sh\ntool 'unterminated\n~~~\n"
+    assert not check_pair(tmp_path, example, example)
+
+
+def test_shell_examples_keep_their_block_boundaries(tmp_path):
+    [error] = check_pair(
         tmp_path,
-        "# Run\n```bash\ncd agents\nuv sync\n```\n",
-        "# 运行\n```bash\ncd agents uv sync\n```\n",
+        "~~~bash\ncd agents\nuv sync\n~~~\n",
+        "~~~bash\ncd agents\n~~~\n\n~~~bash\nuv sync\n~~~\n",
     )
+    assert "README.md:3" in error and "README.zh.md:6" in error
 
 
 def test_commands_cannot_move_between_sections(tmp_path):
@@ -171,39 +211,11 @@ def test_localized_non_shell_examples_are_not_compared(tmp_path):
     )
 
 
-def test_multiline_quoted_value_is_not_a_command_boundary(tmp_path):
-    assert check_pair(
-        tmp_path,
-        "# Run\n```sh\ntool 'one\ntwo'\n```\n",
-        "# 运行\n```sh\ntool one\ntwo\n```\n",
-    )
-
-
 def test_headings_and_markers_inside_ordinary_html_comments_are_ignored(tmp_path):
     assert not check_pair(
         tmp_path,
         "# Example\n<!--\n# Hidden heading\n-->\n",
         "# 示例\n<!--\n## 不显示的标题\n-->\n",
-    )
-
-
-@pytest.mark.parametrize(
-    "example",
-    [
-        "# Example\n```bash\nunterminated\n",
-        "# Example\n```bash\ntool 'unterminated\n```\n",
-        "# Example\n```bash\ntool \\\n```\n",
-    ],
-)
-def test_invalid_examples_are_reported_instead_of_silently_omitted(tmp_path, example):
-    assert check_pair(tmp_path, example, example)
-
-
-def test_empty_quoted_argument_is_not_ignored(tmp_path):
-    assert check_pair(
-        tmp_path,
-        '# Run\n```sh\ntool ""\n```\n',
-        "# 运行\n```sh\ntool\n```\n",
     )
 
 
@@ -236,7 +248,7 @@ def test_missing_content_blocks_are_advisory(tmp_path, body, translated):
 
 
 def test_prose_wrapping_does_not_change_block_counts(tmp_path):
-    from scripts.checks.translated_doc_headings import sections
+    from scripts.checks.translated_doc_consistency import sections
 
     path = tmp_path / "example.md"
     path.write_text("# Example\n\nFirst line\nsecond line.\n\n> Note\n> continued.\n")

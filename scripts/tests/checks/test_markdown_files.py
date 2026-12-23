@@ -6,7 +6,7 @@ import pytest
 from scripts.checks.markdown_links import markdown_links, missing_links
 from scripts.checks.markdown_utils import iter_markdown_files
 from scripts.checks.markdown_wrapping import Finding, wrapping_findings
-from scripts.checks.translated_doc_headings import translated_doc_paths
+from scripts.checks.translated_doc_consistency import translated_doc_paths
 
 
 @pytest.fixture

@@ -29,7 +29,7 @@ python -m scripts.checks.markdown_links
 python -m scripts.checks.markdown_wrapping
 
 # Check translated headings, fact markers, and shell examples.
-python -m scripts.checks.translated_doc_headings
+python -m scripts.checks.translated_doc_consistency
 ```
 
 <!-- doc-default: scripts.markdown-links; source=scripts/checks/markdown_links.py -->
@@ -42,7 +42,11 @@ Repository-level files outside workspace packages are formatted by the root `.ox
 
 Chinese documentation spacing and punctuation are checked by AutoCorrect, configured in the root `.autocorrectrc`. Run `pnpm run lint:zh` from the repository root.
 
-`translated_doc_headings.py` scans all tracked `*.zh.md` files and finds the matching English `.md` source. It checks heading levels and numbered section markers, then compares `doc-default` / `doc-time-sensitive` marker contents and counts and shell command examples within corresponding sections. Shell comments, blank lines, continuation wrapping, and code-block splitting may differ. Prose and non-shell examples may be localized; their semantic equivalence still requires review. It also reports possible omissions by comparing paragraph, list-item, table-row, blockquote-paragraph, and non-shell example counts per section. These counts are advisory: translation may legitimately merge or split blocks; they do not affect the exit code.
+`translated_doc_consistency.py` compares tracked `*.zh.md` translations with their English `.md` sources. It checks heading levels and section numbers, then compares shell examples and the contents and counts of `doc-default` and `doc-time-sensitive` markers in corresponding sections.
+
+Copy shell commands line for line, keeping the same block boundaries and order. Put translated comments on their own lines with a space after `#`. The checker skips those lines and blank lines, then compares the remaining text exactly, including inline comments. It does not check shell syntax. We borrowed the idea of handling code and comments separately from [FastAPI's translation script](https://github.com/fastapi/fastapi/blob/7cc661ea2f63568045e62e654fb1f5dc7beabc71/scripts/doc_parsing_utils.py#L570-L640).
+
+Prose and non-shell examples may be localized, but their meaning still needs review. The checker flags possible omissions by comparing counts of paragraphs, list items, table rows, blockquote paragraphs, and non-shell examples per section. Translators can merge or split blocks, so differences in these counts only produce warnings and do not affect the exit code.
 
 ## Local Helpers
 
