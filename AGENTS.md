@@ -48,6 +48,12 @@ Build the smallest usable version first, then iterate with evidence. Prefer focu
 
 ## Working Rules
 
+### Temporary Workspaces
+
+- When a temporary checkout or Git worktree needs Node dependencies, run `pnpm install --frozen-lockfile` from its own repository root. Sharing the pnpm store is fine.
+- Never copy, move, or symlink `node_modules` between workspaces, including package-level directories.
+- Before removing a temporary workspace, verify that no dependency links in the original workspace point into it.
+
 ### Code Changes
 
 Read code before proposing architecture changes. When something looks like legacy or compatibility code, search for tests and comments before judging it.
