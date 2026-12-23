@@ -82,7 +82,7 @@ python -m scripts.ops.memory_ops --help
 LANGFUSE_PUBLIC_KEY=... \
 LANGFUSE_SECRET_KEY=... \
 LANGFUSE_BASE_URL=https://your-langfuse.example \
-uv --project agents run python -m scripts.ops.probe_langfuse_run_statistics <run_id>
+uv --project agents run python -m scripts.ops.probe_langfuse_run_statistics '<run_id>'
 ```
 
 输出描述的是 Langfuse 已观测到的调用。`complete_for_observed_calls` 表示返回的每条模型生成记录都有用量信息，不能证明所有调用均已上传。

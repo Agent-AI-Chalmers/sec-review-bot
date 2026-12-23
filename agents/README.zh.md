@@ -102,13 +102,14 @@ sec-review-agents-run-local-repository \
   --paths-ignore '**/*.generated.py'
 
 # 4) repo 增量扫描
+# --head-sha 可选。
 sec-review-agents-run-local-repository \
   --output-dir /abs/path/to/local-runs \
   --repo /abs/path/to/repo \
   --target-branch main \
   --scan-mode incremental \
   --base-sha <base-commit-sha> \
-  --head-sha <head-commit-sha> # 可选 head
+  --head-sha <head-commit-sha>
 ```
 
 ### 通过 `run-local-*` 使用 Temporal

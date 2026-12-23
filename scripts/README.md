@@ -49,16 +49,23 @@ Chinese documentation spacing and punctuation are checked by AutoCorrect, config
 Install or activate the agents environment before running scripts that depend on the agents project:
 
 ```bash
+# Enter the agents project.
 cd agents
+
+# Install the project dependencies, including the test group.
 uv sync --group test
+
+# Return to the repository root.
 cd ..
 ```
 
 Then run module-style helpers from the repository root:
 
 ```bash
-# from the repository root, sec-review-bot
+# Activate the environment from the sec-review-bot repository root.
 source agents/.venv/bin/activate
+
+# List the available Memory operations.
 python -m scripts.ops.memory_ops --help
 ```
 
@@ -71,10 +78,11 @@ python -m scripts.ops.memory_ops --help
 Run it with the agents environment so the repository's pinned Langfuse SDK is used:
 
 ```bash
+# Set the Langfuse credentials and URL, then supply the review run ID.
 LANGFUSE_PUBLIC_KEY=... \
 LANGFUSE_SECRET_KEY=... \
 LANGFUSE_BASE_URL=https://your-langfuse.example \
-uv --project agents run python -m scripts.ops.probe_langfuse_run_statistics <run_id>
+uv --project agents run python -m scripts.ops.probe_langfuse_run_statistics '<run_id>'
 ```
 
 The output describes calls observed by Langfuse. `complete_for_observed_calls` means every returned generation had usage; it does not prove that every call was uploaded.
@@ -104,6 +112,7 @@ Inputs are processed in argument order; filename stems identify observations and
 From the repository root, start the Execution, Memory Extraction, and Memory Maintenance workers together:
 
 ```bash
+# Start the workers with the local Memory configuration.
 uv --project agents run python -m scripts.dev.dev_workers --env-file compose.memory.env
 ```
 
@@ -116,8 +125,13 @@ This development launcher maps role-specific storage credentials and stops the w
 Run these commands from the repository root with the agents project environment:
 
 ```bash
+# Start a maintenance workflow in Temporal.
 uv --project agents run python -m scripts.ops.memory_ops --env-file compose.memory.env maintain
+
+# Manually reorganize existing memory without consuming pending observations.
 uv --project agents run python -m scripts.ops.memory_ops --env-file compose.memory.env maintain --mode reorganization
+
+# Create or update the recurring maintenance schedule.
 uv --project agents run python -m scripts.ops.memory_ops --env-file compose.memory.env schedules maintenance ensure
 ```
 
