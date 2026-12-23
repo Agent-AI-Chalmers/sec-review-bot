@@ -32,6 +32,10 @@ python -m scripts.checks.markdown_wrapping
 python -m scripts.checks.translated_doc_headings
 ```
 
+<!-- doc-default: scripts.markdown-links; source=scripts/checks/markdown_links.py -->
+
+本地链接和图片请使用相对路径，确保其他人克隆仓库后也能打开。目标必须在仓库内真实存在，并由 Git 跟踪。链接指向目录时，目录下至少要有一个已跟踪的文件。请先用 `git add` 添加新文件，再检查链接。检查脚本会拒绝绝对文件路径和 `file:` URL。
+
 Markdown 格式由 rumdl 检查，配置在仓库根目录的 `.rumdl.toml`。在仓库根目录运行 `pnpm run lint:md`。
 
 工作区包以外的仓库级文件由根目录的 `.oxfmtrc.json` 格式化。在仓库根目录运行 `pnpm run format:root:check`。

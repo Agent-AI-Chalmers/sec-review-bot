@@ -8,7 +8,6 @@ review or a full Markdown/shell parser.
 """
 
 import argparse
-import os
 import re
 import shlex
 import subprocess
@@ -17,7 +16,7 @@ from collections import Counter
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from scripts.checks.markdown_utils import MARKDOWN
+from scripts.checks.markdown_utils import MARKDOWN, tracked_files
 
 SHELL_LANGUAGES = {"bash", "sh", "shell", "zsh"}
 FACT_MARKER_RE = re.compile(
@@ -65,20 +64,11 @@ def translated_doc_paths(root: Path) -> list[Path]:
     The Git listing excludes TEMP_ files; the fallback includes all *.zh.md files.
     """
     try:
-        completed = subprocess.run(
-            ["git", "-C", str(root), "ls-files", "-z", "*.zh.md"],
-            check=True,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.DEVNULL,
-        )
+        paths = tracked_files(root, "*.zh.md")
     except OSError, subprocess.CalledProcessError:
         return sorted(root.rglob("*.zh.md"))
 
-    return sorted(
-        root / path
-        for path in os.fsdecode(completed.stdout).split("\0")
-        if path and not Path(path).name.startswith("TEMP_")
-    )
+    return [path for path in paths if not path.name.startswith("TEMP_")]
 
 
 @dataclass

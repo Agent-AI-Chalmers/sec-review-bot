@@ -32,6 +32,10 @@ python -m scripts.checks.markdown_wrapping
 python -m scripts.checks.translated_doc_headings
 ```
 
+<!-- doc-default: scripts.markdown-links; source=scripts/checks/markdown_links.py -->
+
+Use relative paths for local links and images so they work in a fresh checkout. Targets must exist inside the repository and be tracked by Git. A directory must contain at least one tracked file. Run `git add` on new files before checking links. The checker rejects absolute filesystem paths and `file:` URLs.
+
 Markdown style is checked by rumdl, configured in the root `.rumdl.toml`. Run `pnpm run lint:md` from the repository root.
 
 Repository-level files outside workspace packages are formatted by the root `.oxfmtrc.json`. Run `pnpm run format:root:check` from the repository root.

@@ -36,15 +36,16 @@ MARKDOWN.inline.ruler.at("newline", _with_source_offset(newline))
 MARKDOWN.inline.ruler.at("image", _with_source_offset(image))
 
 
-def iter_markdown_files(root: Path) -> list[Path]:
-    """Return existing Git-tracked Markdown files in a git worktree."""
-
+def tracked_files(root: Path, pattern: str = "*") -> list[Path]:
     result = subprocess.run(
-        ["git", "-C", str(root), "ls-files", "-z", "--", "*.md"],
+        ["git", "-C", str(root), "ls-files", "-z", "--", pattern],
         check=True,
         capture_output=True,
     )
-    candidates = (
+    return sorted(
         root / path for path in os.fsdecode(result.stdout).split("\0") if path
     )
-    return sorted(path for path in candidates if path.is_file())
+
+
+def iter_markdown_files(root: Path) -> list[Path]:
+    return [path for path in tracked_files(root, "*.md") if path.is_file()]
