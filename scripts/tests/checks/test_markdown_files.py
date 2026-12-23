@@ -396,3 +396,13 @@ def test_absolute_checkout_paths_are_machine_specific(repo):
 def test_windows_drive_paths_are_rejected_on_any_platform(repo, target):
     (repo / "README.md").write_text(f"[local]({target})")
     assert missing_links(repo) == [f"README.md -> {target} absolute filesystem path"]
+
+
+def test_file_cannot_be_used_as_a_directory_in_a_link(repo):
+    (repo / "README.md").write_text(
+        "[file](README.md) [dir](./) [slash](README.md/) [parent](README.md/../README.md)"
+    )
+    assert missing_links(repo) == [
+        "README.md -> README.md/",
+        "README.md -> README.md/../README.md",
+    ]
