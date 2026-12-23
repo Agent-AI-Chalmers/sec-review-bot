@@ -77,7 +77,8 @@ def missing_links(root: Path) -> list[str]:
                 continue
             if parsed.netloc or not parsed.path:
                 continue
-            path = Path(unquote(parsed.path))
+            decoded = unquote(parsed.path)
+            path = Path(decoded)
             if path.is_absolute():
                 failures.append(f"{message} absolute filesystem path")
                 continue
@@ -85,7 +86,8 @@ def missing_links(root: Path) -> list[str]:
             resolved = target.resolve()
             if not resolved.is_relative_to(root):
                 failures.append(f"{message} escapes repository")
-            elif not resolved.exists():
+            # Check the original spelling before Path drops trailing slashes or folds "..".
+            elif not os.path.exists(os.path.join(markdown_file.parent, decoded)):
                 failures.append(message)
             # Both the link itself and its resolved destination must survive checkout.
             elif (

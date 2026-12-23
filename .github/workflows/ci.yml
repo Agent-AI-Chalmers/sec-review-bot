@@ -459,7 +459,7 @@ jobs:
         run: pnpm run lint:zh
 
   smoke:
-    name: Deployment and service boundaries
+    name: Deployment Smoke Tests
     needs: changes
     if: >-
       github.event_name == 'merge_group' ||

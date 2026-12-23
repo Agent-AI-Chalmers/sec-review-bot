@@ -116,7 +116,7 @@ def required_sections(body: str) -> dict[str, list[str]]:
     current_section: str | None = None
 
     for line in visible_lines(body):
-        heading = re.fullmatch(r"##\s+(.+?)\s*", line)
+        heading = re.fullmatch(r" {0,3}##\s+(.+?)\s*", line)
         if heading:
             current_section = heading.group(1)
             if current_section in REQUIRED_SECTIONS:

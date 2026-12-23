@@ -111,3 +111,10 @@ def test_dependabot_can_use_its_own_nonempty_description():
     _VALIDATOR("Bumps a dependency.", "dependabot[bot]")
     with pytest.raises(ValueError):
         _VALIDATOR("", "dependabot[bot]")
+
+
+@pytest.mark.parametrize("indent", [" ", "  ", "   "])
+def test_validation_heading_cannot_supply_a_breaking_change_explanation(indent):
+    body = _BODY.replace("[x] No", "[ ] No").replace("[ ] Breaking", "[x] Breaking")
+    with pytest.raises(ValueError, match="Breaking change must describe"):
+        _VALIDATOR(body + f"\n{indent}## Validation\n\nTests passed.")

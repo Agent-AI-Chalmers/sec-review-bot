@@ -2,8 +2,9 @@ import { useQuery } from '@tanstack/react-query'
 
 import { usePolling } from '../../../shared/refresh.js'
 import type { OperationResponseById } from '../api-types.generated.js'
-import { api, type Run } from '../api.js'
+import { api, type PublicationStep, type Run, type RunEvent } from '../api.js'
 import { isRunTerminal } from '../format.js'
+import { STATE_MACHINES } from '../state-machines.generated.js'
 
 function shouldRefresh(run: Run | undefined, trigger: 'poll' | 'focus' | 'reconnect'): boolean {
   if (!run || !isRunTerminal(run)) {
@@ -28,9 +29,25 @@ export function useRunDetail(runId: string) {
   const polling = usePolling()
   const { data, error, refetch } = useQuery({
     queryKey: ['runs', 'detail', runId],
-    queryFn: async ({ signal }) => {
-      const [runValue, stepValue, eventValue] = await Promise.all([
-        api<OperationResponseById['getRun']>(path, { signal }),
+    queryFn: async ({ signal, client, queryKey }) => {
+      // Read the run first so the last poll cannot cache events or steps from before termination.
+      const runValue = await api<OperationResponseById['getRun']>(path, { signal })
+      // Execution can fail while preparation still awaits an operator decision.
+      const previous = client.getQueryData<{
+        run: Run
+        steps: PublicationStep[]
+        events: RunEvent[]
+      }>(queryKey)
+      if (
+        previous &&
+        STATE_MACHINES.every(({ axis, terminal }) => {
+          const status = runValue.run[axis].status
+          return terminal.includes(status) && previous.run[axis].status === status
+        })
+      ) {
+        return { ...previous, run: runValue.run }
+      }
+      const [stepValue, eventValue] = await Promise.all([
         api<OperationResponseById['listRunPublicationSteps']>(`${path}/publication-steps`, {
           signal
         }),

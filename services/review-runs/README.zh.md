@@ -159,6 +159,7 @@ Temporal history、PostgreSQL 协调状态和对象存储 artifact 是彼此独�
 | `GET /v1/runs?...`                       | `REVIEW_RUNS_READ_TOKEN`  | 支持过滤和 cursor 分页的 run 列表 |
 | `GET /v1/runs/:run_id`                   | `REVIEW_RUNS_READ_TOKEN`  | 脱敏的 run 详情                   |
 | `GET /v1/runs/:run_id/publication-steps` | `REVIEW_RUNS_READ_TOKEN`  | Publication step 摘要             |
+| `GET /v1/runs/:run_id/events`            | `REVIEW_RUNS_READ_TOKEN`  | 按时间从早到晚排列的协调事件      |
 | `GET /v1/runs/parked`                    | `REVIEW_RUNS_READ_TOKEN`  | 协调已停止重试的 run 列表         |
 | `POST /v1/admin/runs/:run_id/abandon`    | `REVIEW_RUNS_ADMIN_TOKEN` | 放弃因矛盾而停下的准备阶段        |
 | `POST /v1/admin/runs/:run_id/give-up`    | `REVIEW_RUNS_ADMIN_TOKEN` | 不再等待一个 disconnected run     |
