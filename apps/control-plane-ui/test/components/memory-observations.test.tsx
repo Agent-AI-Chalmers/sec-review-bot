@@ -57,8 +57,11 @@ test('a revealed observation is highlighted once it is in the list', () => {
   expect(row).toHaveAttribute('data-highlighted')
 })
 
-test('a revealed observation missing from the page is reported without its id', () => {
-  renderList({ highlightedObservation: 'observation-9' })
+test.each([0, 1])('a missing target is reported on a page with %i observations', (count) => {
+  renderList({
+    observations: count ? [observation(1)] : [],
+    highlightedObservation: 'observation-9'
+  })
   expect(screen.getByText('This observation is not on this page.')).toBeInTheDocument()
   expect(screen.queryByText(/extraction-9/)).not.toBeInTheDocument()
 })

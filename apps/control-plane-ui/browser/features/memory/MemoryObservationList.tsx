@@ -76,7 +76,7 @@ export function MemoryObservationList({
     return (
       <>
         {filterBanner}
-        <EmptyState message={t('noObservations')} />
+        <EmptyState message={t(targetMissing ? 'observationNotFound' : 'noObservations')} />
       </>
     )
   }
