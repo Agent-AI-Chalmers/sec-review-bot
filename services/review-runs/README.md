@@ -157,6 +157,7 @@ Temporal history, PostgreSQL coordination state, and object-storage artifacts ar
 | `GET /v1/runs?...`                       | `REVIEW_RUNS_READ_TOKEN`  | Filtered, cursor-paginated run list        |
 | `GET /v1/runs/:run_id`                   | `REVIEW_RUNS_READ_TOKEN`  | Redacted run detail                        |
 | `GET /v1/runs/:run_id/publication-steps` | `REVIEW_RUNS_READ_TOKEN`  | Publication-step summary                   |
+| `GET /v1/runs/:run_id/events`            | `REVIEW_RUNS_READ_TOKEN`  | Coordination events, oldest first          |
 | `GET /v1/runs/parked`                    | `REVIEW_RUNS_READ_TOKEN`  | Runs coordination stopped retrying         |
 | `POST /v1/admin/runs/:run_id/abandon`    | `REVIEW_RUNS_ADMIN_TOKEN` | Abandon a preparation parked by a conflict |
 | `POST /v1/admin/runs/:run_id/give-up`    | `REVIEW_RUNS_ADMIN_TOKEN` | Stop waiting for one disconnected run      |
