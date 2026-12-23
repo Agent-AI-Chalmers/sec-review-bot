@@ -330,6 +330,8 @@ export const messages = {
     // into a vocabulary that is supposed to name facts.
     failureCodeExecutionAlreadyAdvanced:
       'The preparation claim expired while execution was already past pending. A preparation failure means the task never started, which this run contradicts, so the expiry could not be concluded.',
+    failureCodeSubmissionRecoveryInputMissing:
+      'The saved execution input is missing, so the submission cannot be recovered.',
     failureCodeSubmissionUncertain:
       'The Execution Gateway never confirmed whether it accepted the task.',
     failureCodeSubmissionRecoveryExhausted:
@@ -779,6 +781,7 @@ export const messages = {
     // 属于状态和它周围的横幅；在这里重复会把同一件事说两遍，也会把“决定”塞进一个本该只命名事实的词表里。
     failureCodeExecutionAlreadyAdvanced:
       '准备任务的认领已过期，但执行状态已不再是「等待中」。此时将准备记为失败，会与已有执行记录矛盾，因此无法自动结束准备阶段。',
+    failureCodeSubmissionRecoveryInputMissing: '已保存的执行输入缺失，无法恢复此次提交。',
     failureCodeSubmissionUncertain: '执行网关尚未确认是否已接受任务。',
     failureCodeSubmissionRecoveryExhausted:
       '多次重新提交后，执行网关仍未给出确定答复，无法确认任务是否已被接受。',

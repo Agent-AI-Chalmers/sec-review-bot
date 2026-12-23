@@ -35,6 +35,10 @@ test('every code the console explains has a sentence in both languages', () => {
   }
 })
 
+test('the console explains missing submission input', () => {
+  expect(failureCodeLabel('SUBMISSION_RECOVERY_INPUT_MISSING', t).explanation).not.toBeNull()
+})
+
 test('a connector-supplied failure code is shown without an invented explanation', () => {
   const result = failureCodeLabel('SOMETHING_THE_CONNECTOR_INVENTED', t)
   expect(result.code).toBe('SOMETHING_THE_CONNECTOR_INVENTED')

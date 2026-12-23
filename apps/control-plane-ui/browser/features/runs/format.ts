@@ -16,21 +16,6 @@ export function safeExternalUrl(value: string | null): string | undefined {
   }
 }
 
-/** Whether this parked run can be handed back to automatic recovery.
- *
- * Mirrors the server's rule rather than approximating it. Two things must hold, and the second
- * is the one that is easy to miss: a resumable axis alone is not enough, because axes can be
- * parked *together*. A run whose preparation and execution both disconnected would otherwise
- * look resumable through its execution while the preparation axis makes the resume a no-op.
- *
- * - No second parked axis may be in the way. Preparation parks only by contradicting execution,
- *   so a run with a disconnected preparation can never resume its execution or publication.
- * - The axis asked about must itself be resumable: an execution replays its persisted input, a
- *   publication re-claims without repeating side effects, and a preparation is taken only while
- *   execution is still pending - the claim path will not accept it otherwise, so resuming would
- *   leave the row stalled and invisible, which is worse than the parked state it replaced.
- *
- * Offering a button the server answers with 409 teaches an operator that the decision existed. */
 /** When the parked axis entered `disconnected`: its own latest transition there, falling back to
  * the axis' last write when no such event exists. A step event shares its axis, but a step
  * parking later does not re-park the axis, so step events are not the axis' park time. */
@@ -51,6 +36,8 @@ export function parkedSince(
   return latest ?? run[axis].updated_at
 }
 
+/** A disconnected preparation takes precedence even if another axis also disconnected.
+ * The server can reclaim preparation only while execution is still pending. */
 export function canResumeRun(run: Run): boolean {
   if (run.preparation.status === 'disconnected') {
     return run.execution.status === 'pending'
@@ -110,6 +97,7 @@ export const KNOWN_FAILURE_CODE_KEYS: Readonly<Record<string, Message>> = {
   EXECUTION_ALREADY_ADVANCED: 'failureCodeExecutionAlreadyAdvanced',
   SUBMISSION_STATE_UNCERTAIN: 'failureCodeSubmissionUncertain',
   SUBMISSION_RECOVERY_EXHAUSTED: 'failureCodeSubmissionRecoveryExhausted',
+  SUBMISSION_RECOVERY_INPUT_MISSING: 'failureCodeSubmissionRecoveryInputMissing',
   SUBMISSION_RECOVERY_GIVEN_UP_BY_OPERATOR: 'failureCodeSubmissionRecoveryGivenUp',
   PREPARATION_GIVEN_UP_BY_OPERATOR: 'failureCodePreparationGivenUp',
   PREPARATION_ABANDONED_BY_OPERATOR: 'failureCodePreparationAbandoned',
@@ -153,10 +141,6 @@ export function failureCodeLabel(
   }
 }
 
-/** Names the failure when the backend distinguished it, instead of reporting every
- * failure as one generic sentence. */
-/** A finished phase reports how long it took; an in-flight one reports how long it has
- * been in that state — a fact about the clock, not about the stored timestamps. */
 /** Elapsed time of a phase measured from its real start.
  *
  * `endAt` is the phase's completion time, or null while it is still running. The start is the
