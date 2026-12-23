@@ -46,10 +46,6 @@ function headerPath(line: string): string {
   return line.slice(4, tab < 0 ? undefined : tab).trim()
 }
 
-function stripPrefix(path: string) {
-  return path.replace(/^[ab]\//, '')
-}
-
 export interface ParsedPatch {
   files: DiffFile[]
   /** True when patch-like content was seen but could not be fully consumed. */
@@ -68,10 +64,8 @@ export function parsePatch(text: string): ParsedPatch {
   let countedHunk = false
   let oldRemaining = 0
   let newRemaining = 0
+  let gitHeader: string | undefined
   let pendingOldPath: string | undefined
-  let pendingOldIsNull = false
-  // A "---" line opens a header pair; a hunk may only start after its "+++".
-  let awaitingNewHeader = false
   let dialect: 'unified' | 'begin' | undefined
   let invalid = false
 
@@ -151,12 +145,15 @@ export function parsePatch(text: string): ParsedPatch {
       break
     }
 
+    if (line.startsWith('diff --git ')) {
+      gitHeader = line
+      continue
+    }
     if (line.startsWith('Index: ')) {
+      gitHeader = undefined
       currentFile = ensureFile(line.slice('Index: '.length).trim())
       currentHunk = undefined
       pendingOldPath = undefined
-      pendingOldIsNull = false
-      awaitingNewHeader = false
       dialect = 'unified'
       continue
     }
@@ -164,8 +161,6 @@ export function parsePatch(text: string): ParsedPatch {
       currentFile = ensureFile(line.slice('*** Update File: '.length).trim())
       currentHunk = undefined
       pendingOldPath = undefined
-      pendingOldIsNull = false
-      awaitingNewHeader = false
       dialect = 'begin'
       continue
     }
@@ -185,8 +180,6 @@ export function parsePatch(text: string): ParsedPatch {
       currentFile.hunks.push(currentHunk)
       countedHunk = false
       pendingOldPath = undefined
-      pendingOldIsNull = false
-      awaitingNewHeader = false
       dialect = 'begin'
       continue
     }
@@ -197,45 +190,40 @@ export function parsePatch(text: string): ParsedPatch {
       currentFile.hunks.push(currentHunk)
       countedHunk = false
       pendingOldPath = undefined
-      pendingOldIsNull = false
-      awaitingNewHeader = false
       dialect = 'begin'
       continue
     }
     if (line.startsWith('+++ ')) {
-      if (!awaitingNewHeader) {
+      if (pendingOldPath === undefined) {
         invalid = true
         break
       }
-      const path = headerPath(line)
-      if (path === '/dev/null') {
-        // A deletion keeps the old-side path; otherwise it has no name.
-        if (pendingOldPath) {
-          currentFile = ensureFile(stripPrefix(pendingOldPath))
-          currentFile.status = 'deleted'
-        }
-      } else {
-        currentFile = ensureFile(stripPrefix(path))
-        if (pendingOldIsNull) {
-          currentFile.status = 'added'
-        }
+      const newPath = headerPath(line)
+      const added = pendingOldPath === '/dev/null'
+      const deleted = newPath === '/dev/null'
+      const path = deleted ? pendingOldPath : newPath
+      // Git repeats the literal path with --no-prefix, even when /dev/null
+      // replaces one of the two file headers for additions and deletions.
+      const prefixed =
+        gitHeader !== `diff --git ${path} ${path}` &&
+        (added || pendingOldPath.startsWith('a/')) &&
+        (deleted || newPath.startsWith('b/'))
+      gitHeader = undefined
+      currentFile = ensureFile(prefixed ? path.slice(2) : path)
+      if (added || deleted) {
+        currentFile.status = added ? 'added' : 'deleted'
       }
       currentHunk = undefined
       pendingOldPath = undefined
-      pendingOldIsNull = false
-      awaitingNewHeader = false
       dialect = 'unified'
       continue
     }
     if (line.startsWith('--- ')) {
-      if (awaitingNewHeader) {
+      if (pendingOldPath !== undefined) {
         invalid = true
         break
       }
-      const path = headerPath(line)
-      pendingOldPath = path === '/dev/null' ? undefined : path
-      pendingOldIsNull = path === '/dev/null'
-      awaitingNewHeader = true
+      pendingOldPath = headerPath(line)
       dialect = 'unified'
       continue
     }
@@ -246,7 +234,7 @@ export function parsePatch(text: string): ParsedPatch {
 
     const hunkHeader = HUNK_HEADER.exec(line)
     if (hunkHeader) {
-      if (awaitingNewHeader || !currentFile) {
+      if (pendingOldPath !== undefined || !currentFile) {
         invalid = true
         break
       }
@@ -260,7 +248,7 @@ export function parsePatch(text: string): ParsedPatch {
     if (line.startsWith('@@')) {
       // Bare @@ belongs to the Begin Patch dialect; a unified diff without
       // line counts cannot be trusted.
-      if (awaitingNewHeader || dialect !== 'begin' || !currentFile) {
+      if (pendingOldPath !== undefined || dialect !== 'begin' || !currentFile) {
         invalid = true
         break
       }
@@ -287,7 +275,7 @@ export function parsePatch(text: string): ParsedPatch {
   if (countedHunk && (oldRemaining > 0 || newRemaining > 0)) {
     invalid = true
   }
-  if (awaitingNewHeader) {
+  if (pendingOldPath !== undefined) {
     invalid = true
   }
   if (invalid) {

@@ -239,3 +239,47 @@ test('parsePatch reports damaged input instead of partial files', () => {
   expect(parsed.invalid).toBe(true)
   expect(parsed.files).toStrictEqual([])
 })
+
+test('git --no-prefix keeps real a/ and b/ directories distinct from the root', () => {
+  const patch = [
+    'diff --git a/note.txt a/note.txt',
+    '--- a/note.txt',
+    '+++ a/note.txt',
+    '@@ -1 +1 @@',
+    '-before',
+    '+after',
+    'diff --git b/note.txt b/note.txt',
+    '--- /dev/null',
+    '+++ b/note.txt',
+    '@@ -0,0 +1 @@',
+    '+added',
+    'diff --git note.txt note.txt',
+    '--- note.txt',
+    '+++ /dev/null',
+    '@@ -1 +0,0 @@',
+    '-removed'
+  ].join('\n')
+  expect(parseUnifiedDiff(patch).map((file) => [file.path, file.status])).toStrictEqual([
+    ['a/note.txt', undefined],
+    ['b/note.txt', 'added'],
+    ['note.txt', 'deleted']
+  ])
+})
+
+test('paired headers distinguish Git prefixes from literal directories without metadata', () => {
+  const files = parseUnifiedDiff(
+    [
+      '--- a/note',
+      '+++ b/note',
+      '@@ -1 +1 @@',
+      '-a',
+      '+b',
+      '--- b/note',
+      '+++ b/note',
+      '@@ -1 +1 @@',
+      '-c',
+      '+d'
+    ].join('\n')
+  )
+  expect(files.map((file) => file.path)).toStrictEqual(['note', 'b/note'])
+})
