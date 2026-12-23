@@ -56,11 +56,19 @@ test('run detail updates elapsed time until the run finishes and then stops poll
 
 test('a slow poll cannot overwrite the refresh after an operator decision', async () => {
   const poll = Promise.withResolvers<Response>()
+  const snapshot = (status: string) =>
+    Response.json({
+      run: {
+        preparation: { status: 'submitted' },
+        execution: { status },
+        publication: { status: 'pending' }
+      }
+    })
   const getRun = vi
     .fn<() => Promise<Response>>()
-    .mockResolvedValueOnce(Response.json({ run: { execution: { status: 'disconnected' } } }))
+    .mockResolvedValueOnce(snapshot('disconnected'))
     .mockReturnValueOnce(poll.promise)
-    .mockResolvedValueOnce(Response.json({ run: { execution: { status: 'queued' } } }))
+    .mockResolvedValueOnce(snapshot('queued'))
   vi.stubGlobal('fetch', async (path: string) =>
     path === '/api/runs/example' ? getRun() : Response.json({ publication_steps: [], events: [] })
   )
@@ -74,7 +82,7 @@ test('a slow poll cannot overwrite the refresh after an operator decision', asyn
     const afterDecision = result.current.load()
     expect(getRun).toHaveBeenCalledTimes(3)
     await afterDecision
-    poll.resolve(Response.json({ run: { execution: { status: 'disconnected' } } }))
+    poll.resolve(snapshot('disconnected'))
   })
   await waitFor(() => expect(result.current.run?.execution.status).toBe('queued'))
 })
@@ -113,6 +121,7 @@ test.each(['poll', 'focus', 'reconnect'])(
         getRun.mockResolvedValueOnce(
           Response.json({
             run: {
+              preparation: { status: 'submitted' },
               execution: { status: 'succeeded', started_at: finished_at, finished_at },
               publication: { status: 'published' },
               execution_statistics: status ? { reconciliation_status: status } : null
@@ -120,10 +129,9 @@ test.each(['poll', 'focus', 'reconnect'])(
           })
         )
       }
+      const related = vi.fn(() => Response.json({ publication_steps: [], events: [] }))
       vi.stubGlobal('fetch', async (path: string) =>
-        path === '/api/runs/example'
-          ? getRun()
-          : Response.json({ publication_steps: [], events: [] })
+        path === '/api/runs/example' ? getRun() : related()
       )
       const { result } = renderHook(() => useRunDetail('example'), { wrapper: ConsoleQueries })
       await vi.waitFor(() => expect(result.current.terminal).toBe(true))
@@ -160,6 +168,7 @@ test.each(['poll', 'focus', 'reconnect'])(
         vi.advanceTimersByTime(30_000)
       })
       expect(getRun).toHaveBeenCalledTimes(4)
+      expect(related).toHaveBeenCalledTimes(2)
     } finally {
       vi.useRealTimers()
     }
@@ -190,4 +199,26 @@ test('the final detail includes steps and events committed with publication', as
   await waitFor(() => expect(result.current.terminal).toBe(true))
   expect(result.current.events).toEqual([{ to_status: 'published' }])
   expect(result.current.steps).toEqual([{ status: 'succeeded' }])
+})
+
+test('abandon refreshes preparation events even when execution already failed', async () => {
+  const events = [{ axis: 'preparation', to_status: 'disconnected' }]
+  vi.stubGlobal('fetch', async (path: string) => {
+    if (path === '/api/runs/example') {
+      return Response.json({
+        run: {
+          preparation: { status: events.at(-1)?.to_status },
+          execution: { status: 'failed' },
+          publication: { status: 'skipped' }
+        }
+      })
+    }
+    return Response.json({ publication_steps: [], events })
+  })
+  const { result } = renderHook(() => useRunDetail('example'), { wrapper: ConsoleQueries })
+  await waitFor(() => expect(result.current.events).toEqual(events))
+  events.push({ axis: 'preparation', to_status: 'failed' })
+  await act(() => result.current.load())
+  await waitFor(() => expect(result.current.run?.preparation.status).toBe('failed'))
+  expect(result.current.events).toEqual(events)
 })
