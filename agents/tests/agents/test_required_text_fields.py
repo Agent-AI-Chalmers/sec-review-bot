@@ -147,3 +147,18 @@ def test_non_empty_text_strips_surrounding_whitespace() -> None:
     output = MitigationOutput.model_validate({"overview": "  Narrowed the path.  "})
 
     assert output.overview == "Narrowed the path."
+
+
+def test_single_agent_schema_requires_self_check_notes() -> None:
+    schema = SingleAgentFixOutput.model_json_schema()
+    notes = schema["properties"]["self_check_notes"]
+    assert "self_check_notes" in schema["required"]
+    assert notes["minItems"] == 1
+    assert notes["maxItems"] == 5
+    assert notes["items"]["minLength"] == 1
+
+
+@pytest.mark.parametrize("notes", [[], [BLANK], ["Checked.", BLANK], ["Checked."] * 6])
+def test_single_agent_rejects_invalid_self_check_notes(notes: list[str]) -> None:
+    with pytest.raises(ValidationError):
+        SingleAgentFixOutput.model_validate({**SINGLE_AGENT, "self_check_notes": notes})

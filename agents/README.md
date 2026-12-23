@@ -100,13 +100,14 @@ sec-review-agents-run-local-repository \
   --paths-ignore '**/*.generated.py'
 
 # 4) incremental repo scan
+# --head-sha is optional.
 sec-review-agents-run-local-repository \
   --output-dir /abs/path/to/local-runs \
   --repo /abs/path/to/repo \
   --target-branch main \
   --scan-mode incremental \
   --base-sha <base-commit-sha> \
-  --head-sha <head-commit-sha> # optional head
+  --head-sha <head-commit-sha>
 ```
 
 ### Use Temporal with `run-local-*`

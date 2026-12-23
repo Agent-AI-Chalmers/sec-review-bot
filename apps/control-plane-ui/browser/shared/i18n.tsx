@@ -107,6 +107,7 @@ export const messages = {
     diffUnified: 'Unified',
     diffFileAdded: 'Added',
     diffFileDeleted: 'Deleted',
+    diffBinaryChanged: 'Binary file changed',
     diffFileMoved: 'Moved',
     trajectoryDiffFallback: 'Patch structure could not be parsed; showing the raw text.',
     trajectoryDiffTruncated: 'The tool truncated this diff; only part of the change is shown.',
@@ -183,7 +184,7 @@ export const messages = {
     memoryAutomationConflict: 'Memory automation changed elsewhere. Refresh and confirm again.',
     memoryAutomationFailed: 'The memory automation change failed.',
     memoryVersionConflict:
-      'The active version changed. Your text was kept; reload the latest tree before confirming.',
+      'The active version changed. Copy your draft before closing this editor. Refresh and reopen the editor to apply your changes to the latest version.',
     memoryEditFailed: 'The edit could not be committed.',
     memoryRestoreConflict:
       'The active version changed. Refresh before changing the current version.',
@@ -330,6 +331,8 @@ export const messages = {
     // into a vocabulary that is supposed to name facts.
     failureCodeExecutionAlreadyAdvanced:
       'The preparation claim expired while execution was already past pending. A preparation failure means the task never started, which this run contradicts, so the expiry could not be concluded.',
+    failureCodeSubmissionRecoveryInputMissing:
+      'The saved execution input is missing, so the submission cannot be recovered.',
     failureCodeSubmissionUncertain:
       'The Execution Gateway never confirmed whether it accepted the task.',
     failureCodeSubmissionRecoveryExhausted:
@@ -562,6 +565,7 @@ export const messages = {
     diffUnified: '单栏',
     diffFileAdded: '新增',
     diffFileDeleted: '删除',
+    diffBinaryChanged: '二进制文件已变更',
     diffFileMoved: '移动',
     trajectoryDiffFallback: '补丁结构无法解析，按原文显示。',
     trajectoryDiffTruncated: '工具返回的差异内容已被截断，仅显示部分变更。',
@@ -637,7 +641,8 @@ export const messages = {
     memoryOverviewLoadFailed: '无法加载记忆概览。',
     memoryAutomationConflict: '记忆自动更新状态已被其他操作修改，请刷新后重新确认。',
     memoryAutomationFailed: '记忆自动更新操作失败。',
-    memoryVersionConflict: '当前版本已变更。你的编辑内容已保留，请加载最新记忆树后重新确认。',
+    memoryVersionConflict:
+      '当前版本已变更。请先复制草稿，再关闭编辑器。刷新页面并重新打开编辑器后，将修改应用到最新版本。',
     memoryEditFailed: '无法提交此次编辑。',
     memoryRestoreConflict: '当前版本已发生变化，请刷新后再切换。',
     memoryRestoreFailed: '无法切换当前版本。',
@@ -779,6 +784,7 @@ export const messages = {
     // 属于状态和它周围的横幅；在这里重复会把同一件事说两遍，也会把“决定”塞进一个本该只命名事实的词表里。
     failureCodeExecutionAlreadyAdvanced:
       '准备任务的认领已过期，但执行状态已不再是「等待中」。此时将准备记为失败，会与已有执行记录矛盾，因此无法自动结束准备阶段。',
+    failureCodeSubmissionRecoveryInputMissing: '已保存的执行输入缺失，无法恢复此次提交。',
     failureCodeSubmissionUncertain: '执行网关尚未确认是否已接受任务。',
     failureCodeSubmissionRecoveryExhausted:
       '多次重新提交后，执行网关仍未给出确定答复，无法确认任务是否已被接受。',

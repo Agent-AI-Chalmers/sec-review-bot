@@ -29,8 +29,12 @@ python -m scripts.checks.markdown_links
 python -m scripts.checks.markdown_wrapping
 
 # 检查中英文标题、事实标记和 shell 命令示例是否对齐。
-python -m scripts.checks.translated_doc_headings
+python -m scripts.checks.translated_doc_consistency
 ```
+
+<!-- doc-default: scripts.markdown-links; source=scripts/checks/markdown_links.py -->
+
+本地链接和图片请使用相对路径，确保其他人克隆仓库后也能打开。目标必须在仓库内真实存在，并由 Git 跟踪。链接指向目录时，目录下至少要有一个已跟踪的文件。请先用 `git add` 添加新文件，再检查链接。检查脚本会拒绝绝对文件路径和 `file:` URL。
 
 Markdown 格式由 rumdl 检查，配置在仓库根目录的 `.rumdl.toml`。在仓库根目录运行 `pnpm run lint:md`。
 
@@ -38,7 +42,11 @@ Markdown 格式由 rumdl 检查，配置在仓库根目录的 `.rumdl.toml`。�
 
 中文文档的中英文间距和标点由 AutoCorrect 检查，配置在仓库根目录的 `.autocorrectrc`。在仓库根目录运行 `pnpm run lint:zh`。
 
-`translated_doc_headings.py` 扫描所有已跟踪的 `*.zh.md` 文件并找到对应的英文 `.md` 源文件。它检查标题层级和章节编号，并在对应章节内比较 `doc-default` / `doc-time-sensitive` 标记的内容、出现次数和 shell 命令示例。shell 注释、空行、续行排版和代码块拆分可以不同。正文和非 shell 示例可以翻译，其语义是否一致仍需审阅。另按对应章节比较段落、列表项、表格行、引用段落和非 shell 示例的数量，提示可能的遗漏。数量差异仅供核对：翻译可以合理合并或拆分内容块，不影响退出码。
+`translated_doc_consistency.py` 对照英文 `.md` 源文件检查 Git 跟踪的 `*.zh.md` 译文。它会核对标题层级和章节编号，再逐节比较 shell 命令示例以及 `doc-default` 和 `doc-time-sensitive` 标记的内容和出现次数。
+
+请逐行原样复制 Shell 命令，保持代码块的划分和顺序。需要翻译的注释请单独写一行，在 `#` 后加一个空格。脚本会跳过这样的注释行和空行，逐字比较其余内容，包括行尾注释。脚本不检查 Shell 语法。将代码和注释分开处理的做法借鉴了 [FastAPI 的翻译脚本](https://github.com/fastapi/fastapi/blob/7cc661ea2f63568045e62e654fb1f5dc7beabc71/scripts/doc_parsing_utils.py#L570-L640)。
+
+正文和非 shell 示例可以翻译，其语义是否一致仍需审阅。脚本会按章节比较段落、列表项、表格行、引用段落和非 shell 示例的数量，提示可能的遗漏。翻译时可以合并或拆分内容块，因此数量差异只会触发警告，不影响退出码。
 
 ## 本地辅助工具
 
@@ -78,7 +86,7 @@ python -m scripts.ops.memory_ops --help
 LANGFUSE_PUBLIC_KEY=... \
 LANGFUSE_SECRET_KEY=... \
 LANGFUSE_BASE_URL=https://your-langfuse.example \
-uv --project agents run python -m scripts.ops.probe_langfuse_run_statistics <run_id>
+uv --project agents run python -m scripts.ops.probe_langfuse_run_statistics '<run_id>'
 ```
 
 输出描述的是 Langfuse 已观测到的调用。`complete_for_observed_calls` 表示返回的每条模型生成记录都有用量信息，不能证明所有调用均已上传。

@@ -6,7 +6,7 @@ import pytest
 from scripts.checks.markdown_links import markdown_links, missing_links
 from scripts.checks.markdown_utils import iter_markdown_files
 from scripts.checks.markdown_wrapping import Finding, wrapping_findings
-from scripts.checks.translated_doc_headings import translated_doc_paths
+from scripts.checks.translated_doc_consistency import translated_doc_paths
 
 
 @pytest.fixture
@@ -204,6 +204,7 @@ def test_linked_images_check_both_the_image_and_the_outer_destination(repo):
     )
     (repo / "logo.png").touch()
     (repo / "docs.md").touch()
+    subprocess.run(["git", "add", "."], cwd=repo, check=True)
     assert sorted(missing_links(repo)) == [
         "README.md -> LICENSE",
         "README.md -> guide (en).md",
@@ -225,6 +226,7 @@ def test_link_checks_use_complete_markdown_destinations(repo):
     (repo / "README.md").write_text(body)
     for name in ("guide(v2(test)).md", "guide v2.md", "image file.png"):
         (repo / name).touch()
+    subprocess.run(["git", "add", "."], cwd=repo, check=True)
 
     assert missing_links(repo) == [
         "README.md -> missing notes.md",
@@ -240,6 +242,7 @@ def test_local_paths_are_decoded_once_after_removing_query_and_fragment(repo):
     )
     (repo / "#draft%20中.md").touch()
     (repo / "guide;v2.md").touch()
+    subprocess.run(["git", "add", "."], cwd=repo, check=True)
     assert missing_links(repo) == []
 
 
@@ -321,3 +324,75 @@ def test_wrapping_uses_paragraph_thresholds_including_nested_lists(repo):
         Finding(Path("README.md"), 5, "Wrapped across lines.")
     ]
     assert wrapping_findings(repo, min_width=7, min_lines=3) == []
+
+
+def test_html_images_are_checked_in_blocks_and_inline_but_not_examples(repo):
+    (repo / "README.md").write_text(
+        """<div>
+<img src="preview%20one.png" width="300">
+<!-- <img src="hidden.png"> -->
+</div>
+
+Preview <IMG SRC='inline.png'/> and <img src="https://example.org/external.png">
+
+`<img src="example.png">`
+
+```html
+<img src="example.png">
+```
+"""
+    )
+    assert missing_links(repo) == [
+        "README.md -> preview one.png",
+        "README.md -> inline.png",
+    ]
+    (repo / "preview one.png").touch()
+    (repo / "inline.png").touch()
+    subprocess.run(["git", "add", "."], cwd=repo, check=True)
+    assert missing_links(repo) == []
+
+
+def test_local_links_require_tracked_files_and_directories(repo):
+    (repo / "README.md").write_text("[docs](docs/) [draft](docs/draft.md)")
+    docs = repo / "docs"
+    docs.mkdir()
+    (docs / "draft.md").touch()
+    assert missing_links(repo) == [
+        "README.md -> docs/ not tracked by Git",
+        "README.md -> docs/draft.md not tracked by Git",
+    ]
+    subprocess.run(["git", "add", "docs/draft.md"], cwd=repo, check=True)
+    assert missing_links(repo) == []
+
+
+def test_untracked_alias_cannot_stand_in_for_a_tracked_file(repo):
+    (repo / "README.md").write_text("[alias](alias.md)")
+    (repo / "alias.md").symlink_to("README.md")
+    assert missing_links(repo) == ["README.md -> alias.md not tracked by Git"]
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        "[local](file:///tmp/notes.md)",
+        "[notes]: file:///tmp/notes.md",
+        "<file:///tmp/notes.md>",
+        '<img src="file:///tmp/notes.md">',
+        '<a href="file:///tmp/notes.md">local</a>',
+    ],
+)
+def test_file_urls_in_links_are_reported_but_examples_are_ignored(repo, body):
+    (repo / "README.md").write_text(f"{body}\n\n`{body}`\n")
+    assert missing_links(repo) == ["README.md -> file:///tmp/notes.md local file URL"]
+
+
+def test_absolute_checkout_paths_are_machine_specific(repo):
+    readme = repo / "README.md"
+    readme.write_text(f"[local]({readme})")
+    assert missing_links(repo) == [f"README.md -> {readme} absolute filesystem path"]
+
+
+@pytest.mark.parametrize("target", ["C:/Users/me/file.md", r"d:\Users\me\file.md"])
+def test_windows_drive_paths_are_rejected_on_any_platform(repo, target):
+    (repo / "README.md").write_text(f"[local]({target})")
+    assert missing_links(repo) == [f"README.md -> {target} absolute filesystem path"]

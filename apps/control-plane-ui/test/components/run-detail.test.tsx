@@ -9,7 +9,7 @@ import { ConsoleQueries } from '../../browser/shared/queries.js'
 import { createRunFixtures } from '../../mock-api/runs/generate.js'
 import { renderComponent } from './render.js'
 
-test('run detail updates elapsed time until the run finishes and then stops all intervals', async () => {
+test('run detail updates elapsed time until the run finishes and then stops polling', async () => {
   vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] })
   try {
     const now = Date.parse('2026-11-12T12:00:00Z')
@@ -21,9 +21,10 @@ test('run detail updates elapsed time until the run finishes and then stops all 
       ...active,
       execution: { ...active.execution, updated_at: new Date(now).toISOString() }
     }
-    vi.stubGlobal('fetch', async (path: string) =>
+    const fetch = vi.fn(async (path: string) =>
       Response.json(path === '/api/runs/example' ? { run } : { publication_steps: [], events: [] })
     )
+    vi.stubGlobal('fetch', fetch)
     const { unmount } = renderComponent(
       <MemoryRouter initialEntries={['/runs/example']}>
         <Routes>
@@ -42,7 +43,11 @@ test('run detail updates elapsed time until the run finishes and then stops all 
       document.dispatchEvent(new Event('visibilitychange', { bubbles: true }))
     })
     expect(await screen.findByText('Published')).toBeVisible()
-    expect(vi.getTimerCount()).toBe(0)
+    fetch.mockClear()
+    act(() => {
+      vi.advanceTimersByTime(30_000)
+    })
+    expect(fetch).not.toHaveBeenCalled()
     unmount()
   } finally {
     vi.useRealTimers()
@@ -96,3 +101,67 @@ test('navigating to another run does not wait for the previous detail requests',
   })
   expect(result.current.run?.run_id).toBe('new')
 })
+
+test.each(['poll', 'focus', 'reconnect'])(
+  'a published run discovers statistics on %s and stops polling after settlement',
+  async (trigger) => {
+    vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] })
+    try {
+      const finished_at = new Date(Date.now() - (trigger === 'poll' ? 0 : 120_000)).toISOString()
+      const getRun = vi.fn<() => Promise<Response>>()
+      for (const status of [null, 'pending', 'reconciling', 'settled']) {
+        getRun.mockResolvedValueOnce(
+          Response.json({
+            run: {
+              execution: { status: 'succeeded', started_at: finished_at, finished_at },
+              publication: { status: 'published' },
+              execution_statistics: status ? { reconciliation_status: status } : null
+            }
+          })
+        )
+      }
+      vi.stubGlobal('fetch', async (path: string) =>
+        path === '/api/runs/example'
+          ? getRun()
+          : Response.json({ publication_steps: [], events: [] })
+      )
+      const { result } = renderHook(() => useRunDetail('example'), { wrapper: ConsoleQueries })
+      await vi.waitFor(() => expect(result.current.terminal).toBe(true))
+      // Admission can lag beyond the discovery window. A tab visit or reconnect
+      // can still discover the snapshot without continuously polling older runs.
+      if (trigger !== 'poll') {
+        act(() => {
+          vi.advanceTimersByTime(30_000)
+        })
+        expect(getRun).toHaveBeenCalledTimes(1)
+      }
+      act(() => {
+        if (trigger === 'focus') {
+          document.dispatchEvent(new Event('visibilitychange', { bubbles: true }))
+        } else if (trigger === 'reconnect') {
+          window.dispatchEvent(new Event('offline'))
+          window.dispatchEvent(new Event('online'))
+        } else {
+          vi.advanceTimersByTime(15_000)
+        }
+      })
+      await vi.waitFor(() =>
+        expect(result.current.run?.execution_statistics?.reconciliation_status).toBe('pending')
+      )
+      for (const status of ['reconciling', 'settled']) {
+        act(() => {
+          vi.advanceTimersByTime(15_000)
+        })
+        await vi.waitFor(() =>
+          expect(result.current.run?.execution_statistics?.reconciliation_status).toBe(status)
+        )
+      }
+      act(() => {
+        vi.advanceTimersByTime(30_000)
+      })
+      expect(getRun).toHaveBeenCalledTimes(4)
+    } finally {
+      vi.useRealTimers()
+    }
+  }
+)

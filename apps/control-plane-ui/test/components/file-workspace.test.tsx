@@ -103,7 +103,7 @@ test('memory index content is editable but its required name is fixed', async ()
       files={files}
       initialFiles={files}
       busy={false}
-      error=""
+      error={undefined}
       onFilesChange={vi.fn()}
       onCommit={vi.fn()}
       onClose={vi.fn()}
@@ -125,7 +125,7 @@ test('memory editor rejects invalid paths before updating the draft', async () =
       files={files}
       initialFiles={files}
       busy={false}
-      error=""
+      error={undefined}
       onFilesChange={onFilesChange}
       onCommit={vi.fn()}
       onClose={vi.fn()}

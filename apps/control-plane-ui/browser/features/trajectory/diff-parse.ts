@@ -3,7 +3,7 @@
  *
  * 1. Unified diff: optional `Index:` header, `---`/`+++` file lines,
  *    `@@ -a,b +c,d @@` hunks, `/dev/null` for add/delete, and
- *    `\ No newline at end of file`. Git metadata lines are ignored.
+ *    `\ No newline at end of file`. Binary changes keep their file names without payloads.
  * 2. `*** Begin Patch`: Add/Delete/Update File, optional `*** Move to`, and
  *    one or more chunks. Every update chunk must start with `@@`; a bare
  *    `@@` (no context text) is valid. Codex and OpenCode reject update
@@ -22,6 +22,7 @@ export type DiffRowKind = 'context' | 'add' | 'remove'
 export interface DiffRow {
   kind: DiffRowKind
   text: string
+  noNewline?: boolean
 }
 
 export interface DiffHunk {
@@ -36,6 +37,7 @@ export interface DiffFile {
   path: string
   movedFrom?: string
   status?: DiffFileStatus
+  binary?: boolean
   hunks: DiffHunk[]
 }
 
@@ -46,8 +48,21 @@ function headerPath(line: string): string {
   return line.slice(4, tab < 0 ? undefined : tab).trim()
 }
 
-function stripPrefix(path: string) {
-  return path.replace(/^[ab]\//, '')
+// Repeated paths can contain spaces. Keep both names for ambiguous headers.
+function binaryPath(header: string | undefined, summary: string): string {
+  if (header) {
+    const names = header.slice('diff --git '.length)
+    const middle = Math.floor(names.length / 2)
+    const path = names.slice(0, middle)
+    if (names === `${path} ${path}`) {
+      return path
+    }
+    if (path.startsWith('a/') && names === `${path} b/${path.slice(2)}`) {
+      return path.slice(2)
+    }
+    return names
+  }
+  return summary.slice('Binary files '.length, -' differ'.length)
 }
 
 export interface ParsedPatch {
@@ -65,13 +80,11 @@ export function parsePatch(text: string): ParsedPatch {
   // Hunk content can start with the same prefix as a file header ("--- old"
   // is a removal of "-- old"). The line counts in @@ tell us when the hunk
   // ends, so headers are only recognised outside a counted hunk.
-  let countedHunk = false
   let oldRemaining = 0
   let newRemaining = 0
+  let binaryPayload = false
+  let gitHeader: { line: string; rename?: DiffFile } | undefined
   let pendingOldPath: string | undefined
-  let pendingOldIsNull = false
-  // A "---" line opens a header pair; a hunk may only start after its "+++".
-  let awaitingNewHeader = false
   let dialect: 'unified' | 'begin' | undefined
   let invalid = false
 
@@ -89,8 +102,21 @@ export function parsePatch(text: string): ParsedPatch {
     currentHunk?.rows.push({ kind, text: value })
   }
 
-  for (const line of lines) {
-    if (currentHunk && countedHunk && (oldRemaining > 0 || newRemaining > 0)) {
+  for (let index = 0; index < lines.length; index++) {
+    const line = lines[index]!
+    if (binaryPayload && !line.startsWith('diff --git ')) {
+      continue
+    }
+    if (line === '\\ No newline at end of file') {
+      const row = currentHunk?.rows.at(-1)
+      if (!row || row.noNewline) {
+        invalid = true
+        break
+      }
+      row.noNewline = true
+      continue
+    }
+    if (currentHunk && (oldRemaining > 0 || newRemaining > 0)) {
       if (line.startsWith('\\')) {
         continue
       }
@@ -116,27 +142,74 @@ export function parsePatch(text: string): ParsedPatch {
       break
     }
 
-    // The Begin Patch dialect has no line counts; its body runs until the next
-    // section marker. "---"/"+++" are content there, never file headers.
-    if (currentHunk && !countedHunk) {
-      if (line.startsWith('@@') || line.startsWith('*** ') || line.startsWith('Index: ')) {
-        currentHunk = undefined
-      } else {
-        if (line.startsWith('\\')) {
-          continue
-        }
-        if (line.startsWith('+')) {
-          addRow('add', line.slice(1))
-        } else if (line.startsWith('-')) {
-          addRow('remove', line.slice(1))
-        } else if (line.startsWith(' ')) {
-          addRow('context', line.slice(1))
-        } else if (line !== '') {
+    if (line === '*** Begin Patch') {
+      if (dialect || pendingOldPath !== undefined) {
+        invalid = true
+        break
+      }
+      dialect = 'begin'
+      continue
+    }
+    if (dialect === 'begin') {
+      // Updates have no line counts. A boundary must not silently discard
+      // an unfinished file or an empty @@ chunk.
+      if (line.startsWith('*** ') || line.startsWith('@@')) {
+        if (currentHunk && currentHunk.header && !currentHunk.rows.length) {
           invalid = true
           break
         }
-        continue
+        if (line.startsWith('@@') && currentFile) {
+          currentHunk = { header: line, rows: [] }
+          currentFile.hunks.push(currentHunk)
+          continue
+        }
+        if (line.startsWith('*** Move to: ') && currentFile && !currentHunk) {
+          const target = line.slice('*** Move to: '.length).trim()
+          if (!target || currentFile.movedFrom !== undefined) {
+            invalid = true
+            break
+          }
+          currentFile.movedFrom = currentFile.path
+          currentFile.path = target
+          continue
+        }
+        if (currentFile && !currentHunk && !currentFile.movedFrom) {
+          invalid = true
+          break
+        }
+        if (line === '*** End Patch' && currentFile) {
+          dialect = undefined
+          currentHunk = undefined
+          currentFile = undefined
+          continue
+        }
+        if (line === '*** End of File' && currentHunk) {
+          continue
+        }
+        const file = /^\*\*\* (Add|Delete|Update) File: (.+)$/.exec(line)
+        if (!file || !file[2]!.trim()) {
+          invalid = true
+          break
+        }
+        currentFile = ensureFile(file[2]!.trim())
+        currentHunk = undefined
+        if (file[1] !== 'Update') {
+          currentFile.status = file[1] === 'Add' ? 'added' : 'deleted'
+          currentHunk = { header: '', rows: [] }
+          currentFile.hunks.push(currentHunk)
+        }
+      } else if (line !== '') {
+        if (!currentHunk || !['+', '-', ' '].includes(line[0]!)) {
+          invalid = true
+          break
+        }
+        addRow(line[0] === '+' ? 'add' : line[0] === '-' ? 'remove' : 'context', line.slice(1))
       }
+      continue
+    }
+    if (line.startsWith('*** ') || (line.startsWith('@@') && !HUNK_HEADER.test(line))) {
+      invalid = true
+      break
     }
 
     // In a unified diff, a content line outside a hunk means the advertised
@@ -151,143 +224,106 @@ export function parsePatch(text: string): ParsedPatch {
       break
     }
 
-    if (line.startsWith('Index: ')) {
-      currentFile = ensureFile(line.slice('Index: '.length).trim())
+    if (line.startsWith('diff --git ')) {
+      binaryPayload = false
+      gitHeader = { line }
+      currentFile = undefined
       currentHunk = undefined
-      pendingOldPath = undefined
-      pendingOldIsNull = false
-      awaitingNewHeader = false
-      dialect = 'unified'
       continue
     }
-    if (line.startsWith('*** Update File: ')) {
-      currentFile = ensureFile(line.slice('*** Update File: '.length).trim())
-      currentHunk = undefined
-      pendingOldPath = undefined
-      pendingOldIsNull = false
-      awaitingNewHeader = false
-      dialect = 'begin'
-      continue
-    }
-    if (line.startsWith('*** Move to: ')) {
-      if (currentFile) {
-        const target = line.slice('*** Move to: '.length).trim()
-        currentFile.movedFrom = currentFile.path
-        currentFile.path = target
-      }
-      continue
-    }
-    if (line.startsWith('*** Add File: ')) {
-      currentFile = ensureFile(line.slice('*** Add File: '.length).trim())
-      currentFile.status = 'added'
-      // The Begin Patch dialect has no @@ header for a whole-file add/delete.
-      currentHunk = { header: '', rows: [] }
-      currentFile.hunks.push(currentHunk)
-      countedHunk = false
-      pendingOldPath = undefined
-      pendingOldIsNull = false
-      awaitingNewHeader = false
-      dialect = 'begin'
-      continue
-    }
-    if (line.startsWith('*** Delete File: ')) {
-      currentFile = ensureFile(line.slice('*** Delete File: '.length).trim())
-      currentFile.status = 'deleted'
-      currentHunk = { header: '', rows: [] }
-      currentFile.hunks.push(currentHunk)
-      countedHunk = false
-      pendingOldPath = undefined
-      pendingOldIsNull = false
-      awaitingNewHeader = false
-      dialect = 'begin'
-      continue
-    }
-    if (line.startsWith('+++ ')) {
-      if (!awaitingNewHeader) {
+    // Git gives repository-relative names here regardless of --no-prefix.
+    // A pure rename has no ---/+++ headers or hunks.
+    if (gitHeader && line.startsWith('rename from ')) {
+      const from = line.slice('rename from '.length)
+      const next = lines[index + 1]
+      const to = next?.startsWith('rename to ') ? next.slice('rename to '.length) : ''
+      if (gitHeader.rename || !from.trim() || !to.trim()) {
         invalid = true
         break
       }
-      const path = headerPath(line)
-      if (path === '/dev/null') {
-        // A deletion keeps the old-side path; otherwise it has no name.
-        if (pendingOldPath) {
-          currentFile = ensureFile(stripPrefix(pendingOldPath))
-          currentFile.status = 'deleted'
-        }
-      } else {
-        currentFile = ensureFile(stripPrefix(path))
-        if (pendingOldIsNull) {
-          currentFile.status = 'added'
-        }
+      gitHeader.rename = ensureFile(to)
+      gitHeader.rename.movedFrom = from
+      index++
+      continue
+    }
+    if (
+      line === 'GIT binary patch' ||
+      (line.startsWith('Binary files ') && line.endsWith(' differ'))
+    ) {
+      if (line === 'GIT binary patch' && !gitHeader) {
+        invalid = true
+        break
+      }
+      currentFile = gitHeader?.rename ?? ensureFile(binaryPath(gitHeader?.line, line))
+      currentFile.binary = true
+      currentHunk = undefined
+      binaryPayload = line === 'GIT binary patch'
+      gitHeader = undefined
+      continue
+    }
+    if (line.startsWith('Index: ')) {
+      gitHeader = undefined
+      currentFile = ensureFile(line.slice('Index: '.length).trim())
+      currentHunk = undefined
+      pendingOldPath = undefined
+      dialect = 'unified'
+      continue
+    }
+    if (line.startsWith('+++ ')) {
+      if (pendingOldPath === undefined) {
+        invalid = true
+        break
+      }
+      const newPath = headerPath(line)
+      const added = pendingOldPath === '/dev/null'
+      const deleted = newPath === '/dev/null'
+      const path = deleted ? pendingOldPath : newPath
+      // Git repeats the literal path with --no-prefix, even when /dev/null
+      // replaces one of the two file headers for additions and deletions.
+      const prefixed =
+        gitHeader?.line !== `diff --git ${path} ${path}` &&
+        (added || pendingOldPath.startsWith('a/')) &&
+        (deleted || newPath.startsWith('b/'))
+      currentFile = gitHeader?.rename ?? ensureFile(prefixed ? path.slice(2) : path)
+      gitHeader = undefined
+      if (added || deleted) {
+        currentFile.status = added ? 'added' : 'deleted'
       }
       currentHunk = undefined
       pendingOldPath = undefined
-      pendingOldIsNull = false
-      awaitingNewHeader = false
       dialect = 'unified'
       continue
     }
     if (line.startsWith('--- ')) {
-      if (awaitingNewHeader) {
+      if (pendingOldPath !== undefined) {
         invalid = true
         break
       }
-      const path = headerPath(line)
-      pendingOldPath = path === '/dev/null' ? undefined : path
-      pendingOldIsNull = path === '/dev/null'
-      awaitingNewHeader = true
+      pendingOldPath = headerPath(line)
       dialect = 'unified'
-      continue
-    }
-    if (line.startsWith('*** ')) {
-      dialect = 'begin'
       continue
     }
 
     const hunkHeader = HUNK_HEADER.exec(line)
     if (hunkHeader) {
-      if (awaitingNewHeader || !currentFile) {
+      if (pendingOldPath !== undefined || !currentFile) {
         invalid = true
         break
       }
       currentHunk = { header: line, rows: [] }
       currentFile.hunks.push(currentHunk)
-      countedHunk = true
       oldRemaining = hunkHeader[2] === undefined ? 1 : Number(hunkHeader[2])
       newRemaining = hunkHeader[4] === undefined ? 1 : Number(hunkHeader[4])
       continue
     }
-    if (line.startsWith('@@')) {
-      // Bare @@ belongs to the Begin Patch dialect; a unified diff without
-      // line counts cannot be trusted.
-      if (awaitingNewHeader || dialect !== 'begin' || !currentFile) {
-        invalid = true
-        break
-      }
-      currentHunk = { header: line, rows: [] }
-      currentFile.hunks.push(currentHunk)
-      countedHunk = false
-      continue
-    }
-
-    // OpenCode's apply_patch requires every update chunk to start with "@@";
-    // update content here means the patch is damaged, so fall back to raw text
-    // instead of silently dropping lines.
-    if (
-      currentFile &&
-      !currentHunk &&
-      dialect === 'begin' &&
-      line !== '' &&
-      (line.startsWith('+') || line.startsWith('-') || line.startsWith(' '))
-    ) {
-      invalid = true
-      break
-    }
   }
-  if (countedHunk && (oldRemaining > 0 || newRemaining > 0)) {
+  if (dialect === 'begin') {
     invalid = true
   }
-  if (awaitingNewHeader) {
+  if (oldRemaining > 0 || newRemaining > 0) {
+    invalid = true
+  }
+  if (pendingOldPath !== undefined) {
     invalid = true
   }
   if (invalid) {
@@ -297,6 +333,7 @@ export function parsePatch(text: string): ParsedPatch {
     files: files.filter(
       (file) =>
         file.hunks.some((hunk) => hunk.rows.length > 0) ||
+        file.binary ||
         file.status !== undefined ||
         file.movedFrom !== undefined
     ),

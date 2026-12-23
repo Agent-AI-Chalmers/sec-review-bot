@@ -239,3 +239,121 @@ test('parsePatch reports damaged input instead of partial files', () => {
   expect(parsed.invalid).toBe(true)
   expect(parsed.files).toStrictEqual([])
 })
+
+test('git --no-prefix keeps real a/ and b/ directories distinct from the root', () => {
+  const patch = [
+    'diff --git a/note.txt a/note.txt',
+    '--- a/note.txt',
+    '+++ a/note.txt',
+    '@@ -1 +1 @@',
+    '-before',
+    '+after',
+    'diff --git b/note.txt b/note.txt',
+    '--- /dev/null',
+    '+++ b/note.txt',
+    '@@ -0,0 +1 @@',
+    '+added',
+    'diff --git note.txt note.txt',
+    '--- note.txt',
+    '+++ /dev/null',
+    '@@ -1 +0,0 @@',
+    '-removed'
+  ].join('\n')
+  expect(parseUnifiedDiff(patch).map((file) => [file.path, file.status])).toStrictEqual([
+    ['a/note.txt', undefined],
+    ['b/note.txt', 'added'],
+    ['note.txt', 'deleted']
+  ])
+})
+
+test('paired headers distinguish Git prefixes from literal directories without metadata', () => {
+  const files = parseUnifiedDiff(
+    [
+      '--- a/note',
+      '+++ b/note',
+      '@@ -1 +1 @@',
+      '-a',
+      '+b',
+      '--- b/note',
+      '+++ b/note',
+      '@@ -1 +1 @@',
+      '-c',
+      '+d'
+    ].join('\n')
+  )
+  expect(files.map((file) => file.path)).toStrictEqual(['note', 'b/note'])
+})
+
+test.each([
+  '',
+  '\n*** Update File: second\n@@',
+  '\n*** Update File: second\n*** End Patch',
+  '\n@@\n*** End Patch'
+])('an incomplete Begin Patch never returns a partial file list (%j)', (tail) => {
+  const update = '*** Begin Patch\n*** Update File: first\n@@\n-old\n+new'
+  expect(parsePatch(update + tail)).toStrictEqual({ invalid: true, files: [] })
+})
+
+test.each([
+  ['a/foo', 'b/bar'],
+  ['a/a/foo', 'b/b/bar']
+])('Git rename metadata preserves literal directories in %s → %s', (before, after) => {
+  const patch = [
+    `diff --git ${before} ${after}`,
+    'similarity index 75%',
+    'rename from a/foo',
+    'rename to b/bar',
+    `--- ${before}`,
+    `+++ ${after}`,
+    '@@ -1 +1 @@',
+    '-old',
+    '+new',
+    'diff --git bar bar',
+    '--- bar',
+    '+++ bar',
+    '@@ -1 +1 @@',
+    '-other',
+    '+edit'
+  ].join('\n')
+  const files = parseUnifiedDiff(patch)
+  expect(files.map((file) => [file.movedFrom, file.path, file.hunks.length])).toStrictEqual([
+    ['a/foo', 'b/bar', 1],
+    [undefined, 'bar', 1]
+  ])
+})
+
+test('rename-only and binary changes keep both Git paths without text hunks', () => {
+  const files = parseUnifiedDiff(
+    [
+      'diff --git a/old name b/new name',
+      'similarity index 100%',
+      'rename from old name',
+      'rename to new name',
+      'diff --git a/old.png b/new.png',
+      'similarity index 80%',
+      'rename from old.png',
+      'rename to new.png',
+      'Binary files a/old.png and b/new.png differ'
+    ].join('\n')
+  )
+  expect(files).toMatchObject([
+    { movedFrom: 'old name', path: 'new name', hunks: [] },
+    { movedFrom: 'old.png', path: 'new.png', binary: true }
+  ])
+})
+
+test.each(['*** Move to:    ', '*** Move to: b\n*** Move to: c'])(
+  'a malformed move falls back to the full raw patch (%j)',
+  (move) => {
+    const patch = [
+      '*** Begin Patch',
+      '*** Update File: a',
+      move,
+      '@@',
+      '-old',
+      '+new',
+      '*** End Patch'
+    ]
+    expect(parsePatch(patch.join('\n'))).toStrictEqual({ invalid: true, files: [] })
+  }
+)
