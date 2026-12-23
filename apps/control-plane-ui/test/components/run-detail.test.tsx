@@ -165,3 +165,29 @@ test.each(['poll', 'focus', 'reconnect'])(
     }
   }
 )
+
+test('the final detail includes steps and events committed with publication', async () => {
+  let published = false
+  vi.stubGlobal('fetch', async (path: string) => {
+    if (path === '/api/runs/example') {
+      // Publication commits while the detail request is in flight.
+      await Promise.resolve()
+      published = true
+      return Response.json({
+        run: {
+          execution: { status: 'succeeded' },
+          publication: { status: 'published' },
+          execution_statistics: { reconciliation_status: 'settled' }
+        }
+      })
+    }
+    return Response.json({
+      publication_steps: [{ status: published ? 'succeeded' : 'pending' }],
+      events: published ? [{ to_status: 'published' }] : []
+    })
+  })
+  const { result } = renderHook(() => useRunDetail('example'), { wrapper: ConsoleQueries })
+  await waitFor(() => expect(result.current.terminal).toBe(true))
+  expect(result.current.events).toEqual([{ to_status: 'published' }])
+  expect(result.current.steps).toEqual([{ status: 'succeeded' }])
+})

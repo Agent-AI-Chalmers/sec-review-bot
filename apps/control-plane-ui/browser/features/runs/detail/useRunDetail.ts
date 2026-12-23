@@ -29,8 +29,9 @@ export function useRunDetail(runId: string) {
   const { data, error, refetch } = useQuery({
     queryKey: ['runs', 'detail', runId],
     queryFn: async ({ signal }) => {
-      const [runValue, stepValue, eventValue] = await Promise.all([
-        api<OperationResponseById['getRun']>(path, { signal }),
+      // Read the run first so the last poll cannot cache events or steps from before termination.
+      const runValue = await api<OperationResponseById['getRun']>(path, { signal })
+      const [stepValue, eventValue] = await Promise.all([
         api<OperationResponseById['listRunPublicationSteps']>(`${path}/publication-steps`, {
           signal
         }),
