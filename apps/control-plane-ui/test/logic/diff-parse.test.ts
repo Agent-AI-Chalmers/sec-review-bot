@@ -285,6 +285,16 @@ test('paired headers distinguish Git prefixes from literal directories without m
 })
 
 test.each([
+  '',
+  '\n*** Update File: second\n@@',
+  '\n*** Update File: second\n*** End Patch',
+  '\n@@\n*** End Patch'
+])('an incomplete Begin Patch never returns a partial file list (%j)', (tail) => {
+  const update = '*** Begin Patch\n*** Update File: first\n@@\n-old\n+new'
+  expect(parsePatch(update + tail)).toStrictEqual({ invalid: true, files: [] })
+})
+
+test.each([
   ['a/foo', 'b/bar'],
   ['a/a/foo', 'b/b/bar']
 ])('Git rename metadata preserves literal directories in %s → %s', (before, after) => {
@@ -331,3 +341,19 @@ test('rename-only and binary changes keep both Git paths without text hunks', ()
     { movedFrom: 'old.png', path: 'new.png', binary: true }
   ])
 })
+
+test.each(['*** Move to:    ', '*** Move to: b\n*** Move to: c'])(
+  'a malformed move falls back to the full raw patch (%j)',
+  (move) => {
+    const patch = [
+      '*** Begin Patch',
+      '*** Update File: a',
+      move,
+      '@@',
+      '-old',
+      '+new',
+      '*** End Patch'
+    ]
+    expect(parsePatch(patch.join('\n'))).toStrictEqual({ invalid: true, files: [] })
+  }
+)

@@ -47,3 +47,11 @@ test.each(['old', 'new'])(
     expect(screen.getByText(marker).closest('.trajectory-diff-cell')).toHaveClass(side)
   }
 )
+
+test('a truncated patch retains the unfinished file header and truncation warning', () => {
+  const text =
+    '*** Begin Patch\n*** Update File: first\n@@\n-old\n+new\n*** Update File: second\n@@'
+  renderComponent(<DiffView text={text} query="" truncated />)
+  expect(screen.getByText('*** Update File: second')).toBeVisible()
+  expect(screen.getByText(/tool truncated this diff/i)).toBeVisible()
+})
