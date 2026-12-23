@@ -2,8 +2,25 @@ import { useQuery } from '@tanstack/react-query'
 
 import { usePolling } from '../../../shared/refresh.js'
 import type { OperationResponseById } from '../api-types.generated.js'
-import { api } from '../api.js'
+import { api, type Run } from '../api.js'
 import { isRunTerminal } from '../format.js'
+
+function shouldRefresh(run: Run | undefined, trigger: 'poll' | 'focus' | 'reconnect'): boolean {
+  if (!run || !isRunTerminal(run)) {
+    return true
+  }
+  const status = run.execution_statistics?.reconciliation_status
+  if (status) {
+    return status === 'pending' || status === 'reconciling'
+  }
+  // Admission is asynchronous and may be disabled. Limit background polling,
+  // but check for late statistics when the user returns or reconnects.
+  const { started_at, finished_at } = run.execution
+  if (!started_at || !finished_at) {
+    return false
+  }
+  return trigger !== 'poll' || Date.now() - Date.parse(finished_at) < 60_000
+}
 
 /** Load a run and its related records together; keep route changes isolated by run ID. */
 export function useRunDetail(runId: string) {
@@ -22,11 +39,11 @@ export function useRunDetail(runId: string) {
       return { run: runValue.run, steps: stepValue.publication_steps, events: eventValue.events }
     },
     refetchInterval: (q) =>
-      q.state.data && isRunTerminal(q.state.data.run) ? false : polling.refetchInterval,
+      shouldRefresh(q.state.data?.run, 'poll') ? polling.refetchInterval : false,
     refetchOnWindowFocus: (q) =>
-      polling.refetchOnWindowFocus && (!q.state.data || !isRunTerminal(q.state.data.run)),
+      polling.refetchOnWindowFocus && shouldRefresh(q.state.data?.run, 'focus'),
     refetchOnReconnect: (q) =>
-      polling.refetchOnReconnect && (!q.state.data || !isRunTerminal(q.state.data.run))
+      polling.refetchOnReconnect && shouldRefresh(q.state.data?.run, 'reconnect')
   })
   const { run, steps = [], events = [] } = data ?? {}
   // A successful decision supersedes any in-flight read of the previous state.
