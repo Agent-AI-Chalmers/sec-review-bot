@@ -3,7 +3,7 @@
  *
  * 1. Unified diff: optional `Index:` header, `---`/`+++` file lines,
  *    `@@ -a,b +c,d @@` hunks, `/dev/null` for add/delete, and
- *    `\ No newline at end of file`. Git metadata lines are ignored.
+ *    `\ No newline at end of file`. Binary changes keep their file names without payloads.
  * 2. `*** Begin Patch`: Add/Delete/Update File, optional `*** Move to`, and
  *    one or more chunks. Every update chunk must start with `@@`; a bare
  *    `@@` (no context text) is valid. Codex and OpenCode reject update
@@ -36,6 +36,7 @@ export interface DiffFile {
   path: string
   movedFrom?: string
   status?: DiffFileStatus
+  binary?: boolean
   hunks: DiffHunk[]
 }
 
@@ -44,6 +45,23 @@ const HUNK_HEADER = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/
 function headerPath(line: string): string {
   const tab = line.indexOf('\t', 4)
   return line.slice(4, tab < 0 ? undefined : tab).trim()
+}
+
+// Repeated paths can contain spaces. Keep both names for ambiguous headers.
+function binaryPath(header: string | undefined, summary: string): string {
+  if (header) {
+    const names = header.slice('diff --git '.length)
+    const middle = Math.floor(names.length / 2)
+    const path = names.slice(0, middle)
+    if (names === `${path} ${path}`) {
+      return path
+    }
+    if (path.startsWith('a/') && names === `${path} b/${path.slice(2)}`) {
+      return path.slice(2)
+    }
+    return names
+  }
+  return summary.slice('Binary files '.length, -' differ'.length)
 }
 
 export interface ParsedPatch {
@@ -64,6 +82,7 @@ export function parsePatch(text: string): ParsedPatch {
   let countedHunk = false
   let oldRemaining = 0
   let newRemaining = 0
+  let binaryPayload = false
   let gitHeader: string | undefined
   let pendingOldPath: string | undefined
   let dialect: 'unified' | 'begin' | undefined
@@ -84,6 +103,9 @@ export function parsePatch(text: string): ParsedPatch {
   }
 
   for (const line of lines) {
+    if (binaryPayload && !line.startsWith('diff --git ')) {
+      continue
+    }
     if (currentHunk && countedHunk && (oldRemaining > 0 || newRemaining > 0)) {
       if (line.startsWith('\\')) {
         continue
@@ -146,7 +168,23 @@ export function parsePatch(text: string): ParsedPatch {
     }
 
     if (line.startsWith('diff --git ')) {
+      binaryPayload = false
       gitHeader = line
+      continue
+    }
+    if (
+      line === 'GIT binary patch' ||
+      (line.startsWith('Binary files ') && line.endsWith(' differ'))
+    ) {
+      if (line === 'GIT binary patch' && !gitHeader) {
+        invalid = true
+        break
+      }
+      currentFile = ensureFile(binaryPath(gitHeader, line))
+      currentFile.binary = true
+      currentHunk = undefined
+      binaryPayload = line === 'GIT binary patch'
+      gitHeader = undefined
       continue
     }
     if (line.startsWith('Index: ')) {
@@ -285,6 +323,7 @@ export function parsePatch(text: string): ParsedPatch {
     files: files.filter(
       (file) =>
         file.hunks.some((hunk) => hunk.rows.length > 0) ||
+        file.binary ||
         file.status !== undefined ||
         file.movedFrom !== undefined
     ),

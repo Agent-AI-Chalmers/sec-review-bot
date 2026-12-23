@@ -221,7 +221,7 @@ export function DiffView({
       </div>
     )
   }
-  const toggle = (
+  const toggle = files.some((file) => !file.binary) && (
     <SegmentedControl
       size="xs"
       value={mode}
@@ -277,7 +277,9 @@ export function DiffView({
               )}
               {files.length === 1 && toggle}
             </div>
-            {mode === 'unified' ? (
+            {file.binary ? (
+              <div className="trajectory-patch">{t('diffBinaryChanged')}</div>
+            ) : mode === 'unified' ? (
               <UnifiedHunks file={file} query={query} />
             ) : (
               <SplitHunks file={file} query={query} />
