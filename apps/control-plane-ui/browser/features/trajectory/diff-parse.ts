@@ -22,6 +22,7 @@ export type DiffRowKind = 'context' | 'add' | 'remove'
 export interface DiffRow {
   kind: DiffRowKind
   text: string
+  noNewline?: boolean
 }
 
 export interface DiffHunk {
@@ -105,6 +106,15 @@ export function parsePatch(text: string): ParsedPatch {
   for (let index = 0; index < lines.length; index++) {
     const line = lines[index]!
     if (binaryPayload && !line.startsWith('diff --git ')) {
+      continue
+    }
+    if (line === '\\ No newline at end of file') {
+      const row = currentHunk?.rows.at(-1)
+      if (!row || row.noNewline) {
+        invalid = true
+        break
+      }
+      row.noNewline = true
       continue
     }
     if (currentHunk && countedHunk && (oldRemaining > 0 || newRemaining > 0)) {

@@ -42,6 +42,17 @@ export function PatchView({ text, query }: { text: string; query: string }): Rea
   )
 }
 
+function DiffLine({ row, query, prefix = '' }: { row: DiffRow; query: string; prefix?: string }) {
+  return (
+    <>
+      <HighlightText value={prefix + row.text} query={query} />
+      {row.noNewline && (
+        <div className="trajectory-patch-line hunk">{'\\ No newline at end of file'}</div>
+      )}
+    </>
+  )
+}
+
 function UnifiedHunks({ file, query }: { file: DiffFile; query: string }) {
   return (
     <div className="trajectory-patch" data-trajectory-patch="">
@@ -58,9 +69,10 @@ function UnifiedHunks({ file, query }: { file: DiffFile; query: string }) {
               className={'trajectory-patch-line ' + row.kind}
               data-patch-line={row.kind}
             >
-              <HighlightText
-                value={(row.kind === 'add' ? '+' : row.kind === 'remove' ? '-' : ' ') + row.text}
+              <DiffLine
+                row={row}
                 query={query}
+                prefix={row.kind === 'add' ? '+' : row.kind === 'remove' ? '-' : ' '}
               />
             </div>
           ))}
@@ -72,72 +84,28 @@ function UnifiedHunks({ file, query }: { file: DiffFile; query: string }) {
 
 interface SplitRow {
   kind: DiffRowKind
-  oldText: string | null
-  newText: string | null
-  oldChanged: boolean
-  newChanged: boolean
+  old?: DiffRow
+  new?: DiffRow
 }
 
-/** Pair removals with additions so both columns describe the same region. */
+/** Pair each run of removals with the following additions. */
 function splitRows(rows: DiffRow[]): SplitRow[] {
   const split: SplitRow[] = []
-  const pendingRemovals: DiffRow[] = []
+  let unpaired = 0
   for (const row of rows) {
     if (row.kind === 'remove') {
-      pendingRemovals.push(row)
-      continue
-    }
-    if (row.kind === 'add') {
-      const removal = pendingRemovals.shift()
-      if (removal) {
-        split.push({
-          kind: 'add',
-          oldText: removal.text,
-          newText: row.text,
-          oldChanged: true,
-          newChanged: true
-        })
-      } else {
-        split.push({
-          kind: 'add',
-          oldText: null,
-          newText: row.text,
-          oldChanged: false,
-          newChanged: true
-        })
-      }
-      continue
-    }
-    while (pendingRemovals.length > 0) {
-      const removal = pendingRemovals.shift()
-      if (removal) {
-        split.push({
-          kind: 'remove',
-          oldText: removal.text,
-          newText: null,
-          oldChanged: true,
-          newChanged: false
-        })
-      }
-    }
-    split.push({
-      kind: 'context',
-      oldText: row.text,
-      newText: row.text,
-      oldChanged: false,
-      newChanged: false
-    })
-  }
-  while (pendingRemovals.length > 0) {
-    const removal = pendingRemovals.shift()
-    if (removal) {
-      split.push({
-        kind: 'remove',
-        oldText: removal.text,
-        newText: null,
-        oldChanged: true,
-        newChanged: false
-      })
+      split.push({ kind: 'remove', old: row })
+      unpaired++
+    } else if (row.kind === 'context') {
+      split.push({ kind: 'context', old: row, new: row })
+      unpaired = 0
+    } else if (unpaired > 0) {
+      const pair = split[split.length - unpaired]!
+      pair.new = row
+      pair.kind = 'add'
+      unpaired--
+    } else {
+      split.push({ kind: 'add', new: row })
     }
   }
   return split
@@ -159,11 +127,17 @@ function SplitHunks({ file, query }: { file: DiffFile; query: string }) {
               className={'trajectory-diff-split-row ' + row.kind}
               data-diff-kind={row.kind}
             >
-              <div className={'trajectory-diff-cell old' + (row.oldChanged ? ' changed' : '')}>
-                {row.oldText !== null && <HighlightText value={row.oldText} query={query} />}
+              <div
+                className={
+                  'trajectory-diff-cell old' + (row.old?.kind === 'remove' ? ' changed' : '')
+                }
+              >
+                {row.old && <DiffLine row={row.old} query={query} />}
               </div>
-              <div className={'trajectory-diff-cell new' + (row.newChanged ? ' changed' : '')}>
-                {row.newText !== null && <HighlightText value={row.newText} query={query} />}
+              <div
+                className={'trajectory-diff-cell new' + (row.new?.kind === 'add' ? ' changed' : '')}
+              >
+                {row.new && <DiffLine row={row.new} query={query} />}
               </div>
             </div>
           ))}

@@ -1,6 +1,7 @@
 import { screen } from '@testing-library/react'
 import React from 'react'
 import { expect, test } from 'vitest'
+import { userEvent } from 'vitest/browser'
 
 import { DiffView } from '../../browser/features/trajectory/DiffView.js'
 import { renderComponent } from './render.js'
@@ -25,3 +26,24 @@ test('mixed Git diffs list binary changes alongside readable text hunks', () => 
   expect(screen.queryByText('JcmZQb1ONa700IC2')).toBeNull()
   expect(screen.getByText('+new')).toBeVisible()
 })
+
+test.each(['old', 'new'])(
+  'missing final newline stays on the %s side of the change',
+  async (side) => {
+    const marker = '\\ No newline at end of file'
+    const patch = [
+      '--- a/file',
+      '+++ b/file',
+      '@@ -1 +1 @@',
+      '-hello',
+      ...(side === 'old' ? [marker] : []),
+      '+hello',
+      ...(side === 'new' ? [marker] : [])
+    ].join('\n')
+    renderComponent(<DiffView text={patch} query="" />)
+    expect(screen.getByText(marker)).toBeVisible()
+    expect(screen.getByText('+1 −1')).toBeVisible()
+    await userEvent.setup().click(screen.getByText('Side by side'))
+    expect(screen.getByText(marker).closest('.trajectory-diff-cell')).toHaveClass(side)
+  }
+)
