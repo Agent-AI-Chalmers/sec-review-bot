@@ -83,7 +83,7 @@ export function parsePatch(text: string): ParsedPatch {
   let oldRemaining = 0
   let newRemaining = 0
   let binaryPayload = false
-  let gitHeader: string | undefined
+  let gitHeader: { line: string; rename?: DiffFile } | undefined
   let pendingOldPath: string | undefined
   let dialect: 'unified' | 'begin' | undefined
   let invalid = false
@@ -102,7 +102,8 @@ export function parsePatch(text: string): ParsedPatch {
     currentHunk?.rows.push({ kind, text: value })
   }
 
-  for (const line of lines) {
+  for (let index = 0; index < lines.length; index++) {
+    const line = lines[index]!
     if (binaryPayload && !line.startsWith('diff --git ')) {
       continue
     }
@@ -169,7 +170,24 @@ export function parsePatch(text: string): ParsedPatch {
 
     if (line.startsWith('diff --git ')) {
       binaryPayload = false
-      gitHeader = line
+      gitHeader = { line }
+      currentFile = undefined
+      currentHunk = undefined
+      continue
+    }
+    // Git gives repository-relative names here regardless of --no-prefix.
+    // A pure rename has no ---/+++ headers or hunks.
+    if (gitHeader && line.startsWith('rename from ')) {
+      const from = line.slice('rename from '.length)
+      const next = lines[index + 1]
+      const to = next?.startsWith('rename to ') ? next.slice('rename to '.length) : ''
+      if (gitHeader.rename || !from.trim() || !to.trim()) {
+        invalid = true
+        break
+      }
+      gitHeader.rename = ensureFile(to)
+      gitHeader.rename.movedFrom = from
+      index++
       continue
     }
     if (
@@ -180,7 +198,7 @@ export function parsePatch(text: string): ParsedPatch {
         invalid = true
         break
       }
-      currentFile = ensureFile(binaryPath(gitHeader, line))
+      currentFile = gitHeader?.rename ?? ensureFile(binaryPath(gitHeader?.line, line))
       currentFile.binary = true
       currentHunk = undefined
       binaryPayload = line === 'GIT binary patch'
@@ -243,11 +261,11 @@ export function parsePatch(text: string): ParsedPatch {
       // Git repeats the literal path with --no-prefix, even when /dev/null
       // replaces one of the two file headers for additions and deletions.
       const prefixed =
-        gitHeader !== `diff --git ${path} ${path}` &&
+        gitHeader?.line !== `diff --git ${path} ${path}` &&
         (added || pendingOldPath.startsWith('a/')) &&
         (deleted || newPath.startsWith('b/'))
+      currentFile = gitHeader?.rename ?? ensureFile(prefixed ? path.slice(2) : path)
       gitHeader = undefined
-      currentFile = ensureFile(prefixed ? path.slice(2) : path)
       if (added || deleted) {
         currentFile.status = added ? 'added' : 'deleted'
       }

@@ -283,3 +283,51 @@ test('paired headers distinguish Git prefixes from literal directories without m
   )
   expect(files.map((file) => file.path)).toStrictEqual(['note', 'b/note'])
 })
+
+test.each([
+  ['a/foo', 'b/bar'],
+  ['a/a/foo', 'b/b/bar']
+])('Git rename metadata preserves literal directories in %s → %s', (before, after) => {
+  const patch = [
+    `diff --git ${before} ${after}`,
+    'similarity index 75%',
+    'rename from a/foo',
+    'rename to b/bar',
+    `--- ${before}`,
+    `+++ ${after}`,
+    '@@ -1 +1 @@',
+    '-old',
+    '+new',
+    'diff --git bar bar',
+    '--- bar',
+    '+++ bar',
+    '@@ -1 +1 @@',
+    '-other',
+    '+edit'
+  ].join('\n')
+  const files = parseUnifiedDiff(patch)
+  expect(files.map((file) => [file.movedFrom, file.path, file.hunks.length])).toStrictEqual([
+    ['a/foo', 'b/bar', 1],
+    [undefined, 'bar', 1]
+  ])
+})
+
+test('rename-only and binary changes keep both Git paths without text hunks', () => {
+  const files = parseUnifiedDiff(
+    [
+      'diff --git a/old name b/new name',
+      'similarity index 100%',
+      'rename from old name',
+      'rename to new name',
+      'diff --git a/old.png b/new.png',
+      'similarity index 80%',
+      'rename from old.png',
+      'rename to new.png',
+      'Binary files a/old.png and b/new.png differ'
+    ].join('\n')
+  )
+  expect(files).toMatchObject([
+    { movedFrom: 'old name', path: 'new name', hunks: [] },
+    { movedFrom: 'old.png', path: 'new.png', binary: true }
+  ])
+})
