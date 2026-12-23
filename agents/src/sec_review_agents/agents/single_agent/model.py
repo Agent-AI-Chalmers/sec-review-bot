@@ -1,4 +1,4 @@
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, Field
 
 from sec_review_agents.review_stages.types import (
     RegressionStatus,
@@ -52,17 +52,11 @@ class SingleAgentFixOutput(BaseModel):
         max_length=5,
         description="Residual risks or uncertainty that remain after the final self-check.",
     )
-    self_check_notes: list[str] = Field(
-        default_factory=list,
+    self_check_notes: list[NonEmptyText] = Field(
+        min_length=1,
         max_length=5,
         description="Brief notes summarizing what the agent validated during its own critical self-check.",
     )
-
-    @model_validator(mode="after")
-    def validate_result(self) -> SingleAgentFixOutput:
-        if not self.self_check_notes:
-            raise ValueError("at least one self_check_note is required.")
-        return self
 
 
 # Public exports
