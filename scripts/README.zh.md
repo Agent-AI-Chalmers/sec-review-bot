@@ -50,28 +50,14 @@ Markdown 格式由 rumdl 检查，配置在仓库根目录的 `.rumdl.toml`。�
 
 ## 本地辅助工具
 
-运行依赖 agents 项目的脚本前，先安装或激活 agents 环境：
+仓库工具会导入本地 agents 包，沿用它的锁文件和环境。请在仓库根目录运行以下命令。scripts 依赖组提供运维探针需要的 HTTP 客户端，test 和 dev 组都包含它。
 
 ```bash
-# 进入 agents 项目。
-cd agents
-
-# 安装依赖及测试依赖组。
-uv sync --group test
-
-# 返回仓库根目录。
-cd ..
+uv --project agents run python -m scripts.ops.memory_ops --help
+uv --project agents run python -m pytest scripts/tests
 ```
 
-然后从仓库根目录以模块方式运行辅助工具：
-
-```bash
-# 在 sec-review-bot 仓库根目录激活环境。
-source agents/.venv/bin/activate
-
-# 查看 Memory 运维工具的参数。
-python -m scripts.ops.memory_ops --help
-```
+`--project` 指定 agents 环境，工作目录保持不变。pytest 从 `scripts/pytest.toml` 读取脚本测试配置。Ruff 从 `scripts/ruff.toml` 读取代码检查和格式化规则。
 
 ## 运维探针
 

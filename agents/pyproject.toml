@@ -30,8 +30,9 @@ dependencies = [
 
 [dependency-groups]
 docs = ["markdown-it-py>=4.4.0", "mdit-py-plugins>=0.8.0"]
+scripts = ["httpx2>=2.18.1"]
 test = [
-  "httpx2>=2.18.1",
+  { include-group = "scripts" },
   "mcp>=2.4.0,<3",
   "pytest>=9.2.0",
   "pytest-asyncio>=1.5.0",

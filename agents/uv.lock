@@ -1934,6 +1934,9 @@ docs = [
 lint = [
     { name = "ruff" },
 ]
+scripts = [
+    { name = "httpx2" },
+]
 test = [
     { name = "httpx2" },
     { name = "mcp" },
@@ -1996,6 +1999,7 @@ docs = [
     { name = "mdit-py-plugins", specifier = ">=0.8.0" },
 ]
 lint = [{ name = "ruff", specifier = ">=0.17.8" }]
+scripts = [{ name = "httpx2", specifier = ">=2.18.1" }]
 test = [
     { name = "httpx2", specifier = ">=2.18.1" },
     { name = "mcp", specifier = ">=2.4.0,<3" },

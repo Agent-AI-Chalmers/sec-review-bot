@@ -50,28 +50,14 @@ Prose and non-shell examples may be localized, but their meaning still needs rev
 
 ## Local Helpers
 
-Install or activate the agents environment before running scripts that depend on the agents project:
+Repository tools import the local agents package and share its locked environment. Run these commands from the repository root. The scripts group supplies the HTTP client for operational probes and is included in the test and dev groups.
 
 ```bash
-# Enter the agents project.
-cd agents
-
-# Install the project dependencies, including the test group.
-uv sync --group test
-
-# Return to the repository root.
-cd ..
+uv --project agents run python -m scripts.ops.memory_ops --help
+uv --project agents run python -m pytest scripts/tests
 ```
 
-Then run module-style helpers from the repository root:
-
-```bash
-# Activate the environment from the sec-review-bot repository root.
-source agents/.venv/bin/activate
-
-# List the available Memory operations.
-python -m scripts.ops.memory_ops --help
-```
+The `--project` option selects the agents environment and keeps the current working directory. pytest reads `scripts/pytest.toml` for these tests. Ruff uses `scripts/ruff.toml` for both linting and formatting.
 
 ## Operational Probes
 

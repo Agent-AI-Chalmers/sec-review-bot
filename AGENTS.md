@@ -136,7 +136,7 @@ Run the repository script checks from `scripts/`, using the agents project expli
 
 ```bash
 uv --project ../agents run ruff check .
-uv --project ../agents run ruff format --config ../agents/pyproject.toml --check .
+uv --project ../agents run ruff format --check .
 python -m compileall -q .
 ```
 
