@@ -6,6 +6,7 @@ import { expect, test } from 'vitest'
 import { ReviewRunStore } from '../../src/persistence/review-run-store.js'
 import { ExecutionStatisticsStore } from '../../src/statistics/execution-statistics-store.js'
 import { aggregateExecutionStatistics } from '../../src/statistics/execution-statistics.js'
+import { TOKEN_FIELDS } from '../../src/statistics/token-usage.js'
 
 function databaseUrl(): string {
   const value = process.env.TEST_DATABASE_URL ?? process.env.DATABASE_URL
@@ -50,7 +51,8 @@ test('statistics settle only after two identical reads and persist relational gr
       excludedNonReviewRootCount: 0,
       observedCallCount: 1,
       usageReportedCallCount: 1,
-      usageCoverage: 'complete_for_observed_calls' as const,
+      completeTokenCallCount: 1,
+      partialTokens: null,
       tokenUsage: {
         input_tokens: 10,
         output_tokens: 2,
@@ -176,7 +178,8 @@ test('statistics settle only after two identical reads and persist relational gr
     expect(readModel.get(runId)).toStrictEqual({
       reconciliation_status: 'settled',
       ingestion_status: 'settled',
-      usage_coverage: 'complete_for_observed_calls',
+      complete_token_call_count: 1,
+      partial_tokens: null,
       root_trace_count: 1,
       excluded_non_review_root_count: 0,
       observed_call_count: 1,
@@ -217,6 +220,17 @@ test('statistics settle only after two identical reads and persist relational gr
     })
     expect(readModel.get(runId)?.settled_at ?? '').toMatch(/^2026-|^20/)
     expect(readModel.get(runId)?.updated_at ?? '').toMatch(/^2026-|^20/)
+    // The read projection serializes bigint counters as JSON numbers.
+    for (const table of ['execution_statistics', 'execution_statistics_groups']) {
+      for (const field of TOKEN_FIELDS) {
+        await expect(
+          observer.query(`UPDATE ${table} SET ${field}=$2 WHERE run_id=$1`, [
+            runId,
+            Number.MAX_SAFE_INTEGER + 1
+          ])
+        ).rejects.toMatchObject({ code: '23514' })
+      }
+    }
   } finally {
     await statistics.close()
     await observer.end()
@@ -248,7 +262,8 @@ test.each(['no_observations', 'partial_window'] as const)(
       excludedNonReviewRootCount: 0,
       observedCallCount: 0,
       usageReportedCallCount: 0,
-      usageCoverage: 'complete_for_observed_calls' as const,
+      completeTokenCallCount: 0,
+      partialTokens: null,
       tokenUsage: {
         input_tokens: null,
         output_tokens: null,
@@ -302,17 +317,15 @@ test.each(['no_observations', 'partial_window'] as const)(
       const persisted = await observer.query<{
         status: string
         ingestion_status: string
-        usage_coverage: string | null
         total_tokens: string | null
       }>(
-        `SELECT status,ingestion_status,usage_coverage,total_tokens::text
+        `SELECT status,ingestion_status,total_tokens::text
        FROM execution_statistics WHERE run_id=$1`,
         [runId]
       )
       expect(persisted.rows[0]).toStrictEqual({
         status: 'settled',
         ingestion_status: outcome,
-        usage_coverage: outcome === 'no_observations' ? null : lastRead.usageCoverage,
         total_tokens: null
       })
     } finally {
@@ -367,12 +380,11 @@ test('rate limiting concludes at the reconciliation deadline without spending fa
     const persisted = await observer.query<{
       status: string
       ingestion_status: string
-      usage_coverage: string
       failure_code: string
       consecutive_failure_count: number
       settled: boolean
     }>(
-      `SELECT status,ingestion_status,usage_coverage,failure_code,consecutive_failure_count,
+      `SELECT status,ingestion_status,failure_code,consecutive_failure_count,
               settled_at IS NOT NULL AS settled
        FROM execution_statistics WHERE run_id=$1`,
       [runId]
@@ -380,7 +392,6 @@ test('rate limiting concludes at the reconciliation deadline without spending fa
     expect(persisted.rows[0]).toStrictEqual({
       status: 'unavailable',
       ingestion_status: 'unavailable',
-      usage_coverage: 'unavailable',
       failure_code: 'LANGFUSE_RATE_LIMITED',
       consecutive_failure_count: 0,
       settled: true
@@ -498,7 +509,8 @@ test('task phases and feedback retries survive snapshot persistence and read pro
       excluded_non_review_root_count: 3,
       observed_call_count: 5,
       usage_reported_call_count: 4,
-      usage_coverage: 'partial'
+      complete_token_call_count: 4,
+      partial_tokens: 8
     })
     expect(read.token_usage.total_tokens).toBeNull()
     expect(

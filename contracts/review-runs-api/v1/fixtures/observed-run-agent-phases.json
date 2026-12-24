@@ -21,7 +21,8 @@
   "execution_statistics": {
     "reconciliation_status": "settled",
     "ingestion_status": "settled",
-    "usage_coverage": "complete_for_observed_calls",
+    "complete_token_call_count": 5,
+    "partial_tokens": null,
     "root_trace_count": 5,
     "excluded_non_review_root_count": 1,
     "observed_call_count": 5,

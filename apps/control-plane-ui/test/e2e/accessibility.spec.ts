@@ -1,7 +1,7 @@
 import AxeBuilder from '@axe-core/playwright'
 import type { Page } from '@playwright/test'
 
-import { trajectoryCorpus } from '../support/contract-fixtures.js'
+import { reviewRunsFixture, trajectoryCorpus } from '../support/contract-fixtures.js'
 import { expect, openAuthenticatedRuns, test } from './fixtures.js'
 
 type AxeViolation = Readonly<{
@@ -48,6 +48,35 @@ test('run detail has no detectable WCAG A/AA violations', async ({ page }) => {
   await page.locator('tbody tr:first-child td a').first().click()
   await page.locator('.run-progress-timeline').waitFor()
   await expectNoAccessibilityViolations(page)
+})
+
+test('partial run usage and its warning remain readable', async ({ page }) => {
+  const run = reviewRunsFixture('observed-run-token-usage-partial.json') as { run_id: string }
+  const path = `/runs/${run.run_id}`
+  await page.route(`**/api${path}`, (route) => route.fulfill({ json: { run } }))
+  await page.route(`**/api${path}/events`, (route) => route.fulfill({ json: { events: [] } }))
+  await page.route(`**/api${path}/publication-steps`, (route) =>
+    route.fulfill({ json: { publication_steps: [] } })
+  )
+  await page.goto(path, { waitUntil: 'domcontentloaded' })
+  await expect(page.getByTestId('statistics-warning')).toBeVisible()
+  await expectNoAccessibilityViolations(page)
+
+  await page.getByRole('button', { name: 'View details' }).click()
+  const details = page.getByRole('dialog')
+  await expect(
+    details.getByText('Tokens: at least 12 · Calls with both input and output: 1/2')
+  ).toBeVisible()
+  await details.getByRole('button', { name: 'Expand all' }).click()
+  const agent = details.getByRole('button', { name: /repository-discovery/ })
+  await expect(agent).toHaveAttribute('aria-expanded', 'true')
+  await expectNoAccessibilityViolations(page)
+  await agent.press('Space')
+  await expect(agent).toHaveAttribute('aria-expanded', 'false')
+  await agent.press('Enter')
+  await expect(agent).toHaveAttribute('aria-expanded', 'true')
+  await details.getByRole('button', { name: 'Close details' }).click()
+  await expect(details).toBeHidden()
 })
 
 test('memory workspace has no detectable WCAG A/AA violations', async ({ page }) => {

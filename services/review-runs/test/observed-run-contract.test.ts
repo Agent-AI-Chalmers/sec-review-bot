@@ -13,6 +13,7 @@ import { expect, test } from 'vitest'
 
 import { observeRun } from '../src/observability.js'
 import type { ReviewRunRecord } from '../src/persistence/review-run-store.js'
+import { tokenUsageFixture } from './contract-fixtures.js'
 import { REPO_ROOT } from './generated-paths.js'
 
 const CONTRACT_VERSION_DIR = path.join('contracts', 'review-runs-api', 'v1')
@@ -64,6 +65,29 @@ test('the shared fixtures match or violate the schema exactly as the manifest cl
   }
   for (const [name, schemaName] of Object.entries(manifest.invalid_schema_fixtures)) {
     expect(validate(schemaName, fixture(name)), `${name} must be rejected`).toBe(false)
+  }
+})
+
+test('run and group token records enforce the shared structural boundary', () => {
+  const { cases } = tokenUsageFixture('manifest.json') as {
+    cases: { name: string; expect: string; usage: unknown }[]
+  }
+  type WithUsage = { token_usage: unknown }
+  const run = fixture('observed-run.json') as {
+    execution_statistics: WithUsage & { groups: WithUsage[] }
+  }
+  const stats = run.execution_statistics
+  expect(stats.groups.length).toBeGreaterThan(0)
+  // Cross-field errors pass the shape check and are handled by the accounting code.
+  for (const target of [stats, ...stats.groups]) {
+    const original = target.token_usage
+    for (const sample of cases) {
+      target.token_usage = sample.usage
+      expect(validate('observed-run.schema.json', run), sample.name).toBe(
+        sample.expect !== 'reject_shape'
+      )
+    }
+    target.token_usage = original
   }
 })
 

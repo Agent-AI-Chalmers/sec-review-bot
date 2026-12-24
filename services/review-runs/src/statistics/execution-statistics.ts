@@ -1,5 +1,7 @@
 import crypto from 'node:crypto'
 
+import { tokenCount, TokenUsageTotals, type TokenUsage } from './token-usage.js'
+
 // Review Runs intentionally owns this allowlist because it decides what enters review totals.
 // Keep it aligned with agents/src/sec_review_agents/runtime/agent_names.py when agents change.
 export const REVIEW_AGENT_NAMES = new Set([
@@ -20,18 +22,6 @@ export const REVIEW_AGENT_NAMES = new Set([
   'repository-delivery-planner',
   'patch-synthesizer'
 ])
-
-export const TOKEN_FIELDS = [
-  'input_tokens',
-  'output_tokens',
-  'total_tokens',
-  'cache_read_input_tokens',
-  'cache_creation_input_tokens',
-  'reasoning_tokens'
-] as const
-
-type TokenField = (typeof TOKEN_FIELDS)[number]
-export type TokenUsage = Record<TokenField, number | null>
 
 export interface LangfuseObservation {
   id: string
@@ -68,25 +58,14 @@ export interface ExecutionStatisticsSnapshot {
   excludedNonReviewRootCount: number
   observedCallCount: number
   usageReportedCallCount: number
-  usageCoverage: 'complete_for_observed_calls' | 'partial' | 'unavailable'
+  completeTokenCallCount: number
+  partialTokens: number | null
   tokenUsage: TokenUsage
   groups: ExecutionStatisticsGroup[]
 }
 
-interface GroupAccumulator {
-  agentName: string
-  caseId: string | null
-  deliveryId: string | null
-  agentPhase: string | null
-  feedbackRetryIndex: number | null
-  batchIndex: number | null
-  chunkId: string | null
-  provider: string
-  model: string | null
-  modelCallCount: number
-  usageReportedCallCount: number
-  sums: Record<TokenField, number>
-  reported: Record<TokenField, number>
+type GroupAccumulator = Omit<ExecutionStatisticsGroup, 'modelCallCount' | 'tokenUsage'> & {
+  totals: TokenUsageTotals
 }
 
 const AGENT_PHASE_ORDER: Record<string, number> = {
@@ -104,17 +83,6 @@ function compareText(left: string | null, right: string | null): number {
   return left === null || (right !== null && left < right) ? -1 : 1
 }
 
-function emptyTokenSums(): Record<TokenField, number> {
-  return {
-    input_tokens: 0,
-    output_tokens: 0,
-    total_tokens: 0,
-    cache_read_input_tokens: 0,
-    cache_creation_input_tokens: 0,
-    reasoning_tokens: 0
-  }
-}
-
 function stringValue(value: unknown): string | null {
   return typeof value === 'string' && value.trim() !== '' ? value : null
 }
@@ -128,13 +96,13 @@ function positiveInteger(value: unknown): number | null {
 }
 
 interface ParsedTokenUsage {
-  usage: TokenUsage
+  usage: TokenUsage | null
   sourceTotalMismatch: boolean
 }
 
 function firstReported(...aliases: unknown[]): number | null {
   for (const alias of aliases) {
-    const value = tokenValue(alias)
+    const value = tokenCount(alias)
     if (value !== null) {
       return value
     }
@@ -145,15 +113,15 @@ function firstReported(...aliases: unknown[]): number | null {
 function sumReported(...counts: unknown[]): number | null {
   let sum: number | null = null
   for (const count of counts) {
-    const value = tokenValue(count)
+    const value = tokenCount(count)
     if (value !== null) {
       sum = (sum ?? 0) + value
     }
   }
-  return tokenValue(sum)
+  return tokenCount(sum)
 }
 
-function cacheWrites(details: Record<string, unknown>): number | null {
+function cacheWriteBuckets(details: Record<string, unknown>): unknown[] {
   const base = firstReported(
     details.cache_creation_input_tokens,
     details.input_cache_creation,
@@ -175,13 +143,14 @@ function cacheWrites(details: Record<string, unknown>): number | null {
       oneHour
     )
   }
-  return sumReported(
+  // Sum these with their parent so an overflowing subtotal cannot look absent.
+  return [
     base,
     fiveMinutes,
     oneHour,
     details.input_cache_write_30m_tokens,
     details.input_cache_write_12h_tokens
-  )
+  ]
 }
 
 function tokenUsage(observation: LangfuseObservation): ParsedTokenUsage | null {
@@ -189,53 +158,64 @@ function tokenUsage(observation: LangfuseObservation): ParsedTokenUsage | null {
   if (details === undefined) {
     return null
   }
-  const ordinaryInput = tokenValue(details.input)
-  const ordinaryOutput = tokenValue(details.output)
-  const total = tokenValue(details.total)
+  const ordinaryInput = tokenCount(details.input)
+  const ordinaryOutput = tokenCount(details.output)
+  const total = tokenCount(details.total)
   // Prefer native names when LangChain aliases also appear on the same call.
   const read = firstReported(
     details.cache_read_input_tokens,
     details.input_cache_read,
     details.input_cached_tokens
   )
-  const write = cacheWrites(details)
+  const writes = cacheWriteBuckets(details)
   const thinking = firstReported(
     details.reasoning,
     details.output_reasoning,
     details.output_reasoning_tokens
   )
-  let cacheRead = sumReported(
-    read,
-    details.input_flex_cache_read,
-    details.input_priority_cache_read
-  )
-  let cacheCreation = sumReported(
-    write,
+  const readBuckets = [read, details.input_flex_cache_read, details.input_priority_cache_read]
+  const writeBuckets = [
+    ...writes,
     details.input_flex_cache_creation,
     details.input_priority_cache_creation
-  )
-  let reasoning = sumReported(
+  ]
+  const reasoningBuckets = [
     thinking,
     details.output_flex_reasoning,
     details.output_priority_reasoning
-  )
+  ]
   if (
-    ordinaryInput === null &&
-    ordinaryOutput === null &&
-    total === null &&
-    cacheRead === null &&
-    cacheCreation === null &&
-    reasoning === null
+    firstReported(
+      ordinaryInput,
+      ordinaryOutput,
+      total,
+      ...readBuckets,
+      ...writeBuckets,
+      ...reasoningBuckets,
+      details.input_flex,
+      details.output_flex,
+      details.input_priority,
+      details.output_priority
+    ) === null
   ) {
     return null
   }
+  let cacheRead = sumReported(...readBuckets)
+  let cacheCreation = sumReported(...writeBuckets)
+  let reasoning = sumReported(...reasoningBuckets)
 
   // The callback leaves Priority in input/output but subtracts Flex. LangChain's
   // input_flex already includes Flex cache writes and excludes cache reads.
   const inputTokens =
     ordinaryInput === null
       ? null
-      : sumReported(ordinaryInput, read, write, details.input_flex, details.input_flex_cache_read)
+      : sumReported(
+          ordinaryInput,
+          read,
+          ...writes,
+          details.input_flex,
+          details.input_flex_cache_read
+        )
   const outputTokens =
     ordinaryOutput === null
       ? null
@@ -256,7 +236,11 @@ function tokenUsage(observation: LangfuseObservation): ParsedTokenUsage | null {
   // The total is ours, not the source's: forwarding a disagreeing source total
   // would put a second token vocabulary inside one contract.
   const derivedTotal =
-    inputTokens === null || outputTokens === null ? null : tokenValue(inputTokens + outputTokens)
+    inputTokens === null || outputTokens === null ? null : tokenCount(inputTokens + outputTokens)
+  if (inputTokens !== null && outputTokens !== null && derivedTotal === null) {
+    // Both sides require a representable total in a canonical per-call record.
+    return { usage: null, sourceTotalMismatch: false }
+  }
   const result: TokenUsage = {
     input_tokens: inputTokens,
     output_tokens: outputTokens,
@@ -271,29 +255,11 @@ function tokenUsage(observation: LangfuseObservation): ParsedTokenUsage | null {
   }
 }
 
-function tokenValue(value: unknown): number | null {
-  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : null
-}
-
-function completeTotals(
-  sums: Record<TokenField, number>,
-  reported: Record<TokenField, number>,
-  callCount: number
-): TokenUsage {
-  return Object.fromEntries(
-    TOKEN_FIELDS.map((field) => [
-      field,
-      callCount > 0 && reported[field] === callCount ? tokenValue(sums[field]) : null
-    ])
-  ) as TokenUsage
-}
-
 /** Build the run snapshot from canonical LangChain generations returned by the client. */
 export function aggregateExecutionStatistics(
   read: ExecutionStatisticsRead
 ): ExecutionStatisticsSnapshot {
-  const sums = emptyTokenSums()
-  const reported = emptyTokenSums()
+  const run = new TokenUsageTotals()
   let usageReportedCallCount = 0
   let sourceTotalMismatchCount = 0
   const groups = new Map<string, GroupAccumulator>()
@@ -332,33 +298,23 @@ export function aggregateExecutionStatistics(
       chunkId,
       provider,
       model,
-      modelCallCount: 0,
       usageReportedCallCount: 0,
-      sums: emptyTokenSums(),
-      reported: emptyTokenSums()
+      totals: new TokenUsageTotals()
     }))
-    group.modelCallCount += 1
     const parsed = tokenUsage(call)
+    const usage = parsed?.usage ?? null
+    run.add(usage)
+    group.totals.add(usage)
     if (parsed !== null) {
       usageReportedCallCount += 1
       group.usageReportedCallCount += 1
       if (parsed.sourceTotalMismatch) {
         sourceTotalMismatchCount += 1
       }
-      const usage = parsed.usage
-      for (const field of TOKEN_FIELDS) {
-        const value = usage[field]
-        if (value === null) {
-          continue
-        }
-        sums[field] += value
-        reported[field] += 1
-        group.sums[field] += value
-        group.reported[field] += 1
-      }
     }
   }
 
+  const observedCallCount = run.callCount
   if (sourceTotalMismatchCount > 0) {
     // The derived total replaced a source value that disagrees with its own
     // components. That is a source-vocabulary change, not a per-run failure, so
@@ -367,15 +323,10 @@ export function aggregateExecutionStatistics(
       JSON.stringify({
         event: 'execution_statistics_source_total_mismatch',
         mismatched_calls: sourceTotalMismatchCount,
-        observed_call_count: read.generations.length
+        observed_call_count: observedCallCount
       })
     )
   }
-  const observedCallCount = read.generations.length
-  // This only describes calls returned by Langfuse. The store separately refuses to interpret
-  // an empty root set as proof of zero calls, because the producer may not be exporting.
-  const usageCoverage =
-    usageReportedCallCount === observedCallCount ? 'complete_for_observed_calls' : 'partial'
   const sortedGroups = [...groups.values()]
     .sort(
       (left, right) =>
@@ -391,22 +342,16 @@ export function aggregateExecutionStatistics(
         compareText(left.provider, right.provider) ||
         compareText(left.model, right.model)
     )
-    .map<ExecutionStatisticsGroup>((group) => ({
-      agentName: group.agentName,
-      caseId: group.caseId,
-      deliveryId: group.deliveryId,
-      agentPhase: group.agentPhase,
-      feedbackRetryIndex: group.feedbackRetryIndex,
-      batchIndex: group.batchIndex,
-      chunkId: group.chunkId,
-      provider: group.provider,
-      model: group.model,
-      modelCallCount: group.modelCallCount,
-      usageReportedCallCount: group.usageReportedCallCount,
-      tokenUsage: completeTotals(group.sums, group.reported, group.modelCallCount)
+    .map<ExecutionStatisticsGroup>(({ totals, usageReportedCallCount, ...coordinates }) => ({
+      ...coordinates,
+      modelCallCount: totals.callCount,
+      usageReportedCallCount,
+      tokenUsage: totals.tokenUsage
     }))
-  const totals = completeTotals(sums, reported, observedCallCount)
+  const { tokenUsage: totals, completeTokenCallCount, partialTokens } = run
   const fingerprint = {
+    completeTokenCallCount,
+    partialTokens,
     rootIds: read.roots.map(({ id }) => id).sort(),
     generationIds: read.generations.map(({ id }) => id).sort(),
     totals,
@@ -422,7 +367,8 @@ export function aggregateExecutionStatistics(
     excludedNonReviewRootCount: read.excludedNonReviewRootCount,
     observedCallCount,
     usageReportedCallCount,
-    usageCoverage,
+    completeTokenCallCount,
+    partialTokens,
     tokenUsage: totals,
     groups: sortedGroups
   }

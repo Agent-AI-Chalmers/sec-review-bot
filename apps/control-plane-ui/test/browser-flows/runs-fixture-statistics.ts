@@ -75,7 +75,7 @@ export async function runFixtureRunStatisticsFlow({
   await statisticsDetails.waitFor()
   assert.match(
     (await statisticsDetails.textContent()) ?? '',
-    /Scan stage.*6 Calls · 17,284 tokens.*Review stage.*2 cases · 14 Calls · 40,320 tokens.*Delivery stage.*5 Calls · 11,200 tokens/s,
+    /Scan stage.*Calls: 6 · Tokens: 17,284.*Review stage.*Cases: 2 · Calls: 14 · Tokens: 40,320.*Delivery stage.*Calls: 5 · Tokens: 11,200/s,
     `${name} collapsed repository stages must retain their usage summaries`
   )
   const workflowStages = statisticsDetails.locator('.statistics-workflow-stage')
@@ -99,7 +99,7 @@ export async function runFixtureRunStatisticsFlow({
   })
   const discoveryRow = workflowStages
     .nth(0)
-    .locator('.statistics-group-row')
+    .locator('.statistics-group-row button')
     .filter({ hasText: 'repository-discovery' })
   await clickAndWaitForExpansion({
     control: discoveryRow,
@@ -114,7 +114,7 @@ export async function runFixtureRunStatisticsFlow({
   )
   const triageRow = workflowStages
     .nth(0)
-    .locator('.statistics-group-row')
+    .locator('.statistics-group-row button')
     .filter({ hasText: 'repository-triager' })
   await clickAndWaitForExpansion({
     control: triageRow,
@@ -141,7 +141,7 @@ export async function runFixtureRunStatisticsFlow({
   )
   assert.match(
     (await reviewUnits.nth(0).textContent()) ?? '',
-    /Case 7d9a2f6c31b4e8.*9 Calls · 26,675 tokens/s,
+    /Case 7d9a2f6c31b4e8.*Calls: 9 · Tokens: 26,675/s,
     `${name} a collapsed case must retain its usage summary`
   )
   await clickAndWaitForExpansion({
@@ -191,7 +191,7 @@ export async function runFixtureRunStatisticsFlow({
     waitUntil,
     message: `${name} delivery stage did not expand`
   })
-  const deliveryRows = workflowStages.nth(2).locator('.statistics-group-row')
+  const deliveryRows = workflowStages.nth(2).locator('.statistics-group-row button')
   assert.strictEqual(
     await deliveryRows.count(),
     2,
@@ -231,9 +231,9 @@ export async function runFixtureRunStatisticsFlow({
     /anthropic\/deepseek-v4-pro/,
     `${name} provider and model must share one compact identity line`
   )
-  const usageRows = statisticsDetails.locator('.statistics-group-row')
+  const usageRows = statisticsDetails.locator('.statistics-group-row button')
   const expandedBefore = await statisticsDetails
-    .locator('.statistics-group-row[aria-expanded="true"]')
+    .locator('.statistics-group-row button[aria-expanded="true"]')
     .count()
   const analyzerRow = usageRows.filter({ hasText: 'repository-analyzer' }).first()
   await clickAndWaitForExpansion({
@@ -255,7 +255,7 @@ export async function runFixtureRunStatisticsFlow({
     message: `${name} scorer details did not expand`
   })
   assert.strictEqual(
-    await statisticsDetails.locator('.statistics-group-row[aria-expanded="true"]').count(),
+    await statisticsDetails.locator('.statistics-group-row button[aria-expanded="true"]').count(),
     expandedBefore + 2,
     `${name} expanding one usage group must not close another`
   )
@@ -288,8 +288,9 @@ export async function runFixtureRunStatisticsFlow({
       (await statisticsDetails
         .locator('.statistics-workflow-stage-control[aria-expanded="true"]')
         .count()) === 0 &&
-      (await statisticsDetails.locator('.statistics-group-row[aria-expanded="true"]').count()) ===
-        0,
+      (await statisticsDetails
+        .locator('.statistics-group-row button[aria-expanded="true"]')
+        .count()) === 0,
     `${name} collapse all did not close every statistics section`
   )
   assert.strictEqual(
@@ -300,7 +301,7 @@ export async function runFixtureRunStatisticsFlow({
     `${name} collapse all must close every workflow stage`
   )
   assert.strictEqual(
-    await statisticsDetails.locator('.statistics-group-row[aria-expanded="true"]').count(),
+    await statisticsDetails.locator('.statistics-group-row button[aria-expanded="true"]').count(),
     0,
     `${name} collapse all must close every usage group`
   )

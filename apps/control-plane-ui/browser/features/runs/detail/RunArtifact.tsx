@@ -32,7 +32,11 @@ export function RunArtifact({
       <div className="artifact-state">
         {storage.message && <Text size="sm">{storage.message}</Text>}
         {storage.error_code && (
-          <Text c={storage.status === 'failed' ? 'red' : 'dimmed'} size="xs" ff="monospace">
+          <Text
+            c={storage.status === 'failed' ? 'var(--failure-text)' : 'var(--muted)'}
+            size="xs"
+            ff="monospace"
+          >
             {storage.error_code}
           </Text>
         )}
@@ -41,32 +45,33 @@ export function RunArtifact({
   }
   const artifact = storage.artifact
   const hex = artifact.digest.replace(/^sha256:/, '')
+  const visibleDigest = expanded ? hex : abbreviateDigest(hex)
   return (
     <>
       <div className="artifact-panel">
         <div className="artifact-row">
-          <Badge variant="light" color={artifactStatusColor(storage.status)}>
+          <Badge variant="dot" color={artifactStatusColor(storage.status)}>
             {artifactStatusLabel(storage.status, t)}
           </Badge>
           <div className="artifact-facts">
-            <Text c="dimmed" size="sm">
+            <Text c="var(--muted)" size="sm">
               {formatBytes(artifact.size_bytes)}
             </Text>
-            <Text c="dimmed" size="xs" ff="monospace">
+            <Text c="var(--muted)" size="xs" ff="monospace">
               {artifact.media_type}
             </Text>
             <div className="artifact-digest-row">
-              <Text c="dimmed" size="xs">
+              <Text c="var(--muted)" size="xs">
                 {t('sha256')}
               </Text>
               <UnstyledButton
                 type="button"
                 className="artifact-digest-toggle"
                 aria-expanded={expanded}
-                aria-label={expanded ? t('collapseDigest') : t('expandDigest')}
+                aria-label={`${visibleDigest} ${expanded ? t('collapseDigest') : t('expandDigest')}`}
                 onClick={() => setExpanded((value) => !value)}
               >
-                <code>{expanded ? hex : abbreviateDigest(hex)}</code>
+                <code>{visibleDigest}</code>
                 {expanded ? (
                   <IconChevronUp size={ICON_SIZE.sm} />
                 ) : (

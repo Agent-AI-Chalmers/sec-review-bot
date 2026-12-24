@@ -12,7 +12,7 @@ import type {
   ReviewRunEvent,
   ReviewRunRecord
 } from '../shapes.js'
-import { TOKEN_FIELDS } from '../statistics/execution-statistics.js'
+import { TOKEN_FIELDS } from '../statistics/token-usage.js'
 import { listEvents } from './review-run-events.js'
 import { RUN_SELECT, rowToRecord, type ReviewRunRow } from './run-record-projection.js'
 
@@ -206,7 +206,8 @@ export class ReviewRunQueries {
         json_build_object(
           'reconciliation_status', s.status,
           'ingestion_status', s.ingestion_status,
-          'usage_coverage', s.usage_coverage,
+          'complete_token_call_count', s.complete_token_call_count,
+          'partial_tokens', s.partial_tokens,
           'root_trace_count', s.root_trace_count,
           'excluded_non_review_root_count', s.excluded_non_review_root_count,
           'observed_call_count', s.observed_call_count,

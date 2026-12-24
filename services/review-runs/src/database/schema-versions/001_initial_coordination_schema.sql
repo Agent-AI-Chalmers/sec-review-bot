@@ -515,18 +515,21 @@ CREATE TABLE execution_statistics (
   run_id text PRIMARY KEY REFERENCES executions(run_id) ON DELETE CASCADE,
   status text NOT NULL CHECK (status IN ('pending', 'reconciling', 'settled', 'unavailable')),
   ingestion_status text CHECK (ingestion_status IN ('settled', 'partial_window', 'no_observations', 'unavailable')),
-  usage_coverage text CHECK (usage_coverage IN ('complete_for_observed_calls', 'partial', 'unavailable')),
   observation_set_hash text,
   root_trace_count integer NOT NULL DEFAULT 0 CHECK (root_trace_count >= 0),
   excluded_non_review_root_count integer NOT NULL DEFAULT 0 CHECK (excluded_non_review_root_count >= 0),
   observed_call_count integer NOT NULL DEFAULT 0 CHECK (observed_call_count >= 0),
   usage_reported_call_count integer NOT NULL DEFAULT 0 CHECK (usage_reported_call_count >= 0),
-  input_tokens bigint CHECK (input_tokens >= 0),
-  output_tokens bigint CHECK (output_tokens >= 0),
-  total_tokens bigint CHECK (total_tokens >= 0),
-  cache_read_input_tokens bigint CHECK (cache_read_input_tokens >= 0),
-  cache_creation_input_tokens bigint CHECK (cache_creation_input_tokens >= 0),
-  reasoning_tokens bigint CHECK (reasoning_tokens >= 0),
+  complete_token_call_count integer CHECK (complete_token_call_count BETWEEN 0 AND usage_reported_call_count),
+  partial_tokens bigint CHECK (partial_tokens BETWEEN 0 AND 9007199254740991),
+  CHECK (partial_tokens IS NULL OR total_tokens IS NULL),
+  CHECK (usage_reported_call_count <= observed_call_count),
+  input_tokens bigint CHECK (input_tokens BETWEEN 0 AND 9007199254740991),
+  output_tokens bigint CHECK (output_tokens BETWEEN 0 AND 9007199254740991),
+  total_tokens bigint CHECK (total_tokens BETWEEN 0 AND 9007199254740991),
+  cache_read_input_tokens bigint CHECK (cache_read_input_tokens BETWEEN 0 AND 9007199254740991),
+  cache_creation_input_tokens bigint CHECK (cache_creation_input_tokens BETWEEN 0 AND 9007199254740991),
+  reasoning_tokens bigint CHECK (reasoning_tokens BETWEEN 0 AND 9007199254740991),
   consecutive_failure_count integer NOT NULL DEFAULT 0 CHECK (consecutive_failure_count >= 0),
   next_attempt_at timestamptz NOT NULL,
   reconciliation_deadline_at timestamptz,
@@ -558,8 +561,10 @@ COMMENT ON COLUMN execution_statistics.observation_set_hash IS
   'Hash of the observation IDs and aggregate values from the latest successful read. A second identical read settles the snapshot without retaining call-level records.';
 COMMENT ON COLUMN execution_statistics.ingestion_status IS
   'settled means two non-empty review-root reads matched; partial_window means the bounded reconciliation window ended while observations were still changing; no_observations means the whole window produced no review roots; unavailable means Langfuse could not be read within the retry budget.';
-COMMENT ON COLUMN execution_statistics.usage_coverage IS
-  'Coverage of usage for calls Langfuse returned, not proof that every model call was uploaded.';
+COMMENT ON COLUMN execution_statistics.complete_token_call_count IS
+  'Observed calls reporting both normalized input and output counts. Null until the first successful read.';
+COMMENT ON COLUMN execution_statistics.partial_tokens IS
+  'Known input and output components summed only when the full total is unknown.';
 COMMENT ON COLUMN execution_statistics.input_tokens IS
   'Inclusive OpenTelemetry GenAI input total. Cache-read and cache-creation columns are subsets.';
 COMMENT ON COLUMN execution_statistics.output_tokens IS
@@ -587,12 +592,12 @@ CREATE TABLE execution_statistics_groups (
   model text,
   model_call_count integer NOT NULL CHECK (model_call_count > 0),
   usage_reported_call_count integer NOT NULL CHECK (usage_reported_call_count >= 0),
-  input_tokens bigint CHECK (input_tokens >= 0),
-  output_tokens bigint CHECK (output_tokens >= 0),
-  total_tokens bigint CHECK (total_tokens >= 0),
-  cache_read_input_tokens bigint CHECK (cache_read_input_tokens >= 0),
-  cache_creation_input_tokens bigint CHECK (cache_creation_input_tokens >= 0),
-  reasoning_tokens bigint CHECK (reasoning_tokens >= 0),
+  input_tokens bigint CHECK (input_tokens BETWEEN 0 AND 9007199254740991),
+  output_tokens bigint CHECK (output_tokens BETWEEN 0 AND 9007199254740991),
+  total_tokens bigint CHECK (total_tokens BETWEEN 0 AND 9007199254740991),
+  cache_read_input_tokens bigint CHECK (cache_read_input_tokens BETWEEN 0 AND 9007199254740991),
+  cache_creation_input_tokens bigint CHECK (cache_creation_input_tokens BETWEEN 0 AND 9007199254740991),
+  reasoning_tokens bigint CHECK (reasoning_tokens BETWEEN 0 AND 9007199254740991),
   UNIQUE NULLS NOT DISTINCT (
     run_id, agent_name, case_id, delivery_id, agent_phase, feedback_retry_index, batch_index,
     chunk_id, provider, model
