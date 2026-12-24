@@ -410,37 +410,43 @@ export type ObservedPublicationStep = {
 }
 
 /**
- * @description Token totals for the model calls this object covers, using OpenTelemetry GenAI semantics. Null means the value could not be established for every covered call, never that it is zero. input_tokens, output_tokens and their subsets are independently nullable; total_tokens is null whenever input_tokens or output_tokens is null. Cache and reasoning values are subsets of input_tokens and output_tokens and must never be added to them. Producers guarantee cache_read_input_tokens + cache_creation_input_tokens <= input_tokens and reasoning_tokens <= output_tokens whenever the relevant values are present.
+ * @description Aggregate token-usage v1 record for the selected calls. Null means at least one call lacked the measurement, the selection was empty, or the sum exceeded the safe integer range. Cache counts are disjoint subsets of input. Reasoning is a subset of output. The sum of known cache counts cannot exceed known input, and known reasoning cannot exceed known output.
  */
 export type ExecutionTokenUsage = {
   /**
    * @description Total input tokens using OpenTelemetry GenAI semantics. Includes tokens read from cache and tokens written to cache; the cache fields below are subsets, not additional tokens.
    * @minimum 0
+   * @maximum 9007199254740991
    */
   input_tokens: number | null
   /**
    * @description Total output tokens using OpenTelemetry GenAI semantics. Includes reasoning tokens when the provider reports them; reasoning_tokens is a subset.
    * @minimum 0
+   * @maximum 9007199254740991
    */
   output_tokens: number | null
   /**
-   * @description Total tokens for the same calls, computed by the producer as input_tokens + output_tokens. It is null whenever either component is null; a total reported by the source is not passed through. Consumers must not derive it by adding cache or reasoning tokens on top.
+   * @description Inclusive input plus output, or null when either is unknown or the sum exceeds the safe integer range. A source total alone cannot establish it.
    * @minimum 0
+   * @maximum 9007199254740991
    */
   total_tokens: number | null
   /**
    * @description Input-token subset served from a prompt cache. Never an additional count on top of input_tokens.
    * @minimum 0
+   * @maximum 9007199254740991
    */
   cache_read_input_tokens: number | null
   /**
    * @description Input-token subset written to a prompt cache. Never an additional count on top of input_tokens.
    * @minimum 0
+   * @maximum 9007199254740991
    */
   cache_creation_input_tokens: number | null
   /**
    * @description Output-token subset used for model reasoning. Never an additional count on top of output_tokens.
    * @minimum 0
+   * @maximum 9007199254740991
    */
   reasoning_tokens: number | null
 }
@@ -486,11 +492,12 @@ export type ExecutionStatisticsGroup = {
    */
   model_call_count: number
   /**
+   * @description Calls reporting any recognized usage count, including a source total alone.
    * @minimum 0
    */
   usage_reported_call_count: number
   /**
-   * @description Token totals for the model calls this object covers, using OpenTelemetry GenAI semantics. Null means the value could not be established for every covered call, never that it is zero. input_tokens, output_tokens and their subsets are independently nullable; total_tokens is null whenever input_tokens or output_tokens is null. Cache and reasoning values are subsets of input_tokens and output_tokens and must never be added to them. Producers guarantee cache_read_input_tokens + cache_creation_input_tokens <= input_tokens and reasoning_tokens <= output_tokens whenever the relevant values are present.
+   * @description Aggregate token-usage v1 record for the selected calls. Null means at least one call lacked the measurement, the selection was empty, or the sum exceeded the safe integer range. Cache counts are disjoint subsets of input. Reasoning is a subset of output. The sum of known cache counts cannot exceed known input, and known reasoning cannot exceed known output.
    */
   token_usage: ExecutionTokenUsage
 }
@@ -499,9 +506,16 @@ export type ExecutionStatisticsSummary = {
   reconciliation_status: 'pending' | 'reconciling' | 'settled' | 'unavailable'
   ingestion_status: ('settled' | 'partial_window' | 'no_observations' | 'unavailable') | null
   /**
-   * @description Coverage for calls returned by Langfuse. It is not proof that every real model call was uploaded.
+   * @description Observed calls with both normalized input and output counts. Null until the first successful read. This count cannot establish whether all calls were uploaded.
+   * @minimum 0
    */
-  usage_coverage: ('complete_for_observed_calls' | 'partial' | 'unavailable') | null
+  complete_token_call_count: number | null
+  /**
+   * @description Lower bound from known normalized input and output counts when the total is unknown. Never add cache or reasoning subsets. Null for a complete total, no known components, or a sum outside the safe integer range.
+   * @minimum 0
+   * @maximum 9007199254740991
+   */
+  partial_tokens: number | null
   /**
    * @minimum 0
    */
@@ -515,11 +529,12 @@ export type ExecutionStatisticsSummary = {
    */
   observed_call_count: number
   /**
+   * @description Calls reporting any recognized usage count, including a source total alone.
    * @minimum 0
    */
   usage_reported_call_count: number
   /**
-   * @description Token totals for the model calls this object covers, using OpenTelemetry GenAI semantics. Null means the value could not be established for every covered call, never that it is zero. input_tokens, output_tokens and their subsets are independently nullable; total_tokens is null whenever input_tokens or output_tokens is null. Cache and reasoning values are subsets of input_tokens and output_tokens and must never be added to them. Producers guarantee cache_read_input_tokens + cache_creation_input_tokens <= input_tokens and reasoning_tokens <= output_tokens whenever the relevant values are present.
+   * @description Aggregate token-usage v1 record for the selected calls. Null means at least one call lacked the measurement, the selection was empty, or the sum exceeded the safe integer range. Cache counts are disjoint subsets of input. Reasoning is a subset of output. The sum of known cache counts cannot exceed known input, and known reasoning cannot exceed known output.
    */
   token_usage: ExecutionTokenUsage
   groups: ExecutionStatisticsGroup[]

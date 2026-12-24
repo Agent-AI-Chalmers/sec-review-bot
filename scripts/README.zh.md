@@ -50,46 +50,38 @@ Markdown 格式由 rumdl 检查，配置在仓库根目录的 `.rumdl.toml`。�
 
 ## 本地辅助工具
 
-运行依赖 agents 项目的脚本前，先安装或激活 agents 环境：
+仓库工具会导入本地 agents 包，沿用它的锁文件和环境。请在仓库根目录运行以下命令。scripts 依赖组提供运维探针需要的 HTTP 客户端，test 和 dev 组都包含它。
 
 ```bash
-# 进入 agents 项目。
-cd agents
-
-# 安装依赖及测试依赖组。
-uv sync --group test
-
-# 返回仓库根目录。
-cd ..
+uv --project agents run python -m scripts.ops.memory_ops --help
+uv --project agents run python -m pytest scripts/tests
 ```
 
-然后从仓库根目录以模块方式运行辅助工具：
-
-```bash
-# 在 sec-review-bot 仓库根目录激活环境。
-source agents/.venv/bin/activate
-
-# 查看 Memory 运维工具的参数。
-python -m scripts.ops.memory_ops --help
-```
+`--project` 指定 agents 环境，工作目录保持不变。pytest 从 `scripts/pytest.toml` 读取脚本测试配置。Ruff 从 `scripts/ruff.toml` 读取代码检查和格式化规则。
 
 ## 运维探针
 
 ### Langfuse 运行统计探针
 
-`ops/probe_langfuse_run_statistics.py` 从 [Langfuse Observations API v2](https://langfuse.com/docs/api-and-data-platform/features/public-api#v2) 读取一个审查的 `run_id`，输出只读 JSON 摘要。它查找 `sec_review_agent` 属于维护的 review-agent allowlist 的根节点，使用游标分页读取对应 traces 下的 `GENERATION` 模型调用记录，并且只接纳 Langfuse 回调作用域发出的调用。生产导出组件会抑制 provider SDK 的重复 spans；探针发现这类重复记录时，将其视为追踪采集回归。其余调用按 observation ID 去重，再按 Agent 和原生 provider/model 分组。
+`ops/probe_langfuse_run_statistics.py` 从 [Langfuse Observations API v2](https://langfuse.com/docs/api-and-data-platform/features/public-api#v2) 查询一个任务。探针和 Review Runs 使用相同的会话、审查 Agent 和工作流分组，输出本次查询的 JSON 摘要。线上快照确定后，迟到的数据仍可能改变探针结果。直接读取 JSON 能区分数字、字符串和布尔值。
 
-使用 agents 环境运行，以采用仓库锁定的 Langfuse SDK：
+<!-- doc-default: scripts.langfuse-window; source=scripts/execution_statistics/langfuse_run.py -->
+
+探针默认从 Review Runs 读取执行起止时间。也可以同时传入带时区的 `--started-at` 和 `--finished-at`，跳过这次请求。两种方式都会向前和向后各扩展五分钟，请传入实际执行时间，无需自行扩展。
 
 ```bash
-# 配置 Langfuse 访问凭据和地址，查询指定 run_id。
-LANGFUSE_PUBLIC_KEY=... \
-LANGFUSE_SECRET_KEY=... \
-LANGFUSE_BASE_URL=https://your-langfuse.example \
+export LANGFUSE_PUBLIC_KEY=...
+export LANGFUSE_SECRET_KEY=...
+export LANGFUSE_BASE_URL=https://your-langfuse.example
+REVIEW_RUNS_URL=https://your-review-runs.example \
+REVIEW_RUNS_READ_TOKEN=... \
 uv --project agents run python -m scripts.ops.probe_langfuse_run_statistics '<run_id>'
+
+uv --project agents run python -m scripts.ops.probe_langfuse_run_statistics '<run_id>' \
+  --started-at 2026-10-10T05:00:30Z --finished-at 2026-10-10T05:02:46Z
 ```
 
-输出描述的是 Langfuse 已观测到的调用。`complete_for_observed_calls` 表示返回的每条模型生成记录都有用量信息，不能证明所有调用均已上传。
+完整总量与已知下限的区别见 [token-usage v1](../contracts/token-usage/v1/SPEC.zh.md#汇总)。
 
 ## Memory 实验探针
 

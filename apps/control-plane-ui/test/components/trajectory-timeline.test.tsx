@@ -683,8 +683,7 @@ test('usage details expose totals and token subsets', async () => {
   ]
   renderComponent(<TrajectoryTimeline events={usageEvents} />)
 
-  const [usage] = screen.getAllByRole('button', { name: 'Usage details' })
-  expect.assert(usage)
+  const usage = screen.getByRole('button', { name: /Tokens: 1,425.*Usage details/ })
   await user.click(usage)
 
   const details = await waitFor(() => {
@@ -714,7 +713,7 @@ test('optional trajectory controls are absent without their source data', () => 
   expect(result).not.toBeNull()
   expect(result!.querySelector('[data-trajectory-action="back-to-call"]')).not.toBeInTheDocument()
   expect(result!.querySelector('[data-trajectory-section="artifact"]')).not.toBeInTheDocument()
-  expect(screen.queryByRole('button', { name: 'Usage details' })).not.toBeInTheDocument()
+  expect(screen.queryByRole('button', { name: /Usage details/ })).not.toBeInTheDocument()
 })
 
 test('tool navigation stays in the visible timeline when a hidden Viewer has the same IDs', () => {
@@ -891,3 +890,92 @@ test.each(['light', 'dark'] as const)(
     })
   }
 )
+
+test.each(['en', 'zh'] as const)(
+  'partial trajectory usage counts only recorded calls in %s',
+  (language) => {
+    const first = {
+      input_tokens: 3,
+      output_tokens: 2,
+      total_tokens: 5,
+      cache_read_input_tokens: null,
+      cache_creation_input_tokens: null,
+      reasoning_tokens: null
+    }
+    const records: TrajectoryEvent[] = [
+      { seq: 1, event: 'model_calls_start' },
+      { seq: 2, event: 'model_call_start', call_id: 'a' },
+      {
+        seq: 3,
+        event: 'message',
+        call_id: 'a',
+        message: { id: 'first', role: 'assistant', content: '', usage_metadata: first }
+      },
+      { seq: 4, event: 'model_call_end', call_id: 'a', message_id: 'first' },
+      { seq: 5, event: 'model_call_start', call_id: 'b' },
+      {
+        seq: 6,
+        event: 'message',
+        call_id: 'b',
+        message: {
+          id: 'second',
+          role: 'assistant',
+          content: '',
+          usage_metadata: { ...first, input_tokens: 6, output_tokens: null, total_tokens: null }
+        }
+      }
+    ]
+    const { rerender } = renderComponent(<TrajectoryTimeline events={records} />, { language })
+    const bound = language === 'en' ? 'Tokens: at least 11' : 'Token 数：至少 11'
+    const complete =
+      language === 'en' ? 'Calls with both input and output: 1/2' : '报齐输入和输出的调用数：1/2'
+    expect(screen.getByText(`${bound} · ${complete}`)).toBeVisible()
+
+    const messages = records
+      .filter((event) => event.event === 'message')
+      .map(({ seq, event, message }) => ({ seq, event, message }))
+    rerender(<TrajectoryTimeline events={messages} />)
+    expect(screen.getByText(bound)).toBeVisible()
+    expect(screen.queryByText(complete, { exact: false })).toBeNull()
+  }
+)
+
+test('a lower bound survives missing fields without rounding up or creating empty details', () => {
+  const response = (input_tokens: number | null): TrajectoryEvent[] => [
+    { seq: 1, event: 'model_calls_start' },
+    { seq: 2, event: 'model_call_start', call_id: 'a' },
+    {
+      seq: 3,
+      event: 'message',
+      call_id: 'a',
+      message: {
+        id: 'first',
+        role: 'assistant',
+        content: '',
+        usage_metadata: {
+          input_tokens,
+          output_tokens: null,
+          total_tokens: null,
+          cache_read_input_tokens: null,
+          cache_creation_input_tokens: null,
+          reasoning_tokens: null
+        }
+      }
+    },
+    { seq: 4, event: 'model_call_start', call_id: 'b' }
+  ]
+  const { rerender } = renderComponent(<TrajectoryTimeline events={response(10_999)} />)
+  expect(
+    screen.getByText('Tokens: at least 10,999 · Calls with both input and output: 0/2')
+  ).toBeVisible()
+  expect(screen.getAllByRole('button', { name: 'Usage details' })).toHaveLength(1)
+  rerender(<TrajectoryTimeline events={response(1).slice(0, -1)} />)
+  expect(
+    screen.getByText('Tokens: at least 1 · Calls with both input and output: 0/1')
+  ).toBeVisible()
+  rerender(<TrajectoryTimeline events={response(0)} />)
+  expect(screen.getByText(/Tokens: at least 0/)).toBeVisible()
+  rerender(<TrajectoryTimeline events={response(null)} />)
+  expect(screen.getByText('Tokens: unknown · Calls with both input and output: 0/2')).toBeVisible()
+  expect(screen.queryByRole('button', { name: 'Usage details' })).toBeNull()
+})

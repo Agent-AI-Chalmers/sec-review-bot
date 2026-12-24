@@ -1,7 +1,9 @@
-import { Accordion, Badge, Button, Drawer, Group, Table, Text } from '@mantine/core'
+import { Accordion, Badge, Button, Drawer, Group, Table, Text, UnstyledButton } from '@mantine/core'
 import React from 'react'
 
-import { formatDate, useLanguage, useMessages } from '../../../shared/i18n.js'
+import { formatCount, formatMetric, formatPartialTokenUsage } from '../../../shared/format.js'
+import { formatDate, type Language, useLanguage, useMessages } from '../../../shared/i18n.js'
+import { sumTokenUsage } from '../../../shared/token-totals.js'
 import type { Run } from '../api.js'
 
 type Statistics = NonNullable<Run['execution_statistics']>
@@ -18,10 +20,6 @@ interface UsageSection {
 interface AgentSummary {
   groups: StatisticsGroup[]
   breakdowns: Map<string, UsageSection[]>
-}
-
-function formatCount(value: number | null, language: 'en' | 'zh') {
-  return value === null ? '—' : value.toLocaleString(language === 'zh' ? 'zh-CN' : 'en-US')
 }
 
 function statusPresentation(statistics: Statistics): {
@@ -73,7 +71,7 @@ function UsageMetric({
   label: string
   value: number | null
   subsets: ReadonlyArray<readonly [string, number | null]>
-  language: 'en' | 'zh'
+  language: Language
 }) {
   return (
     <div className="statistics-usage-metric">
@@ -132,41 +130,12 @@ function groupCallCount(groups: StatisticsGroup[]) {
   return groups.reduce((sum, group) => sum + group.model_call_count, 0)
 }
 
-function groupTokenCount(groups: StatisticsGroup[]): number | null {
-  let total = 0
-  for (const group of groups) {
-    if (group.token_usage.total_tokens === null) {
-      return null
-    }
-    total += group.token_usage.total_tokens
-  }
-  return total
-}
-
 function agentGroupKey(group: StatisticsGroup) {
   return JSON.stringify([group.agent_name, group.provider, group.model])
 }
 
 function summedUsage(groups: StatisticsGroup[]): Usage {
-  const sum = (read: (usage: Usage) => number | null): number | null => {
-    let total = 0
-    for (const group of groups) {
-      const value = read(group.token_usage)
-      if (value === null) {
-        return null
-      }
-      total += value
-    }
-    return total
-  }
-  return {
-    input_tokens: sum((usage) => usage.input_tokens),
-    output_tokens: sum((usage) => usage.output_tokens),
-    total_tokens: sum((usage) => usage.total_tokens),
-    cache_read_input_tokens: sum((usage) => usage.cache_read_input_tokens),
-    cache_creation_input_tokens: sum((usage) => usage.cache_creation_input_tokens),
-    reasoning_tokens: sum((usage) => usage.reasoning_tokens)
-  }
+  return sumTokenUsage(groups.map((group) => group.token_usage))
 }
 
 function summarizeAgents(
@@ -225,18 +194,18 @@ function soleInitialReview(sections: UsageSection[]): UsageSection | undefined {
 
 function SummaryMetrics({
   groups,
-  prefix
+  caseCount
 }: {
   groups: StatisticsGroup[]
-  prefix?: string
+  caseCount?: number
 }): React.JSX.Element {
   const { language } = useLanguage()
   const t = useMessages()
   return (
-    <Text size="xs" c="dimmed" className="statistics-unit-metrics">
-      {prefix !== undefined && <>{prefix} · </>}
-      {formatCount(groupCallCount(groups), language)} {t('statisticsCalls')} ·{' '}
-      {formatCount(groupTokenCount(groups), language)} {t('statisticsTokenUnit')}
+    <Text size="xs" c="dimmed" fw={400} className="usage-summary">
+      {caseCount !== undefined && <>{formatMetric(t('statisticsCases'), caseCount, language)} · </>}
+      {formatMetric(t('statisticsCalls'), groupCallCount(groups), language)} ·{' '}
+      {formatMetric(t('statisticsTokens'), summedUsage(groups).total_tokens, language)}
     </Text>
   )
 }
@@ -313,7 +282,7 @@ function StatisticsTable({
             {section.label}
           </Text>
           <Text size="xs" c="dimmed">
-            {formatCount(groupCallCount(section.groups), language)} {t('statisticsCalls')}
+            {formatMetric(t('statisticsCalls'), groupCallCount(section.groups), language)}
           </Text>
         </Group>
       )}
@@ -350,19 +319,16 @@ function StatisticsTable({
                   <Table.Tr
                     className="statistics-group-row"
                     data-group-key={key}
-                    tabIndex={0}
-                    aria-expanded={expanded}
                     onClick={() => toggleGroup(key)}
-                    onKeyDown={(event) => {
-                      if (event.key !== 'Enter' && event.key !== ' ') {
-                        return
-                      }
-                      event.preventDefault()
-                      toggleGroup(key)
-                    }}
                   >
                     <Table.Td>
-                      <code>{group.agent_name}</code>
+                      {/* The button's native keyboard click bubbles to the same row handler. */}
+                      <UnstyledButton
+                        aria-expanded={expanded}
+                        aria-label={`${group.agent_name} ${group.provider}/${group.model ?? t('statisticsUnknownModel')}`}
+                      >
+                        <code>{group.agent_name}</code>
+                      </UnstyledButton>
                       <div className="statistics-mobile-model">
                         <Text size="xs" className="statistics-model-identity">
                           <Text component="span" c="dimmed">
@@ -372,10 +338,13 @@ function StatisticsTable({
                             {group.model ?? t('statisticsUnknownModel')}
                           </Text>
                         </Text>
-                        <Text size="xs" c="dimmed">
-                          {formatCount(group.model_call_count, language)} {t('statisticsCalls')} ·{' '}
-                          {formatCount(group.token_usage.total_tokens, language)}{' '}
-                          {t('statisticsTokenUnit')}
+                        <Text size="xs" c="dimmed" className="usage-summary">
+                          {formatMetric(t('statisticsCalls'), group.model_call_count, language)} ·{' '}
+                          {formatMetric(
+                            t('statisticsTokens'),
+                            group.token_usage.total_tokens,
+                            language
+                          )}
                         </Text>
                       </div>
                     </Table.Td>
@@ -477,7 +446,7 @@ function RepositoryBreakdown({
     >
       <Accordion.Item value="scan" className="statistics-workflow-stage">
         <Accordion.Control className="statistics-workflow-stage-control">
-          <Group justify="space-between" wrap="nowrap" gap="md">
+          <Group justify="space-between" gap="xs">
             <span>{t('statisticsScanStage')}</span>
             <SummaryMetrics groups={scanGroups} />
           </Group>
@@ -496,12 +465,9 @@ function RepositoryBreakdown({
 
       <Accordion.Item value="review" className="statistics-workflow-stage">
         <Accordion.Control className="statistics-workflow-stage-control">
-          <Group justify="space-between" wrap="nowrap" gap="md">
+          <Group justify="space-between" gap="xs">
             <span>{t('statisticsReviewStage')}</span>
-            <SummaryMetrics
-              groups={[...caseGroups.values()].flat()}
-              prefix={`${caseGroups.size} ${t('statisticsCases')}`}
-            />
+            <SummaryMetrics groups={[...caseGroups.values()].flat()} caseCount={caseGroups.size} />
           </Group>
         </Accordion.Control>
         <Accordion.Panel className="statistics-stage-panel">
@@ -520,7 +486,7 @@ function RepositoryBreakdown({
                 return (
                   <Accordion.Item key={caseId} value={caseId} className="statistics-unit">
                     <Accordion.Control className="statistics-unit-control">
-                      <Group justify="space-between" wrap="nowrap" gap="md">
+                      <Group justify="space-between" gap="xs">
                         <span>
                           {t('statisticsCase')} {caseId}
                         </span>
@@ -564,7 +530,7 @@ function RepositoryBreakdown({
 
       <Accordion.Item value="delivery" className="statistics-workflow-stage">
         <Accordion.Control className="statistics-workflow-stage-control">
-          <Group justify="space-between" wrap="nowrap" gap="md">
+          <Group justify="space-between" gap="xs">
             <span>{t('statisticsDeliveryStage')}</span>
             <SummaryMetrics groups={deliveryStageGroups} />
           </Group>
@@ -624,7 +590,7 @@ function PhaseBreakdown({
       {sections.map((section) => (
         <Accordion.Item key={section.key} value={section.key} className="statistics-workflow-stage">
           <Accordion.Control className="statistics-workflow-stage-control">
-            <Group justify="space-between" wrap="nowrap" gap="md">
+            <Group justify="space-between" gap="xs">
               <span>{section.label}</span>
               <SummaryMetrics groups={section.groups} />
             </Group>
@@ -663,15 +629,23 @@ export function ExecutionStatistics({
   }
   const status = statusPresentation(statistics)
   const noObservations = statistics.ingestion_status === 'no_observations'
-  const partial =
-    statistics.ingestion_status === 'partial_window' || statistics.usage_coverage === 'partial'
-  // A successful empty read is meaningful: show "0 calls" instead of making it look like no
-  // statistics exist. A never-read pending row and an unavailable dependency still stay empty.
+  const calls = statistics.observed_call_count
+  const total = statistics.token_usage.total_tokens
+  const reportedCalls =
+    calls > 0 && statistics.complete_token_call_count !== null
+      ? { count: calls, complete: statistics.complete_token_call_count }
+      : null
+  const usageSummary =
+    total !== null
+      ? formatMetric(t('statisticsTokens'), total, language)
+      : formatPartialTokenUsage(statistics.partial_tokens, reportedCalls, language, t)
+  const partial = statistics.ingestion_status === 'partial_window' || (calls > 0 && total === null)
+  // A successful empty read differs from a pending row with no snapshot.
   const hasObservedUsage =
-    statistics.usage_coverage === 'complete_for_observed_calls' ||
-    statistics.usage_coverage === 'partial' ||
-    statistics.observed_call_count > 0 ||
-    statistics.token_usage.total_tokens !== null
+    calls > 0 ||
+    (!noObservations &&
+      statistics.complete_token_call_count !== null &&
+      statistics.reconciliation_status !== 'unavailable')
   const hasDetails = hasObservedUsage || statistics.groups.length > 0
   const sections = phaseSections(statistics.groups, t)
   const stageIds =
@@ -726,9 +700,11 @@ export function ExecutionStatistics({
           </Badge>
         )}
         {hasObservedUsage && (
-          <Text size="sm" c="dimmed">
-            {formatCount(statistics.observed_call_count, language)} {t('statisticsCalls')} ·{' '}
-            {formatCount(statistics.token_usage.total_tokens, language)} {t('statisticsTokenUnit')}
+          <Text size="sm" className="usage-summary">
+            {(total !== null || reportedCalls === null) && (
+              <>{formatMetric(t('statisticsCalls'), calls, language)} · </>
+            )}
+            {usageSummary}
           </Text>
         )}
         {hasDetails && (
@@ -743,12 +719,12 @@ export function ExecutionStatistics({
         )}
       </Group>
       {partial && (
-        <Text size="xs" c="yellow" mt={4} data-testid="statistics-warning">
+        <Text size="xs" fw={500} mt={4} data-testid="statistics-warning">
           {t('statisticsPartialWarning')}
         </Text>
       )}
       {noObservations && (
-        <Text size="xs" c="dimmed" mt={4} data-testid="statistics-no-observations">
+        <Text size="xs" mt={4} data-testid="statistics-no-observations">
           {t('statisticsNoObservations')}
         </Text>
       )}
@@ -756,6 +732,8 @@ export function ExecutionStatistics({
         <Drawer
           opened={detailsOpened}
           onClose={() => setDetailsOpened(false)}
+          closeButtonProps={{ 'aria-label': t('statisticsCloseDetails') }}
+          classNames={{ content: 'statistics-drawer' }}
           position="right"
           size="xl"
           title={
@@ -774,6 +752,11 @@ export function ExecutionStatistics({
             data-testid="execution-statistics-details"
             ref={detailsRef}
           >
+            {hasObservedUsage && total === null && (
+              <Text size="sm" className="usage-summary">
+                {usageSummary}
+              </Text>
+            )}
             <Group justify="flex-end" gap="xs" mb="xs">
               <Button variant="subtle" size="compact-xs" onClick={expandAll}>
                 {t('statisticsExpandAll')}

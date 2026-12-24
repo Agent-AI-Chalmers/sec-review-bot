@@ -10,8 +10,11 @@ export function useRunsData(query: string) {
   const rows = useQuery({
     ...polling,
     queryKey: ['runs', 'list', query],
-    queryFn: ({ signal }) =>
-      api<OperationResponseById['listRuns']>(`/runs?${runsRequestQuery(query)}`, { signal })
+    queryFn: async ({ signal }) => {
+      const request = runsRequestQuery(query)
+      const data = await api<OperationResponseById['listRuns']>(`/runs?${request}`, { signal })
+      return { data, windowEnd: new URLSearchParams(request).get('to') ?? undefined }
+    }
   })
   const blocked = useQuery({
     ...polling,
@@ -24,7 +27,8 @@ export function useRunsData(query: string) {
     await Promise.all([rows.refetch(), blocked.refetch()])
   }
   return {
-    data: rows.data,
+    data: rows.data?.data,
+    windowEnd: rows.data?.windowEnd,
     blocked: blocked.data ?? [],
     error: rows.error,
     auxiliaryError: blocked.error,

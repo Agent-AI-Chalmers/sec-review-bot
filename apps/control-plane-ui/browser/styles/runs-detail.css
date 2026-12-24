@@ -225,6 +225,10 @@ a {
   margin-left: auto;
 }
 
+.statistics-drawer {
+  --mantine-color-dimmed: light-dark(var(--muted), var(--mantine-color-dark-1));
+}
+
 .execution-statistics-details .statistics-groups {
   margin-top: var(--space-4);
 }
@@ -327,11 +331,6 @@ a {
   padding: var(--space-4);
 }
 
-.statistics-unit-metrics {
-  font-weight: 400;
-  white-space: nowrap;
-}
-
 .statistics-groups code {
   overflow-wrap: anywhere;
 }
@@ -401,6 +400,10 @@ a {
   width: 11%;
 }
 
+.statistics-table .statistics-numeric-column {
+  padding-inline: var(--space-1);
+}
+
 .statistics-model-identity {
   white-space: nowrap;
 }
@@ -414,13 +417,12 @@ a {
 }
 
 .statistics-group-row:hover td,
-.statistics-group-row:focus-visible td {
+.statistics-group-row:has(button:focus-visible) td {
   background: var(--brand-soft);
 }
 
-.statistics-group-row:focus-visible {
-  outline: 2px solid var(--mantine-color-anchor);
-  outline-offset: -2px;
+.statistics-group-row button {
+  font: inherit;
 }
 
 .statistics-group-detail td {
@@ -484,7 +486,6 @@ a {
 }
 
 .artifact-digest-row code {
-  color: var(--mantine-color-dimmed);
   font-size: var(--mantine-font-size-xs);
   overflow-wrap: anywhere;
   font-family: var(--mantine-font-family-monospace, ui-monospace, SFMono-Regular, monospace);

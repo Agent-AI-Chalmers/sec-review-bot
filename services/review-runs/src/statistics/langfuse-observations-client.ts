@@ -105,13 +105,13 @@ export class LangfuseObservationsClient {
   ): Promise<LangfuseObservation[]> {
     const observations = new Map<string, LangfuseObservation>()
     const seenCursors = new Set<string>()
+    const url = new URL(this.baseUrl)
+    // A reverse proxy can serve Langfuse under a path prefix.
+    url.pathname = url.pathname.replace(/\/+$/, '') + OBSERVATIONS_V2_PATH
+    url.search = new URLSearchParams(parameters).toString()
+    url.searchParams.set('limit', '1000')
     let cursor: string | undefined
     do {
-      const url = new URL(OBSERVATIONS_V2_PATH, this.baseUrl)
-      for (const [name, value] of Object.entries(parameters)) {
-        url.searchParams.set(name, value)
-      }
-      url.searchParams.set('limit', '1000')
       if (cursor !== undefined) {
         url.searchParams.set('cursor', cursor)
       }

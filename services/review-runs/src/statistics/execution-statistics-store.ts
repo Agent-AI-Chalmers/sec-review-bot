@@ -3,7 +3,8 @@ import crypto from 'node:crypto'
 import { Pool } from 'pg'
 
 import { transaction } from '../database/transaction.js'
-import { TOKEN_FIELDS, type ExecutionStatisticsSnapshot } from './execution-statistics.js'
+import type { ExecutionStatisticsSnapshot } from './execution-statistics.js'
+import { TOKEN_FIELDS } from './token-usage.js'
 
 export interface ExecutionStatisticsWork {
   runId: string
@@ -176,7 +177,8 @@ export class ExecutionStatisticsStore {
         `UPDATE execution_statistics
          SET status = ${bind(terminal ? 'settled' : 'pending')},
              ingestion_status = ${bind(terminal ? result : null)},
-             usage_coverage = ${bind(result === 'no_observations' ? null : snapshot.usageCoverage)},
+             complete_token_call_count = ${bind(snapshot.completeTokenCallCount)},
+             partial_tokens = ${bind(snapshot.partialTokens)},
              observation_set_hash = ${bind(snapshot.observationSetHash)},
              root_trace_count = ${bind(snapshot.rootTraceCount)},
              excluded_non_review_root_count = ${bind(snapshot.excludedNonReviewRootCount)},
@@ -231,7 +233,6 @@ export class ExecutionStatisticsStore {
        SET consecutive_failure_count = consecutive_failure_count+1,
            status = CASE WHEN consecutive_failure_count+1 >= $3 THEN 'unavailable' ELSE 'pending' END,
            ingestion_status = CASE WHEN consecutive_failure_count+1 >= $3 THEN 'unavailable' ELSE NULL END,
-           usage_coverage = CASE WHEN consecutive_failure_count+1 >= $3 THEN 'unavailable' ELSE usage_coverage END,
            failure_code = CASE WHEN consecutive_failure_count+1 >= $3 THEN 'LANGFUSE_UNAVAILABLE' ELSE NULL END,
            next_attempt_at = clock_timestamp()+($4::bigint * INTERVAL '1 millisecond'),
            claim_token = NULL, claimed_at = NULL,
@@ -271,10 +272,6 @@ export class ExecutionStatisticsStore {
        UPDATE execution_statistics AS statistics
        SET status = CASE WHEN decision.exhausted THEN 'unavailable' ELSE 'pending' END,
            ingestion_status = CASE WHEN decision.exhausted THEN 'unavailable' ELSE NULL END,
-           usage_coverage = CASE
-             WHEN decision.exhausted THEN 'unavailable'
-             ELSE statistics.usage_coverage
-           END,
            failure_code = CASE
              WHEN decision.exhausted THEN 'LANGFUSE_RATE_LIMITED'
              ELSE NULL

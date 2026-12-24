@@ -16,6 +16,8 @@ Filter runs by workflow, platform, lifecycle stage, or time range. On mobile, op
 
 Changing filters or pages replaces the results with a loading indicator. If the request fails, the filters and **Retry** remain available. Refreshing the same selection keeps the last results visible, even as a relative time range advances. A refresh error stays visible until a request succeeds.
 
+Relative ranges advance on the first page. Later pages and their links keep the time window of the first request that supplied the cursor. Returning to the first page resumes live updates. Run statuses can still change within that window.
+
 ### Memory
 
 <img src="test/e2e/visual.spec.ts-snapshots/memory-light-desktop-linux.png" alt="Memory overview in the light theme" width="900">
@@ -44,6 +46,8 @@ The fixture server also exposes stable full-page error states for visual inspect
 <!-- doc-default: control-plane-ui.viewer-input; source=apps/control-plane-ui/shared/trajectory-events.ts -->
 
 The Viewer page runs entirely in the browser and accepts the project's event-based JSONL trajectory contract from a file or pasted content. Each nonempty line must contain a complete event with an increasing sequence number; message events require message IDs. Message arrays and wrapper objects are not supported. Input is not uploaded to the BFF.
+
+The Viewer uses [token-usage v1](../../contracts/token-usage/v1/SPEC.md#aggregation) for the whole file, even when you filter messages. When a total is missing, it shows the known lower bound and how many recorded calls reported both input and output. For files with messages alone, the Viewer sums assistant usage and omits the call count because messages do not establish invocation boundaries.
 
 <!-- doc-default: control-plane-ui.viewer-navigation; source=apps/control-plane-ui/browser/app/App.tsx -->
 

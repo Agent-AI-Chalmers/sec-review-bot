@@ -266,7 +266,8 @@ function executionStatisticsFor(
   return {
     reconciliation_status: 'settled',
     ingestion_status: 'settled',
-    usage_coverage: 'complete_for_observed_calls',
+    complete_token_call_count: sum((group) => group.model_call_count),
+    partial_tokens: null,
     root_trace_count: groups.length,
     excluded_non_review_root_count: 0,
     observed_call_count: sum((group) => group.model_call_count),

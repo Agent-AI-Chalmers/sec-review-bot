@@ -25,16 +25,8 @@ export function actualTransitions(events: RunEvent[]): RunEvent[] {
 }
 
 export function latestTransitionAxis(events: RunEvent[]): CoordinationAxis {
-  let latest: RunEvent | undefined
-  for (const event of events) {
-    if (event.from_status === null) {
-      continue
-    }
-    if (latest === undefined || Date.parse(event.occurred_at) > Date.parse(latest.occurred_at)) {
-      latest = event
-    }
-  }
-  return latest?.axis ?? 'execution'
+  // The server preserves event order even when timestamps round to the same millisecond.
+  return events.findLast((event) => event.from_status !== null)?.axis ?? 'execution'
 }
 
 export function stateLabelForEvent(

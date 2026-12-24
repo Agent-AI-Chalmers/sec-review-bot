@@ -71,26 +71,7 @@ The following abbreviated example shows a completed invocation:
 
 Message `usage_metadata` describes the model invocation that generated that response. Count each observed invocation at most once, using the response referenced by its call-end record when available. Without a call end, an unambiguous recorded response may contribute known usage without establishing successful completion. Historical messages supplied as context are not new invocations. Re-reading their content is already included in the new invocation's reported input usage.
 
-`message.usage_metadata` is the canonical per-call token record, distinct from envelope `metadata`. It is optional or `null` when unavailable. A non-null object contains exactly the following fields; each value is a nonnegative safe integer or `null`. A missing measurement is `null`, not zero. Explicitly reported zero stays `0`.
-
-This contract follows OpenTelemetry GenAI token-accounting semantics: inclusive input/output totals with cache and reasoning represented as subsets. Its JSON field names and record structure are project-owned, not a copy of OpenTelemetry attribute or metric names. OpenTelemetry GenAI conventions evolve independently; an upstream naming change does not change this contract. Producers map their source vocabulary to the fields defined below.
-
-| Field                         | Meaning                                                              |
-| ----------------------------- | -------------------------------------------------------------------- |
-| `input_tokens`                | Inclusive input, including cache reads and cache creation            |
-| `output_tokens`               | Inclusive output, including reasoning                                |
-| `total_tokens`                | `input_tokens + output_tokens` when both are known; otherwise `null` |
-| `cache_read_input_tokens`     | Cache-read subset of input                                           |
-| `cache_creation_input_tokens` | Cache-creation subset of input, disjoint from cache reads            |
-| `reasoning_tokens`            | Reasoning subset of output                                           |
-
-Known cache subsets cannot sum to more than known input; known reasoning cannot exceed known output. Consumers reject impossible subsets, inconsistent totals, missing fields in a non-null usage object, and framework-specific detail keys inside canonical usage. Counts are bounded by `9007199254740991` for Python/JavaScript interoperability. Cache and reasoning counts are subsets and must not be added to inclusive totals.
-
-Producers normalize at their adapter boundary. LangChain totals and OpenAI prompt/completion totals are already inclusive. Anthropic ordinary input excludes its separately reported cache buckets; add those buckets once. Langfuse ordinary input/output buckets exclude cache/reasoning buckets; add those once. Absent optional buckets contribute nothing to this adapter-specific sum but do not establish reported subset values. An absent ordinary bucket leaves its inclusive total unknown. Derive `total_tokens` from normalized components; warn on a conflicting source total and retain original provider observations outside canonical usage. A source total alone cannot establish input/output or a canonical total.
-
-Consumers read canonical usage without interpreting provider metadata or LangChain detail maps. Aggregate each field only when every covered call has a known value for that field; otherwise that field's aggregate is unknown. No observed calls means unknown totals. A lower-bound partial sum may be exposed separately with an explicit label, never as the complete total. Derived uncached input and ratios remain unknown if any required operand is unknown. Complete usage accounting requires finished call recording and all six fields known for every covered invocation; known input/output totals alone do not establish cache or reasoning coverage.
-
-The agents runtime owns framework/provider conversion and trajectory usage validation. Repository scripts own run discovery, workflow-specific effective-patch selection, and report rendering. Langfuse query code owns its external-source conversion; its normalized field meanings match this contract and the Review Runs token totals.
+When available, `message.usage_metadata` holds a per-call [token-usage v1](../../token-usage/v1/SPEC.md) object. When unavailable, omit the field or set it to `null`. The runtime normalizes source measurements before writing. Readers validate the object and use its fields directly. Neither envelope `metadata` nor provider detail maps supply missing counts.
 
 Run-level aggregate usage belongs in a separate metrics artifact or an explicitly distinguished aggregate record. Do not attach it to an individual response. Where only aggregate usage is available, preserve it without inventing per-call allocation.
 
@@ -98,7 +79,7 @@ When assessing completeness, distinguish these conclusions within the stated obs
 
 - **Execution completed**: The agent execution reached its normal end.
 - **Call recording complete**: All model invocations in the stated execution scope were captured, including Subagent and summarization invocations.
-- **Usage complete**: Call recording is complete and every invocation has the required reported usage.
+- **Usage complete**: Call recording is complete and every invocation has all the fields required for [full usage accounting](../../token-usage/v1/SPEC.md#aggregation).
 
 A completion marker alone does not prove call or usage completeness. Accounting reports identify known coverage limits, such as missing usage, unfinished calls, or a missing terminal marker. They may report available totals without claiming complete usage; consumers are not expected to discover invocations outside their observation scope.
 

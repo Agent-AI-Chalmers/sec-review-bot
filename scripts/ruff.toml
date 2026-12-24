@@ -1,0 +1,12 @@
+target-version = "py315"
+line-length = 88
+
+[lint]
+extend-select = ["I", "E402", "BLE001", "S110", "RUF100"]
+ignore = [
+  "FLY002", # Keep multiline fixtures readable as joined strings.
+  "TRY004" # Allow ValueError for invalid input at validation boundaries.
+]
+
+[format]
+exclude = ["*.md", "*.ipynb", ".agent-artifacts"]

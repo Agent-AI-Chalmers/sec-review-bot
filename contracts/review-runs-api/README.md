@@ -30,13 +30,14 @@ Consumers can rely on:
 - the three lifecycle axes as nested objects: the redacted `preparation` summary, and `execution` / `publication`. Each reports its own `status`, `started_at`, `finished_at`, and `updated_at` (the axis' last write, not a phase bound); the query parameters that filter them keep the established `*_status` spelling;
 - `notices`: messages that an integration should show when part of the run fails or needs attention. They are ordered from oldest to newest, and separate events remain separate entries;
 - `execution_statistics`: a nullable Review Runs snapshot of reconciliation state, observed model-call/token totals, and workflow-coordinate/agent/provider/model groups. Case, delivery, agent-phase, feedback-retry, draft-batch, and discovery-chunk coordinates are nullable because most stages do not have them. `agent_phase` identifies the task (such as initial review, feedback, draft, or refinement); `feedback_retry_index` numbers verifier-feedback retries from 1 and is null for other work. `null` for the whole snapshot means no snapshot row exists; it does not mean zero usage;
-- execution-statistics token totals use OpenTelemetry GenAI semantics: `input_tokens` and `output_tokens` include their reported cache and reasoning subsets. Langfuse's mutually exclusive billing buckets are normalized before they enter this contract;
-- token fields are nullable: `null` means the value could not be established for every covered call, never zero. `input_tokens`, `output_tokens` and their subsets are independently nullable; `total_tokens` is computed as their sum and is null whenever either is missing. Cache and reasoning fields are subsets and must not be added to the totals;
+- run and group `token_usage` follow [token-usage v1](../token-usage/v1/SPEC.md). The snapshot also reports `complete_token_call_count` for calls with both input and output and `partial_tokens` for a known lower bound when the total is unavailable. Both are `null` until the first successful read.
 - the `artifact_storage` variants: absent; an error variant whose status is `unavailable` or `failed`, with optional `error_code` and `message`; or `available` with a stored bundle.
 
 ## Enforcement
 
 Consumers use the contract-generated types, and the contract tools check that committed projections match a fresh render. Consumer type tests verify that an available archive requires its reference, including URI and digest, while an unavailable archive needs no reference.
+
+The OpenAPI document keeps `ExecutionTokenUsage` local so the service can deploy it on its own. Contract tests compare its validation rules with the [token usage schema](../token-usage/v1/schemas/token-usage.schema.json).
 
 Review Runs validates the shared fixtures against their manifest and checks actual read responses against the response schemas. Types and schemas derive from the same `ObservedRun` definition in `openapi.yaml`. Values outside the status enums, patterns, or timestamp formats are rejected by those checks.
 

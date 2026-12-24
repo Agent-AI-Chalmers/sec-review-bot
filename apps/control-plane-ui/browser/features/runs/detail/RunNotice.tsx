@@ -39,7 +39,7 @@ export function RunNotice({ notice }: { notice: Run['notices'][number] }): React
     <Text
       className="failure-notice-line"
       size="xs"
-      c={notice.status === 'failed' ? 'red' : 'dimmed'}
+      c={notice.status === 'failed' ? 'var(--failure-text)' : 'var(--muted)'}
       data-testid="failure-notice"
     >
       {href === undefined ? (
@@ -49,6 +49,7 @@ export function RunNotice({ notice }: { notice: Run['notices'][number] }): React
           href={href}
           target="_blank"
           rel="noreferrer"
+          c="var(--link)"
           size="xs"
           data-testid="failure-notice-link"
         >

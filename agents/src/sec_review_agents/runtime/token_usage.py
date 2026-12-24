@@ -1,4 +1,4 @@
-"""Normalize model-adapter usage at the trajectory producer boundary."""
+"""Normalize, validate and aggregate token-usage v1 records."""
 
 import warnings
 from collections.abc import Mapping
@@ -16,18 +16,23 @@ MAX_TOKEN_COUNT = 9007199254740991
 
 
 def token_count(value: Any) -> int | None:
-    return value if type(value) is int and 0 <= value <= MAX_TOKEN_COUNT else None
+    # JSON Schema treats 3.0 as an integer. Never coerce booleans or strings.
+    if (
+        type(value) in (int, float)
+        and 0 <= value <= MAX_TOKEN_COUNT
+        and value.is_integer()
+    ):
+        return int(value)
+    return None
 
 
 def validate_token_usage(value: Any) -> None:
-    """The wire value is closed, nullable, and uses inclusive totals."""
-    if value is None:
-        return
+    """Validate a canonical per-call object, including its cross-field rules."""
     if not isinstance(value, dict) or set(value) != set(TOKEN_FIELDS):
-        raise ValueError("Trajectory usage requires the canonical token fields")
+        raise ValueError("Token usage requires exactly the canonical fields")
     for count in value.values():
         if count is not None and token_count(count) is None:
-            raise ValueError("Invalid trajectory token count")
+            raise ValueError("Invalid token count")
     input_tokens = value["input_tokens"]
     output_tokens = value["output_tokens"]
     expected = (
@@ -36,17 +41,57 @@ def validate_token_usage(value: Any) -> None:
         else None
     )
     if value["total_tokens"] != expected:
-        raise ValueError("Trajectory total must equal inclusive input plus output")
+        raise ValueError("Total tokens must equal inclusive input plus output")
     caches = [value["cache_read_input_tokens"], value["cache_creation_input_tokens"]]
     if input_tokens is not None and sum(c or 0 for c in caches) > input_tokens:
-        raise ValueError("Trajectory cache subsets exceed input tokens")
+        raise ValueError("Cache subsets exceed input tokens")
     reasoning = value["reasoning_tokens"]
     if (
         output_tokens is not None
         and reasoning is not None
         and reasoning > output_tokens
     ):
-        raise ValueError("Trajectory reasoning subset exceeds output tokens")
+        raise ValueError("Reasoning subset exceeds output tokens")
+
+
+class TokenUsageTotals:
+    """Accumulate one selection of normalized calls, including missing measurements."""
+
+    def __init__(self) -> None:
+        self.call_count = 0
+        self.complete_token_call_count = 0
+        self._sums = dict.fromkeys(TOKEN_FIELDS, 0)
+        self._reported = dict.fromkeys(TOKEN_FIELDS, 0)
+
+    def add(self, usage: Mapping[str, int | None] | None) -> None:
+        self.call_count += 1
+        if usage is None:
+            return
+        if usage["input_tokens"] is not None and usage["output_tokens"] is not None:
+            self.complete_token_call_count += 1
+        for field in TOKEN_FIELDS:
+            if (count := usage[field]) is not None:
+                self._sums[field] += count
+                self._reported[field] += 1
+
+    @property
+    def token_usage(self) -> dict[str, int | None]:
+        return {
+            field: (
+                token_count(self._sums[field])
+                if self.call_count and self._reported[field] == self.call_count
+                else None
+            )
+            for field in TOKEN_FIELDS
+        }
+
+    @property
+    def partial_tokens(self) -> int | None:
+        if self.complete_token_call_count == self.call_count:
+            return None
+        if not (self._reported["input_tokens"] or self._reported["output_tokens"]):
+            return None
+        return token_count(self._sums["input_tokens"] + self._sums["output_tokens"])
 
 
 def _bounded_subset(field: str, count: int | None, limit: int | None) -> int | None:
@@ -138,8 +183,21 @@ def normalize_langchain_usage(value: Mapping[str, Any]) -> dict[str, int | None]
 
 def normalize_provider_usage(value: Mapping[str, Any]) -> dict[str, int | None] | None:
     """Handle explicit OpenAI or Anthropic response usage, never infer a wire shape."""
-    chat = "prompt_tokens" in value or "completion_tokens" in value
-    if chat or "input_tokens_details" in value:
+    chat = any(
+        key in value
+        for key in (
+            "prompt_tokens",
+            "completion_tokens",
+            "prompt_tokens_details",
+            "completion_tokens_details",
+        )
+    )
+    # Both Responses and Anthropic can supply output_tokens_details alone.
+    output_details = value.get("output_tokens_details")
+    responses = "input_tokens_details" in value or (
+        isinstance(output_details, Mapping) and "reasoning_tokens" in output_details
+    )
+    if chat or responses:
         # Chat Completions and Responses both include cached tokens in the input count.
         input_key = "prompt_tokens" if chat else "input_tokens"
         output_key = "completion_tokens" if chat else "output_tokens"
@@ -159,7 +217,6 @@ def normalize_provider_usage(value: Mapping[str, Any]) -> dict[str, int | None] 
     ordinary_input = token_count(value.get("input_tokens"))
     cache_read = token_count(value.get("cache_read_input_tokens"))
     cache_creation = token_count(value.get("cache_creation_input_tokens"))
-    output_details = value.get("output_tokens_details")
     # This adapter's input bucket excludes cache. Absent optional cache buckets
     # add nothing to its total, but do not establish a reported subset value.
     return _canonical(

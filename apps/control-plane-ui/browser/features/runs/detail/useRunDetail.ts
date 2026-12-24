@@ -3,11 +3,11 @@ import { useQuery } from '@tanstack/react-query'
 import { usePolling } from '../../../shared/refresh.js'
 import type { OperationResponseById } from '../api-types.generated.js'
 import { api, type PublicationStep, type Run, type RunEvent } from '../api.js'
-import { isRunTerminal } from '../format.js'
+import { hasRunOutcome } from '../format.js'
 import { STATE_MACHINES } from '../state-machines.generated.js'
 
 function shouldRefresh(run: Run | undefined, trigger: 'poll' | 'focus' | 'reconnect'): boolean {
-  if (!run || !isRunTerminal(run)) {
+  if (!run || !hasRunOutcome(run)) {
     return true
   }
   const status = run.execution_statistics?.reconciliation_status
@@ -67,5 +67,9 @@ export function useRunDetail(runId: string) {
   const load = async () => {
     await refetch()
   }
-  return { run, steps, events, error, load, terminal: run ? isRunTerminal(run) : false }
+  // A failed execution can still have a preparation waiting for an operator.
+  const clockRunning =
+    run !== undefined &&
+    STATE_MACHINES.some(({ axis, terminal }) => !terminal.includes(run[axis].status))
+  return { run, steps, events, error, load, clockRunning }
 }

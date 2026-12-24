@@ -94,7 +94,14 @@ test('navigating to another run does not wait for the previous detail requests',
       return old.promise
     }
     if (path === '/api/runs/new') {
-      return Response.json({ run: { run_id: 'new', execution: { status: 'queued' } } })
+      return Response.json({
+        run: {
+          run_id: 'new',
+          preparation: { status: 'submitted' },
+          publication: { status: 'pending' },
+          execution: { status: 'queued' }
+        }
+      })
     }
     return Response.json({ publication_steps: [], events: [] })
   })
@@ -105,7 +112,16 @@ test('navigating to another run does not wait for the previous detail requests',
   rerender('new')
   await waitFor(() => expect(result.current.run?.run_id).toBe('new'))
   await act(async () => {
-    old.resolve(Response.json({ run: { run_id: 'old', execution: { status: 'running' } } }))
+    old.resolve(
+      Response.json({
+        run: {
+          run_id: 'old',
+          preparation: { status: 'submitted' },
+          publication: { status: 'pending' },
+          execution: { status: 'running' }
+        }
+      })
+    )
   })
   expect(result.current.run?.run_id).toBe('new')
 })
@@ -134,7 +150,7 @@ test.each(['poll', 'focus', 'reconnect'])(
         path === '/api/runs/example' ? getRun() : related()
       )
       const { result } = renderHook(() => useRunDetail('example'), { wrapper: ConsoleQueries })
-      await vi.waitFor(() => expect(result.current.terminal).toBe(true))
+      await vi.waitFor(() => expect(result.current.run?.publication.status).toBe('published'))
       // Admission can lag beyond the discovery window. A tab visit or reconnect
       // can still discover the snapshot without continuously polling older runs.
       if (trigger !== 'poll') {
@@ -184,6 +200,7 @@ test('the final detail includes steps and events committed with publication', as
       published = true
       return Response.json({
         run: {
+          preparation: { status: 'submitted' },
           execution: { status: 'succeeded' },
           publication: { status: 'published' },
           execution_statistics: { reconciliation_status: 'settled' }
@@ -196,7 +213,7 @@ test('the final detail includes steps and events committed with publication', as
     })
   })
   const { result } = renderHook(() => useRunDetail('example'), { wrapper: ConsoleQueries })
-  await waitFor(() => expect(result.current.terminal).toBe(true))
+  await waitFor(() => expect(result.current.run?.publication.status).toBe('published'))
   expect(result.current.events).toEqual([{ to_status: 'published' }])
   expect(result.current.steps).toEqual([{ status: 'succeeded' }])
 })
@@ -221,4 +238,47 @@ test('abandon refreshes preparation events even when execution already failed', 
   await act(() => result.current.load())
   await waitFor(() => expect(result.current.run?.preparation.status).toBe('failed'))
   expect(result.current.events).toEqual(events)
+})
+
+test('waiting time advances after execution failure without polling a settled outcome', async () => {
+  vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] })
+  try {
+    const now = Date.now()
+    const base = createRunFixtures(now).runs[0]!
+    const run = {
+      ...base,
+      preparation: {
+        ...base.preparation,
+        status: 'disconnected',
+        updated_at: new Date(now).toISOString()
+      },
+      execution: {
+        ...base.execution,
+        status: 'failed',
+        finished_at: new Date(now - 120_000).toISOString()
+      },
+      publication: { ...base.publication, status: 'skipped' },
+      execution_statistics: null
+    }
+    const fetch = vi.fn(async (path: string) =>
+      Response.json(path === '/api/runs/example' ? { run } : { publication_steps: [], events: [] })
+    )
+    vi.stubGlobal('fetch', fetch)
+    renderComponent(
+      <MemoryRouter initialEntries={['/runs/example']}>
+        <Routes>
+          <Route path="/runs/:runId" element={<Detail />} />
+        </Routes>
+      </MemoryRouter>
+    )
+    expect(await screen.findByText('Waiting 0s')).toBeVisible()
+    fetch.mockClear()
+    act(() => {
+      vi.advanceTimersByTime(60_000)
+    })
+    expect(screen.getByText('Waiting 1m')).toBeVisible()
+    expect(fetch).not.toHaveBeenCalled()
+  } finally {
+    vi.useRealTimers()
+  }
 })

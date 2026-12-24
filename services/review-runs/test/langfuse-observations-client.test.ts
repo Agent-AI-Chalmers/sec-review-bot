@@ -60,7 +60,7 @@ test('Langfuse observations are read by session without one request per root', a
   })
 
   const client = new LangfuseObservationsClient(
-    'https://langfuse.example',
+    'https://langfuse.example/prefix',
     'public',
     'secret',
     1_000
@@ -72,6 +72,10 @@ test('Langfuse observations are read by session without one request per root', a
   })
 
   expect(requested).toHaveLength(2)
+  for (const url of requested) {
+    expect(url.pathname).toBe('/prefix/api/public/v2/observations')
+    expect(url.searchParams.get('limit')).toBe('1000')
+  }
   expect(
     requested.map((url) => [url.searchParams.get('sessionId'), url.searchParams.get('type')])
   ).toStrictEqual([

@@ -20,10 +20,10 @@ test('back restores the previous pagination trail across filters sharing a curso
   act(() => location.current.openNextPage('shared'))
   act(() => location.current.updateFilter('workflow', 'issue-review'))
   act(() => location.current.openNextPage('shared'))
-  expect(location.current.page).toBe(2)
+  expect(location.current.openPreviousPage).not.toBeNull()
   await act(async () => location.current.navigate(-2))
-  expect(location.current.page).toBe(3)
-  act(() => location.current.openPreviousPage())
+  expect(location.current.search.has('workflow')).toBe(false)
+  act(() => location.current.openPreviousPage?.())
   expect(location.current.search.get('cursor')).toBe('first')
 })
 
@@ -36,26 +36,34 @@ test('relative ranges replace absolute bounds on selection and in shared links',
     expect(location.current.hasFilters).toBe(true)
     expect(location.current.search.toString()).toBe('range=1h')
     const query = new URLSearchParams(runsRequestQuery(location.current.query))
-    expect(query.has('to')).toBe(false)
+    expect(Date.parse(query.get('to') ?? '')).toBeLessThanOrEqual(Date.now())
     expect(Date.parse(query.get('from') ?? '')).toBeGreaterThan(Date.now() - 61 * 60000)
   }
 })
 
-test('a sliding preset keeps its page history as the request window moves', () => {
+test('a preset keeps its original bounds across pages and shared links until returning home', () => {
   const now = vi.spyOn(Date, 'now').mockReturnValue(Date.parse('2026-12-01T12:00:00Z'))
   const location = renderNavigation('/runs?range=1h')
-  act(() => location.current.openNextPage('second'))
+  const end = '2026-12-01T12:00:00.000Z'
+  now.mockReturnValue(Date.parse('2026-12-01T12:02:00Z'))
+  act(() => location.current.openNextPage('second', end))
   const search = location.current.search.toString()
 
   now.mockReturnValue(Date.parse('2026-12-01T12:05:00Z'))
   const restored = renderNavigation('/runs?' + search)
   expect(restored.current.query).toBe(location.current.query)
   expect(new URLSearchParams(runsRequestQuery(restored.current.query)).get('from')).toBe(
+    '2026-12-01T11:00:00.000Z'
+  )
+  expect(new URLSearchParams(runsRequestQuery(restored.current.query)).get('to')).toBe(end)
+  act(() => restored.current.openNextPage('third', end))
+  act(() => restored.current.openPreviousPage?.())
+  expect(restored.current.search.toString()).toBe(search)
+  act(() => restored.current.openPreviousPage?.())
+  expect(restored.current.search.toString()).toBe('range=1h')
+  expect(new URLSearchParams(runsRequestQuery(restored.current.query)).get('from')).toBe(
     '2026-12-01T11:05:00.000Z'
   )
-  expect(restored.current.page).toBe(2)
-  act(() => restored.current.openPreviousPage())
-  expect(restored.current.search.toString()).toBe('range=1h')
 })
 
 test('unrelated link parameters never activate filters and survive clearing the query', () => {
@@ -86,22 +94,22 @@ test('page navigation survives session storage write failures', () => {
   const location = renderNavigation()
   act(() => location.current.openNextPage('overflow'))
   expect(write).toHaveBeenCalled()
-  expect(location.current.page).toBe(2)
-  act(() => location.current.openPreviousPage())
+  expect(location.current.openPreviousPage).not.toBeNull()
+  act(() => location.current.openPreviousPage?.())
   expect(location.current.search.has('cursor')).toBe(false)
 })
 
 test('a shared link cannot revisit itself or an earlier cursor as the next page', () => {
   const location = renderNavigation('/runs?cursor=shared-start')
   act(() => location.current.openNextPage('shared-start'))
-  expect(location.current.page).toBe(1)
+  expect(location.current.openPreviousPage).toBeNull()
   act(() => location.current.openNextPage('shared-next'))
   act(() => location.current.openNextPage('shared-start'))
   expect(location.current.search.get('cursor')).toBe('shared-next')
-  expect(location.current.page).toBe(2)
-  act(() => location.current.openPreviousPage())
+  expect(location.current.openPreviousPage).not.toBeNull()
+  act(() => location.current.openPreviousPage?.())
   expect(location.current.search.get('cursor')).toBe('shared-start')
-  expect(location.current.page).toBe(1)
+  expect(location.current.openPreviousPage).toBeNull()
 })
 
 test('old searches expire before the active cursor chain when history fills up', () => {
@@ -116,6 +124,22 @@ test('old searches expire before the active cursor chain when history fills up',
   act(() => location.current.clearFilters())
   const restored = renderNavigation('/runs?cursor=keep')
   act(() => restored.current.openNextPage('latest'))
-  expect(renderNavigation('/runs?cursor=latest').current.page).toBe(3)
-  expect(renderNavigation('/runs?workflow=issue-review&cursor=0').current.page).toBe(1)
+  const latest = renderNavigation('/runs?cursor=latest')
+  act(() => latest.current.openPreviousPage?.())
+  expect(latest.current.search.get('cursor')).toBe('keep')
+  expect(latest.current.openPreviousPage).not.toBeNull()
+  expect(
+    renderNavigation('/runs?workflow=issue-review&cursor=0').current.openPreviousPage
+  ).toBeNull()
+})
+
+test('first page remains reachable after the active cursor history is trimmed', () => {
+  const location = renderNavigation('/runs?limit=10')
+  for (let i = 1; i <= 258; i++) {
+    act(() => location.current.openNextPage(String(i)))
+  }
+  expect(location.current.search.get('cursor')).toBe('258')
+  act(() => location.current.openFirstPage?.())
+  expect(location.current.search.toString()).toBe('limit=10')
+  expect(location.current.openFirstPage).toBeNull()
 })

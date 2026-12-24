@@ -1,6 +1,5 @@
 """Keep inspectable runtime recordings usable by trajectory and Memory consumers."""
 
-import json
 from shutil import copyfile
 
 import pytest
@@ -10,7 +9,11 @@ from sec_review_agents.runtime.trajectories import (
     read_trajectory_events,
     read_trajectory_messages,
 )
-from tests.contract_fixtures import trajectory_corpus_file
+from tests.contract_fixtures import (
+    trajectory_corpus_file,
+    trajectory_corpus_manifest,
+    trajectory_record_validator,
+)
 
 
 @pytest.mark.parametrize(
@@ -202,8 +205,6 @@ def test_fixture_seq_preserves_each_agents_conversation_order():
 
 
 def test_trajectory_contract_corpus():
-    from tests.contract_fixtures import trajectory_corpus_manifest
-
     manifest = trajectory_corpus_manifest()
     for name in manifest["valid"]:
         read_trajectory_events(trajectory_corpus_file(name))
@@ -213,19 +214,7 @@ def test_trajectory_contract_corpus():
 
 
 def test_trajectory_records_match_contract_schema():
-
-    from jsonschema import Draft202012Validator
-
-    from tests.contract_fixtures import (
-        AGENT_TRAJECTORY_ROOT,
-        trajectory_corpus_manifest,
-    )
-
-    schema = json.loads(
-        (AGENT_TRAJECTORY_ROOT / "schemas/record.schema.json").read_text()
-    )
-    Draft202012Validator.check_schema(schema)
-    validator = Draft202012Validator(schema)
+    validator = trajectory_record_validator()
     for name in trajectory_corpus_manifest()["valid"]:
         for event in read_trajectory_events(trajectory_corpus_file(name)):
             validator.validate(event)

@@ -73,6 +73,15 @@ test('the default axis follows the latest actual transition', () => {
   expect(latestTransitionAxis([])).toBe('execution')
 })
 
+test('the last real transition wins when timestamps share a millisecond', () => {
+  const events = [
+    event({}),
+    event({ event_id: 2, axis: 'publication' }),
+    event({ event_id: 3, axis: 'preparation', from_status: null })
+  ]
+  expect(latestTransitionAxis(events)).toBe('publication')
+})
+
 test('a transition lasts until the next event on the same axis', () => {
   const first = event({
     event_id: 7,

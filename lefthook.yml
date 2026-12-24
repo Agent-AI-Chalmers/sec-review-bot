@@ -27,4 +27,4 @@ pre-commit:
     scripts-python-format:
       root: scripts/
       glob: '*.{py,pyi}'
-      run: uv --project ../agents run --no-sync ruff format --config ../agents/pyproject.toml --check --force-exclude {staged_files}
+      run: uv --project ../agents run --no-sync ruff format --check --force-exclude {staged_files}

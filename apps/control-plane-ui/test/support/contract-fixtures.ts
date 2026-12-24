@@ -30,3 +30,9 @@ export function reviewRunsFixture(name: string): unknown {
     readFileSync(path.join(contractsRoot, 'review-runs-api', 'v1', 'fixtures', name), 'utf8')
   ) as unknown
 }
+
+export function tokenUsageFixture(name: string): unknown {
+  return JSON.parse(
+    readFileSync(path.join(contractsRoot, 'token-usage', 'v1', 'fixtures', name), 'utf8')
+  ) as unknown
+}

@@ -2,25 +2,27 @@ import { Button, Popover, Text } from '@mantine/core'
 import { IconCpu } from '@tabler/icons-react'
 import React from 'react'
 
+import type { TokenUsage } from '../../../shared/token-usage.js'
 import { ICON_SIZE } from '../../shared/design.js'
-import { useMessages } from '../../shared/i18n.js'
-import type { UsageView } from './trajectory-model.js'
+import { formatCount, formatMetric } from '../../shared/format.js'
+import { useLanguage, useMessages, type Language } from '../../shared/i18n.js'
 
-function formatTokens(value: number) {
-  return new Intl.NumberFormat(undefined, {
+function formatCompactTokens(value: number, language: Language) {
+  return new Intl.NumberFormat(language, {
     notation: value >= 10_000 ? 'compact' : 'standard',
     maximumFractionDigits: 2
   }).format(value)
 }
 
-function TokenUsageDetails({ usage }: { usage: UsageView }): React.JSX.Element {
+function TokenUsageDetails({ usage }: { usage: TokenUsage }): React.JSX.Element {
   const t = useMessages()
+  const { language } = useLanguage()
   const metric = (
     label: string,
-    value: number | undefined,
-    subsets: ReadonlyArray<readonly [string, number | undefined]> = []
+    value: number | null,
+    subsets: ReadonlyArray<readonly [string, number | null]> = []
   ): React.JSX.Element | null => {
-    if (value === undefined && subsets.every(([, item]) => item === undefined)) {
+    if (value === null && subsets.every(([, item]) => item === null)) {
       return null
     }
     return (
@@ -28,18 +30,18 @@ function TokenUsageDetails({ usage }: { usage: UsageView }): React.JSX.Element {
         <div className="trajectory-usage-metric">
           <Text size="xs">{label}</Text>
           <Text size="sm" fw={600}>
-            {value === undefined ? '—' : value.toLocaleString()}
+            {formatCount(value, language)}
           </Text>
         </div>
         {subsets.map(
           ([subsetLabel, subsetValue]) =>
-            subsetValue !== undefined && (
+            subsetValue !== null && (
               <div className="trajectory-usage-subset" key={subsetLabel}>
-                <Text size="xs" c="dimmed">
+                <Text size="xs" c="var(--muted)">
                   {subsetLabel}
                 </Text>
-                <Text size="xs" c="dimmed">
-                  {subsetValue.toLocaleString()}
+                <Text size="xs" c="var(--muted)">
+                  {formatCount(subsetValue, language)}
                 </Text>
               </div>
             )
@@ -49,18 +51,18 @@ function TokenUsageDetails({ usage }: { usage: UsageView }): React.JSX.Element {
   }
   return (
     <div className="trajectory-usage-details">
-      {metric(t('trajectoryTokensIn'), usage.input, [
-        [t('trajectoryCacheRead'), usage.cacheRead],
-        [t('trajectoryCacheCreation'), usage.cacheCreation]
+      {metric(t('trajectoryTokensIn'), usage.input_tokens, [
+        [t('trajectoryCacheRead'), usage.cache_read_input_tokens],
+        [t('trajectoryCacheCreation'), usage.cache_creation_input_tokens]
       ])}
-      {metric(t('trajectoryTokensOut'), usage.output, [
-        [t('trajectoryReasoningTokens'), usage.reasoning]
+      {metric(t('trajectoryTokensOut'), usage.output_tokens, [
+        [t('trajectoryReasoningTokens'), usage.reasoning_tokens]
       ])}
-      {usage.total !== undefined && (
+      {usage.total_tokens !== null && (
         <div className="trajectory-usage-total">
           <Text size="xs">{t('trajectoryTokensTotal')}</Text>
           <Text size="sm" fw={600}>
-            {usage.total.toLocaleString()}
+            {formatCount(usage.total_tokens, language)}
           </Text>
         </div>
       )}
@@ -72,10 +74,18 @@ export function TokenUsagePopover({
   usage,
   compact = false
 }: {
-  usage: UsageView
+  usage: TokenUsage
   compact?: boolean
 }): React.JSX.Element {
   const t = useMessages()
+  const { language } = useLanguage()
+  const total = usage.total_tokens
+  const label =
+    total === null
+      ? t('trajectoryUsageDetails')
+      : compact
+        ? formatCompactTokens(total, language)
+        : formatMetric(t('statisticsTokens'), total, language)
   return (
     <Popover width={248} position="bottom-end" shadow="xs" withArrow arrowSize={8}>
       <Popover.Target>
@@ -84,15 +94,9 @@ export function TokenUsagePopover({
           color="gray"
           size="compact-xs"
           leftSection={<IconCpu size={ICON_SIZE.xs} />}
-          aria-label={t('trajectoryUsageDetails')}
+          aria-label={total === null ? undefined : `${label} · ${t('trajectoryUsageDetails')}`}
         >
-          {compact
-            ? usage.total === undefined
-              ? t('trajectoryUsageDetails')
-              : formatTokens(usage.total)
-            : usage.total === undefined
-              ? t('trajectoryUsageDetails')
-              : `${formatTokens(usage.total)} ${t('trajectoryTokenUnit')}`}
+          {label}
         </Button>
       </Popover.Target>
       <Popover.Dropdown>

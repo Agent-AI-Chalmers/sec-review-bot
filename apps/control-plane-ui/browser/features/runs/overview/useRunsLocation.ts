@@ -22,14 +22,14 @@ interface RunsLocation {
   search: URLSearchParams
   query: string
   pageSize: number
-  page: number
   hasFilters: boolean
   clearFilters: () => void
   updateFilter: (name: string, value: string) => void
   changePageSize: (value: string) => void
   canOpenNextPage: (target: string | null | undefined) => boolean
-  openNextPage: (target: string | null | undefined) => void
-  openPreviousPage: () => void
+  openNextPage: (target: string | null | undefined, windowEnd?: string) => void
+  openFirstPage: (() => void) | null
+  openPreviousPage: (() => void) | null
 }
 
 function runsQuery(search: URLSearchParams) {
@@ -49,7 +49,7 @@ function runsQuery(search: URLSearchParams) {
   }
   pageQuery.set('limit', String(pageSize))
 
-  // A rolling window is the same filter across refreshes and page changes.
+  // Include the pinned window in the history key so separate walks cannot share parents.
   const scope = new URLSearchParams(pageQuery)
   scope.delete('cursor')
   const range = search.get('range')
@@ -73,7 +73,9 @@ export function runsRequestQuery(query: string): string {
   if (typeof duration !== 'number') {
     throw new RangeError('Unknown run range')
   }
-  const minute = Math.floor(Date.now() / 60_000)
+  const end = params.get('to') ?? new Date(Date.now()).toISOString()
+  params.set('to', end)
+  const minute = Math.floor(Date.parse(end) / 60_000)
   params.set('from', new Date((minute - duration) * 60_000).toISOString())
   return params.toString()
 }
@@ -90,14 +92,25 @@ export function useRunsLocation(): RunsLocation {
       normalized.delete('range')
       return normalized
     }
-    if (!params.has('from') && !params.has('to')) {
-      return params
-    }
-    // Presets slide with the clock. A fixed upper bound could precede the moving lower bound.
     const normalized = new URLSearchParams(params)
     normalized.delete('from')
-    normalized.delete('to')
-    return normalized
+    if (params.get('cursor')) {
+      // Pin a deep link with no usable timestamp once, before its first request.
+      const end = params.get('to')
+      const instant = end && Date.parse(end)
+      if (
+        !instant ||
+        instant < RANGE_MINUTES[range]! * 60_000 ||
+        instant > Date.UTC(9999, 11, 31)
+      ) {
+        normalized.set('to', new Date(Date.now()).toISOString())
+      } else {
+        normalized.set('to', new Date(instant).toISOString())
+      }
+    } else {
+      normalized.delete('to')
+    }
+    return normalized.toString() === params.toString() ? params : normalized
   }, [params])
   React.useEffect(() => {
     if (search !== params) {
@@ -126,6 +139,9 @@ export function useRunsLocation(): RunsLocation {
 
   const updateFilter = (name: string, value: string): void => {
     replaceSearch((next) => {
+      if (next.has('range')) {
+        next.delete('to')
+      }
       if (value) {
         next.set(name, value)
       } else {
@@ -148,42 +164,49 @@ export function useRunsLocation(): RunsLocation {
     })
   }
 
-  const openCursor = (target: string): void => {
+  const openCursor = (target: string, end?: string): void => {
     replaceSearch((next) => {
       if (target) {
         next.set('cursor', target)
+        if (end) {
+          next.set('to', end)
+        }
       } else {
         next.delete('cursor')
+        if (next.has('range')) {
+          next.delete('to')
+        }
       }
     })
   }
   const canOpenNextPage = (target: string | null | undefined): target is string =>
     typeof target === 'string' && target.length > 0 && !trail.includes(target)
-  const openNextPage = (target: string | null | undefined): void => {
+  const openNextPage = (target: string | null | undefined, windowEnd?: string): void => {
     if (!canOpenNextPage(target)) {
       return
     }
-    setCursorParents((parents) => rememberNextPage(parents, scope, trail, target))
-    openCursor(target)
-  }
-  const openPreviousPage = (): void => {
-    const previousCursor = trail[1]
-    if (previousCursor !== undefined) {
-      openCursor(previousCursor)
+    const end = search.has('range') ? (search.get('to') ?? windowEnd) : undefined
+    const nextSearch = new URLSearchParams(search)
+    if (end) {
+      nextSearch.set('to', end)
     }
+    const nextScope = runsQuery(nextSearch).scope
+    setCursorParents((parents) => rememberNextPage(parents, nextScope, trail, target))
+    openCursor(target, end)
   }
+  const previousCursor = trail[1]
 
   return {
     search,
     query,
     pageSize,
-    page: trail.length,
     hasFilters,
     clearFilters,
     updateFilter,
     changePageSize,
     canOpenNextPage,
     openNextPage,
-    openPreviousPage
+    openFirstPage: cursor ? () => openCursor('') : null,
+    openPreviousPage: previousCursor === undefined ? null : () => openCursor(previousCursor)
   }
 }

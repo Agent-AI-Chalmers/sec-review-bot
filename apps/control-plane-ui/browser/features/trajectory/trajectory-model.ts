@@ -1,4 +1,6 @@
+import type { TokenUsage } from '../../../shared/token-usage.js'
 import type { TrajectoryEvent, TrajectoryMessageEvent } from '../../../shared/trajectory-events.js'
+import { summarizeTokenCalls } from '../../shared/token-totals.js'
 
 export type TrajectoryRole = 'system' | 'human' | 'assistant' | 'tool' | 'unknown'
 
@@ -14,15 +16,6 @@ export interface ToolCallView {
   /** Real unified diff reported by the tool, when it provides one. */
   diff?: string
   diffTruncated?: boolean
-}
-
-export interface UsageView {
-  input: number | undefined
-  output: number | undefined
-  cacheRead: number | undefined
-  cacheCreation: number | undefined
-  reasoning: number | undefined
-  total: number | undefined
 }
 
 export interface TrajectoryMessageView {
@@ -45,13 +38,15 @@ export interface TrajectoryMessageView {
   artifact: unknown
   diff: string | undefined
   diffTruncated: boolean | undefined
-  usage: UsageView | undefined
+  usage: TokenUsage | undefined
   searchable: string
 }
 
 export interface TrajectoryDocument {
   messages: TrajectoryMessageView[]
-  totalUsage: UsageView
+  totalUsage: TokenUsage
+  partialTokens: number | null
+  recordedCalls: { count: number; complete: number } | null
 }
 
 function record(value: unknown): Record<string, unknown> | undefined {
@@ -59,10 +54,6 @@ function record(value: unknown): Record<string, unknown> | undefined {
     return undefined
   }
   return value as Record<string, unknown>
-}
-
-function number(value: unknown): number | undefined {
-  return typeof value === 'number' && Number.isFinite(value) ? value : undefined
 }
 
 function role(value: unknown): TrajectoryRole {
@@ -136,25 +127,6 @@ function contentParts(
   return { content: content.join('\n\n'), reasoning: reasoning.join('\n\n') }
 }
 
-function usage(message: Record<string, unknown>): UsageView | undefined {
-  const source = record(message.usage_metadata)
-  if (!source) {
-    return undefined
-  }
-  const cacheRead = number(source.cache_read_input_tokens)
-  const cacheCreation = number(source.cache_creation_input_tokens)
-  const input = number(source.input_tokens)
-  const result: UsageView = {
-    input,
-    output: number(source.output_tokens),
-    cacheRead,
-    cacheCreation,
-    total: number(source.total_tokens),
-    reasoning: number(source.reasoning_tokens)
-  }
-  return Object.values(result).some((item) => item !== undefined) ? result : undefined
-}
-
 function toolCalls(message: Record<string, unknown>, seq: number): ToolCallView[] {
   if (!Array.isArray(message.tool_calls)) {
     return []
@@ -216,7 +188,10 @@ function projectMessage(event: TrajectoryMessageEvent): TrajectoryMessageView {
     artifact: raw.artifact,
     diff: typeof kwargs?.diff === 'string' && kwargs.diff ? kwargs.diff : undefined,
     diffTruncated: kwargs?.diff_truncated === true ? true : undefined,
-    usage: usage(raw),
+    usage:
+      raw.usage_metadata && Object.values(raw.usage_metadata).some((value) => value !== null)
+        ? raw.usage_metadata
+        : undefined,
     searchable: ''
   }
   view.searchable = [
@@ -315,15 +290,7 @@ function linkToolResults(messages: TrajectoryMessageView[]): void {
 function totalRecordedUsage(
   events: TrajectoryEvent[],
   messages: TrajectoryMessageView[]
-): UsageView {
-  const totalUsage: UsageView = {
-    input: undefined,
-    output: undefined,
-    cacheRead: undefined,
-    cacheCreation: undefined,
-    reasoning: undefined,
-    total: undefined
-  }
+): Omit<TrajectoryDocument, 'messages'> {
   const hasCallRecords = events.some((event) => event.event === 'model_calls_start')
   const responses = new Map<string, string[]>()
   const selected = new Map<string, string>()
@@ -356,20 +323,14 @@ function totalRecordedUsage(
         .map((callId) => messagesById.get(selected.get(callId)))
         .toArray()
     : messages.filter((message) => message.role === 'assistant')
-  for (const key of [
-    'input',
-    'output',
-    'cacheRead',
-    'cacheCreation',
-    'reasoning',
-    'total'
-  ] as const) {
-    const values = covered.map((message) => message?.usage?.[key])
-    if (values.length && values.every((value): value is number => value !== undefined)) {
-      totalUsage[key] = values.reduce((sum, value) => sum + value, 0)
-    }
+  const { totalUsage, partialTokens, complete } = summarizeTokenCalls(
+    covered.map((message) => message?.usage ?? null)
+  )
+  return {
+    totalUsage,
+    partialTokens,
+    recordedCalls: hasCallRecords && covered.length > 0 ? { count: covered.length, complete } : null
   }
-  return totalUsage
 }
 
 export function buildTrajectoryDocument(events: TrajectoryEvent[]): TrajectoryDocument {
@@ -397,5 +358,5 @@ export function buildTrajectoryDocument(events: TrajectoryEvent[]): TrajectoryDo
     return message
   })
   linkToolResults(messages)
-  return { messages, totalUsage: totalRecordedUsage(events, messages) }
+  return { messages, ...totalRecordedUsage(events, messages) }
 }

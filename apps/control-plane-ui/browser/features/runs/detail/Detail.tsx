@@ -23,8 +23,8 @@ export function Detail(): React.JSX.Element {
   // a deep link has no such state, so fall back to an unfiltered first page.
   const listSearch = (location.state as { listSearch?: string } | null)?.listSearch
   const backTo = listSearch ? `/runs?${listSearch}` : '/runs'
-  const { run, steps, events, error, load, terminal } = useRunDetail(runId)
-  const now = useNow(run === undefined || terminal ? null : 10_000)
+  const { run, steps, events, error, load, clockRunning } = useRunDetail(runId)
+  const now = useNow(clockRunning ? 10_000 : null)
   const titleRunId = run?.run_id
   React.useEffect(() => {
     if (titleRunId === undefined) {

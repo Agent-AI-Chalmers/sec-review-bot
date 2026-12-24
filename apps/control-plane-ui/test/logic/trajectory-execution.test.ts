@@ -99,7 +99,7 @@ test('parallel subagents with repeated tool IDs link to their own results', () =
     event.seq = index + 1
   })
   const document = buildTrajectoryDocument(events)
-  expect(document.totalUsage.total).toBe(24)
+  expect(document.totalUsage.total_tokens).toBe(24)
   for (const branch of ['left', 'right']) {
     const message = document.messages.find((message) => message.id === `${branch}-call`)
     expect(message?.toolCalls[0]?.resultMessageId).toBe(`${branch}-result`)
@@ -120,7 +120,7 @@ test('runtime fixtures preserve flat conversation order and identify subagents a
       'system',
       'human'
     ])
-    expect(document.totalUsage.total).toBe(tokens)
+    expect(document.totalUsage.total_tokens).toBe(tokens)
     if (name === 'subagents') {
       for (const agent of ['source-reviewer', 'test-reviewer']) {
         const branch = document.messages.filter((message) => message.agent === agent)
@@ -254,7 +254,7 @@ for (const ended of [true, false]) {
       .map((record, index) => JSON.stringify({ seq: index + 1, ...record }))
       .join('\n')
     const document = buildTrajectoryDocument(parseViewerInput(input))
-    expect(document.totalUsage.total).toBe(ended ? 13 : undefined)
+    expect(document.totalUsage.total_tokens).toBe(ended ? 13 : null)
     expect(document.messages).toHaveLength(2)
   })
 }
@@ -284,7 +284,7 @@ test('an interrupted call with one recorded response retains known usage', () =>
   ]
     .map((record) => JSON.stringify(record))
     .join('\n')
-  expect(buildTrajectoryDocument(parseViewerInput(input)).totalUsage.total).toBe(12)
+  expect(buildTrajectoryDocument(parseViewerInput(input)).totalUsage.total_tokens).toBe(12)
 })
 
 test('a missing call usage keeps aggregate fields unknown independently', () => {
@@ -317,12 +317,12 @@ test('a missing call usage keeps aggregate fields unknown independently', () => 
     records.map((record, index) => JSON.stringify({ seq: index + 1, ...record })).join('\n')
   )
   const document = buildTrajectoryDocument(events)
-  expect(document.messages[0]?.usage?.total).toBe(12)
-  expect(document.totalUsage.total).toBe(undefined)
-  expect(document.totalUsage.input).toBe(undefined)
-  expect(document.totalUsage.cacheRead).toBe(undefined)
+  expect(document.messages[0]?.usage?.total_tokens).toBe(12)
+  expect(document.totalUsage.total_tokens).toBe(null)
+  expect(document.totalUsage.input_tokens).toBe(null)
+  expect(document.totalUsage.cache_read_input_tokens).toBe(null)
   const oneCall = buildTrajectoryDocument(events.slice(0, 4))
-  expect(oneCall.totalUsage.total).toBe(12)
-  expect(oneCall.totalUsage.cacheRead).toBe(undefined)
-  expect(oneCall.totalUsage.cacheCreation).toBe(0)
+  expect(oneCall.totalUsage.total_tokens).toBe(12)
+  expect(oneCall.totalUsage.cache_read_input_tokens).toBe(null)
+  expect(oneCall.totalUsage.cache_creation_input_tokens).toBe(0)
 })

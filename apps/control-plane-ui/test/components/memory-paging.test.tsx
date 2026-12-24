@@ -51,6 +51,11 @@ test('a failed filter switch keeps the displayed filter, page, and cursor togeth
   expect(result.current.resource.data?.page.rows).toEqual(['unfiltered'])
 
   await act(async () => {
+    await result.current.resource.refetch()
+  })
+  expect(load).toHaveBeenLastCalledWith(undefined, undefined)
+
+  await act(async () => {
     await result.current.openNext('unfiltered-next')
   })
   expect(load).toHaveBeenLastCalledWith(undefined, 'unfiltered-next')
@@ -71,11 +76,11 @@ test('previous returns along the walked cursor trail', async () => {
   await act(async () => {
     await result.current.openNext('first++')
   })
-  expect(result.current.pageNumber).toBe(3)
+  expect(result.current.query.trail).toEqual(['first+', 'first++'])
   await act(async () => {
     await result.current.openPrevious()
   })
-  expect(result.current.pageNumber).toBe(2)
+  expect(result.current.query.trail).toEqual(['first+'])
   expect(result.current.resource.data?.page.rows).toEqual(['first+'])
 })
 
@@ -109,4 +114,24 @@ test('a filter change supersedes the pending first page', async () => {
   await act(async () => first.resolve({ rows: ['unfiltered'], next: null }))
   expect(result.current.query.filter).toBe(2)
   expect(result.current.resource.data?.page.rows).toEqual(['version 2'])
+})
+
+test('refresh stays on the visible page after a failed next page until the user tries again', async () => {
+  const load = vi
+    .fn()
+    .mockResolvedValueOnce({ rows: ['first'], next: 'second' })
+    .mockRejectedValueOnce(new Error('offline'))
+    .mockResolvedValueOnce({ rows: ['first refreshed'], next: 'new-second' })
+    .mockResolvedValueOnce({ rows: ['second'], next: null })
+  const { result } = pagedHook(load)
+  await waitFor(() => expect(result.current.resource.data).toBeTruthy())
+  await act(async () => result.current.openNext('second'))
+  await waitFor(() => expect(result.current.resource.isError).toBe(true))
+  await act(async () => {
+    await result.current.resource.refetch()
+  })
+  expect(load).toHaveBeenLastCalledWith(undefined, undefined)
+  await waitFor(() => expect(result.current.resource.data?.page.next).toBe('new-second'))
+  await act(async () => result.current.openNext('new-second'))
+  expect(load).toHaveBeenLastCalledWith(undefined, 'new-second')
 })

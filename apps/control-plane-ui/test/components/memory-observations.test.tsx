@@ -28,11 +28,9 @@ function renderList(props: Partial<React.ComponentProps<typeof MemoryObservation
         error=""
         pagination={{
           pageSize: 20,
-          page: 1,
-          total: 1,
           onPageSizeChange: vi.fn(),
-          onPreviousPage: vi.fn(),
-          onNextPage: vi.fn()
+          onPreviousPage: null,
+          onNextPage: null
         }}
         versionFilter={undefined}
         onClearVersionFilter={vi.fn()}
