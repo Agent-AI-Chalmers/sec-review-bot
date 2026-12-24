@@ -358,14 +358,8 @@ function pagination<Filter, Cursor, Page>(
 ): React.ComponentProps<typeof CursorPagination> {
   return {
     pageSize: paged.query.limit,
-    page: paged.pageNumber,
-    total: next == null ? paged.pageNumber : paged.pageNumber + 1,
     onPageSizeChange: (value) => void paged.openFirst({ limit: Number(value) }),
-    onPreviousPage: () => void paged.openPrevious(),
-    onNextPage: (): void => {
-      if (next != null) {
-        void paged.openNext(next)
-      }
-    }
+    onPreviousPage: paged.query.trail.length ? () => void paged.openPrevious() : null,
+    onNextPage: next == null ? null : () => void paged.openNext(next)
   }
 }

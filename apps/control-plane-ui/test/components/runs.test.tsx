@@ -95,6 +95,25 @@ test.each([null, 'second'])(
   }
 )
 
+test('an empty shared page can return to the first page with its filters and limit', async () => {
+  const requests: URLSearchParams[] = []
+  vi.stubGlobal('fetch', async (path: string) => {
+    if (path === '/api/runs/parked') {
+      return Response.json({ blocks: [] })
+    }
+    requests.push(new URL(path, window.location.origin).searchParams)
+    return Response.json({ runs: [], next_cursor: null })
+  })
+  renderComponent(
+    <MemoryRouter initialEntries={['/runs?cursor=unknown&limit=50&workflow=issue-review']}>
+      <Runs />
+    </MemoryRouter>
+  )
+  await page.getByRole('button', { name: 'First page' }).click()
+  await waitFor(() => expect(requests).toHaveLength(2))
+  expect(Object.fromEntries(requests[1] ?? [])).toEqual({ limit: '50', workflow: 'issue-review' })
+})
+
 test('refreshing a rolling range advances the window once and keeps the table visible', async () => {
   const now = vi.spyOn(Date, 'now').mockReturnValue(Date.parse('2026-12-01T12:00:00Z'))
   const rows = createRunFixtures(Date.now()).runs.slice(0, 1)

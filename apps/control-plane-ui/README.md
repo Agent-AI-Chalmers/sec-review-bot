@@ -16,6 +16,8 @@ Filter runs by workflow, platform, lifecycle stage, or time range. On mobile, op
 
 Changing filters or pages replaces the results with a loading indicator. If the request fails, the filters and **Retry** remain available. Refreshing the same selection keeps the last results visible, even as a relative time range advances. A refresh error stays visible until a request succeeds.
 
+Relative ranges advance on the first page. Later pages and their links keep the time window of the first request that supplied the cursor. Returning to the first page resumes live updates. Run statuses can still change within that window.
+
 ### Memory
 
 <img src="test/e2e/visual.spec.ts-snapshots/memory-light-desktop-linux.png" alt="Memory overview in the light theme" width="900">
