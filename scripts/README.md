@@ -63,19 +63,25 @@ The `--project` option selects the agents environment and keeps the current work
 
 ### Langfuse Run Statistics Probe
 
-`ops/probe_langfuse_run_statistics.py` reads one review `run_id` from the [Langfuse Observations API v2](https://langfuse.com/docs/api-and-data-platform/features/public-api#v2) and prints a read-only JSON summary. It finds roots whose `sec_review_agent` belongs to the maintained review-agent allowlist, reads `GENERATION` observations under those traces with cursor pagination, and accepts only calls emitted by the Langfuse callback scope. Provider-SDK duplicate spans are suppressed by the production exporter; encountering one here is treated as a tracing regression. Remaining calls are deduplicated by observation ID and grouped by agent and native provider/model.
+`ops/probe_langfuse_run_statistics.py` reads a run from the [Langfuse Observations API v2](https://langfuse.com/docs/api-and-data-platform/features/public-api#v2). It returns a fresh JSON summary using the same session, review agents and workflow groups as Review Runs. Late uploads can change the result after the stored snapshot settles. Raw JSON preserves the distinction between numbers, strings and booleans.
 
-Run it with the agents environment so the repository's pinned Langfuse SDK is used:
+<!-- doc-default: scripts.langfuse-window; source=scripts/execution_statistics/langfuse_run.py -->
+
+By default the probe reads execution timestamps from Review Runs. To skip that request, supply both timestamps with time zones using `--started-at` and `--finished-at`. In either mode the probe extends the execution interval by five minutes on each side. Supply the actual execution times without padding.
 
 ```bash
-# Set the Langfuse credentials and URL, then supply the review run ID.
-LANGFUSE_PUBLIC_KEY=... \
-LANGFUSE_SECRET_KEY=... \
-LANGFUSE_BASE_URL=https://your-langfuse.example \
+export LANGFUSE_PUBLIC_KEY=...
+export LANGFUSE_SECRET_KEY=...
+export LANGFUSE_BASE_URL=https://your-langfuse.example
+REVIEW_RUNS_URL=https://your-review-runs.example \
+REVIEW_RUNS_READ_TOKEN=... \
 uv --project agents run python -m scripts.ops.probe_langfuse_run_statistics '<run_id>'
+
+uv --project agents run python -m scripts.ops.probe_langfuse_run_statistics '<run_id>' \
+  --started-at 2026-10-10T05:00:30Z --finished-at 2026-10-10T05:02:46Z
 ```
 
-The output describes calls observed by Langfuse. `complete_for_observed_calls` means every returned generation had usage; it does not prove that every call was uploaded.
+See [token-usage v1](../contracts/token-usage/v1/SPEC.md#aggregation) for the difference between complete totals and known lower bounds.
 
 ## Experimental Memory Probe
 

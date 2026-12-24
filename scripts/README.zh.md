@@ -63,19 +63,25 @@ uv --project agents run python -m pytest scripts/tests
 
 ### Langfuse 运行统计探针
 
-`ops/probe_langfuse_run_statistics.py` 从 [Langfuse Observations API v2](https://langfuse.com/docs/api-and-data-platform/features/public-api#v2) 读取一个审查的 `run_id`，输出只读 JSON 摘要。它查找 `sec_review_agent` 属于维护的 review-agent allowlist 的根节点，使用游标分页读取对应 traces 下的 `GENERATION` 模型调用记录，并且只接纳 Langfuse 回调作用域发出的调用。生产导出组件会抑制 provider SDK 的重复 spans；探针发现这类重复记录时，将其视为追踪采集回归。其余调用按 observation ID 去重，再按 Agent 和原生 provider/model 分组。
+`ops/probe_langfuse_run_statistics.py` 从 [Langfuse Observations API v2](https://langfuse.com/docs/api-and-data-platform/features/public-api#v2) 查询一个任务。探针和 Review Runs 使用相同的会话、审查 Agent 和工作流分组，输出本次查询的 JSON 摘要。线上快照确定后，迟到的数据仍可能改变探针结果。直接读取 JSON 能区分数字、字符串和布尔值。
 
-使用 agents 环境运行，以采用仓库锁定的 Langfuse SDK：
+<!-- doc-default: scripts.langfuse-window; source=scripts/execution_statistics/langfuse_run.py -->
+
+探针默认从 Review Runs 读取执行起止时间。也可以同时传入带时区的 `--started-at` 和 `--finished-at`，跳过这次请求。两种方式都会向前和向后各扩展五分钟，请传入实际执行时间，无需自行扩展。
 
 ```bash
-# 配置 Langfuse 访问凭据和地址，查询指定 run_id。
-LANGFUSE_PUBLIC_KEY=... \
-LANGFUSE_SECRET_KEY=... \
-LANGFUSE_BASE_URL=https://your-langfuse.example \
+export LANGFUSE_PUBLIC_KEY=...
+export LANGFUSE_SECRET_KEY=...
+export LANGFUSE_BASE_URL=https://your-langfuse.example
+REVIEW_RUNS_URL=https://your-review-runs.example \
+REVIEW_RUNS_READ_TOKEN=... \
 uv --project agents run python -m scripts.ops.probe_langfuse_run_statistics '<run_id>'
+
+uv --project agents run python -m scripts.ops.probe_langfuse_run_statistics '<run_id>' \
+  --started-at 2026-10-10T05:00:30Z --finished-at 2026-10-10T05:02:46Z
 ```
 
-输出描述的是 Langfuse 已观测到的调用。`complete_for_observed_calls` 表示返回的每条模型生成记录都有用量信息，不能证明所有调用均已上传。
+完整总量与已知下限的区别见 [token-usage v1](../contracts/token-usage/v1/SPEC.zh.md#汇总)。
 
 ## Memory 实验探针
 

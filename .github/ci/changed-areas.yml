@@ -172,6 +172,8 @@ scripts:
   - 'agents/uv.lock'
   - 'agents/hatch_build.py'
   - 'agents/src/**'
+  # The probe consumes the shared token accounting examples.
+  - 'contracts/token-usage/**'
   # Contract resources included by the agents build hook.
   - 'contracts/execution-api/**'
   - 'contracts/execution-workflow/**'

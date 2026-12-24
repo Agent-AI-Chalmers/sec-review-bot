@@ -1,15 +1,17 @@
 import warnings
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from langfuse.api.observations.client import ObservationsClient
+import httpx2
 from sec_review_agents.runtime.agent_names import REVIEW_AGENT_NAMES
-from sec_review_agents.runtime.token_usage import TOKEN_FIELDS, token_count
+from sec_review_agents.runtime.token_usage import TokenUsageTotals, token_count
 
 ROOT_FIELDS = "basic,metadata"
 GENERATION_FIELDS = "basic,time,metadata,model,usage"
 LANGFUSE_SDK_INSTRUMENTATION_SCOPE = "langfuse-sdk"
+OBSERVATIONS_PAGE_SIZE = 1000
 
 
 @dataclass(frozen=True)
@@ -23,20 +25,47 @@ class ReadResult:
 
 
 def _read_pages(
-    observations: ObservationsClient,
+    client: httpx2.Client,
     *,
     limit: int,
     **filters: Any,
 ) -> list[dict[str, Any]]:
-    cursor: str | None = None
+    params = {"limit": limit, **filters}
     seen_cursors: set[str] = set()
-    items: list[dict[str, Any]] = []
+    items: dict[str, dict[str, Any]] = {}
     while True:
-        page = observations.get_many(limit=limit, cursor=cursor, **filters)
-        items.extend(item.model_dump(by_alias=True) for item in page.data)
-        cursor = page.meta.cursor
+        # The SDK coerces booleans and numeric strings to integers before token_count sees them.
+        response = client.get("api/public/v2/observations", params=params)
+        response.raise_for_status()
+        page = response.json()
+        if not (
+            isinstance(page, dict)
+            and isinstance(page.get("data"), list)
+            and isinstance(page.get("meta"), dict)
+        ):
+            raise TypeError("Invalid Langfuse observations page.")
+        for item in page["data"]:
+            if not isinstance(item, dict):
+                raise TypeError("Expected a Langfuse observation object.")
+            for key in ("id", "traceId"):
+                if not isinstance(item.get(key), str) or not item[key]:
+                    raise ValueError(f"Langfuse observation has no {key}.")
+            for key, expected in (
+                ("metadata", dict),
+                ("usageDetails", dict),
+                ("model", str),
+            ):
+                if item.get(key) is not None and not isinstance(item[key], expected):
+                    raise TypeError(
+                        f"Langfuse observation {item['id']} has invalid {key}."
+                    )
+            items[item["id"]] = item
+        cursor = page["meta"].get("cursor")
         if cursor is None or cursor == "":
-            return items
+            return list(items.values())
+        if not isinstance(cursor, str):
+            raise TypeError("Invalid Langfuse observations cursor.")
+        params["cursor"] = cursor
         if cursor in seen_cursors:
             raise RuntimeError("Langfuse observations returned a repeated cursor.")
         seen_cursors.add(cursor)
@@ -47,44 +76,41 @@ def _metadata(observation: Mapping[str, Any]) -> Mapping[str, Any]:
     return value if isinstance(value, Mapping) else {}
 
 
-def _trace_id(observation: Mapping[str, Any]) -> str | None:
-    value = observation.get("traceId", observation.get("trace_id"))
-    return value if isinstance(value, str) and value else None
-
-
-def _observation_id(observation: Mapping[str, Any]) -> str | None:
-    value = observation.get("id")
-    return value if isinstance(value, str) and value else None
-
-
-def _deduplicate_observations(
-    observations: Iterable[dict[str, Any]],
-) -> list[dict[str, Any]]:
-    by_id: dict[str, dict[str, Any]] = {}
-    for observation in observations:
-        observation_id = _observation_id(observation)
-        if observation_id is not None:
-            by_id[observation_id] = observation
-    return list(by_id.values())
-
-
 def read_run_observations(
-    observations: ObservationsClient,
+    client: httpx2.Client,
     *,
     run_id: str,
-    page_size: int = 100,
+    started_at: datetime,
+    finished_at: datetime,
+    page_size: int = OBSERVATIONS_PAGE_SIZE,
 ) -> ReadResult:
-    """Read known review-agent roots, then all generation calls under them."""
-    # A run session can also contain later memory work that reuses the same run_id.
-    # Start with every root in the session, then admit only known review agents.
-    candidate_roots = _deduplicate_observations(
-        _read_pages(
-            observations,
-            limit=page_size,
-            fields=ROOT_FIELDS,
-            session_id=run_id,
-            is_root_observation=True,
+    """Use the Review Runs execution window for both session queries."""
+    if (
+        started_at.tzinfo is None
+        or finished_at.tzinfo is None
+        or finished_at < started_at
+    ):
+        raise ValueError("Expected ordered execution timestamps with time zones.")
+    margin = timedelta(minutes=5)
+
+    def timestamp(value: datetime) -> str:
+        return (
+            value.astimezone(UTC)
+            .isoformat(timespec="milliseconds")
+            .replace("+00:00", "Z")
         )
+
+    filters = {
+        "sessionId": run_id,
+        "fromStartTime": timestamp(started_at - margin),
+        "toStartTime": timestamp(finished_at + margin),
+    }
+    candidate_roots = _read_pages(
+        client,
+        limit=page_size,
+        fields=ROOT_FIELDS,
+        isRootObservation=True,
+        **filters,
     )
     review_roots = [
         root
@@ -92,41 +118,34 @@ def read_run_observations(
         if _string_value(_metadata(root).get("sec_review_agent")) in REVIEW_AGENT_NAMES
     ]
 
-    generations_by_id: dict[str, dict[str, Any]] = {}
     root_agents = {
-        trace_id: _metadata(root)["sec_review_agent"]
-        for root in review_roots
-        if (trace_id := _trace_id(root)) is not None
+        root["traceId"]: _metadata(root)["sec_review_agent"] for root in review_roots
     }
-    for trace_id, root_agent in sorted(root_agents.items()):
-        for generation in _read_pages(
-            observations,
-            limit=page_size,
-            fields=GENERATION_FIELDS,
-            trace_id=trace_id,
-            type="GENERATION",
-        ):
-            observation_id = _observation_id(generation)
-            if observation_id is None:
-                continue
-            # As in Review Runs, an explicit agent takes precedence over the trace root.
-            metadata = _metadata(generation)
-            agent = metadata.get("sec_review_agent")
-            if agent is None:
-                generation["metadata"] = {**metadata, "sec_review_agent": root_agent}
-            elif _string_value(agent) not in REVIEW_AGENT_NAMES:
-                continue
-            # Production suppresses provider-SDK duplicates before export. A different
-            # scope here means that invariant regressed, so the probe must fail loudly.
-            if metadata.get("scope.name") != LANGFUSE_SDK_INSTRUMENTATION_SCOPE:
-                raise RuntimeError(
-                    f"Review generation {observation_id} has unexpected instrumentation scope."
-                )
-            generations_by_id[observation_id] = generation
+    generations = []
+    for generation in _read_pages(
+        client,
+        limit=page_size,
+        fields=GENERATION_FIELDS,
+        type="GENERATION",
+        **filters,
+    ):
+        metadata = _metadata(generation)
+        # A labelled generation can arrive before its root.
+        agent = metadata.get("sec_review_agent")
+        if agent is None:
+            agent = root_agents.get(generation["traceId"])
+        if _string_value(agent) not in REVIEW_AGENT_NAMES:
+            continue
+        if metadata.get("scope.name") != LANGFUSE_SDK_INSTRUMENTATION_SCOPE:
+            raise RuntimeError(
+                f"Review generation {generation['id']} has unexpected instrumentation scope."
+            )
+        generation["metadata"] = {**metadata, "sec_review_agent": agent}
+        generations.append(generation)
 
     return ReadResult(
         roots=review_roots,
-        generations=list(generations_by_id.values()),
+        generations=generations,
         excluded_non_review_root_count=len(candidate_roots) - len(review_roots),
     )
 
@@ -147,7 +166,7 @@ def _sum_reported(*counts: Any) -> int | None:
     return token_count(sum(values)) if values else None
 
 
-def _cache_writes(raw: Mapping[str, Any]) -> int | None:
+def _cache_write_buckets(raw: Mapping[str, Any]) -> tuple[Any, ...]:
     base = _first_reported(
         raw.get("cache_creation_input_tokens"),
         raw.get("input_cache_creation"),
@@ -168,7 +187,8 @@ def _cache_writes(raw: Mapping[str, Any]) -> int | None:
             raw.get("input_ephemeral_1h_input_tokens"),
             one_hour,
         )
-    return _sum_reported(
+    # Sum these with their parent so an overflowing subtotal cannot look absent.
+    return (
         base,
         five_minutes,
         one_hour,
@@ -178,13 +198,13 @@ def _cache_writes(raw: Mapping[str, Any]) -> int | None:
 
 
 def _usage_details(observation: Mapping[str, Any]) -> Mapping[str, Any]:
-    value = observation.get("usageDetails", observation.get("usage_details"))
+    value = observation.get("usageDetails")
     return value if isinstance(value, Mapping) else {}
 
 
 def _call_usage(
     observation: Mapping[str, Any],
-) -> tuple[dict[str, int], bool] | None:
+) -> tuple[dict[str, int | None] | None, bool] | None:
     raw = _usage_details(observation)
     ordinary_input = token_count(raw.get("input"))
     ordinary_output = token_count(raw.get("output"))
@@ -195,35 +215,46 @@ def _call_usage(
         raw.get("input_cache_read"),
         raw.get("input_cached_tokens"),
     )
-    write = _cache_writes(raw)
+    writes = _cache_write_buckets(raw)
     thinking = _first_reported(
         raw.get("reasoning"),
         raw.get("output_reasoning"),
         raw.get("output_reasoning_tokens"),
     )
-    cache_read = _sum_reported(
-        read, raw.get("input_flex_cache_read"), raw.get("input_priority_cache_read")
+    read_buckets = (
+        read,
+        raw.get("input_flex_cache_read"),
+        raw.get("input_priority_cache_read"),
     )
-    cache_creation = _sum_reported(
-        write,
+    write_buckets = (
+        *writes,
         raw.get("input_flex_cache_creation"),
         raw.get("input_priority_cache_creation"),
     )
-    reasoning = _sum_reported(
-        thinking, raw.get("output_flex_reasoning"), raw.get("output_priority_reasoning")
+    reasoning_buckets = (
+        thinking,
+        raw.get("output_flex_reasoning"),
+        raw.get("output_priority_reasoning"),
     )
-    if all(
-        value is None
-        for value in (
+    if (
+        _first_reported(
             ordinary_input,
             ordinary_output,
             total,
-            cache_read,
-            cache_creation,
-            reasoning,
+            *read_buckets,
+            *write_buckets,
+            *reasoning_buckets,
+            raw.get("input_flex"),
+            raw.get("output_flex"),
+            raw.get("input_priority"),
+            raw.get("output_priority"),
         )
+        is None
     ):
         return None
+    cache_read = _sum_reported(*read_buckets)
+    cache_creation = _sum_reported(*write_buckets)
+    reasoning = _sum_reported(*reasoning_buckets)
 
     # Priority remains in input/output. Flex is separate, with cache writes
     # already included in input_flex and reads billed separately.
@@ -233,7 +264,7 @@ def _call_usage(
         else _sum_reported(
             ordinary_input,
             read,
-            write,
+            *writes,
             raw.get("input_flex"),
             raw.get("input_flex_cache_read"),
         )
@@ -268,50 +299,34 @@ def _call_usage(
         if input_tokens is not None and output_tokens is not None
         else None
     )
-    usage: dict[str, int] = {}
-    if input_tokens is not None:
-        usage["input_tokens"] = input_tokens
-    if output_tokens is not None:
-        usage["output_tokens"] = output_tokens
-    if derived_total is not None:
-        usage["total_tokens"] = derived_total
-    if cache_read is not None:
-        usage["cache_read_input_tokens"] = cache_read
-    if cache_creation is not None:
-        usage["cache_creation_input_tokens"] = cache_creation
-    if reasoning is not None:
-        usage["reasoning_tokens"] = reasoning
+    if input_tokens is not None and output_tokens is not None and derived_total is None:
+        # Both sides require a representable total in a canonical per-call record.
+        return None, False
+    usage = {
+        "input_tokens": input_tokens,
+        "output_tokens": output_tokens,
+        "total_tokens": derived_total,
+        "cache_read_input_tokens": cache_read,
+        "cache_creation_input_tokens": cache_creation,
+        "reasoning_tokens": reasoning,
+    }
     source_total_mismatch = (
         total is not None and derived_total is not None and total != derived_total
     )
     return usage, source_total_mismatch
 
 
-def _empty_totals() -> dict[str, int]:
-    return {field: 0 for field in TOKEN_FIELDS}
+def _positive_index(value: Any) -> int | None:
+    if not isinstance(value, str) or not value.isascii() or not value.isdecimal():
+        return None
+    digits = value.lstrip("0")
+    if not 0 < len(digits) <= 16:
+        return None
+    index = int(digits)
+    return index if index <= 2**53 - 1 else None
 
 
-def _add_usage(
-    totals: dict[str, int], reported: dict[str, int], usage: Mapping[str, int]
-) -> None:
-    for field in TOKEN_FIELDS:
-        if field in usage:
-            totals[field] += usage[field]
-            reported[field] += 1
-
-
-def _complete_totals(
-    totals: dict[str, int], reported: dict[str, int], call_count: int
-) -> dict[str, int | None]:
-    # Match Review Runs: a partial sum is not the total for the observed calls.
-    return {
-        field: (
-            token_count(totals[field])
-            if call_count > 0 and reported[field] == call_count
-            else None
-        )
-        for field in TOKEN_FIELDS
-    }
+_PHASE_ORDER = {"initial": 0, "draft": 1, "refinement": 2, "feedback": 3}
 
 
 def aggregate_run(
@@ -322,17 +337,15 @@ def aggregate_run(
     excluded_non_review_root_count: int,
 ) -> dict[str, Any]:
     """Aggregate only observed generation calls without claiming upload completeness."""
-    calls = list(generations)
-    totals = _empty_totals()
-    reported = _empty_totals()
+    totals = TokenUsageTotals()
     usage_reported_call_count = 0
     source_total_mismatch_count = 0
-    groups: dict[tuple[str | None, str | None, str | None], dict[str, Any]] = {}
+    groups: dict[tuple[str | int | None, ...], dict[str, Any]] = {}
 
-    for call in calls:
+    for call in generations:
         metadata = _metadata(call)
-        agent_name = _string_value(metadata.get("sec_review_agent"))
-        provider = _string_value(metadata.get("ls_provider"))
+        agent_name = _string_value(metadata.get("sec_review_agent")) or "unknown"
+        provider = _string_value(metadata.get("ls_provider")) or "unknown"
         model = _string_value(call.get("model")) or _string_value(
             metadata.get("ls_model_name")
         )
@@ -341,56 +354,78 @@ def aggregate_run(
         if parsed is not None:
             usage, source_total_mismatch = parsed
             usage_reported_call_count += 1
-            _add_usage(totals, reported, usage)
             if source_total_mismatch:
                 source_total_mismatch_count += 1
+        totals.add(usage)
 
-        key = (agent_name, provider, model)
-        group = groups.setdefault(
-            key,
-            {
+        case_id = _string_value(metadata.get("sec_review_case_id"))
+        delivery_id = _string_value(metadata.get("sec_review_delivery_id"))
+        phase = _string_value(metadata.get("sec_review_agent_phase"))
+        retry = (
+            _positive_index(metadata.get("sec_review_feedback_retry_index"))
+            if phase == "feedback"
+            else None
+        )
+        batch = _positive_index(metadata.get("sec_review_batch_index"))
+        chunk = _string_value(metadata.get("sec_review_chunk_id"))
+        key = (
+            case_id,
+            delivery_id,
+            phase,
+            retry,
+            batch,
+            chunk,
+            agent_name,
+            provider,
+            model,
+        )
+        group = groups.get(key)
+        if group is None:
+            group = {
+                "case_id": case_id,
+                "delivery_id": delivery_id,
+                "agent_phase": phase,
+                "feedback_retry_index": retry,
+                "batch_index": batch,
+                "chunk_id": chunk,
                 "agent_name": agent_name,
                 "provider": provider,
                 "model": model,
-                "model_call_count": 0,
                 "usage_reported_call_count": 0,
-                "token_usage": _empty_totals(),
-                "reported": _empty_totals(),
-            },
-        )
-        group["model_call_count"] += 1
-        if usage is not None:
+                "totals": TokenUsageTotals(),
+            }
+            groups[key] = group
+        group["totals"].add(usage)
+        if parsed is not None:
             group["usage_reported_call_count"] += 1
-            _add_usage(group["token_usage"], group["reported"], usage)
 
     for group in groups.values():
-        group["token_usage"] = _complete_totals(
-            group["token_usage"], group.pop("reported"), group["model_call_count"]
-        )
+        group_totals = group.pop("totals")
+        group["model_call_count"] = group_totals.call_count
+        group["token_usage"] = group_totals.token_usage
 
     if source_total_mismatch_count:
         # A source total that disagrees with its own components means the upstream
         # vocabulary changed. Report once per run instead of once per call.
         warnings.warn(
             "execution_statistics_source_total_mismatch: "
-            f"{source_total_mismatch_count} of {len(calls)} calls",
+            f"{source_total_mismatch_count} of {totals.call_count} calls",
             RuntimeWarning,
             stacklevel=2,
         )
 
-    observed_call_count = len(calls)
-    if observed_call_count == 0:
-        coverage = "unavailable"
-    elif usage_reported_call_count == observed_call_count:
-        coverage = "complete_for_observed_calls"
-    else:
-        coverage = "partial"
-
     sorted_groups = sorted(
         groups.values(),
         key=lambda item: (
-            item["agent_name"] or "",
-            item["provider"] or "",
+            item["case_id"] or "",
+            item["delivery_id"] or "",
+            _PHASE_ORDER.get(item["agent_phase"], 4),
+            item["agent_phase"] or "",
+            item["feedback_retry_index"] or 0,
+            item["batch_index"] or 0,
+            item["chunk_id"] or "",
+            item["agent_name"],
+            item["provider"],
             item["model"] or "",
         ),
     )
@@ -399,9 +434,10 @@ def aggregate_run(
         "root_trace_count": root_count,
         # This explains same-session roots that are intentionally outside review totals.
         "excluded_non_review_root_count": excluded_non_review_root_count,
-        "observed_call_count": observed_call_count,
+        "observed_call_count": totals.call_count,
         "usage_reported_call_count": usage_reported_call_count,
-        "observed_usage_coverage": coverage,
-        "token_usage": _complete_totals(totals, reported, observed_call_count),
+        "complete_token_call_count": totals.complete_token_call_count,
+        "partial_tokens": totals.partial_tokens,
+        "token_usage": totals.token_usage,
         "groups": sorted_groups,
     }
