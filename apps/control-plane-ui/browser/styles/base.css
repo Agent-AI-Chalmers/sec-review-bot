@@ -229,6 +229,12 @@ samp {
   min-height: min(52vh, 560px);
 }
 
+.usage-summary {
+  text-wrap: balance;
+  word-break: keep-all;
+  overflow-wrap: anywhere;
+}
+
 .error-fallback {
   display: grid;
   min-height: calc(100dvh - 58px);

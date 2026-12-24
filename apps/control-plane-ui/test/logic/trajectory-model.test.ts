@@ -81,12 +81,12 @@ test('trajectory normalization separates content, reasoning, usage, and tool lin
     source: 'workspace',
     truncated: false
   })
-  expect(document.totalUsage.total).toBe(15)
-  expect(document.totalUsage.input).toBe(10)
-  expect(document.totalUsage.output).toBe(5)
-  expect(document.totalUsage.cacheRead).toBe(7)
-  expect(document.totalUsage.cacheCreation).toBe(2)
-  expect(document.totalUsage.reasoning).toBe(1)
+  expect(document.totalUsage.total_tokens).toBe(15)
+  expect(document.totalUsage.input_tokens).toBe(10)
+  expect(document.totalUsage.output_tokens).toBe(5)
+  expect(document.totalUsage.cache_read_input_tokens).toBe(7)
+  expect(document.totalUsage.cache_creation_input_tokens).toBe(2)
+  expect(document.totalUsage.reasoning_tokens).toBe(1)
 })
 
 test('explicit zero cache counters remain known zero', () => {
@@ -110,10 +110,10 @@ test('explicit zero cache counters remain known zero', () => {
     }
   ])
 
-  expect(document.messages[0]?.usage?.cacheRead).toBe(0)
-  expect(document.messages[0]?.usage?.cacheCreation).toBe(0)
-  expect(document.totalUsage.cacheRead).toBe(0)
-  expect(document.totalUsage.cacheCreation).toBe(0)
+  expect(document.messages[0]?.usage?.cache_read_input_tokens).toBe(0)
+  expect(document.messages[0]?.usage?.cache_creation_input_tokens).toBe(0)
+  expect(document.totalUsage.cache_read_input_tokens).toBe(0)
+  expect(document.totalUsage.cache_creation_input_tokens).toBe(0)
 })
 
 test('message-array tool results are not guessed when the ordered run is incomplete', () => {

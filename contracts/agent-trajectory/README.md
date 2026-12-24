@@ -2,7 +2,7 @@
 
 Language: English | [中文](README.zh.md)
 
-This contract owns the JSONL trajectory exchanged by agent runtimes, Memory readers, the UI, and usage-reporting scripts.
+This contract owns the JSONL trajectory exchanged by agent runtimes, Memory readers and the UI.
 
 - [v1 specification](v1/SPEC.md) defines the boundary.
 - [Record schema](v1/schemas/record.schema.json) defines the structural shape.
@@ -16,4 +16,4 @@ Python and TypeScript run the same corpus through their own readers. Producer te
 
 There are no generated projections or contract-specific generation tools. Changes to the schema, corpus, specification, and participating readers are reviewed together.
 
-Producers normalize usage into a fixed six-field object with no additional fields; unavailable values are `null`. Consumers validate these fields before accounting. See the v1 specification for the full requirements.
+The record schema references [token-usage v1](../token-usage/v1/SPEC.md) for `message.usage_metadata`. Register the [token schema](../token-usage/v1/schemas/token-usage.schema.json) locally by its `$id` when validating records. The trajectory defines which response belongs to each call and what a missing response means.

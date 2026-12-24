@@ -4,7 +4,8 @@ import { IconSearch } from '@tabler/icons-react'
 import React from 'react'
 
 import { BREAKPOINTS, ICON_SIZE } from '../../shared/design.js'
-import { useMessages } from '../../shared/i18n.js'
+import { formatPartialTokenUsage } from '../../shared/format.js'
+import { useLanguage, useMessages } from '../../shared/i18n.js'
 import { TokenUsagePopover } from './TokenUsagePopover.js'
 import {
   buildTrajectoryDocument,
@@ -25,6 +26,7 @@ export function TrajectoryTimeline({
   minimapPlacement?: MinimapPlacement
 }): React.JSX.Element {
   const t = useMessages()
+  const { language } = useLanguage()
   const timelineId = React.useId()
   const narrowTrajectory = useMediaQuery(`(max-width: ${BREAKPOINTS.rail}px)`, false, {
     getInitialValueInEffect: false
@@ -110,7 +112,18 @@ export function TrajectoryTimeline({
                   total: String(document.messages.length)
                 })}
               </Text>
-              {Object.values(document.totalUsage).some((value) => value !== undefined) && (
+              {document.totalUsage.total_tokens === null &&
+                (document.partialTokens !== null || document.recordedCalls !== null) && (
+                  <Text size="xs" c="var(--muted)" className="usage-summary">
+                    {formatPartialTokenUsage(
+                      document.partialTokens,
+                      document.recordedCalls,
+                      language,
+                      t
+                    )}
+                  </Text>
+                )}
+              {Object.values(document.totalUsage).some((value) => value !== null) && (
                 <TokenUsagePopover usage={document.totalUsage} />
               )}
             </Group>

@@ -49,6 +49,8 @@ pnpm dev:mock
 
 查看器完全在浏览器内运行，接受从文件上传或粘贴的项目事件 JSONL。每个非空行必须包含带递增序号的完整事件，消息事件必须有消息 ID；不支持消息数组或包装对象。输入不会上传到 BFF。
 
+查看器按 [token-usage v1](../../contracts/token-usage/v1/SPEC.zh.md#汇总) 汇总整个文件的用量，筛选消息不影响统计。总量未知时，查看器会显示已知下限，以及记录的调用中有多少次报齐了输入和输出。文件里只有消息时，查看器汇总助手消息的用量。仅凭消息无法确定调用次数，因此省略次数。
+
 <!-- doc-default: control-plane-ui.viewer-navigation; source=apps/control-plane-ui/browser/app/App.tsx -->
 
 在同一标签页内切换页面时，Viewer 的内容和阅读状态保留在内存中，返回后可继续查看。“清空查看器”会丢弃当前内容；刷新或关闭标签页后也会清空，轨迹内容不会写入浏览器存储。

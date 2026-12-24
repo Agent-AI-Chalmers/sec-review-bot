@@ -142,7 +142,8 @@ def validate_trajectory_event(event: Any) -> dict[str, Any]:
             raise ValueError("Trajectory message requires an ID")
         if not isinstance(message.get("content"), (str, list)):
             raise ValueError("Trajectory content must be text or content blocks")
-        validate_token_usage(message.get("usage_metadata"))
+        if (usage := message.get("usage_metadata")) is not None:
+            validate_token_usage(usage)
     if kind in {"message", "model_calls_start"}:
         pass
     elif kind == "model_calls_end":

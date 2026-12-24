@@ -1,10 +1,12 @@
 """Normalize at the producer boundary rather than guessing in trajectory readers."""
 
 import pytest
+from jsonschema import Draft202012Validator
 from langchain_core.messages import AIMessage
 
 from sec_review_agents.runtime.token_usage import (
     MAX_TOKEN_COUNT,
+    TokenUsageTotals,
     message_token_usage,
     normalize_langchain_usage,
     normalize_provider_usage,
@@ -14,7 +16,48 @@ from sec_review_agents.runtime.trajectories import (
     TrajectoryWriter,
     read_trajectory_events,
     read_trajectory_messages,
+    validate_trajectory_event,
 )
+from tests.contract_fixtures import (
+    token_usage_fixture,
+    token_usage_schema,
+    trajectory_record_validator,
+)
+
+
+@pytest.mark.parametrize(
+    "case", token_usage_fixture("manifest.json")["cases"], ids=lambda case: case["name"]
+)
+def test_token_usage_contract(case):
+    """Only the trajectory wrapper permits an absent usage object."""
+    usage = case["usage"]
+    expected = case["expect"]
+    schema = token_usage_schema()
+    Draft202012Validator.check_schema(schema)
+    assert Draft202012Validator(schema).is_valid(usage) == (expected != "reject_shape")
+    if expected == "accept":
+        validate_token_usage(usage)
+    else:
+        with pytest.raises(ValueError):
+            validate_token_usage(usage)
+    event = {
+        "seq": 1,
+        "event": "message",
+        "message": {
+            "id": "m",
+            "role": "assistant",
+            "content": "",
+            "usage_metadata": usage,
+        },
+    }
+    assert trajectory_record_validator().is_valid(event) == (
+        usage is None or expected != "reject_shape"
+    )
+    if usage is None or expected == "accept":
+        validate_trajectory_event(event)
+    else:
+        with pytest.raises(ValueError):
+            validate_trajectory_event(event)
 
 
 def test_langchain_usage_is_inclusive_and_preserves_unknown_subsets():
@@ -119,6 +162,16 @@ def test_raw_openai_usage_keeps_cache_writes_and_reasoning(input_key, output_key
         "cache_creation_input_tokens": 2,
         "reasoning_tokens": 0,
     }
+
+
+@pytest.mark.parametrize("key", ["completion_tokens_details", "output_tokens_details"])
+def test_partial_openai_usage_preserves_reasoning_without_input_details(key):
+    usage = message_token_usage(
+        {"response_metadata": {"usage": {key: {"reasoning_tokens": 2}}}}
+    )
+    assert usage is not None
+    assert usage["reasoning_tokens"] == 2
+    assert usage["output_tokens"] is None and usage["total_tokens"] is None
 
 
 @pytest.mark.parametrize("tier", ["", "flex_", "priority_"])
@@ -367,3 +420,18 @@ def test_invalid_provider_subsets_do_not_interrupt_model_call_recording(
         "cache_creation_input_tokens": creation,
         "reasoning_tokens": reasoning,
     }
+
+
+@pytest.mark.parametrize(
+    "case", token_usage_fixture("aggregation.json"), ids=lambda case: case["name"]
+)
+def test_token_usage_aggregation(case):
+    totals = TokenUsageTotals()
+    for usage in case["calls"]:
+        if usage is not None:
+            validate_token_usage(usage)
+        totals.add(usage)
+    assert totals.call_count == len(case["calls"])
+    assert totals.complete_token_call_count == case["complete_token_call_count"]
+    assert totals.partial_tokens == case["partial_tokens"]
+    assert totals.token_usage == case["token_usage"]

@@ -1,5 +1,5 @@
 import { ApiError } from './api-client.js'
-import type { Translator } from './i18n.js'
+import type { Language, Translator } from './i18n.js'
 
 export function workflowLabel(workflow: string, t: Translator): string {
   if (workflow === 'issue-review') {
@@ -48,4 +48,36 @@ export function failureReason(error: unknown, t: Translator): string | undefined
     return t('errorMemoryUnreachable')
   }
   return error.status >= 500 ? t('errorStatus', { status: String(error.status) }) : undefined
+}
+
+export function formatCount(value: number | null, language: Language): string {
+  return value?.toLocaleString(language) ?? '—'
+}
+
+export function formatMetric(
+  label: string,
+  value: number | string | null,
+  language: Language
+): string {
+  const formatted = typeof value === 'string' ? value : formatCount(value, language)
+  return language === 'zh' ? `${label}：${formatted}` : `${label}: ${formatted}`
+}
+
+export function formatPartialTokenUsage(
+  partialTokens: number | null,
+  calls: { count: number; complete: number } | null,
+  language: Language,
+  t: Translator
+): string {
+  // Rounding up a lower bound could overstate the measured usage.
+  const bound =
+    partialTokens === null
+      ? t('tokenUsageUnknown')
+      : t('tokenUsageAtLeast', { count: formatCount(partialTokens, language) })
+  const tokens = formatMetric(t('statisticsTokens'), bound, language)
+  if (!calls) {
+    return tokens
+  }
+  const reported = `${formatCount(calls.complete, language)}/${formatCount(calls.count, language)}`
+  return `${tokens} · ${formatMetric(t('tokenUsageCompleteCalls'), reported, language)}`
 }

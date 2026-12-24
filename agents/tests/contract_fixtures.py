@@ -11,6 +11,7 @@ from sec_review_agents.contract_versions import (
     EXECUTION_API_VERSION,
     EXECUTION_WORKFLOW_VERSION,
     MEMORY_CATALOG_API_VERSION,
+    TOKEN_USAGE_VERSION,
 )
 from tests.project_paths import CONTRACTS_ROOT
 
@@ -105,7 +106,35 @@ def format_schema_errors(errors: Iterable) -> str:
     )
 
 
+_TOKEN_USAGE_ROOT = CONTRACTS_ROOT / "token-usage" / TOKEN_USAGE_VERSION
+
+
+def token_usage_fixture(name: str) -> Any:
+    return json.loads(
+        (_TOKEN_USAGE_ROOT / "fixtures" / name).read_text(encoding="utf-8")
+    )
+
+
+def token_usage_schema() -> dict[str, Any]:
+    name = token_usage_fixture("manifest.json")["schema"]
+    return json.loads(
+        (_TOKEN_USAGE_ROOT / "schemas" / name).read_text(encoding="utf-8")
+    )
+
+
 AGENT_TRAJECTORY_ROOT = CONTRACTS_ROOT / "agent-trajectory" / AGENT_TRAJECTORY_VERSION
+
+
+def trajectory_record_validator() -> Draft202012Validator:
+    schema = json.loads(
+        (AGENT_TRAJECTORY_ROOT / "schemas/record.schema.json").read_text(
+            encoding="utf-8"
+        )
+    )
+    Draft202012Validator.check_schema(schema)
+    usage = token_usage_schema()
+    registry = Registry().with_resource(usage["$id"], Resource.from_contents(usage))
+    return Draft202012Validator(schema, registry=registry)
 
 
 def trajectory_corpus_file(name: str) -> Path:

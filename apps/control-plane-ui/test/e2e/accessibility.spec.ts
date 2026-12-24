@@ -1,6 +1,7 @@
 import AxeBuilder from '@axe-core/playwright'
 import type { Page } from '@playwright/test'
 
+import { trajectoryCorpus } from '../support/contract-fixtures.js'
 import { expect, openAuthenticatedRuns, test } from './fixtures.js'
 
 type AxeViolation = Readonly<{
@@ -83,6 +84,18 @@ test('memory loading state has no detectable WCAG A/AA violations', async ({ pag
 test('trajectory viewer has no detectable WCAG A/AA violations', async ({ page }) => {
   await page.goto('/viewer', { waitUntil: 'domcontentloaded' })
   await page.locator('main').waitFor()
+  await expectNoAccessibilityViolations(page)
+  await page.getByLabel('Paste trajectory JSONL').fill(trajectoryCorpus('usage-partial.jsonl'))
+  await page.getByRole('button', { name: 'Render', exact: true }).click()
+  await expect(page.getByText('Tokens: at least 0')).toBeVisible()
+  await expectNoAccessibilityViolations(page)
+  await page.getByRole('button', { name: 'Edit input' }).click()
+  await page.getByLabel('Paste trajectory JSONL').fill(trajectoryCorpus('usage-normalized.jsonl'))
+  await page.getByRole('button', { name: 'Render', exact: true }).click()
+  await page.getByRole('button', { name: /Tokens: 15.*Usage details/ }).click()
+  // Measure the final foreground and background after the popover has faded in.
+  await expect(page.getByRole('dialog')).toHaveCSS('opacity', '1')
+  await expect(page.getByText('Cache read', { exact: true })).toBeVisible()
   await expectNoAccessibilityViolations(page)
 })
 

@@ -47,6 +47,8 @@ The fixture server also exposes stable full-page error states for visual inspect
 
 The Viewer page runs entirely in the browser and accepts the project's event-based JSONL trajectory contract from a file or pasted content. Each nonempty line must contain a complete event with an increasing sequence number; message events require message IDs. Message arrays and wrapper objects are not supported. Input is not uploaded to the BFF.
 
+The Viewer uses [token-usage v1](../../contracts/token-usage/v1/SPEC.md#aggregation) for the whole file, even when you filter messages. When a total is missing, it shows the known lower bound and how many recorded calls reported both input and output. For files with messages alone, the Viewer sums assistant usage and omits the call count because messages do not establish invocation boundaries.
+
 <!-- doc-default: control-plane-ui.viewer-navigation; source=apps/control-plane-ui/browser/app/App.tsx -->
 
 Viewer content and reading state stay in memory while navigating within the same tab. Returning restores the investigation; **Clear viewer** discards it. Reloading or closing the tab clears it, and no trajectory content is written to browser storage.

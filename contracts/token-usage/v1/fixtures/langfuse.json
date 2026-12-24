@@ -1,0 +1,726 @@
+[
+  {
+    "name": "No calls",
+    "calls": [],
+    "usage_reported_call_count": 0,
+    "token_usage": {
+      "input_tokens": null,
+      "output_tokens": null,
+      "total_tokens": null,
+      "cache_read_input_tokens": null,
+      "cache_creation_input_tokens": null,
+      "reasoning_tokens": null
+    },
+    "complete_token_call_count": 0,
+    "partial_tokens": null
+  },
+  {
+    "name": "Two calls without usage",
+    "calls": [
+      {},
+      {}
+    ],
+    "usage_reported_call_count": 0,
+    "token_usage": {
+      "input_tokens": null,
+      "output_tokens": null,
+      "total_tokens": null,
+      "cache_read_input_tokens": null,
+      "cache_creation_input_tokens": null,
+      "reasoning_tokens": null
+    },
+    "complete_token_call_count": 0,
+    "partial_tokens": null
+  },
+  {
+    "name": "Source total alone",
+    "calls": [
+      {
+        "total": 5
+      }
+    ],
+    "usage_reported_call_count": 1,
+    "token_usage": {
+      "input_tokens": null,
+      "output_tokens": null,
+      "total_tokens": null,
+      "cache_read_input_tokens": null,
+      "cache_creation_input_tokens": null,
+      "reasoning_tokens": null
+    },
+    "complete_token_call_count": 0,
+    "partial_tokens": null
+  },
+  {
+    "name": "Only input on second call",
+    "calls": [
+      {
+        "input": 3,
+        "output": 2
+      },
+      {
+        "input": 6
+      }
+    ],
+    "usage_reported_call_count": 2,
+    "token_usage": {
+      "input_tokens": 9,
+      "output_tokens": null,
+      "total_tokens": null,
+      "cache_read_input_tokens": null,
+      "cache_creation_input_tokens": null,
+      "reasoning_tokens": null
+    },
+    "complete_token_call_count": 1,
+    "partial_tokens": 11
+  },
+  {
+    "name": "One missing call",
+    "calls": [
+      {
+        "input": 3,
+        "output": 2
+      },
+      {}
+    ],
+    "usage_reported_call_count": 1,
+    "token_usage": {
+      "input_tokens": null,
+      "output_tokens": null,
+      "total_tokens": null,
+      "cache_read_input_tokens": null,
+      "cache_creation_input_tokens": null,
+      "reasoning_tokens": null
+    },
+    "complete_token_call_count": 1,
+    "partial_tokens": 5
+  },
+  {
+    "name": "Explicit zeros",
+    "calls": [
+      {
+        "input": 0,
+        "output": 0,
+        "reasoning": 0
+      }
+    ],
+    "usage_reported_call_count": 1,
+    "token_usage": {
+      "input_tokens": 0,
+      "output_tokens": 0,
+      "total_tokens": 0,
+      "cache_read_input_tokens": null,
+      "cache_creation_input_tokens": null,
+      "reasoning_tokens": 0
+    },
+    "complete_token_call_count": 1,
+    "partial_tokens": null
+  },
+  {
+    "name": "Unknown subset on second call",
+    "calls": [
+      {
+        "input": 1,
+        "output": 2,
+        "input_cache_read": 2
+      },
+      {
+        "input": 3,
+        "output": 1
+      }
+    ],
+    "usage_reported_call_count": 2,
+    "token_usage": {
+      "input_tokens": 6,
+      "output_tokens": 3,
+      "total_tokens": 9,
+      "cache_read_input_tokens": null,
+      "cache_creation_input_tokens": null,
+      "reasoning_tokens": null
+    },
+    "complete_token_call_count": 2,
+    "partial_tokens": null
+  },
+  {
+    "name": "Invalid token types",
+    "calls": [
+      {
+        "input": true,
+        "output": "3"
+      },
+      {
+        "input": -1,
+        "output": 9007199254740992
+      }
+    ],
+    "usage_reported_call_count": 0,
+    "token_usage": {
+      "input_tokens": null,
+      "output_tokens": null,
+      "total_tokens": null,
+      "cache_read_input_tokens": null,
+      "cache_creation_input_tokens": null,
+      "reasoning_tokens": null
+    },
+    "complete_token_call_count": 0,
+    "partial_tokens": null
+  },
+  {
+    "name": "Conflicting source total",
+    "calls": [
+      {
+        "input": 1,
+        "output": 2,
+        "total": 4
+      }
+    ],
+    "usage_reported_call_count": 1,
+    "token_usage": {
+      "input_tokens": 1,
+      "output_tokens": 2,
+      "total_tokens": 3,
+      "cache_read_input_tokens": null,
+      "cache_creation_input_tokens": null,
+      "reasoning_tokens": null
+    },
+    "mismatch": true,
+    "complete_token_call_count": 1,
+    "partial_tokens": null
+  },
+  {
+    "name": "Conflicting Priority subsets",
+    "calls": [
+      {
+        "input": 4,
+        "output": 1,
+        "input_priority_cache_read": 3,
+        "input_priority_cache_creation": 2,
+        "output_priority_reasoning": 2
+      }
+    ],
+    "usage_reported_call_count": 1,
+    "token_usage": {
+      "input_tokens": 4,
+      "output_tokens": 1,
+      "total_tokens": 5,
+      "cache_read_input_tokens": 3,
+      "cache_creation_input_tokens": null,
+      "reasoning_tokens": null
+    },
+    "complete_token_call_count": 1,
+    "partial_tokens": null
+  },
+  {
+    "name": "Native TTL buckets",
+    "calls": [
+      {
+        "input": 90,
+        "output": 20,
+        "total": 120,
+        "cache_creation_input_tokens": 2,
+        "input_cache_creation_5m": 5,
+        "input_cache_creation_1h": 3
+      }
+    ],
+    "usage_reported_call_count": 1,
+    "token_usage": {
+      "input_tokens": 100,
+      "output_tokens": 20,
+      "total_tokens": 120,
+      "cache_read_input_tokens": null,
+      "cache_creation_input_tokens": 10,
+      "reasoning_tokens": null
+    },
+    "complete_token_call_count": 1,
+    "partial_tokens": null
+  },
+  {
+    "name": "LangChain TTL buckets",
+    "calls": [
+      {
+        "input": 90,
+        "output": 20,
+        "total": 120,
+        "input_cache_creation": 2,
+        "input_cache_creation_5m": 5,
+        "input_cache_creation_1h": 3
+      }
+    ],
+    "usage_reported_call_count": 1,
+    "token_usage": {
+      "input_tokens": 100,
+      "output_tokens": 20,
+      "total_tokens": 120,
+      "cache_read_input_tokens": null,
+      "cache_creation_input_tokens": 10,
+      "reasoning_tokens": null
+    },
+    "complete_token_call_count": 1,
+    "partial_tokens": null
+  },
+  {
+    "name": "OpenAI TTL buckets",
+    "calls": [
+      {
+        "input": 90,
+        "output": 20,
+        "total": 120,
+        "input_cache_write_tokens": 2,
+        "input_cache_write_30m_tokens": 5,
+        "input_cache_write_12h_tokens": 3
+      }
+    ],
+    "usage_reported_call_count": 1,
+    "token_usage": {
+      "input_tokens": 100,
+      "output_tokens": 20,
+      "total_tokens": 120,
+      "cache_read_input_tokens": null,
+      "cache_creation_input_tokens": 10,
+      "reasoning_tokens": null
+    },
+    "complete_token_call_count": 1,
+    "partial_tokens": null
+  },
+  {
+    "name": "Ephemeral subsets already included",
+    "calls": [
+      {
+        "input": 90,
+        "output": 20,
+        "total": 120,
+        "cache_creation_input_tokens": 10,
+        "cache_creation_ephemeral_5m_input_tokens": 7,
+        "cache_creation_ephemeral_1h_input_tokens": 3
+      }
+    ],
+    "usage_reported_call_count": 1,
+    "token_usage": {
+      "input_tokens": 100,
+      "output_tokens": 20,
+      "total_tokens": 120,
+      "cache_read_input_tokens": null,
+      "cache_creation_input_tokens": 10,
+      "reasoning_tokens": null
+    },
+    "complete_token_call_count": 1,
+    "partial_tokens": null
+  },
+  {
+    "name": "Native",
+    "calls": [
+      {
+        "input": 6,
+        "output": 3,
+        "total": 15,
+        "cache_read_input_tokens": 3,
+        "cache_creation_input_tokens": 1,
+        "reasoning": 2
+      }
+    ],
+    "usage_reported_call_count": 1,
+    "token_usage": {
+      "input_tokens": 10,
+      "output_tokens": 5,
+      "total_tokens": 15,
+      "cache_read_input_tokens": 3,
+      "cache_creation_input_tokens": 1,
+      "reasoning_tokens": 2
+    },
+    "complete_token_call_count": 1,
+    "partial_tokens": null
+  },
+  {
+    "name": "LangChain",
+    "calls": [
+      {
+        "input": 6,
+        "output": 3,
+        "total": 15,
+        "input_cache_read": 3,
+        "input_cache_creation": 1,
+        "output_reasoning": 2
+      }
+    ],
+    "usage_reported_call_count": 1,
+    "token_usage": {
+      "input_tokens": 10,
+      "output_tokens": 5,
+      "total_tokens": 15,
+      "cache_read_input_tokens": 3,
+      "cache_creation_input_tokens": 1,
+      "reasoning_tokens": 2
+    },
+    "complete_token_call_count": 1,
+    "partial_tokens": null
+  },
+  {
+    "name": "Repeated aliases",
+    "calls": [
+      {
+        "input": 6,
+        "output": 3,
+        "total": 15,
+        "cache_read_input_tokens": 3,
+        "input_cache_read": 3,
+        "cache_creation_input_tokens": 1,
+        "input_cache_creation": 1,
+        "input_ephemeral_5m_input_tokens": 1,
+        "reasoning": 2,
+        "output_reasoning": 2
+      }
+    ],
+    "usage_reported_call_count": 1,
+    "token_usage": {
+      "input_tokens": 10,
+      "output_tokens": 5,
+      "total_tokens": 15,
+      "cache_read_input_tokens": 3,
+      "cache_creation_input_tokens": 1,
+      "reasoning_tokens": 2
+    },
+    "complete_token_call_count": 1,
+    "partial_tokens": null
+  },
+  {
+    "name": "Overlapping TTL aliases",
+    "calls": [
+      {
+        "input": 6,
+        "output": 3,
+        "total": 15,
+        "input_cache_read": 3,
+        "input_cache_creation": 0,
+        "input_ephemeral_1h_input_tokens": 1,
+        "input_cache_creation_1h": 1,
+        "output_reasoning": 2
+      }
+    ],
+    "usage_reported_call_count": 1,
+    "token_usage": {
+      "input_tokens": 10,
+      "output_tokens": 5,
+      "total_tokens": 15,
+      "cache_read_input_tokens": 3,
+      "cache_creation_input_tokens": 1,
+      "reasoning_tokens": 2
+    },
+    "complete_token_call_count": 1,
+    "partial_tokens": null
+  },
+  {
+    "name": "Anthropic TTLs",
+    "calls": [
+      {
+        "input": 6,
+        "output": 3,
+        "total": 15,
+        "cache_read_input_tokens": 3,
+        "input_cache_creation_5m": 0,
+        "input_cache_creation_1h": 1,
+        "reasoning": 2
+      }
+    ],
+    "usage_reported_call_count": 1,
+    "token_usage": {
+      "input_tokens": 10,
+      "output_tokens": 5,
+      "total_tokens": 15,
+      "cache_read_input_tokens": 3,
+      "cache_creation_input_tokens": 1,
+      "reasoning_tokens": 2
+    },
+    "complete_token_call_count": 1,
+    "partial_tokens": null
+  },
+  {
+    "name": "Flex",
+    "calls": [
+      {
+        "input": 0,
+        "output": 0,
+        "total": 15,
+        "input_flex": 7,
+        "input_flex_cache_read": 3,
+        "input_flex_cache_creation": 1,
+        "output_flex": 3,
+        "output_flex_reasoning": 2
+      }
+    ],
+    "usage_reported_call_count": 1,
+    "token_usage": {
+      "input_tokens": 10,
+      "output_tokens": 5,
+      "total_tokens": 15,
+      "cache_read_input_tokens": 3,
+      "cache_creation_input_tokens": 1,
+      "reasoning_tokens": 2
+    },
+    "complete_token_call_count": 1,
+    "partial_tokens": null
+  },
+  {
+    "name": "Priority",
+    "calls": [
+      {
+        "input": 10,
+        "output": 5,
+        "total": 15,
+        "input_priority": 7,
+        "input_priority_cache_read": 3,
+        "input_priority_cache_creation": 1,
+        "output_priority": 3,
+        "output_priority_reasoning": 2
+      }
+    ],
+    "usage_reported_call_count": 1,
+    "token_usage": {
+      "input_tokens": 10,
+      "output_tokens": 5,
+      "total_tokens": 15,
+      "cache_read_input_tokens": 3,
+      "cache_creation_input_tokens": 1,
+      "reasoning_tokens": 2
+    },
+    "complete_token_call_count": 1,
+    "partial_tokens": null
+  },
+  {
+    "name": "LangChain TTLs",
+    "calls": [
+      {
+        "input": 6,
+        "output": 3,
+        "total": 15,
+        "input_cache_read": 3,
+        "input_cache_creation": 0,
+        "input_ephemeral_5m_input_tokens": 1,
+        "input_ephemeral_1h_input_tokens": 0,
+        "output_reasoning": 2
+      }
+    ],
+    "usage_reported_call_count": 1,
+    "token_usage": {
+      "input_tokens": 10,
+      "output_tokens": 5,
+      "total_tokens": 15,
+      "cache_read_input_tokens": 3,
+      "cache_creation_input_tokens": 1,
+      "reasoning_tokens": 2
+    },
+    "complete_token_call_count": 1,
+    "partial_tokens": null
+  },
+  {
+    "name": "OpenAI TTLs",
+    "calls": [
+      {
+        "input": 6,
+        "output": 3,
+        "total": 15,
+        "input_cached_tokens": 3,
+        "input_cache_write_30m_tokens": 0,
+        "input_cache_write_12h_tokens": 1,
+        "output_reasoning_tokens": 2
+      }
+    ],
+    "usage_reported_call_count": 1,
+    "token_usage": {
+      "input_tokens": 10,
+      "output_tokens": 5,
+      "total_tokens": 15,
+      "cache_read_input_tokens": 3,
+      "cache_creation_input_tokens": 1,
+      "reasoning_tokens": 2
+    },
+    "complete_token_call_count": 1,
+    "partial_tokens": null
+  },
+  {
+    "name": "Integral JSON numbers and a fraction",
+    "calls": [
+      {
+        "input": 3.0,
+        "output": 1.5
+      }
+    ],
+    "usage_reported_call_count": 1,
+    "token_usage": {
+      "input_tokens": 3,
+      "output_tokens": null,
+      "total_tokens": null,
+      "cache_read_input_tokens": null,
+      "cache_creation_input_tokens": null,
+      "reasoning_tokens": null
+    },
+    "complete_token_call_count": 0,
+    "partial_tokens": 3
+  },
+  {
+    "name": "Only a subset with no ordinary buckets",
+    "calls": [
+      {
+        "input_cache_read": 4,
+        "output_reasoning": 2
+      }
+    ],
+    "usage_reported_call_count": 1,
+    "token_usage": {
+      "input_tokens": null,
+      "output_tokens": null,
+      "total_tokens": null,
+      "cache_read_input_tokens": 4,
+      "cache_creation_input_tokens": null,
+      "reasoning_tokens": 2
+    },
+    "complete_token_call_count": 0,
+    "partial_tokens": null
+  },
+  {
+    "name": "Zero output with unknown input",
+    "calls": [
+      {
+        "output": 0
+      }
+    ],
+    "usage_reported_call_count": 1,
+    "token_usage": {
+      "input_tokens": null,
+      "output_tokens": 0,
+      "total_tokens": null,
+      "cache_read_input_tokens": null,
+      "cache_creation_input_tokens": null,
+      "reasoning_tokens": null
+    },
+    "complete_token_call_count": 0,
+    "partial_tokens": 0
+  },
+  {
+    "name": "Disjoint one-sided calls",
+    "calls": [
+      {
+        "input": 4
+      },
+      {
+        "output": 3
+      }
+    ],
+    "usage_reported_call_count": 2,
+    "token_usage": {
+      "input_tokens": null,
+      "output_tokens": null,
+      "total_tokens": null,
+      "cache_read_input_tokens": null,
+      "cache_creation_input_tokens": null,
+      "reasoning_tokens": null
+    },
+    "complete_token_call_count": 0,
+    "partial_tokens": 7
+  },
+  {
+    "name": "Native zero takes precedence over aliases",
+    "calls": [
+      {
+        "input": 2,
+        "output": 1,
+        "cache_read_input_tokens": 0,
+        "input_cache_read": 3,
+        "reasoning": 0,
+        "output_reasoning": 4
+      }
+    ],
+    "usage_reported_call_count": 1,
+    "token_usage": {
+      "input_tokens": 2,
+      "output_tokens": 1,
+      "total_tokens": 3,
+      "cache_read_input_tokens": 0,
+      "cache_creation_input_tokens": null,
+      "reasoning_tokens": 0
+    },
+    "complete_token_call_count": 1,
+    "partial_tokens": null
+  },
+  {
+    "name": "Only Flex buckets with no ordinary counts",
+    "calls": [
+      {
+        "input_flex": 7,
+        "output_flex": 3
+      }
+    ],
+    "usage_reported_call_count": 1,
+    "token_usage": {
+      "input_tokens": null,
+      "output_tokens": null,
+      "total_tokens": null,
+      "cache_read_input_tokens": null,
+      "cache_creation_input_tokens": null,
+      "reasoning_tokens": null
+    },
+    "complete_token_call_count": 0,
+    "partial_tokens": null
+  },
+  {
+    "name": "Only Priority buckets with no ordinary counts",
+    "calls": [
+      {
+        "input_priority": 7,
+        "output_priority": 3
+      }
+    ],
+    "usage_reported_call_count": 1,
+    "token_usage": {
+      "input_tokens": null,
+      "output_tokens": null,
+      "total_tokens": null,
+      "cache_read_input_tokens": null,
+      "cache_creation_input_tokens": null,
+      "reasoning_tokens": null
+    },
+    "complete_token_call_count": 0,
+    "partial_tokens": null
+  },
+  {
+    "name": "A single call exceeds the representable total",
+    "calls": [
+      {
+        "input": 9007199254740991,
+        "output": 1
+      }
+    ],
+    "usage_reported_call_count": 1,
+    "token_usage": {
+      "input_tokens": null,
+      "output_tokens": null,
+      "total_tokens": null,
+      "cache_read_input_tokens": null,
+      "cache_creation_input_tokens": null,
+      "reasoning_tokens": null
+    },
+    "complete_token_call_count": 0,
+    "partial_tokens": null
+  },
+  {
+    "name": "An overflowing cache write cannot become a missing optional bucket",
+    "calls": [
+      {
+        "input": 6,
+        "output": 2,
+        "input_cache_creation_5m": 9007199254740991,
+        "input_cache_creation_1h": 1
+      }
+    ],
+    "usage_reported_call_count": 1,
+    "token_usage": {
+      "input_tokens": null,
+      "output_tokens": 2,
+      "total_tokens": null,
+      "cache_read_input_tokens": null,
+      "cache_creation_input_tokens": null,
+      "reasoning_tokens": null
+    },
+    "complete_token_call_count": 0,
+    "partial_tokens": 2
+  }
+]

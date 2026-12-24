@@ -1,0 +1,398 @@
+[
+  {
+    "name": "No calls",
+    "calls": [],
+    "complete_token_call_count": 0,
+    "partial_tokens": null,
+    "token_usage": {
+      "input_tokens": null,
+      "output_tokens": null,
+      "total_tokens": null,
+      "cache_read_input_tokens": null,
+      "cache_creation_input_tokens": null,
+      "reasoning_tokens": null
+    }
+  },
+  {
+    "name": "All measurements unknown",
+    "calls": [
+      null,
+      {
+        "input_tokens": null,
+        "output_tokens": null,
+        "total_tokens": null,
+        "cache_read_input_tokens": null,
+        "cache_creation_input_tokens": null,
+        "reasoning_tokens": null
+      }
+    ],
+    "complete_token_call_count": 0,
+    "partial_tokens": null,
+    "token_usage": {
+      "input_tokens": null,
+      "output_tokens": null,
+      "total_tokens": null,
+      "cache_read_input_tokens": null,
+      "cache_creation_input_tokens": null,
+      "reasoning_tokens": null
+    }
+  },
+  {
+    "name": "Reported zero",
+    "calls": [
+      {
+        "input_tokens": 0,
+        "output_tokens": 0,
+        "total_tokens": 0,
+        "cache_read_input_tokens": 0,
+        "cache_creation_input_tokens": 0,
+        "reasoning_tokens": 0
+      }
+    ],
+    "complete_token_call_count": 1,
+    "partial_tokens": null,
+    "token_usage": {
+      "input_tokens": 0,
+      "output_tokens": 0,
+      "total_tokens": 0,
+      "cache_read_input_tokens": 0,
+      "cache_creation_input_tokens": 0,
+      "reasoning_tokens": 0
+    }
+  },
+  {
+    "name": "Zero is a known lower bound",
+    "calls": [
+      null,
+      {
+        "input_tokens": null,
+        "output_tokens": 0,
+        "total_tokens": null,
+        "cache_read_input_tokens": null,
+        "cache_creation_input_tokens": null,
+        "reasoning_tokens": null
+      }
+    ],
+    "complete_token_call_count": 0,
+    "partial_tokens": 0,
+    "token_usage": {
+      "input_tokens": null,
+      "output_tokens": null,
+      "total_tokens": null,
+      "cache_read_input_tokens": null,
+      "cache_creation_input_tokens": null,
+      "reasoning_tokens": null
+    }
+  },
+  {
+    "name": "Missing call",
+    "calls": [
+      {
+        "input_tokens": 3,
+        "output_tokens": 2,
+        "total_tokens": 5,
+        "cache_read_input_tokens": null,
+        "cache_creation_input_tokens": null,
+        "reasoning_tokens": null
+      },
+      null
+    ],
+    "complete_token_call_count": 1,
+    "partial_tokens": 5,
+    "token_usage": {
+      "input_tokens": null,
+      "output_tokens": null,
+      "total_tokens": null,
+      "cache_read_input_tokens": null,
+      "cache_creation_input_tokens": null,
+      "reasoning_tokens": null
+    }
+  },
+  {
+    "name": "Independent fields and one unknown output",
+    "calls": [
+      {
+        "input_tokens": 100,
+        "output_tokens": 20,
+        "total_tokens": 120,
+        "cache_read_input_tokens": 30,
+        "cache_creation_input_tokens": null,
+        "reasoning_tokens": 5
+      },
+      {
+        "input_tokens": 200,
+        "output_tokens": 40,
+        "total_tokens": 240,
+        "cache_read_input_tokens": 50,
+        "cache_creation_input_tokens": null,
+        "reasoning_tokens": 10
+      },
+      {
+        "input_tokens": 300,
+        "output_tokens": null,
+        "total_tokens": null,
+        "cache_read_input_tokens": 60,
+        "cache_creation_input_tokens": null,
+        "reasoning_tokens": null
+      }
+    ],
+    "complete_token_call_count": 2,
+    "partial_tokens": 660,
+    "token_usage": {
+      "input_tokens": 600,
+      "output_tokens": null,
+      "total_tokens": null,
+      "cache_read_input_tokens": 140,
+      "cache_creation_input_tokens": null,
+      "reasoning_tokens": null
+    }
+  },
+  {
+    "name": "Complementary partial calls",
+    "calls": [
+      {
+        "input_tokens": 7,
+        "output_tokens": null,
+        "total_tokens": null,
+        "cache_read_input_tokens": null,
+        "cache_creation_input_tokens": null,
+        "reasoning_tokens": null
+      },
+      {
+        "input_tokens": null,
+        "output_tokens": 6,
+        "total_tokens": null,
+        "cache_read_input_tokens": null,
+        "cache_creation_input_tokens": null,
+        "reasoning_tokens": null
+      }
+    ],
+    "complete_token_call_count": 0,
+    "partial_tokens": 13,
+    "token_usage": {
+      "input_tokens": null,
+      "output_tokens": null,
+      "total_tokens": null,
+      "cache_read_input_tokens": null,
+      "cache_creation_input_tokens": null,
+      "reasoning_tokens": null
+    }
+  },
+  {
+    "name": "Only subsets",
+    "calls": [
+      {
+        "input_tokens": null,
+        "output_tokens": null,
+        "total_tokens": null,
+        "cache_read_input_tokens": 2,
+        "cache_creation_input_tokens": null,
+        "reasoning_tokens": 3
+      },
+      {
+        "input_tokens": null,
+        "output_tokens": null,
+        "total_tokens": null,
+        "cache_read_input_tokens": 1,
+        "cache_creation_input_tokens": null,
+        "reasoning_tokens": 0
+      }
+    ],
+    "complete_token_call_count": 0,
+    "partial_tokens": null,
+    "token_usage": {
+      "input_tokens": null,
+      "output_tokens": null,
+      "total_tokens": null,
+      "cache_read_input_tokens": 3,
+      "cache_creation_input_tokens": null,
+      "reasoning_tokens": 3
+    }
+  },
+  {
+    "name": "Known totals with a missing cache read",
+    "calls": [
+      {
+        "input_tokens": 10,
+        "output_tokens": 5,
+        "total_tokens": 15,
+        "cache_read_input_tokens": 3,
+        "cache_creation_input_tokens": 1,
+        "reasoning_tokens": 2
+      },
+      {
+        "input_tokens": 4,
+        "output_tokens": 2,
+        "total_tokens": 6,
+        "cache_read_input_tokens": null,
+        "cache_creation_input_tokens": 1,
+        "reasoning_tokens": 0
+      }
+    ],
+    "complete_token_call_count": 2,
+    "partial_tokens": null,
+    "token_usage": {
+      "input_tokens": 14,
+      "output_tokens": 7,
+      "total_tokens": 21,
+      "cache_read_input_tokens": null,
+      "cache_creation_input_tokens": 2,
+      "reasoning_tokens": 2
+    }
+  },
+  {
+    "name": "Disjoint cache and reasoning subsets stay inside totals",
+    "calls": [
+      {
+        "input_tokens": 10,
+        "output_tokens": 5,
+        "total_tokens": 15,
+        "cache_read_input_tokens": 3,
+        "cache_creation_input_tokens": 1,
+        "reasoning_tokens": 2
+      },
+      {
+        "input_tokens": 4,
+        "output_tokens": 2,
+        "total_tokens": 6,
+        "cache_read_input_tokens": 2,
+        "cache_creation_input_tokens": 1,
+        "reasoning_tokens": 1
+      }
+    ],
+    "complete_token_call_count": 2,
+    "partial_tokens": null,
+    "token_usage": {
+      "input_tokens": 14,
+      "output_tokens": 7,
+      "total_tokens": 21,
+      "cache_read_input_tokens": 5,
+      "cache_creation_input_tokens": 2,
+      "reasoning_tokens": 3
+    }
+  },
+  {
+    "name": "Exact safe limit",
+    "calls": [
+      {
+        "input_tokens": 9007199254740990,
+        "output_tokens": 0,
+        "total_tokens": 9007199254740990,
+        "cache_read_input_tokens": null,
+        "cache_creation_input_tokens": null,
+        "reasoning_tokens": null
+      },
+      {
+        "input_tokens": 0,
+        "output_tokens": 1,
+        "total_tokens": 1,
+        "cache_read_input_tokens": null,
+        "cache_creation_input_tokens": null,
+        "reasoning_tokens": null
+      }
+    ],
+    "complete_token_call_count": 2,
+    "partial_tokens": null,
+    "token_usage": {
+      "input_tokens": 9007199254740990,
+      "output_tokens": 1,
+      "total_tokens": 9007199254740991,
+      "cache_read_input_tokens": null,
+      "cache_creation_input_tokens": null,
+      "reasoning_tokens": null
+    }
+  },
+  {
+    "name": "Unsafe total with safe components",
+    "calls": [
+      {
+        "input_tokens": 9007199254740991,
+        "output_tokens": 0,
+        "total_tokens": 9007199254740991,
+        "cache_read_input_tokens": null,
+        "cache_creation_input_tokens": null,
+        "reasoning_tokens": null
+      },
+      {
+        "input_tokens": 0,
+        "output_tokens": 1,
+        "total_tokens": 1,
+        "cache_read_input_tokens": null,
+        "cache_creation_input_tokens": null,
+        "reasoning_tokens": null
+      }
+    ],
+    "complete_token_call_count": 2,
+    "partial_tokens": null,
+    "token_usage": {
+      "input_tokens": 9007199254740991,
+      "output_tokens": 1,
+      "total_tokens": null,
+      "cache_read_input_tokens": null,
+      "cache_creation_input_tokens": null,
+      "reasoning_tokens": null
+    }
+  },
+  {
+    "name": "Overflow affects only the fields that exceed the limit",
+    "calls": [
+      {
+        "input_tokens": 9007199254740991,
+        "output_tokens": 0,
+        "total_tokens": 9007199254740991,
+        "cache_read_input_tokens": 9007199254740991,
+        "cache_creation_input_tokens": 0,
+        "reasoning_tokens": 0
+      },
+      {
+        "input_tokens": 1,
+        "output_tokens": 2,
+        "total_tokens": 3,
+        "cache_read_input_tokens": 1,
+        "cache_creation_input_tokens": 0,
+        "reasoning_tokens": 1
+      }
+    ],
+    "complete_token_call_count": 2,
+    "partial_tokens": null,
+    "token_usage": {
+      "input_tokens": null,
+      "output_tokens": 2,
+      "total_tokens": null,
+      "cache_read_input_tokens": null,
+      "cache_creation_input_tokens": 0,
+      "reasoning_tokens": 1
+    }
+  },
+  {
+    "name": "Unsafe lower bound",
+    "calls": [
+      {
+        "input_tokens": 9007199254740991,
+        "output_tokens": null,
+        "total_tokens": null,
+        "cache_read_input_tokens": null,
+        "cache_creation_input_tokens": null,
+        "reasoning_tokens": null
+      },
+      {
+        "input_tokens": null,
+        "output_tokens": 1,
+        "total_tokens": null,
+        "cache_read_input_tokens": null,
+        "cache_creation_input_tokens": null,
+        "reasoning_tokens": null
+      }
+    ],
+    "complete_token_call_count": 0,
+    "partial_tokens": null,
+    "token_usage": {
+      "input_tokens": null,
+      "output_tokens": null,
+      "total_tokens": null,
+      "cache_read_input_tokens": null,
+      "cache_creation_input_tokens": null,
+      "reasoning_tokens": null
+    }
+  }
+]
