@@ -51,7 +51,7 @@ export function canResumeRun(run: Run): boolean {
   return false
 }
 
-export function isRunTerminal(run: Run): boolean {
+export function hasRunOutcome(run: Run): boolean {
   // `uncertain` is not terminal: a recovery will resolve it to queued or failed.
   if (run.execution.status === 'failed' || run.execution.status === 'skipped') {
     return true
