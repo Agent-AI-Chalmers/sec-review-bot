@@ -52,6 +52,31 @@ def markdown_links(markdown: str) -> list[str]:
     return links
 
 
+def _checkout_problem(root: Path, target: Path, tracked: set[Path]) -> str | None:
+    # The caller checks existence first, ruling out broken links and cycles.
+    # Walk in filesystem order so ".." cannot hide a local-only directory.
+    current = root
+    pending = list(reversed(target.relative_to(root).parts))
+    while pending:
+        part = pending.pop()
+        if part == "..":
+            if current == root:
+                return "escapes repository"
+            current = current.parent
+            continue
+        entry = current / part
+        if entry not in tracked:
+            return "not tracked by Git"
+        if entry.is_symlink():
+            destination = entry.readlink()
+            if destination.is_absolute():
+                return "absolute symlink target"
+            pending.extend(reversed(destination.parts))
+        else:
+            current = entry
+    return None
+
+
 def missing_links(root: Path) -> list[str]:
     failures: list[str] = []
     files = tracked_files(root)
@@ -62,9 +87,14 @@ def missing_links(root: Path) -> list[str]:
         if markdown_file.suffix != ".md" or not markdown_file.is_file():
             continue
         markdown = markdown_file.read_text(encoding="utf-8")
+        source = markdown_file.relative_to(root)
         for link in markdown_links(markdown):
-            parsed = urlsplit(link)
-            message = f"{markdown_file.relative_to(root)} -> {MARKDOWN.normalizeLinkText(link)}"
+            try:
+                parsed = urlsplit(link)
+            except ValueError:
+                failures.append(f"{source} -> {link} invalid URL")
+                continue
+            message = f"{source} -> {MARKDOWN.normalizeLinkText(link)}"
             if parsed.scheme:
                 if parsed.scheme == "file":
                     failures.append(f"{message} local file URL")
@@ -78,6 +108,9 @@ def missing_links(root: Path) -> list[str]:
             if parsed.netloc or not parsed.path:
                 continue
             decoded = unquote(parsed.path)
+            if "\0" in decoded:
+                failures.append(f"{source} -> {link} invalid local path")
+                continue
             path = Path(decoded)
             if path.is_absolute():
                 failures.append(f"{message} absolute filesystem path")
@@ -89,11 +122,8 @@ def missing_links(root: Path) -> list[str]:
             # Check the original spelling before Path drops trailing slashes or folds "..".
             elif not os.path.exists(os.path.join(markdown_file.parent, decoded)):
                 failures.append(message)
-            # Both the link itself and its resolved destination must survive checkout.
-            elif (
-                Path(os.path.abspath(target)) not in tracked or resolved not in tracked
-            ):
-                failures.append(f"{message} not tracked by Git")
+            elif problem := _checkout_problem(root, target, tracked):
+                failures.append(f"{message} {problem}")
     return failures
 
 

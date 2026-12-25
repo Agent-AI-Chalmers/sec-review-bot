@@ -6,7 +6,8 @@ import pytest
 from scripts.checks.markdown_links import markdown_links, missing_links
 from scripts.checks.markdown_utils import iter_markdown_files
 from scripts.checks.markdown_wrapping import Finding, wrapping_findings
-from scripts.checks.translated_doc_consistency import translated_doc_paths
+from scripts.checks.translated_doc_consistency import main as check_translations
+from scripts.checks.translated_doc_consistency import translated_doc_pairs
 
 
 @pytest.fixture
@@ -25,7 +26,10 @@ def test_markdown_scans_preserve_git_paths_without_unquoting_by_hand(repo):
     subprocess.run(["git", "add", tracked.name], cwd=repo, check=True)
 
     assert iter_markdown_files(repo) == sorted([repo / "README.md", tracked])
-    assert translated_doc_paths(repo) == [tracked]
+    source = repo / "项目\r简介.md"
+    source.touch()
+    subprocess.run(["git", "add", source.name], cwd=repo, check=True)
+    assert translated_doc_pairs(repo, []) == [(source.name, tracked.name)]
 
 
 def test_checks_include_drafts_only_after_git_add(repo):
@@ -406,3 +410,100 @@ def test_file_cannot_be_used_as_a_directory_in_a_link(repo):
         "README.md -> README.md/",
         "README.md -> README.md/../README.md",
     ]
+
+
+def test_parent_traversal_requires_a_tracked_directory(repo):
+    (repo / "README.md").write_text("[doc](scratch/../README.md)")
+    scratch = repo / "scratch"
+    scratch.mkdir()
+    [failure] = missing_links(repo)
+    assert "scratch/../README.md" in failure
+    assert "not tracked" in failure
+
+    (scratch / "note.md").touch()
+    subprocess.run(["git", "add", "scratch/note.md"], cwd=repo, check=True)
+    assert missing_links(repo) == []
+
+
+def test_translation_exclusions_are_relative_to_checkout(repo, monkeypatch):
+    root = repo / "dist" / "checkout"
+    root.mkdir(parents=True)
+    subprocess.run(["git", "init", "-q"], cwd=root, check=True)
+    (root / "guide.zh.md").write_text("## 中文")
+    (root / "guide.md").write_text("# English")
+    (root / "dist").mkdir()
+    (root / "dist/ignored.zh.md").touch()
+    subprocess.run(["git", "add", "."], cwd=root, check=True)
+    monkeypatch.setattr("sys.argv", ["check", str(root)])
+    assert check_translations() == 1
+    (root / "guide.zh.md").write_text("# 中文")
+    assert check_translations() == 0
+
+
+def test_translation_requires_tracked_source_when_git_available(repo, monkeypatch):
+    (repo / "guide.zh.md").touch()
+    (repo / "guide.md").touch()
+    subprocess.run(["git", "add", "guide.zh.md"], cwd=repo, check=True)
+    monkeypatch.setattr("sys.argv", ["check", str(repo)])
+    assert check_translations() == 1
+    with monkeypatch.context() as context:
+        context.setenv("PATH", "")
+        assert check_translations() == 0
+        (repo / "guide.md").write_text("# English")
+        assert check_translations() == 1
+    (repo / "guide.md").write_text("")
+    subprocess.run(["git", "add", "guide.md"], cwd=repo, check=True)
+    assert check_translations() == 0
+
+
+def test_malformed_link_does_not_hide_later_failures(repo):
+    (repo / "README.md").write_text(
+        '<a href="https://[broken">invalid</a> [bad](bad%00.md) [next](missing.md)'
+    )
+    failures = missing_links(repo)
+    assert len(failures) == 3
+    assert "https://[broken" in failures[0]
+    assert "bad%00.md" in failures[1]
+    assert "missing.md" in failures[2]
+
+
+def test_deleted_indexed_translation_reports_the_missing_file(
+    repo, monkeypatch, capsys
+):
+    translation = repo / "README.zh.md"
+    translation.touch()
+    subprocess.run(["git", "add", translation.name], cwd=repo, check=True)
+    translation.unlink()
+    monkeypatch.setattr("sys.argv", ["check", str(repo)])
+    assert check_translations() == 1
+    assert translation.name in capsys.readouterr().err
+
+
+def test_tracked_alias_cannot_hide_untracked_parent_traversal(repo):
+    (repo / "README.md").write_text("[doc](alias/../README.md)")
+    (repo / "local").mkdir()
+    (repo / "alias").symlink_to("local", target_is_directory=True)
+    subprocess.run(["git", "add", "alias"], cwd=repo, check=True)
+
+    [failure] = missing_links(repo)
+    assert "alias/../README.md" in failure
+    assert "not tracked" in failure
+
+
+@pytest.mark.parametrize("target", ["alias/sub/../../README.md", "alias/sub/file"])
+def test_tracked_directory_alias_resolves_children_before_parent_steps(repo, target):
+    (repo / "README.md").write_text(f"[doc]({target})")
+    (repo / "docs/sub").mkdir(parents=True)
+    (repo / "docs/sub/file").touch()
+    (repo / "alias").symlink_to("docs", target_is_directory=True)
+    subprocess.run(["git", "add", "alias", "docs"], cwd=repo, check=True)
+
+    assert missing_links(repo) == []
+
+
+def test_absolute_symlink_depends_on_the_local_checkout(repo):
+    (repo / "README.md").write_text("[doc](alias)")
+    (repo / "alias").symlink_to(repo / "README.md")
+    subprocess.run(["git", "add", "alias"], cwd=repo, check=True)
+    [failure] = missing_links(repo)
+    assert "alias" in failure and "absolute" in failure
