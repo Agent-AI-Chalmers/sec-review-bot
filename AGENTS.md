@@ -60,6 +60,8 @@ Read code before proposing architecture changes. When something looks like legac
 
 Keep patches small and close to the existing ownership boundary. Do not generate broad migration plans unless explicitly asked. Do not add abstractions for future reuse, testing convenience, or conceptual purity.
 
+Use temporary workarounds for upstream limitations only as a last resort, when no supported approach meets the current requirement. If an upstream issue tracks the limitation, mark the workaround with `TODO(owner/repo#issue)`. Explain why the workaround is unavoidable and what would allow its removal. Re-evaluate it when upgrading the affected dependency.
+
 ### Test Changes
 
 Tests use pytest style: prefer function tests, fixtures, plain `assert`, and `pytest.raises`; `unittest.mock` helpers such as `Mock`, `AsyncMock`, and `patch` are fine when they keep the test direct.

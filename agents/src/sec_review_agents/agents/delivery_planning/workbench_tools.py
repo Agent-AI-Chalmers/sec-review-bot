@@ -1,3 +1,4 @@
+import json
 from typing import Any
 
 from langchain_core.tools import StructuredTool
@@ -124,10 +125,12 @@ def build_delivery_workbench_tools(
 
         return workbench_state.check_constraints()
 
-    def read_groups() -> dict[str, Any]:
+    def read_groups() -> str:
         """Read the full delivery planning group list without member item payloads."""
 
-        return workbench_state.read_groups()
+        # TODO(langchain-ai/deepagents#8581): Remove this formatting when offloaded
+        # single-line JSON can be read in full. Until then, paging needs line breaks.
+        return json.dumps(workbench_state.read_groups(), ensure_ascii=False, indent=2)
 
     def create_group(
         kind: str | None = "delivery",
@@ -195,6 +198,7 @@ def build_delivery_workbench_tools(
 
         return workbench_state.delete_groups(group_ids=group_ids)
 
+    # Unknown ids are returned to the model so that it can correct its call.
     return [
         StructuredTool.from_function(
             check_constraints,
@@ -210,21 +214,25 @@ def build_delivery_workbench_tools(
             create_group,
             name="create_group",
             args_schema=CreateGroupArgs,
+            handle_tool_error=True,
         ),
         StructuredTool.from_function(
             create_groups,
             name="create_groups",
             args_schema=CreateGroupsArgs,
+            handle_tool_error=True,
         ),
         StructuredTool.from_function(
             update_group,
             name="update_group",
             args_schema=UpdateGroupArgs,
+            handle_tool_error=True,
         ),
         StructuredTool.from_function(
             update_groups,
             name="update_groups",
             args_schema=UpdateGroupsArgs,
+            handle_tool_error=True,
         ),
         StructuredTool.from_function(
             delete_group,

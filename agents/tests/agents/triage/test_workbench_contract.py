@@ -1,4 +1,5 @@
 import pytest
+from langchain_core.tools import ToolException
 
 from sec_review_agents.agents.discovery.model import (
     DiscoveryCandidate,
@@ -196,7 +197,7 @@ def test_triage_workbench_state_rejects_unknown_item_ids() -> None:
         ]
     )
 
-    with pytest.raises(ValueError) as context:
+    with pytest.raises(ToolException) as context:
         state.create_group(
             kind="keep",
             item_ids=["cand-a", "missing"],
@@ -352,7 +353,7 @@ def test_triage_update_groups_rolls_back_late_failure() -> None:
     )
     first_group_id, second_group_id = create_result["created_group_ids"]
 
-    with pytest.raises(ValueError, match="unknown group_id: missing"):
+    with pytest.raises(ToolException, match="unknown group_id: missing"):
         state.update_groups(
             groups=[
                 {
@@ -610,3 +611,59 @@ def test_typed_candidates_preserve_file_anchors_prompt_and_case_identity() -> No
     assert state.finish()["cases"][0]["anchor_locations"] == [
         {"file": "app/page.tsx", "label": "sink"}
     ]
+
+
+@pytest.mark.parametrize("tool_name", ["create_groups", "update_groups"])
+def test_triage_tool_returns_unknown_id_to_model(tool_name: str) -> None:
+    """One mistyped id must not abort triage and discard the finished discovery."""
+    state = TriageWorkbenchState.from_candidates(
+        [
+            DiscoveryCandidateResult(
+                candidate_id="cand-a",
+                candidate=DiscoveryCandidate(
+                    category="xss",
+                    description="Candidate signal",
+                    locations=[],
+                    evidence=["a"],
+                ),
+                grounding_status="grounded",
+            )
+        ]
+    )
+    group = {"category": "xss", "summary": "Raw HTML sink.", "evidence": ["a"]}
+    state.create_groups(groups=[{**group, "item_ids": ["cand-a"]}])
+    before = state.read_groups()
+    tools = {tool.name: tool for tool in build_triage_workbench_tools(state)}
+    target = {"group_id": "group-1"} if tool_name == "update_groups" else group
+
+    message = tools[tool_name].invoke(
+        {
+            "type": "tool_call",
+            "id": "call-1",
+            "name": tool_name,
+            "args": {
+                "groups": [
+                    {**target, "item_ids": ["cand-a"], "summary": "Changed."},
+                    {**target, "item_ids": ["cand-b"]},
+                ]
+            },
+        }
+    )
+
+    assert message.status == "error"
+    assert message.content == "unknown item_id(s): cand-b"
+    assert state.read_groups() == before
+
+
+def test_triage_create_groups_reports_all_unknown_ids_at_once() -> None:
+    """Reporting one id per call would make the model resend the whole batch each time."""
+    state = TriageWorkbenchState.from_candidates([])
+    group = {"category": "xss", "summary": "Sink.", "evidence": ["a"]}
+
+    with pytest.raises(ToolException, match="cand-a, cand-b"):
+        state.create_groups(
+            groups=[
+                {**group, "item_ids": ["cand-a"]},
+                {**group, "item_ids": ["cand-b"]},
+            ]
+        )

@@ -1,6 +1,7 @@
 from typing import Any, Protocol, TypeGuard
 
 import pytest
+from langchain_core.tools import ToolException
 from pydantic import ValidationError
 
 from sec_review_agents.agents.delivery_planning.agent import (
@@ -106,7 +107,7 @@ def test_delivery_planning_workbench_state_groups_cases_without_losing_coverage(
 def test_delivery_planning_workbench_state_rejects_unknown_item_ids() -> None:
     workbench_state = DeliveryWorkbenchState.initial(["case-a", "case-b"])
 
-    with pytest.raises(ValueError) as context:
+    with pytest.raises(ToolException) as context:
         workbench_state.create_group(item_ids=["case-a", "missing"])
 
     assert "unknown item_id(s): missing" in str(context.value)
@@ -152,7 +153,7 @@ def test_delivery_planning_workbench_state_rejects_unknown_group_kind() -> None:
 def test_delivery_planning_workbench_state_rejects_unknown_group_update() -> None:
     workbench_state = DeliveryWorkbenchState.initial(["case-a", "case-b"])
 
-    with pytest.raises(ValueError) as context:
+    with pytest.raises(ToolException) as context:
         workbench_state.update_group(group_id="missing-group")
 
     assert "unknown group_id" in str(context.value)
@@ -447,7 +448,7 @@ def test_delivery_planning_update_groups_rolls_back_late_failure() -> None:
     )
     first_group_id, second_group_id = create_result["created_group_ids"]
 
-    with pytest.raises(ValueError, match="unknown group_id: missing"):
+    with pytest.raises(ToolException, match="unknown group_id: missing"):
         workbench_state.update_groups(
             groups=[
                 {
@@ -583,3 +584,45 @@ def test_delivery_workbench_defaults_missing_reason_to_entry_string() -> None:
     deliveries = workbench_state.export_deliveries()
 
     assert deliveries[0].reason == "Independent delivery."
+
+
+@pytest.mark.parametrize("tool_name", ["create_groups", "update_groups"])
+def test_delivery_planning_tool_returns_unknown_id_to_model(tool_name: str) -> None:
+    """One mistyped id must not abort planning and discard the reviewed cases."""
+    state = DeliveryWorkbenchState.initial(["case-a", "case-b"])
+    state.create_groups(groups=[{"item_ids": ["case-a"]}])
+    before = state.read_groups()
+    tools = {tool.name: tool for tool in build_delivery_workbench_tools(state)}
+    target = {"group_id": "group-1"} if tool_name == "update_groups" else {}
+
+    message = tools[tool_name].invoke(
+        {
+            "type": "tool_call",
+            "id": "call-1",
+            "name": tool_name,
+            "args": {
+                "groups": [
+                    {**target, "item_ids": ["case-b"]},
+                    {**target, "item_ids": ["case-c"]},
+                ]
+            },
+        }
+    )
+
+    assert message.status == "error"
+    assert message.content == "unknown item_id(s): case-c"
+    assert state.read_groups() == before
+
+
+def test_delivery_planning_create_groups_reports_all_unknown_ids_at_once() -> None:
+    """Reporting one id per call would make the model resend the whole batch each time."""
+    state = DeliveryWorkbenchState.initial([])
+    group = {"reason": "Independent."}
+
+    with pytest.raises(ToolException, match="case-a, case-b"):
+        state.create_groups(
+            groups=[
+                {**group, "item_ids": ["case-a"]},
+                {**group, "item_ids": ["case-b"]},
+            ]
+        )
