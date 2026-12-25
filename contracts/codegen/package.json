@@ -23,12 +23,12 @@
     "test": "vitest run"
   },
   "dependencies": {
-    "@kubb/core": "5.42.0",
-    "@kubb/plugin-ts": "6.0.14",
+    "@kubb/core": "5.43.0",
+    "@kubb/plugin-ts": "6.0.15",
     "@stoplight/spectral-core": "1.24.1",
     "@stoplight/spectral-parsers": "1.0.5",
     "@stoplight/spectral-rulesets": "1.23.1",
-    "kubb": "5.42.0",
+    "kubb": "5.43.0",
     "oxfmt": "catalog:",
     "yaml": "2.9.1"
   },
