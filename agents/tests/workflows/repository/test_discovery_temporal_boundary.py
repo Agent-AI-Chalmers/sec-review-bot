@@ -146,7 +146,8 @@ async def test_discovery_production_activities_cross_temporal_boundary(
                 kind="keep",
                 item_ids=workbench_state.ordered_item_ids,
                 summary="Anchored candidate",
-                category="example",
+                category="improper_authorization",
+                impact=["integrity"],
                 evidence=["print('ok')"],
             )
 

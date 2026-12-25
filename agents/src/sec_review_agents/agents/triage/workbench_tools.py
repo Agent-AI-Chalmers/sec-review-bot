@@ -1,9 +1,15 @@
 import json
+from collections.abc import Sequence
 from typing import Any
 
 from langchain_core.tools import StructuredTool
 from pydantic import BaseModel, Field, model_validator
 
+from sec_review_agents.agents.triage.vocabulary import (
+    TriageCategory,
+    TriageImpact,
+    validate_impact_selection,
+)
 from sec_review_agents.agents.triage.workbench_state import TriageWorkbenchState
 
 
@@ -24,9 +30,19 @@ class CreateGroupArgs(BaseModel):
         default=None,
         description="Required for keep groups: concise retained case statement.",
     )
-    category: str | None = Field(
+    category: TriageCategory | None = Field(
         default=None,
-        description="Required for keep groups: maintainer-facing category.",
+        description=(
+            "Required for keep groups: one controlled CWE Weakness type from the "
+            "category vocabulary."
+        ),
+    )
+    impact: list[TriageImpact] | None = Field(
+        default=None,
+        description=(
+            "Required for keep groups: one or more controlled impact values from "
+            "the impact vocabulary."
+        ),
     )
     evidence: list[str] | None = Field(
         default=None,
@@ -47,6 +63,7 @@ class CreateGroupArgs(BaseModel):
             reason=self.reason,
             summary=self.summary,
             category=self.category,
+            impact=self.impact,
             evidence=self.evidence,
             item_ids=self.item_ids,
         )
@@ -64,9 +81,13 @@ class UpdateGroupArgs(BaseModel):
         default=None,
         description="Optional keep summary update.",
     )
-    category: str | None = Field(
+    category: TriageCategory | None = Field(
         default=None,
-        description="Optional keep category update.",
+        description="Optional keep category update; must use a controlled CWE Weakness type.",
+    )
+    impact: list[TriageImpact] | None = Field(
+        default=None,
+        description="Optional keep impact replacement; must use the controlled vocabulary.",
     )
     evidence: list[str] | None = Field(
         default=None,
@@ -79,6 +100,7 @@ class UpdateGroupArgs(BaseModel):
 
     @model_validator(mode="after")
     def validate_update(self) -> UpdateGroupArgs:
+        validate_impact_selection(self.impact)
         if self.kind is not None:
             _validate_group_kind(self.kind)
         return self
@@ -101,9 +123,19 @@ class CreateGroupSpec(BaseModel):
         default=None,
         description="Required for keep groups: concise retained case statement.",
     )
-    category: str | None = Field(
+    category: TriageCategory | None = Field(
         default=None,
-        description="Required for keep groups: maintainer-facing category.",
+        description=(
+            "Required for keep groups: one controlled CWE Weakness type from the "
+            "category vocabulary."
+        ),
+    )
+    impact: list[TriageImpact] | None = Field(
+        default=None,
+        description=(
+            "Required for keep groups: one or more controlled impact values from "
+            "the impact vocabulary."
+        ),
     )
     evidence: list[str] | None = Field(
         default=None,
@@ -124,6 +156,7 @@ class CreateGroupSpec(BaseModel):
             reason=self.reason,
             summary=self.summary,
             category=self.category,
+            impact=self.impact,
             evidence=self.evidence,
             item_ids=self.item_ids,
         )
@@ -147,9 +180,13 @@ class UpdateGroupSpec(BaseModel):
         default=None,
         description="Optional keep summary update.",
     )
-    category: str | None = Field(
+    category: TriageCategory | None = Field(
         default=None,
-        description="Optional keep category update.",
+        description="Optional keep category update; must use a controlled CWE Weakness type.",
+    )
+    impact: list[TriageImpact] | None = Field(
+        default=None,
+        description="Optional keep impact replacement; must use the controlled vocabulary.",
     )
     evidence: list[str] | None = Field(
         default=None,
@@ -162,6 +199,7 @@ class UpdateGroupSpec(BaseModel):
 
     @model_validator(mode="after")
     def validate_update(self) -> UpdateGroupSpec:
+        validate_impact_selection(self.impact)
         if self.kind is not None:
             _validate_group_kind(self.kind)
         return self
@@ -196,7 +234,8 @@ def build_triage_workbench_tools(
         kind: str | None = "keep",
         reason: str | None = None,
         summary: str | None = None,
-        category: str | None = None,
+        category: TriageCategory | None = None,
+        impact: list[TriageImpact] | None = None,
         evidence: list[str] | None = None,
         item_ids: list[str] | None = None,
     ) -> dict[str, Any]:
@@ -207,6 +246,7 @@ def build_triage_workbench_tools(
             reason=reason,
             summary=summary,
             category=category,
+            impact=impact,
             evidence=evidence,
             item_ids=item_ids,
         )
@@ -230,7 +270,8 @@ def build_triage_workbench_tools(
         kind: str | None = None,
         reason: str | None = None,
         summary: str | None = None,
-        category: str | None = None,
+        category: TriageCategory | None = None,
+        impact: list[TriageImpact] | None = None,
         evidence: list[str] | None = None,
         item_ids: list[str] | None = None,
     ) -> dict[str, Any]:
@@ -242,6 +283,7 @@ def build_triage_workbench_tools(
             reason=reason,
             summary=summary,
             category=category,
+            impact=impact,
             evidence=evidence,
             item_ids=item_ids,
         )
@@ -326,21 +368,24 @@ def _validate_create_group_args(
     reason: str | None,
     summary: str | None,
     category: str | None,
+    impact: Sequence[str] | None,
     evidence: list[str] | None,
     item_ids: list[str] | None,
 ) -> None:
     if not _non_empty_strings(item_ids):
         raise ValueError(f"{operation} requires non-empty item_ids.")
+    validate_impact_selection(impact)
     normalized_kind = str(kind or "keep").strip().lower()
     _validate_group_kind(normalized_kind)
     if normalized_kind == "keep":
         if (
             not _normalized_text(summary)
             or not _normalized_text(category)
+            or not _non_empty_strings(impact)
             or not _non_empty_strings(evidence)
         ):
             raise ValueError(
-                f"{operation} keep groups require summary, category, "
+                f"{operation} keep groups require summary, category, impact, "
                 "and non-empty evidence."
             )
     elif normalized_kind == "suppress" and not _normalized_text(reason):
@@ -360,7 +405,7 @@ def _normalized_text(value: str | None) -> str | None:
     return normalized or None
 
 
-def _non_empty_strings(values: list[str] | None) -> list[str]:
+def _non_empty_strings(values: Sequence[str] | None) -> list[str]:
     return [
         str(value or "").strip() for value in values or [] if str(value or "").strip()
     ]

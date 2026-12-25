@@ -153,7 +153,8 @@ async def test_repository_triage_single_mode_passes_explicit_runtime_inputs(
             kind="keep",
             item_ids=["candidate-a"],
             summary="A",
-            category="test",
+            category="cross_site_scripting",
+            impact=["integrity"],
             evidence=["A"],
         )
         return
@@ -281,7 +282,8 @@ async def test_triage_always_refines_once(
                 kind="keep",
                 item_ids=["a"],
                 summary="A",
-                category="test",
+                category="cross_site_scripting",
+                impact=["integrity"],
                 evidence=["A"],
             )
 
@@ -346,7 +348,8 @@ async def test_batch_drafts_preserve_input_order_and_first_duplicate(
                     "kind": "keep",
                     "item_ids": workbench_state.ordered_item_ids,
                     "summary": "Batch",
-                    "category": "test",
+                    "category": "cross_site_scripting",
+                    "impact": ["integrity"],
                     "evidence": ["Batch"],
                 }
             ]

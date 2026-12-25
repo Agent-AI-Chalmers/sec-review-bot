@@ -212,7 +212,8 @@ async def test_direct_repository_scan_awaits_async_triage_activity() -> None:
             "cases": [
                 {
                     "case_id": "case-a",
-                    "category": "test",
+                    "category": "improper_authorization",
+                    "impact": ["integrity"],
                     "summary": "test",
                     "evidence": [],
                     "member_candidate_ids": [],

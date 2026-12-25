@@ -11,6 +11,7 @@ This run creates the first complete triage draft.
 - Merge only obvious duplicates or near-duplicates from the item payloads.
 - Keep uncertain items as singleton `keep` groups.
 - Suppress only items that are obviously low-value or false positive from their own payload.
+- Use only the controlled `category` and `impact` values when creating a `keep` group.
 - Do not spend this run perfecting every borderline split if the complete draft is coherent; the refinement stage can refine it.
 
 Before finishing:

@@ -1,6 +1,10 @@
 from collections.abc import Mapping, Sequence
 from typing import Any, Literal
 
+from sec_review_agents.agents.triage.vocabulary import (
+    TRIAGE_CATEGORY_VALUES,
+    TRIAGE_IMPACT_VALUES,
+)
 from sec_review_agents.resources.loader import join_prompt_sections
 from sec_review_agents.utils.markdown import (
     inline_code,
@@ -21,12 +25,40 @@ REPOSITORY_TRIAGE_INTRO = "\n".join(
 
 
 def build_repository_triage_system_prompt(*, phase: TriagePhase = "draft") -> str:
-    return join_prompt_sections(
+    base = join_prompt_sections(
         [
             "triager/workbench-system.md",
             _triage_phase_prompt(phase),
         ]
     )
+    return f"{base}\n\n{_controlled_vocabulary_prompt()}"
+
+
+def _controlled_vocabulary_prompt() -> str:
+    lines = [
+        "# Controlled Vocabulary",
+        "",
+        "For every `keep` group, use only these values:",
+        "",
+        "## Category",
+        "",
+    ]
+    lines.extend(f"- `{value}`" for value in TRIAGE_CATEGORY_VALUES)
+    lines.extend(
+        [
+            "",
+            "## Impact",
+            "",
+        ]
+    )
+    lines.extend(f"- `{value}`" for value in TRIAGE_IMPACT_VALUES)
+    lines.extend(
+        [
+            "",
+            "Use `unknown` alone; do not combine it with a CIA impact value.",
+        ]
+    )
+    return "\n".join(lines)
 
 
 def _triage_phase_prompt(phase: TriagePhase) -> str:

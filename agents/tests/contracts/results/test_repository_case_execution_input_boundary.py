@@ -83,7 +83,8 @@ def test_repository_case_execution_input_carries_case_id_and_prepared_review_inp
     case = TriageCase.model_validate(
         {
             "case_id": "case-1",
-            "category": "demo",
+            "category": "unknown",
+            "impact": ["unknown"],
             "summary": "Demo case",
             "evidence": ["src/app.py reaches a dangerous sink"],
             "anchor_locations": [],
@@ -132,7 +133,8 @@ def test_repository_case_execution_input_does_not_carry_stage_artifact_paths(
     case = TriageCase.model_validate(
         {
             "case_id": "case-1",
-            "category": "demo",
+            "category": "unknown",
+            "impact": ["unknown"],
             "summary": "Demo case",
             "evidence": [],
             "anchor_locations": [],
@@ -199,7 +201,8 @@ def test_repository_case_trajectories_are_published_under_the_case_root(
     case = TriageCase.model_validate(
         {
             "case_id": "case-1",
-            "category": "demo",
+            "category": "unknown",
+            "impact": ["unknown"],
             "summary": "Demo case",
             "evidence": [],
             "anchor_locations": [],
@@ -226,7 +229,8 @@ def test_repository_case_execution_input_flattens_test_changes_when_set(
     case = TriageCase.model_validate(
         {
             "case_id": "case-1",
-            "category": "demo",
+            "category": "unknown",
+            "impact": ["unknown"],
             "summary": "Demo case",
             "evidence": [],
             "anchor_locations": [],
@@ -248,7 +252,8 @@ def test_repository_case_execution_input_rejects_missing_case_id(tmp_path) -> No
             case=TriageCase.model_validate(
                 {
                     "case_id": " ",
-                    "category": "demo",
+                    "category": "unknown",
+                    "impact": ["unknown"],
                     "summary": "Demo case",
                     "evidence": [],
                     "anchor_locations": [],
@@ -272,7 +277,8 @@ async def test_prepared_case_survives_temporal_payload_round_trip(tmp_path) -> N
         case=TriageCase.model_validate(
             {
                 "case_id": "case-1",
-                "category": "access-control",
+                "category": "improper_authorization",
+                "impact": ["unknown"],
                 "summary": "Review authorization.",
                 "evidence": [],
                 "anchor_locations": [],
@@ -452,7 +458,8 @@ async def test_triage_cases_round_trip_into_repository_preparation(tmp_path) -> 
 
     case = TriageCase(
         case_id="case-1",
-        category="access-control",
+        category="improper_authorization",
+        impact=["integrity"],
         summary="Check authorization.",
         evidence=["A route calls a shared guard."],
         anchor_locations=[

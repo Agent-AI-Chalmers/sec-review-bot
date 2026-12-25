@@ -1,6 +1,11 @@
-from pydantic import BaseModel
+from pydantic import BaseModel, Field, field_validator
 
 from sec_review_agents.agents.discovery.model import DiscoveryLocation
+from sec_review_agents.agents.triage.vocabulary import (
+    TriageCategory,
+    TriageImpact,
+    validate_impact_selection,
+)
 
 
 class TriageMetadata(BaseModel):
@@ -26,11 +31,18 @@ class TriageCase(BaseModel):
     not a claim that triage has verified the underlying vulnerability."""
 
     case_id: str
-    category: str
+    category: TriageCategory
+    impact: list[TriageImpact] = Field(min_length=1)
     summary: str
     evidence: list[str]
     member_candidate_ids: list[str]
     anchor_locations: list[DiscoveryLocation]
+
+    @field_validator("impact")
+    @classmethod
+    def validate_impact(cls, value: list[TriageImpact]) -> list[TriageImpact]:
+        validate_impact_selection(value)
+        return value
 
 
 class SuppressedCandidate(BaseModel):

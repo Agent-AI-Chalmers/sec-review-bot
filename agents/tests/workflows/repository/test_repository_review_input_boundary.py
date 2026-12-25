@@ -12,7 +12,8 @@ def test_repository_review_input_renders_summary_evidence_and_anchors() -> None:
         case=TriageCase.model_validate(
             {
                 "case_id": "case-1",
-                "category": "business-logic",
+                "category": "improper_authorization",
+                "impact": ["integrity"],
                 "summary": "Client supplied price may reach checkout.",
                 "evidence": [
                     "AddToCartButton passes book.price into cart state.",
@@ -47,7 +48,8 @@ def test_repository_review_input_renders_summary_evidence_and_anchors() -> None:
 _INCREMENTAL_CASE = TriageCase.model_validate(
     {
         "case_id": "case-1",
-        "category": "business-logic",
+        "category": "improper_authorization",
+        "impact": ["integrity"],
         "summary": "Incremental case",
         "evidence": [],
         "anchor_locations": [],

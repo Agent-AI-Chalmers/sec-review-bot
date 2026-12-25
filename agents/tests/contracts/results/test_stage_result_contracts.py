@@ -201,7 +201,8 @@ async def test_triage_artifact_preserves_file_only_anchors_and_nullable_metadata
                 kind="keep",
                 item_ids=workbench_state.ordered_item_ids,
                 summary="Route signal",
-                category="xss",
+                category="cross_site_scripting",
+                impact=["integrity"],
                 evidence=["Route signal"],
             )
 

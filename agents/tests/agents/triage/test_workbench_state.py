@@ -19,6 +19,7 @@ def test_triage_case_does_not_emit_promotion_eligibility() -> None:
     )
     case = build_case_from_candidates(
         category="injection",
+        impact=["integrity"],
         summary="Example finding",
         evidence=["same root cause"],
         member_candidates=[candidate],
