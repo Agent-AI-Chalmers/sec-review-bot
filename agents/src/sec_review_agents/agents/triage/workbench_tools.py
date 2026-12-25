@@ -267,6 +267,7 @@ def build_triage_workbench_tools(
 
         return workbench_state.delete_groups(group_ids=group_ids)
 
+    # Unknown ids are returned to the model so that it can correct its call.
     return [
         StructuredTool.from_function(
             check_constraints,
@@ -282,21 +283,25 @@ def build_triage_workbench_tools(
             create_group,
             name="create_group",
             args_schema=CreateGroupArgs,
+            handle_tool_error=True,
         ),
         StructuredTool.from_function(
             create_groups,
             name="create_groups",
             args_schema=CreateGroupsArgs,
+            handle_tool_error=True,
         ),
         StructuredTool.from_function(
             update_group,
             name="update_group",
             args_schema=UpdateGroupArgs,
+            handle_tool_error=True,
         ),
         StructuredTool.from_function(
             update_groups,
             name="update_groups",
             args_schema=UpdateGroupsArgs,
+            handle_tool_error=True,
         ),
         StructuredTool.from_function(
             delete_group,

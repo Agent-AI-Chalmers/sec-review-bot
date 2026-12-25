@@ -3,6 +3,7 @@ from copy import deepcopy
 from dataclasses import dataclass, field
 from typing import Any
 
+from langchain_core.tools import ToolException
 from pydantic import BaseModel, Field, model_validator
 
 from sec_review_agents.delivery_stages.model import DeliveryEntry, DeliveryStrategy
@@ -143,8 +144,9 @@ class DeliveryWorkbenchState:
         )
         staged = deepcopy(self)
         preflight_group_ids = staged._next_create_group_ids(len(payload.groups))
-        for group in payload.groups:
-            staged._validate_known_item_ids(group.item_ids)
+        staged._validate_known_item_ids(
+            [item_id for group in payload.groups for item_id in group.item_ids or []]
+        )
         created_group_ids: list[str] = []
         for group, group_id in zip(payload.groups, preflight_group_ids, strict=True):
             created_group_ids.append(
@@ -368,7 +370,7 @@ class DeliveryWorkbenchState:
         group_id = _normalized_id(command.group_id)
         group = self.groups.get(str(group_id))
         if group is None:
-            raise ValueError(f"unknown group_id: {command.group_id}")
+            raise ToolException(f"unknown group_id: {command.group_id}")
         self._validate_known_item_ids(command.item_ids)
 
         if command.kind is not None:
@@ -420,7 +422,7 @@ class DeliveryWorkbenchState:
             if item_id not in self.items_by_id
         ]
         if unknown_item_ids:
-            raise ValueError(f"unknown item_id(s): {', '.join(unknown_item_ids)}")
+            raise ToolException(f"unknown item_id(s): {', '.join(unknown_item_ids)}")
 
     def _next_group_id(self) -> str:
         while True:
