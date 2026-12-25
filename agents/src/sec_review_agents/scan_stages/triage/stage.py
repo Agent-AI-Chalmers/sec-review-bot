@@ -47,7 +47,7 @@ async def run_repository_triage_stage(
     *,
     triage_root: Path,
     discovery_result: DiscoveryResult,
-    triage_mode: TriageMode = "single",
+    triage_mode: TriageMode = "batched",
     max_batch_size: int = DEFAULT_TRIAGE_BATCH_SIZE,
 ) -> TriageResult:
     started_at = log_stage_started(

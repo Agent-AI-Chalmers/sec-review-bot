@@ -210,7 +210,9 @@ async def test_triage_artifact_preserves_file_only_anchors_and_nullable_metadata
         triage_agent,
     )
     result = await run_repository_triage_stage(
-        triage_root=tmp_path, discovery_result=scan.discovery_result
+        triage_root=tmp_path,
+        discovery_result=scan.discovery_result,
+        triage_mode="single",
     )
     artifact = json.loads((tmp_path / "triage-result.json").read_text())
     assert artifact["cases"][0]["anchor_locations"] == [

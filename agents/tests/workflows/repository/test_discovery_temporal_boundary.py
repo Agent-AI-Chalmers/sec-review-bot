@@ -43,7 +43,7 @@ class ScanBoundaryParentWorkflow:
         )
         # This assertion runs in the parent sandbox after child-result decoding.
         assert isinstance(result.triage_result.cases[0], TriageCase)
-        assert result.triage_result.metadata.batch_size is None
+        assert result.triage_result.metadata.batch_size == 30
         return result
 
 
