@@ -43,7 +43,9 @@ async def run(args: argparse.Namespace) -> Path:
         if not path.is_file() or path.suffix != ".md":
             raise ValueError(f"Observation must be a Markdown file: {path}")
     base = args.base_memory.expanduser().resolve() if args.base_memory else None
-    output = args.output_dir.expanduser().resolve()
+    # Leave the final component intact so mkdir rejects dangling symlinks.
+    requested = args.output_dir.expanduser()
+    output = requested.parent.resolve() / requested.name
     if base is not None:
         if not (base / "MEMORY.md").is_file():
             raise ValueError(f"Base memory index is missing: {base}")
@@ -51,7 +53,7 @@ async def run(args: argparse.Namespace) -> Path:
             raise ValueError(
                 "Base memory must not contain a staging observations directory."
             )
-        if output.is_relative_to(base):
+        if output.resolve().is_relative_to(base):
             raise ValueError("Output directory must be outside the base memory tree.")
     manifest = {
         "status": "running",

@@ -64,3 +64,20 @@ async def test_missing_trajectories_are_not_a_successful_empty_extraction(
     monkeypatch.setattr(script, "_parse_args", lambda: args)
     with pytest.raises(ValueError, match="No review trajectories"):
         await script.main()
+
+
+@pytest.mark.asyncio
+async def test_preview_requires_new_output_even_for_dangling_symlink(
+    tmp_path, monkeypatch
+):
+    target = tmp_path / "absent"
+    output = tmp_path / "output"
+    output.symlink_to(target, target_is_directory=True)
+    monkeypatch.setattr(script, "bootstrap_agents_env", lambda: None)
+    monkeypatch.setattr(
+        "sys.argv",
+        ["preview", "input.jsonl", "--job-id", "run", "--output-dir", str(output)],
+    )
+    with pytest.raises(FileExistsError):
+        await script.main()
+    assert not target.exists()

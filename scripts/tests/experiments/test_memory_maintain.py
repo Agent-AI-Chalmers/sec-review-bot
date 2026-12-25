@@ -177,3 +177,17 @@ async def test_failure_preserves_partial_work_and_records_failure(
         json.loads((args.output_dir / "manifest.json").read_text())["status"]
         == "failed"
     )
+
+
+@pytest.mark.asyncio
+async def test_maintenance_requires_new_output_even_for_dangling_symlink(
+    tmp_path, monkeypatch
+):
+    args = _args(tmp_path)
+    target = tmp_path / "absent"
+    args.output_dir.symlink_to(target, target_is_directory=True)
+    maintain = AsyncMock(side_effect=AssertionError("unexpected model call"))
+    monkeypatch.setattr(memory_maintain, "maintain_memory_tree", maintain)
+    with pytest.raises(FileExistsError):
+        await memory_maintain.run(args)
+    assert not target.exists()

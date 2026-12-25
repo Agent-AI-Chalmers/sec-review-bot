@@ -90,7 +90,9 @@ async def main() -> int:
         bootstrap_agents_env()
     except (OSError, ValueError) as error:
         raise SystemExit(str(error)) from None
-    output_dir = args.output_dir.expanduser().resolve()
+    # Leave the final component intact so mkdir rejects dangling symlinks.
+    requested = args.output_dir.expanduser()
+    output_dir = requested.parent.resolve() / requested.name
     output_dir.mkdir(parents=True, exist_ok=False)
     run_label = slug_filename_component(
         args.extraction_id or args.job_id or args.source_workflow,
