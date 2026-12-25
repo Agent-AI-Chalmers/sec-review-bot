@@ -63,7 +63,7 @@ services:
       retries: 30
 
   temporal:
-    image: temporalio/temporal:latest
+    image: temporalio/temporal:1.10.2
     restart: 'on-failure:5'
     # Match the host service user so the bind-mounted SQLite directory remains
     # writable without making local workflow state world-writable.
