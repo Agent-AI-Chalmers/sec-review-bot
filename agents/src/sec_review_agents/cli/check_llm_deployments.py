@@ -1,4 +1,5 @@
 import argparse
+import math
 
 from sec_review_agents.llm.config import (
     get_llm_config_for_deployment_check,
@@ -48,7 +49,10 @@ def parse_args() -> argparse.Namespace:
         default="Return structured output with status=ok and deployment equal to the deployment name.",
         help="Prompt used for the structured-output probe.",
     )
-    return parser.parse_args()
+    args = parser.parse_args()
+    if args.timeout_seconds is not None and not 0 <= args.timeout_seconds < math.inf:
+        parser.error("--timeout-seconds must be finite and >= 0.")
+    return args
 
 
 def main() -> None:

@@ -609,7 +609,19 @@ def test_factory_rejects_blank_provider_model_parts() -> None:
         create_chat_model_from_deployment(deployment)
 
 
-def test_factory_rejects_negative_runtime_options() -> None:
+@pytest.mark.parametrize(
+    ("key", "value"),
+    [
+        ("timeout_seconds", -0.1),
+        ("timeout_seconds", float("nan")),
+        ("timeout_seconds", float("inf")),
+        ("timeout_seconds", True),
+        ("max_retries", -1),
+        ("max_retries", True),
+        ("max_retries", 1.5),
+    ],
+)
+def test_factory_rejects_invalid_runtime_options(key, value) -> None:
     deployment = ChatDeploymentConfig(
         deployment_name="openai_fast",
         model_id="openai/gpt-4.1-mini",
@@ -626,10 +638,40 @@ def test_factory_rejects_negative_runtime_options() -> None:
         temperature=None,
     )
 
-    with pytest.raises(ValueError, match="timeout_seconds must be >= 0"):
-        create_chat_model_from_deployment(deployment, timeout_seconds=-0.1)
-    with pytest.raises(ValueError, match="max_retries must be >= 0"):
-        create_chat_model_from_deployment(deployment, max_retries=-1)
+    with pytest.raises(ValueError, match=key):
+        create_chat_model_from_deployment(deployment, **{key: value})
+
+
+def test_integer_settings_accept_zero_and_numeric_strings(tmp_path, monkeypatch):
+    config = (
+        _base_toml()
+        .replace("timeout_ms = 60000", 'timeout_ms = "0"')
+        .replace("max_retries = 3", 'max_retries = "2"')
+    )
+    monkeypatch.setenv("MODEL_PROVIDERS_CONFIG_TOML", _write_toml(tmp_path, config))
+    deployment = build_chat_deployments()[0]
+    assert deployment.timeout_ms == 0
+    assert deployment.max_retries == 2
+
+
+@pytest.mark.parametrize(
+    ("setting", "invalid"),
+    [
+        ("timeout_ms = 60000", "true"),
+        ("timeout_ms = 60000", "inf"),
+        ("max_retries = 3", "-0.5"),
+        ("max_retries = 3", "false"),
+        ("thinking_budget_tokens = 12000", "12000.5"),
+    ],
+)
+def test_integer_settings_reject_lossy_conversions(
+    tmp_path, monkeypatch, setting, invalid
+):
+    key = setting.split()[0]
+    config = _base_toml().replace(setting, f"{key} = {invalid}")
+    monkeypatch.setenv("MODEL_PROVIDERS_CONFIG_TOML", _write_toml(tmp_path, config))
+    with pytest.raises(ValueError, match=key):
+        build_chat_deployments()
 
 
 def test_missing_model_provider_config_means_no_llm_config(tmp_path: Path) -> None:

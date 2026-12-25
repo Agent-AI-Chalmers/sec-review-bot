@@ -126,9 +126,11 @@ def _optional_int(mapping: dict[str, Any], key: str, *, ctx: str) -> int | None:
     value = mapping.get(key)
     if value is None or str(value).strip() == "":
         return None
+    if type(value) not in (int, str):
+        raise ValueError(f"{ctx}.{key} must be an integer")
     try:
         parsed = int(value)
-    except (TypeError, ValueError) as error:
+    except ValueError as error:
         raise ValueError(f"{ctx}.{key} must be an integer") from error
     if parsed < 0:
         raise ValueError(f"{ctx}.{key} must be >= 0")

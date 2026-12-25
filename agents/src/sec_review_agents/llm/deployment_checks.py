@@ -54,11 +54,13 @@ def run_with_hard_timeout[T](fn: Callable[[], T], timeout_seconds: float | None)
 
     previous_handler = signal.getsignal(signal.SIGALRM)
     signal.signal(signal.SIGALRM, timeout_handler)
-    signal.setitimer(signal.ITIMER_REAL, timeout_seconds)
     try:
-        return fn()
+        signal.setitimer(signal.ITIMER_REAL, timeout_seconds)
+        try:
+            return fn()
+        finally:
+            signal.setitimer(signal.ITIMER_REAL, 0)
     finally:
-        signal.setitimer(signal.ITIMER_REAL, 0)
         signal.signal(signal.SIGALRM, previous_handler)
 
 
