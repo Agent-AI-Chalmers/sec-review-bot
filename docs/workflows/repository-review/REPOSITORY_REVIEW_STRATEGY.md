@@ -36,6 +36,10 @@ Its job is initial coverage, not final confirmation, cross-file root-cause mergi
 
 `triage` sits after `discovery` and before `analyzer`. It denoises high-recall file-level candidates and condenses them into a small number of high-value cases.
 
+<!-- doc-default: AGENT_TRIAGE_MODE; source=agents/src/sec_review_agents/scan_stages/triage/stage.py -->
+
+Triage defaults to `batched`: batch drafts process candidate groups, then one global refinement reconciles the full candidate set. Deployments can set `AGENT_TRIAGE_MODE=single` to use one draft and one global refinement instead.
+
 Triage uses observable repository evidence to retain, suppress, or merge candidates. A merge means the candidates describe the same observable security issue, not merely a similar pattern.
 
 It should not over-merge just because candidates share a file, route, or vulnerability class. It should also avoid early suppression just because behavior is documented, marked internal/debug/legacy, or protected by an incomplete guard. Only cases worth further analysis enter analyzer.

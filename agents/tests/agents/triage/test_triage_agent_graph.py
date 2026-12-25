@@ -10,6 +10,7 @@ from sec_review_agents.agents.triage.agent import (
 )
 from sec_review_agents.scan_stages.discovery.result import DiscoveryCandidateResult
 from sec_review_agents.scan_stages.triage.stage import (
+    DEFAULT_TRIAGE_BATCH_SIZE,
     REPOSITORY_TRIAGER_AGENT_NAME,
     TriageMode,
     run_repository_triage_stage,
@@ -215,6 +216,51 @@ async def test_repository_triage_batched_mode_uses_explicit_runtime_inputs(
 
     assert "agent_result" not in result.model_dump()
     assert "agent_results" not in result.model_dump()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("env_value", "expected_mode", "expected_batch_size"),
+    [
+        (None, "batched", DEFAULT_TRIAGE_BATCH_SIZE),
+        ("single", "single", None),
+        ("BATCHED", "batched", DEFAULT_TRIAGE_BATCH_SIZE),
+    ],
+)
+async def test_triage_mode_env_switch(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    env_value: str | None,
+    expected_mode: TriageMode,
+    expected_batch_size: int | None,
+) -> None:
+    if env_value is None:
+        monkeypatch.delenv("AGENT_TRIAGE_MODE", raising=False)
+    else:
+        monkeypatch.setenv("AGENT_TRIAGE_MODE", env_value)
+
+    result = await run_repository_triage_stage(
+        triage_root=tmp_path / "triage",
+        discovery_result=scan_result_fixture(candidates=[]).discovery_result,
+    )
+
+    assert result.metadata.triage_mode == expected_mode
+    assert result.metadata.batch_size == expected_batch_size
+
+
+@pytest.mark.asyncio
+async def test_triage_mode_env_rejects_invalid_value(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("AGENT_TRIAGE_MODE", "invalid")
+
+    with pytest.raises(
+        ValueError, match="AGENT_TRIAGE_MODE must be 'single' or 'batched'."
+    ):
+        await run_repository_triage_stage(
+            triage_root=tmp_path / "triage",
+            discovery_result=scan_result_fixture(candidates=[]).discovery_result,
+        )
 
 
 @pytest.mark.asyncio
