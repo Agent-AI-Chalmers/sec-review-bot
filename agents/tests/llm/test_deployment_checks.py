@@ -1,11 +1,14 @@
+import signal
 from unittest.mock import Mock, patch
 
+import pytest
 from pydantic import SecretStr
 
 from sec_review_agents.llm.config import ChatDeploymentConfig
 from sec_review_agents.llm.deployment_checks import (
     StructuredProbeOutput,
     check_deployment,
+    run_with_hard_timeout,
 )
 
 
@@ -84,3 +87,17 @@ def test_check_deployment_reports_probe_errors() -> None:
     assert not result.structured.ok
     assert result.ping.error == "ping failed"
     assert result.structured.error == "structured failed"
+
+
+@pytest.mark.skipif(not hasattr(signal, "setitimer"), reason="POSIX timers only")
+def test_timer_setup_failure_restores_alarm_handler():
+    previous = signal.getsignal(signal.SIGALRM)
+    try:
+        with (
+            patch.object(signal, "setitimer", side_effect=OSError("timer failed")),
+            pytest.raises(OSError, match="timer failed"),
+        ):
+            run_with_hard_timeout(lambda: None, 1)
+        assert signal.getsignal(signal.SIGALRM) == previous
+    finally:
+        signal.signal(signal.SIGALRM, previous)

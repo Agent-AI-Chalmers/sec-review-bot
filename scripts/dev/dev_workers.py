@@ -101,14 +101,19 @@ def _stop_worker_processes(processes: list[subprocess.Popen[bytes]]) -> None:
 
 def _supervise_dev_workers() -> int:
     """Run the local worker set as one lifecycle-managed foreground process."""
-    resolved_commands: list[tuple[str, str, str, str]] = []
+    resolved_commands: list[tuple[str, str, dict[str, str]]] = []
     for name, command, access_key_env, secret_key_env in DEV_WORKERS:
         executable = shutil.which(command)
         if executable is None:
             raise RuntimeError(
                 f"Local development worker command is unavailable: {command}"
             )
-        resolved_commands.append((name, executable, access_key_env, secret_key_env))
+        environment = _dev_worker_environment(
+            access_key_env=access_key_env,
+            secret_key_env=secret_key_env,
+            maintenance=name == "memory-maintenance",
+        )
+        resolved_commands.append((name, executable, environment))
 
     stop_requested = False
 
@@ -122,12 +127,9 @@ def _supervise_dev_workers() -> int:
     }
     processes: list[subprocess.Popen[bytes]] = []
     try:
-        for name, executable, access_key_env, secret_key_env in resolved_commands:
-            environment = _dev_worker_environment(
-                access_key_env=access_key_env,
-                secret_key_env=secret_key_env,
-                maintenance=name == "memory-maintenance",
-            )
+        for name, executable, environment in resolved_commands:
+            if stop_requested:
+                return 0
             process = subprocess.Popen(
                 [executable],
                 env=environment,
@@ -137,7 +139,7 @@ def _supervise_dev_workers() -> int:
             print(f"started {name} worker pid={process.pid}")
 
         while not stop_requested:
-            for (name, _command, _access, _secret), process in zip(
+            for (name, _command, _environment), process in zip(
                 resolved_commands, processes, strict=True
             ):
                 return_code = process.poll()

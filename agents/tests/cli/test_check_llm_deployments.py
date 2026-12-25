@@ -136,3 +136,17 @@ issue-analyzer = "openai_fast"
     assert "agent_deployment_bindings is missing required agent binding(s)" in output
     assert "issue-verifier" in output
     check_deployment.assert_not_called()
+
+
+@pytest.mark.parametrize("value", ["nan", "inf", "1e999", "-0.1"])
+def test_deployment_check_rejects_invalid_timeout(monkeypatch, value):
+    monkeypatch.setattr("sys.argv", ["check", "--timeout-seconds", value])
+    with pytest.raises(SystemExit) as error:
+        check_llm_deployments.parse_args()
+    assert error.value.code == 2
+
+
+@pytest.mark.parametrize("value", ["0", "0.25"])
+def test_deployment_check_accepts_nonnegative_timeout(monkeypatch, value):
+    monkeypatch.setattr("sys.argv", ["check", "--timeout-seconds", value])
+    assert check_llm_deployments.parse_args().timeout_seconds == float(value)

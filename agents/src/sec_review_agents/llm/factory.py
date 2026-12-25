@@ -1,3 +1,4 @@
+import math
 import os
 from copy import deepcopy
 from typing import Any
@@ -36,13 +37,15 @@ def _validate_runtime_options(
     timeout_seconds: float | None,
     max_retries: int,
 ) -> None:
-    if timeout_seconds is not None and timeout_seconds < 0:
+    if timeout_seconds is not None and (
+        type(timeout_seconds) not in (int, float) or not 0 <= timeout_seconds < math.inf
+    ):
         raise ValueError(
-            f"Deployment '{deployment.deployment_name}' timeout_seconds must be >= 0."
+            f"Deployment '{deployment.deployment_name}' timeout_seconds must be finite and >= 0."
         )
-    if max_retries < 0:
+    if type(max_retries) is not int or max_retries < 0:
         raise ValueError(
-            f"Deployment '{deployment.deployment_name}' max_retries must be >= 0."
+            f"Deployment '{deployment.deployment_name}' max_retries must be an integer >= 0."
         )
 
 

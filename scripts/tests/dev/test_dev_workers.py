@@ -13,9 +13,8 @@ import pytest
 from scripts.dev import dev_workers
 
 
-def test_dev_worker_environments_use_role_specific_storage_credentials(
-    monkeypatch,
-) -> None:
+@pytest.fixture
+def worker_env(monkeypatch):
     for name, value in {
         "SEC_REVIEW_EXECUTION_S3_ACCESS_KEY": "execution-key",
         "SEC_REVIEW_EXECUTION_S3_SECRET_KEY": "execution-secret",
@@ -28,6 +27,10 @@ def test_dev_worker_environments_use_role_specific_storage_credentials(
     }.items():
         monkeypatch.setenv(name, value)
 
+
+def test_dev_worker_environments_use_role_specific_storage_credentials(
+    worker_env,
+) -> None:
     execution = dev_workers._dev_worker_environment(
         access_key_env="SEC_REVIEW_EXECUTION_S3_ACCESS_KEY",
         secret_key_env="SEC_REVIEW_EXECUTION_S3_SECRET_KEY",
@@ -56,19 +59,36 @@ def test_dev_workers_load_explicit_env_file(monkeypatch, tmp_path: Path) -> None
     assert dev_workers.os.environ["AGENT_MEMORY_CATALOG_TOKEN"] == "local-token"
 
 
-def test_dev_worker_failure_stops_remaining_workers(monkeypatch) -> None:
-    for name, value in {
-        "SEC_REVIEW_EXECUTION_S3_ACCESS_KEY": "execution-key",
-        "SEC_REVIEW_EXECUTION_S3_SECRET_KEY": "execution-secret",
-        "SEC_REVIEW_MEMORY_S3_ACCESS_KEY": "memory-key",
-        "SEC_REVIEW_MEMORY_S3_SECRET_KEY": "memory-secret",
-        "SEC_REVIEW_ARTIFACT_S3_BUCKET": "sec-review",
-        "SEC_REVIEW_ARTIFACT_S3_ENDPOINT": "http://127.0.0.1:9100",
-        "AGENT_MEMORY_CATALOG_URL": "http://127.0.0.1:8092",
-        "AGENT_MEMORY_CATALOG_TOKEN": "catalog-token",
-    }.items():
-        monkeypatch.setenv(name, value)
+def test_invalid_memory_settings_prevent_execution_worker_start(
+    worker_env, monkeypatch
+):
+    monkeypatch.delenv("SEC_REVIEW_MEMORY_S3_SECRET_KEY")
+    monkeypatch.setattr(dev_workers.shutil, "which", lambda command: f"/bin/{command}")
+    launch = Mock(side_effect=AssertionError("unexpected worker launch"))
+    monkeypatch.setattr(dev_workers.subprocess, "Popen", launch)
+    with pytest.raises(ValueError, match="SEC_REVIEW_MEMORY_S3_SECRET_KEY"):
+        dev_workers._supervise_dev_workers()
+    launch.assert_not_called()
 
+
+def test_stop_during_startup_skips_remaining_workers(worker_env, monkeypatch):
+    monkeypatch.setattr(dev_workers.shutil, "which", lambda command: f"/bin/{command}")
+    handlers = {}
+    monkeypatch.setattr(dev_workers.signal, "signal", handlers.__setitem__)
+    worker = Mock(pid=101)
+
+    def launch(*args, **kwargs):
+        handlers[signal.SIGTERM](signal.SIGTERM, None)
+        return worker
+
+    monkeypatch.setattr(dev_workers.subprocess, "Popen", launch)
+    stop = Mock()
+    monkeypatch.setattr(dev_workers, "_stop_worker_processes", stop)
+    assert dev_workers._supervise_dev_workers() == 0
+    stop.assert_called_once_with([worker])
+
+
+def test_dev_worker_failure_stops_remaining_workers(worker_env, monkeypatch) -> None:
     execution = Mock(pid=101)
     execution.poll.return_value = 7
     extraction = Mock(pid=102)

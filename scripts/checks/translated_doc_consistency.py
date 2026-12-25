@@ -36,37 +36,33 @@ class Heading:
         return (self.level, self.number)
 
 
-def translated_doc_pairs(root: Path) -> list[tuple[str, str]]:
-    """Return root-relative source/translation pairs outside generated directories."""
-    pairs: list[tuple[str, str]] = []
-    for translated_path in translated_doc_paths(root):
-        if any(
-            part in {".git", "dist", "node_modules"} for part in translated_path.parts
-        ):
-            continue
-        english_path = translated_path.with_name(
-            translated_path.name.removesuffix(".zh.md") + ".md"
-        )
-        pairs.append(
-            (
-                str(english_path.relative_to(root)),
-                str(translated_path.relative_to(root)),
-            )
-        )
-    return pairs
-
-
-def translated_doc_paths(root: Path) -> list[Path]:
-    """List tracked translations, falling back to a filesystem scan if Git fails.
-
-    The Git listing excludes TEMP_ files; the fallback includes all *.zh.md files.
-    """
+def translated_doc_pairs(root: Path, failures: list[str]) -> list[tuple[str, str]]:
+    """Use the same Git listing for translations and their English sources."""
     try:
-        paths = tracked_files(root, "*.zh.md")
+        tracked = set(tracked_files(root, "*.md"))
     except OSError, subprocess.CalledProcessError:
-        return sorted(root.rglob("*.zh.md"))
+        tracked = None
+        translations = sorted(root.rglob("*.zh.md"))
+    else:
+        translations = sorted(
+            path
+            for path in tracked
+            if path.name.endswith(".zh.md") and not path.name.startswith("TEMP_")
+        )
 
-    return [path for path in paths if not path.name.startswith("TEMP_")]
+    pairs: list[tuple[str, str]] = []
+    for path in translations:
+        translated = path.relative_to(root)
+        if any(part in {".git", "dist", "node_modules"} for part in translated.parts):
+            continue
+        english = translated.with_name(translated.name.removesuffix(".zh.md") + ".md")
+        if tracked is not None and root / english not in tracked:
+            failures.append(
+                f"{translated} has no tracked English source pair: {english}"
+            )
+            continue
+        pairs.append((str(english), str(translated)))
+    return pairs
 
 
 @dataclass
@@ -238,6 +234,8 @@ def pair_failures(
     translated_path = root / translated
     if not english_path.is_file():
         return [f"{translated} has no English source pair: {english}"]
+    if not translated_path.is_file():
+        return [f"Missing translation: {translated}"]
     english_sections = sections(english_path)
     translated_sections = sections(translated_path)
     failures = _section_structure_failures(
@@ -287,7 +285,7 @@ def main() -> int:
     root = args.root.resolve()
     failures: list[str] = []
     warnings: list[str] = []
-    for english, translated in translated_doc_pairs(root):
+    for english, translated in translated_doc_pairs(root, failures):
         failures.extend(pair_failures(root, english, translated, warnings))
 
     for warning in warnings:

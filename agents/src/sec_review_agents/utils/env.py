@@ -3,7 +3,7 @@
 This module can bootstrap the agents-side `.env` file, then interpret values
 with project-specific rules:
 
-- strict bool, integer, and float parsing with defaults only when unset
+- strict boolean and integer parsing with defaults only when unset
 - selected path values from `.env` are resolved relative to the `.env` file
   itself, not the process current working directory
 """
