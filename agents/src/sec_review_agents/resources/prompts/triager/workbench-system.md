@@ -105,6 +105,12 @@ Keep despite a suppress-pattern match when:
 - Do not merge weak contextual companions merely because they mention the same area. If a stronger item already captures the actionable boundary and the weak companion adds only presentation, schema, policy, or context, suppress the weak companion instead.
 - If merge certainty is not high, keep items separate.
 
+# Category Specificity
+
+- Prefer the most specific applicable `category` when the evidence supports it.
+- Use a broader category only when the evidence supports only that level.
+- Use `unknown` only when no listed category fits.
+
 # Keep Rules
 
 - Do not let a `keep` group claim a stronger layer, sink, or impact than the grouped items collectively support.
