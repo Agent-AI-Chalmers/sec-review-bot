@@ -7,7 +7,7 @@ from sec_review_agents.workflows.repository.case_execution_input import (
 from tests.project_paths import PACKAGE_ROOT
 
 
-def test_repository_review_input_renders_summary_evidence_and_anchors() -> None:
+def test_repository_review_input_renders_case_overview_evidence_and_anchors() -> None:
     markdown = build_review_input(
         case=TriageCase.model_validate(
             {
@@ -36,7 +36,9 @@ def test_repository_review_input_renders_summary_evidence_and_anchors() -> None:
         scan_mode="full",
     )
 
+    assert "improper_authorization" in markdown
     assert "Client supplied price may reach checkout." in markdown
+    assert "Triage impact: integrity" in markdown
     assert "## Candidate Evidence" in markdown
     assert "AddToCartButton passes book.price into cart state." in markdown
     assert "## Candidate Anchors" in markdown
@@ -72,6 +74,25 @@ def test_repository_review_input_carries_the_incremental_window() -> None:
     assert "head0002" in section
     assert "/history" not in markdown
     assert "/incremental-window" not in markdown
+
+
+def test_repository_review_input_renders_multiple_triage_impacts() -> None:
+    markdown = build_review_input(
+        case=TriageCase.model_validate(
+            {
+                "case_id": "case-1",
+                "category": "improper_authorization",
+                "impact": ["confidentiality", "integrity"],
+                "summary": "A retained case with multiple claimed impacts.",
+                "evidence": [],
+                "anchor_locations": [],
+                "member_candidate_ids": ["cand-1"],
+            }
+        ),
+        scan_mode="full",
+    )
+
+    assert "Triage impact: confidentiality, integrity" in markdown
 
 
 @pytest.mark.parametrize(("base_sha", "head_sha"), [(None, "head"), ("base", " ")])
