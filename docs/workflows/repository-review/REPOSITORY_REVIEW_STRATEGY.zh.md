@@ -46,6 +46,8 @@ Triage 基于仓库可观察证据，决定哪些 candidate 应 keep、suppress 
 
 它不应仅因为同文件、同路由或同类漏洞而过度 merge，也不应仅因为行为被文档描述、带有 internal/debug/legacy 语义，或存在不完整防护检查，就过早 suppress。只有值得继续分析的 case 会进入 Analyzer。
 
+关于 case 数量、逐案验证成本与独立复核，见[召回、验证与审查成本](CASE_VOLUME_AND_VALIDATION.zh.md)。
+
 ### `analyzer`
 
 常规 case 经 `triage` 保留后进入 `analyzer`；增量审查中，删除文件还会生成 case，直接进入分析，见[REPOSITORY_INCREMENTAL_REVIEW_STRATEGY](REPOSITORY_INCREMENTAL_REVIEW_STRATEGY.zh.md)。该阶段复用 narrative-first 思路，输出按 `priority` 排序的 narratives、位置、输入来源事实、敏感操作事实、证据缺口，以及漏洞类型/CWE 分类和供审查者阅读的摘要。

@@ -44,6 +44,8 @@ Triage uses observable repository evidence to retain, suppress, or merge candida
 
 It should not over-merge just because candidates share a file, route, or vulnerability class. It should also avoid early suppression just because behavior is documented, marked internal/debug/legacy, or protected by an incomplete guard. Only cases worth further analysis enter analyzer.
 
+For case volume, validation costs, and independent review, see [Recall, validation, and review cost](CASE_VOLUME_AND_VALIDATION.md).
+
 ### `analyzer`
 
 Ordinary cases enter `analyzer` after `triage` retains them. Incremental reviews also create deletion cases that enter analysis directly; see [incremental review strategy](REPOSITORY_INCREMENTAL_REVIEW_STRATEGY.md). This stage reuses the narrative-first approach and outputs narratives ordered by `priority`, locations, source facts, sink facts, proof gaps, vulnerability type / CWE classification, and reviewer-facing summary.

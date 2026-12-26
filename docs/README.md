@@ -90,6 +90,7 @@ The documents below cover `issue-review`, `pull-request-review`, and `repository
 - [DISCOVERY_AGENT_DESIGN](workflows/repository-review/DISCOVERY_AGENT_DESIGN.md): Discovery agent responsibilities, file selection, chunking, and resource limits.
 - [REPOSITORY_INCREMENTAL_REVIEW_STRATEGY](workflows/repository-review/REPOSITORY_INCREMENTAL_REVIEW_STRATEGY.md): How incremental reviews select files, handle deletions, and define the review window.
 - [TRIAGE_BOUNDARIES](workflows/repository-review/TRIAGE_BOUNDARIES.md): When triage retains, merges, or excludes candidate findings.
+- [CASE_VOLUME_AND_VALIDATION](workflows/repository-review/CASE_VOLUME_AND_VALIDATION.md): Why cases accumulate and the cost and missed-finding risk of early stopping.
 - [AGENT_PARTITION_WORKBENCH](workflows/repository-review/AGENT_PARTITION_WORKBENCH.md): Agent-edited partition workbench.
 - [CVSSV4](workflows/repository-review/CVSSV4.md): CVSS v4 scoring.
 - [CONCURRENCY_AND_FAILURES](workflows/repository-review/CONCURRENCY_AND_FAILURES.md): How repository reviews run concurrently and which tasks are affected by local failures.
