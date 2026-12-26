@@ -289,6 +289,7 @@ def _case_overview(case: TriageCase) -> str:
         text = str(value or "").strip()
         if text and text not in lines:
             lines.append(text)
+    lines.append(f"Triage impact: {', '.join(case.impact)}")
     return "\n\n".join(lines) if lines else "_(no case overview supplied)_"
 
 
