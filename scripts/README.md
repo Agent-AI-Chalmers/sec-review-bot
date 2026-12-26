@@ -42,7 +42,7 @@ Repository-level files outside workspace packages are formatted by the root `.ox
 
 Chinese documentation spacing and punctuation are checked by AutoCorrect, configured in the root `.autocorrectrc`. Run `pnpm run lint:zh` from the repository root.
 
-`translated_doc_consistency.py` compares tracked `*.zh.md` translations with their English `.md` sources. It checks heading levels and section numbers, then compares shell examples and the contents and counts of `doc-default` and `doc-time-sensitive` markers in corresponding sections.
+`translated_doc_consistency.py` compares tracked `*.zh.md` translations with their English `.md` sources. It checks heading levels and section numbers, then compares shell examples and the contents and counts of `doc-default` and `doc-time-sensitive` markers in corresponding sections. It also compares the URL, date, and occurrence count of links with a `checked=YYYY-MM-DD` title in each section.
 
 Copy shell commands line for line, keeping the same block boundaries and order. Put translated comments on their own lines with a space after `#`. The checker skips those lines and blank lines, then compares the remaining text exactly, including inline comments. It does not check shell syntax. We borrowed the idea of handling code and comments separately from [FastAPI's translation script](https://github.com/fastapi/fastapi/blob/7cc661ea2f63568045e62e654fb1f5dc7beabc71/scripts/doc_parsing_utils.py#L570-L640).
 

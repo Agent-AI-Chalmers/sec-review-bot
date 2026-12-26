@@ -42,7 +42,7 @@ Markdown 格式由 rumdl 检查，配置在仓库根目录的 `.rumdl.toml`。�
 
 中文文档的中英文间距和标点由 AutoCorrect 检查，配置在仓库根目录的 `.autocorrectrc`。在仓库根目录运行 `pnpm run lint:zh`。
 
-`translated_doc_consistency.py` 对照英文 `.md` 源文件检查 Git 跟踪的 `*.zh.md` 译文。它会核对标题层级和章节编号，再逐节比较 shell 命令示例以及 `doc-default` 和 `doc-time-sensitive` 标记的内容和出现次数。
+`translated_doc_consistency.py` 对照英文 `.md` 源文件检查 Git 跟踪的 `*.zh.md` 译文。它会核对标题层级和章节编号，再逐节比较 shell 命令示例以及 `doc-default` 和 `doc-time-sensitive` 标记的内容和出现次数。对于 title 为 `checked=YYYY-MM-DD` 的链接，脚本还会逐节核对 URL、日期和出现次数。
 
 请逐行原样复制 Shell 命令，保持代码块的划分和顺序。需要翻译的注释请单独写一行，在 `#` 后加一个空格。脚本会跳过这样的注释行和空行，逐字比较其余内容，包括行尾注释。脚本不检查 Shell 语法。将代码和注释分开处理的做法借鉴了 [FastAPI 的翻译脚本](https://github.com/fastapi/fastapi/blob/7cc661ea2f63568045e62e654fb1f5dc7beabc71/scripts/doc_parsing_utils.py#L570-L640)。
 

@@ -22,7 +22,7 @@ Keep information readers need. Mark its source only when the fact is likely to c
 
 For example, “Execution Worker runs commands in a Docker sandbox” describes a component’s role and usually needs no marker. Mark the statement that `AGENT_DOCKER_NETWORK_MODE` defaults to `none` because operators use that default to decide whether to configure networking explicitly.
 
-Record the source in an HTML comment immediately before the relevant paragraph, list item, or table so maintainers can check it later. These comments are searchable in the Markdown source but hidden on the rendered GitHub page.
+For a source that is a repository path, or for a dated fact with no single URL to cite, record the source in an HTML comment immediately before the relevant paragraph, list item, or table so maintainers can check it later. These comments are searchable in the Markdown source but hidden on the rendered GitHub page.
 
 When a repository-owned default or implementation choice needs a marker, use this format:
 
@@ -34,7 +34,15 @@ For `<stable-key>`, use the relevant environment variable name, configuration fi
 
 Numbers used only for illustration need no source marker, but must be clearly identified as examples.
 
-Use this marker for dated external facts or conclusions that require periodic revalidation:
+When a dated external fact cites a URL, put the checked date in that link's title:
+
+```md
+[UK GC3 case study](https://www.gov.uk/government/case-studies/when-ai-leaves-the-lab-testing-frontier-models-in-government-cyber-defence "checked=2026-12-26")
+```
+
+The link title records the date while keeping it with the URL, without duplicating the URL in an HTML comment. Use this form for a new or edited citation.
+
+Use a `doc-time-sensitive` marker when the dated fact has no single URL to attach, such as a conclusion spanning several sources or a source that is a repository-relative path:
 
 ```md
 <!-- doc-time-sensitive: <subject>; checked=<YYYY-MM-DD>; source=<URL-or-repository-relative-path> -->
@@ -44,12 +52,12 @@ Use this marker for dated external facts or conclusions that require periodic re
 
 Date measurement and experiment results, and do not present a single result as a lasting guarantee. Keep the time context for dependency behavior and external release plans too.
 
-When the source information changes, check and update the corresponding documentation. Corresponding markers in English and Chinese documents must have identical contents.
+When the source information changes, check and update the corresponding documentation. Corresponding link titles and markers in English and Chinese documents must carry the same `checked` dates and sources.
 
 Find marked facts with:
 
 ```bash
-rg 'doc-(default|time-sensitive):' --glob '*.md' --glob '!docs/DOCUMENTATION_GUIDE*.md'
+rg 'doc-(default|time-sensitive):|checked=[0-9]{4}-[0-9]{2}-[0-9]{2}' --glob '*.md' --glob '!docs/DOCUMENTATION_GUIDE*.md'
 ```
 
 ## Explain How To Use It First

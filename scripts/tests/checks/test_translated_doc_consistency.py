@@ -29,6 +29,35 @@ def test_fact_markers_must_remain_in_the_corresponding_section(tmp_path):
     assert check_pair(tmp_path, "# One\n" + marker + "# Two\n", "# 一\n# 二\n" + marker)
 
 
+@pytest.mark.parametrize(
+    "translated",
+    [
+        '[来源](https://example.com "checked=2026-11-11")',
+        '[来源](https://example.org "checked=2026-11-10")',
+        "[来源](https://example.com)",
+        '[来源](https://example.com "checked=2026-11-10") ' * 2,
+    ],
+)
+def test_checked_links_must_match_by_source_date_and_count_per_section(
+    tmp_path, translated
+):
+    english = '# One\n[Source](https://example.com "checked=2026-11-10")\n# Two\n'
+    assert check_pair(tmp_path, english, "# 一\n" + translated + "\n# 二\n")
+
+
+def test_checked_link_must_stay_in_its_section(tmp_path):
+    link = '[Source](https://example.com "checked=2026-11-10")\n'
+    assert check_pair(tmp_path, "# One\n" + link + "# Two\n", "# 一\n# 二\n" + link)
+
+
+def test_checked_links_allow_localized_labels_and_reference_syntax(tmp_path):
+    assert not check_pair(
+        tmp_path,
+        '- [Source](https://example.com "checked=2026-11-10") [Guide](guide.md)\n',
+        "- [来源][ref] [指南](guide.zh.md)\n\n[ref]: https://example.com 'checked=2026-11-10'\n",
+    )
+
+
 def test_marker_formatting_and_translated_prose_are_independent(tmp_path):
     assert not check_pair(
         tmp_path,

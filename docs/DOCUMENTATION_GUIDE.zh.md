@@ -24,7 +24,7 @@
 
 例如，“Execution Worker 在 Docker 沙箱中执行命令”是对组件职责的概述，通常无需标记。写到 `AGENT_DOCKER_NETWORK_MODE` 默认为 `none` 时则应标记，因为部署人员会据此判断是否需要显式配置网络。
 
-在相关段落、列表项或表格前添加 HTML 注释，注明来源以便日后核对。注释不会显示在 GitHub 渲染后的页面中，但可以在 Markdown 源文件中搜索到。
+来源是仓库路径，或带日期的事实没有单一 URL 可挂接时，在相关段落、列表项或表格前添加 HTML 注释，注明来源以便日后核对。注释不会显示在 GitHub 渲染后的页面中，但可以在 Markdown 源文件中搜索到。
 
 需要标记仓库内定义的默认值或实现选择时，使用以下格式：
 
@@ -36,7 +36,15 @@
 
 仅供举例的数字注明是示例即可，不需要添加来源标记。
 
-需要定期核对的外部信息或阶段性结论使用以下标记：
+对于有明确 URL 的带日期外部事实，把核对日期写进该链接的 title：
+
+```md
+[UK GC3 案例](https://www.gov.uk/government/case-studies/when-ai-leaves-the-lab-testing-frontier-models-in-government-cyber-defence "checked=2026-12-26")
+```
+
+这样日期和 URL 放在一起，不用在 HTML 注释里重复 URL。新写或修改引用时使用这种形式。
+
+不存在单一 URL 可挂接时，才使用 `doc-time-sensitive` 标记，例如跨多个来源的结论，或来源是仓库内路径：
 
 ```md
 <!-- doc-time-sensitive: <subject>; checked=<YYYY-MM-DD>; source=<URL-or-repository-relative-path> -->
@@ -46,12 +54,12 @@
 
 记录测量和实验结果时，应注明日期，不要把单次结果写成长期保证。依赖版本的行为和外部发布计划也应保留时间背景。
 
-来源内容变化时，也要核对并更新文档中的相关说明。中英文对应的标记内容必须一致。
+来源内容变化时，也要核对并更新文档中的相关说明。中英文对应的链接 title 和标记，`checked` 日期与来源必须一致。
 
 查找已标记的信息：
 
 ```bash
-rg 'doc-(default|time-sensitive):' --glob '*.md' --glob '!docs/DOCUMENTATION_GUIDE*.md'
+rg 'doc-(default|time-sensitive):|checked=[0-9]{4}-[0-9]{2}-[0-9]{2}' --glob '*.md' --glob '!docs/DOCUMENTATION_GUIDE*.md'
 ```
 
 ## 先说明如何使用

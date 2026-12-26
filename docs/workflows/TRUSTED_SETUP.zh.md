@@ -35,9 +35,7 @@
 
 同理，也不从已检出的工作区读取声明。API 失败后改用请求数据或工作区，会改变受信来源，不能作为自动回退方案。
 
-<!-- doc-time-sensitive: copilot-setup-default-branch; checked=2026-11-09; source=https://docs.github.com/en/copilot/how-tos/copilot-on-github/customize-copilot/customize-cloud-agent/customize-the-agent-environment -->
-
-GitHub Copilot 要求 setup steps 文件存在于默认分支，见[官方说明](https://docs.github.com/en/copilot/how-tos/copilot-on-github/customize-copilot/customize-cloud-agent/customize-the-agent-environment)。本项目的具体读取与校验规则由 GitHub Integration 实现。
+GitHub Copilot 要求 setup steps 文件存在于默认分支，见[官方说明](https://docs.github.com/en/copilot/how-tos/copilot-on-github/customize-copilot/customize-cloud-agent/customize-the-agent-environment 'checked=2026-11-09')。本项目的具体读取与校验规则由 GitHub Integration 实现。
 
 ### fork 审查需要逐次批准
 
