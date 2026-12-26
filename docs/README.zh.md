@@ -92,6 +92,7 @@
 - [DISCOVERY_AGENT_DESIGN](workflows/repository-review/DISCOVERY_AGENT_DESIGN.zh.md)：Discovery Agent 的职责、文件选择、分块方式和资源限制。
 - [REPOSITORY_INCREMENTAL_REVIEW_STRATEGY](workflows/repository-review/REPOSITORY_INCREMENTAL_REVIEW_STRATEGY.zh.md)：增量审查如何选择扫描文件、处理删除和限定审查窗口。
 - [TRIAGE_BOUNDARIES](workflows/repository-review/TRIAGE_BOUNDARIES.zh.md)：Triage 阶段何时保留、合并或排除候选线索。
+- [CASE_VOLUME_AND_VALIDATION](workflows/repository-review/CASE_VOLUME_AND_VALIDATION.zh.md)：case 数量的来源，以及提前停止的成本与漏报风险。
 - [AGENT_PARTITION_WORKBENCH](workflows/repository-review/AGENT_PARTITION_WORKBENCH.zh.md)：Agent 直接编辑的分组工作台。
 - [CVSSV4](workflows/repository-review/CVSSV4.zh.md)：CVSS v4 评分。
 - [CONCURRENCY_AND_FAILURES](workflows/repository-review/CONCURRENCY_AND_FAILURES.zh.md)：仓库审查如何并发执行，以及局部失败会影响哪些任务。

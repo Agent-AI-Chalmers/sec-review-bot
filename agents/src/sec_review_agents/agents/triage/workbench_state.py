@@ -7,6 +7,13 @@ from typing import Any
 from langchain_core.tools import ToolException
 from pydantic import BaseModel, Field, model_validator
 
+from sec_review_agents.agents.triage.vocabulary import (
+    TRIAGE_CATEGORY_VALUES,
+    TRIAGE_IMPACT_VALUES,
+    TriageCategory,
+    TriageImpact,
+    validate_impact_selection,
+)
 from sec_review_agents.scan_stages.discovery.result import DiscoveryCandidateResult
 from sec_review_agents.scan_stages.triage.result import (
     SuppressedCandidate,
@@ -18,7 +25,8 @@ class _CreateGroupInput(BaseModel):
     kind: str | None = None
     reason: str | None = None
     summary: str | None = None
-    category: str | None = None
+    category: TriageCategory | None = None
+    impact: list[TriageImpact] | None = None
     evidence: list[str] | None = None
     item_ids: list[str] | None = Field(default=None)
 
@@ -28,15 +36,17 @@ class _CreateGroupInput(BaseModel):
     def validate_create(self) -> _CreateGroupInput:
         if not _dedupe_ids(self.item_ids):
             raise ValueError("create_group requires non-empty item_ids.")
+        validate_impact_selection(self.impact)
         kind = _normalized_group_kind(self.kind)
         if kind == "keep":
             if (
                 not _normalized_text(self.summary)
                 or not _normalized_text(self.category)
+                or not _non_empty_strings(self.impact)
                 or not _non_empty_strings(self.evidence)
             ):
                 raise ValueError(
-                    "create_group keep groups require summary, category, "
+                    "create_group keep groups require summary, category, impact, "
                     "and non-empty evidence."
                 )
         elif kind == "suppress" and not _normalized_text(self.reason):
@@ -49,7 +59,8 @@ class _UpdateGroupInput(BaseModel):
     kind: str | None = None
     reason: str | None = None
     summary: str | None = None
-    category: str | None = None
+    category: TriageCategory | None = None
+    impact: list[TriageImpact] | None = None
     evidence: list[str] | None = None
     item_ids: list[str] | None = Field(default=None)
 
@@ -57,6 +68,7 @@ class _UpdateGroupInput(BaseModel):
     def validate_update(self) -> _UpdateGroupInput:
         if not _normalized_id(self.group_id):
             raise ValueError("update_group requires group_id.")
+        validate_impact_selection(self.impact)
         if self.kind is not None:
             _normalized_group_kind(self.kind)
         if self.item_ids is not None and not _dedupe_ids(self.item_ids):
@@ -109,7 +121,8 @@ class _TriageGroup:
     item_ids: list[str] = field(default_factory=list)
     reason: str | None = None
     summary: str | None = None
-    category: str | None = None
+    category: TriageCategory | None = None
+    impact: list[TriageImpact] | None = None
     evidence: list[str] | None = None
 
 
@@ -149,7 +162,8 @@ class TriageWorkbenchState:
         kind: str | None = None,
         reason: str | None = None,
         summary: str | None = None,
-        category: str | None = None,
+        category: TriageCategory | None = None,
+        impact: list[TriageImpact] | None = None,
         evidence: list[str] | None = None,
         item_ids: list[str] | None = None,
     ) -> dict[str, Any]:
@@ -158,6 +172,7 @@ class TriageWorkbenchState:
             reason=reason,
             summary=summary,
             category=category,
+            impact=impact,
             evidence=evidence,
             item_ids=item_ids,
         )
@@ -186,6 +201,7 @@ class TriageWorkbenchState:
                         reason=group.reason,
                         summary=group.summary,
                         category=group.category,
+                        impact=group.impact,
                         evidence=group.evidence,
                         item_ids=group.item_ids,
                     ),
@@ -207,7 +223,8 @@ class TriageWorkbenchState:
         kind: str | None = None,
         reason: str | None = None,
         summary: str | None = None,
-        category: str | None = None,
+        category: TriageCategory | None = None,
+        impact: list[TriageImpact] | None = None,
         evidence: list[str] | None = None,
         item_ids: list[str] | None = None,
     ) -> dict[str, Any]:
@@ -217,6 +234,7 @@ class TriageWorkbenchState:
             reason=reason,
             summary=summary,
             category=category,
+            impact=impact,
             evidence=evidence,
             item_ids=item_ids,
         )
@@ -304,10 +322,44 @@ class TriageWorkbenchState:
                     errors.append(
                         {"code": "keep_missing_summary", "group_id": group.group_id}
                     )
-                if not _normalized_text(group.category):
+                category = _normalized_text(group.category)
+                if not category:
                     errors.append(
                         {"code": "keep_missing_category", "group_id": group.group_id}
                     )
+                elif category not in TRIAGE_CATEGORY_VALUES:
+                    errors.append(
+                        {
+                            "code": "keep_invalid_category",
+                            "group_id": group.group_id,
+                            "category": category,
+                        }
+                    )
+                impact = _non_empty_strings(group.impact)
+                if not impact:
+                    errors.append(
+                        {"code": "keep_missing_impact", "group_id": group.group_id}
+                    )
+                else:
+                    invalid_impact = [
+                        value for value in impact if value not in TRIAGE_IMPACT_VALUES
+                    ]
+                    if invalid_impact:
+                        errors.append(
+                            {
+                                "code": "keep_invalid_impact",
+                                "group_id": group.group_id,
+                                "impact": invalid_impact,
+                            }
+                        )
+                    if "unknown" in impact and len(impact) > 1:
+                        errors.append(
+                            {
+                                "code": "keep_impact_unknown_with_other",
+                                "group_id": group.group_id,
+                                "impact": impact,
+                            }
+                        )
                 if not _non_empty_strings(group.evidence):
                     errors.append(
                         {"code": "keep_missing_evidence", "group_id": group.group_id}
@@ -352,12 +404,18 @@ class TriageWorkbenchState:
             if not member_candidates:
                 continue
             if group.kind == "keep":
+                category = group.category
+                impact = group.impact
+                if category is None or not impact:
+                    raise ValueError(
+                        "keep group export requires a category and non-empty impact."
+                    )
                 cases.append(
                     build_case_from_candidates(
-                        category=_normalized_text(group.category)
-                        or member_candidates[0].candidate.category.strip(),
+                        category=category,
                         summary=_normalized_text(group.summary)
                         or member_candidates[0].candidate.description.strip(),
+                        impact=impact,
                         evidence=_non_empty_strings(group.evidence)
                         or _candidate_case_evidence(member_candidates[0]),
                         member_candidates=member_candidates,
@@ -383,6 +441,7 @@ class TriageWorkbenchState:
                 "reason": group.reason,
                 "summary": group.summary,
                 "category": group.category,
+                "impact": list(group.impact or []),
                 "evidence": group.evidence,
                 "item_ids": list(group.item_ids),
             }
@@ -415,7 +474,8 @@ class TriageWorkbenchState:
             kind=_normalized_group_kind(payload.kind),
             reason=_normalized_text(payload.reason),
             summary=_normalized_text(payload.summary),
-            category=_normalized_text(payload.category),
+            category=payload.category,
+            impact=(list(payload.impact) if payload.impact is not None else None),
             evidence=_non_empty_strings(payload.evidence),
         )
         self.groups[group_id] = group
@@ -452,7 +512,9 @@ class TriageWorkbenchState:
         if payload.summary is not None:
             group.summary = _normalized_text(payload.summary)
         if payload.category is not None:
-            group.category = _normalized_text(payload.category)
+            group.category = payload.category
+        if payload.impact is not None:
+            group.impact = list(payload.impact)
         if payload.evidence is not None:
             group.evidence = _non_empty_strings(payload.evidence)
         if payload.item_ids is not None:
@@ -501,6 +563,7 @@ class TriageWorkbenchState:
                 "reason": group.reason,
                 "summary": group.summary,
                 "category": group.category,
+                "impact": list(group.impact or []),
                 "evidence": list(group.evidence or []),
                 "item_ids": list(group.item_ids),
             }
@@ -579,10 +642,11 @@ def _candidate_payload(candidate: DiscoveryCandidateResult) -> dict[str, Any]:
 
 def build_case_from_candidates(
     *,
-    category: str,
+    category: TriageCategory,
     summary: str,
     evidence: list[str],
     member_candidates: list[DiscoveryCandidateResult],
+    impact: list[TriageImpact],
 ) -> TriageCase:
     case_id = _stable_case_id(member_candidates)
     locations = [
@@ -594,6 +658,7 @@ def build_case_from_candidates(
         case_id=case_id,
         category=category,
         summary=summary,
+        impact=impact,
         evidence=_non_empty_strings(evidence),
         member_candidate_ids=[
             candidate.candidate_id for candidate in member_candidates

@@ -1,4 +1,5 @@
 import asyncio
+import os
 from collections import defaultdict
 from pathlib import Path
 from typing import Literal
@@ -38,16 +39,28 @@ from sec_review_agents.utils.files import persist_json_artifact
 DEFAULT_TRIAGE_BATCH_SIZE = 30
 TRIAGE_MAX_BATCH_CONCURRENCY = 3
 TriageMode = Literal["single", "batched"]
+DEFAULT_TRIAGE_MODE: TriageMode = "batched"
 
 TRIAGE_STAGE = "triage"
 REPOSITORY_TRIAGER_AGENT_NAME = "repository-triager"
+
+
+def _resolve_triage_mode() -> TriageMode:
+    triage_mode = (
+        os.environ.get("AGENT_TRIAGE_MODE", DEFAULT_TRIAGE_MODE).strip().lower()
+    )
+    if triage_mode == "single":
+        return "single"
+    if triage_mode == "batched":
+        return "batched"
+    raise ValueError("AGENT_TRIAGE_MODE must be 'single' or 'batched'.")
 
 
 async def run_repository_triage_stage(
     *,
     triage_root: Path,
     discovery_result: DiscoveryResult,
-    triage_mode: TriageMode = "single",
+    triage_mode: TriageMode | None = None,
     max_batch_size: int = DEFAULT_TRIAGE_BATCH_SIZE,
 ) -> TriageResult:
     started_at = log_stage_started(
@@ -57,6 +70,8 @@ async def run_repository_triage_stage(
     # Triage is fail-fast: invalid agent output fails the stage instead of
     # emitting a completed artifact with notes.
     try:
+        if triage_mode is None:
+            triage_mode = _resolve_triage_mode()
         candidates = discovery_result.candidates
 
         if candidates:

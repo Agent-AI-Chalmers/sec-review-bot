@@ -33,9 +33,7 @@ The project reads declarations from the target repository's default branch. Cont
 
 The declaration is not read from the checked-out workspace either. Falling back to payload data or workspace contents after an API failure would change the trusted source and must not happen silently.
 
-<!-- doc-time-sensitive: copilot-setup-default-branch; checked=2026-11-09; source=https://docs.github.com/en/copilot/how-tos/copilot-on-github/customize-copilot/customize-cloud-agent/customize-the-agent-environment -->
-
-GitHub Copilot requires the setup steps file to be present on the default branch; see its [documentation](https://docs.github.com/en/copilot/how-tos/copilot-on-github/customize-copilot/customize-cloud-agent/customize-the-agent-environment). GitHub Integration defines this project’s fetching and validation rules.
+GitHub Copilot requires the setup steps file to be present on the default branch; see its [documentation](https://docs.github.com/en/copilot/how-tos/copilot-on-github/customize-copilot/customize-cloud-agent/customize-the-agent-environment 'checked=2026-11-09'). GitHub Integration defines this project’s fetching and validation rules.
 
 ### Fork Reviews Need Approval For Each Run
 

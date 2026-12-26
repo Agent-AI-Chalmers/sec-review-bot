@@ -1,5 +1,8 @@
+from typing import Any
+
 import pytest
 from langchain_core.tools import ToolException
+from pydantic import ValidationError
 
 from sec_review_agents.agents.discovery.model import (
     DiscoveryCandidate,
@@ -10,9 +13,102 @@ from sec_review_agents.agents.triage.workbench_state import (
     build_case_from_candidates,
 )
 from sec_review_agents.agents.triage.workbench_tools import (
+    CreateGroupArgs,
     build_triage_workbench_tools,
 )
 from sec_review_agents.scan_stages.discovery.result import DiscoveryCandidateResult
+from sec_review_agents.scan_stages.triage.result import TriageCase
+
+
+def test_triage_group_tool_requires_controlled_category_and_impact() -> None:
+    args = CreateGroupArgs(
+        kind="keep",
+        summary="A controlled case",
+        category="injection",
+        impact=["integrity"],
+        evidence=["unsafe query sink"],
+        item_ids=["cand-a"],
+    )
+    assert args.category == "injection"
+    assert args.impact == ["integrity"]
+
+    with pytest.raises(ValidationError):
+        CreateGroupArgs.model_validate(
+            {
+                "kind": "keep",
+                "summary": "A bad category",
+                "category": "SQL injection",
+                "impact": ["integrity"],
+                "evidence": ["unsafe query sink"],
+                "item_ids": ["cand-a"],
+            }
+        )
+
+    with pytest.raises(ValidationError):
+        CreateGroupArgs(
+            kind="keep",
+            summary="A missing impact",
+            category="injection",
+            evidence=["unsafe query sink"],
+            item_ids=["cand-a"],
+        )
+
+
+def test_triage_unknown_impact_must_be_alone() -> None:
+    valid = CreateGroupArgs(
+        kind="keep",
+        summary="Unknown impact",
+        category="injection",
+        impact=["unknown"],
+        evidence=["unsafe query sink"],
+        item_ids=["cand-a"],
+    )
+    assert valid.impact == ["unknown"]
+
+    with pytest.raises(ValidationError):
+        CreateGroupArgs(
+            kind="keep",
+            summary="Mixed impact",
+            category="injection",
+            impact=["integrity", "unknown"],
+            evidence=["unsafe query sink"],
+            item_ids=["cand-a"],
+        )
+
+    state = TriageWorkbenchState.from_candidates(
+        [
+            DiscoveryCandidateResult(
+                candidate_id="cand-a",
+                candidate=DiscoveryCandidate(
+                    category="injection",
+                    description="Candidate signal",
+                    locations=[],
+                    evidence=["unsafe query sink"],
+                ),
+                grounding_status="grounded",
+            )
+        ]
+    )
+    with pytest.raises(ValidationError):
+        state.create_group(
+            kind="keep",
+            item_ids=["cand-a"],
+            category="injection",
+            impact=["integrity", "unknown"],
+            summary="Mixed impact",
+            evidence=["unsafe query sink"],
+        )
+
+    with pytest.raises(ValidationError):
+        TriageCase(
+            case_id="case-1",
+            category="injection",
+            impact=["integrity", "unknown"],
+            summary="Mixed impact",
+            evidence=["unsafe query sink"],
+            member_candidate_ids=["cand-a"],
+            anchor_locations=[],
+        )
 
 
 def test_case_id_includes_candidate_id() -> None:
@@ -23,7 +119,8 @@ def test_case_id_includes_candidate_id() -> None:
         evidence=["render_template_string(user_input)"],
     )
     first = build_case_from_candidates(
-        category="xss",
+        category="cross_site_scripting",
+        impact=["integrity"],
         summary="First",
         evidence=["render_template_string(user_input)"],
         member_candidates=[
@@ -35,7 +132,8 @@ def test_case_id_includes_candidate_id() -> None:
         ],
     )
     second = build_case_from_candidates(
-        category="xss",
+        category="cross_site_scripting",
+        impact=["integrity"],
         summary="Second",
         evidence=["render_template_string(user_input)"],
         member_candidates=[
@@ -70,7 +168,8 @@ def test_case_build_preserves_all_member_candidate_locations() -> None:
     ]
 
     case = build_case_from_candidates(
-        category="xss",
+        category="cross_site_scripting",
+        impact=["integrity"],
         summary="Merged case",
         evidence=["same root issue"],
         member_candidates=candidates,
@@ -118,7 +217,8 @@ def test_triage_workbench_state_exports_cases_and_suppressions() -> None:
             {
                 "kind": "keep",
                 "item_ids": ["cand-a"],
-                "category": "xss",
+                "category": "cross_site_scripting",
+                "impact": ["integrity"],
                 "summary": "Raw HTML sink uses query input.",
                 "evidence": ["dangerouslySetInnerHTML receives query"],
             },
@@ -134,6 +234,7 @@ def test_triage_workbench_state_exports_cases_and_suppressions() -> None:
     assert finish["ok"]
     assert len(finish["cases"]) == 1
     assert finish["cases"][0]["member_candidate_ids"] == ["cand-a"]
+    assert finish["cases"][0]["impact"] == ["integrity"]
     assert finish["suppressed_candidates"][0]["candidate_id"] == "cand-b"
 
 
@@ -166,7 +267,8 @@ def test_triage_workbench_state_auto_moves_duplicate_assignment() -> None:
     state.create_group(
         kind="keep",
         item_ids=["cand-a", "cand-b"],
-        category="xss",
+        category="cross_site_scripting",
+        impact=["integrity"],
         summary="First group",
         evidence=["a"],
     )
@@ -179,6 +281,122 @@ def test_triage_workbench_state_auto_moves_duplicate_assignment() -> None:
     groups = {group["kind"]: group for group in state.read_groups()["groups"]}
     assert groups["keep"]["item_ids"] == ["cand-b"]
     assert groups["suppress"]["item_ids"] == ["cand-a"]
+
+
+def test_keep_group_update_cannot_clear_controlled_impact() -> None:
+    state = TriageWorkbenchState.from_candidates(
+        [
+            DiscoveryCandidateResult(
+                candidate_id="cand-a",
+                candidate=DiscoveryCandidate(
+                    category="xss",
+                    description="Candidate signal",
+                    locations=[],
+                    evidence=["a"],
+                ),
+                grounding_status="grounded",
+            )
+        ]
+    )
+    state.create_group(
+        kind="keep",
+        item_ids=["cand-a"],
+        category="improper_authorization",
+        impact=["integrity"],
+        summary="Raw HTML sink",
+        evidence=["a"],
+    )
+    group_id = state.read_groups()["groups"][0]["group_id"]
+    state.update_group(group_id=group_id, impact=[])
+
+    constraints = state.constraints()
+    assert any(
+        error["code"] == "keep_missing_impact" for error in constraints["errors"]
+    )
+    assert state.finish()["ok"] is False
+
+
+def test_keep_group_conversion_requires_controlled_impact() -> None:
+    state = TriageWorkbenchState.from_candidates(
+        [
+            DiscoveryCandidateResult(
+                candidate_id="cand-a",
+                candidate=DiscoveryCandidate(
+                    category="xss",
+                    description="Candidate signal",
+                    locations=[],
+                    evidence=["a"],
+                ),
+                grounding_status="grounded",
+            )
+        ]
+    )
+    state.create_group(
+        kind="suppress",
+        item_ids=["cand-a"],
+        reason="Initial suppression.",
+    )
+    group_id = state.read_groups()["groups"][0]["group_id"]
+    state.update_group(
+        group_id=group_id,
+        kind="keep",
+        category="improper_authorization",
+        summary="Raw HTML sink",
+        evidence=["a"],
+    )
+
+    constraints = state.constraints()
+    assert any(
+        error["code"] == "keep_missing_impact" for error in constraints["errors"]
+    )
+    assert state.finish()["ok"] is False
+
+
+def test_keep_group_rejects_values_outside_vocabulary() -> None:
+    state = TriageWorkbenchState.from_candidates(
+        [
+            DiscoveryCandidateResult(
+                candidate_id="cand-a",
+                candidate=DiscoveryCandidate(
+                    category="xss",
+                    description="Candidate signal",
+                    locations=[],
+                    evidence=["a"],
+                ),
+                grounding_status="grounded",
+            ),
+            DiscoveryCandidateResult(
+                candidate_id="cand-b",
+                candidate=DiscoveryCandidate(
+                    category="xss",
+                    description="Candidate signal",
+                    locations=[],
+                    evidence=["b"],
+                ),
+                grounding_status="grounded",
+            ),
+        ]
+    )
+    invalid_category: Any = "xss"
+    invalid_impact: Any = ["bogus"]
+    with pytest.raises(ValidationError):
+        state.create_group(
+            kind="keep",
+            item_ids=["cand-a"],
+            category=invalid_category,
+            impact=["integrity"],
+            summary="Invalid category",
+            evidence=["a"],
+        )
+    with pytest.raises(ValidationError):
+        state.create_group(
+            kind="keep",
+            item_ids=["cand-b"],
+            category="improper_authorization",
+            impact=invalid_impact,
+            summary="Invalid impact",
+            evidence=["b"],
+        )
 
 
 def test_triage_workbench_state_rejects_unknown_item_ids() -> None:
@@ -201,7 +419,8 @@ def test_triage_workbench_state_rejects_unknown_item_ids() -> None:
         state.create_group(
             kind="keep",
             item_ids=["cand-a", "missing"],
-            category="xss",
+            category="cross_site_scripting",
+            impact=["integrity"],
             summary="Raw HTML sink uses query input.",
             evidence=["a"],
         )
@@ -289,7 +508,8 @@ def test_triage_workbench_state_rejects_unknown_group_kind_at_mutation_boundary(
     group_id = state.create_group(
         kind="keep",
         item_ids=["cand-a"],
-        category="xss",
+        category="cross_site_scripting",
+        impact=["integrity"],
         summary="Raw HTML sink",
         evidence=["a"],
     )["created_group_ids"][0]
@@ -372,6 +592,7 @@ def test_triage_update_groups_rolls_back_late_failure() -> None:
             "reason": "First suppression.",
             "summary": None,
             "category": None,
+            "impact": [],
             "evidence": [],
             "item_ids": ["cand-a"],
         },
@@ -381,6 +602,7 @@ def test_triage_update_groups_rolls_back_late_failure() -> None:
             "reason": "Second suppression.",
             "summary": None,
             "category": None,
+            "impact": [],
             "evidence": [],
             "item_ids": ["cand-b"],
         },
@@ -483,7 +705,8 @@ def test_triage_workbench_state_mutations_return_compact_ack() -> None:
     result = state.create_group(
         kind="keep",
         item_ids=["cand-a"],
-        category="xss",
+        category="cross_site_scripting",
+        impact=["integrity"],
         summary="Raw HTML sink",
         evidence=["dangerouslySetInnerHTML receives query"],
     )
@@ -592,7 +815,8 @@ def test_typed_candidates_preserve_file_anchors_prompt_and_case_identity() -> No
         }
     ]
     case = build_case_from_candidates(
-        category="xss",
+        category="cross_site_scripting",
+        impact=["integrity"],
         summary="Case",
         evidence=["render(user_input)"],
         member_candidates=[candidate],
@@ -603,7 +827,8 @@ def test_typed_candidates_preserve_file_anchors_prompt_and_case_identity() -> No
 
     state.create_group(
         kind="keep",
-        category="xss",
+        category="cross_site_scripting",
+        impact=["integrity"],
         summary="Case",
         evidence=["render(user_input)"],
         item_ids=["cand-file"],
@@ -630,7 +855,12 @@ def test_triage_tool_returns_unknown_id_to_model(tool_name: str) -> None:
             )
         ]
     )
-    group = {"category": "xss", "summary": "Raw HTML sink.", "evidence": ["a"]}
+    group = {
+        "category": "injection",
+        "impact": ["integrity"],
+        "summary": "Raw HTML sink.",
+        "evidence": ["a"],
+    }
     state.create_groups(groups=[{**group, "item_ids": ["cand-a"]}])
     before = state.read_groups()
     tools = {tool.name: tool for tool in build_triage_workbench_tools(state)}
@@ -658,7 +888,12 @@ def test_triage_tool_returns_unknown_id_to_model(tool_name: str) -> None:
 def test_triage_create_groups_reports_all_unknown_ids_at_once() -> None:
     """Reporting one id per call would make the model resend the whole batch each time."""
     state = TriageWorkbenchState.from_candidates([])
-    group = {"category": "xss", "summary": "Sink.", "evidence": ["a"]}
+    group = {
+        "category": "cross_site_scripting",
+        "impact": ["integrity"],
+        "summary": "Sink.",
+        "evidence": ["a"],
+    }
 
     with pytest.raises(ToolException, match="cand-a, cand-b"):
         state.create_groups(

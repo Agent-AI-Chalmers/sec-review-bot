@@ -47,6 +47,7 @@ Merge groups that are clearly duplicates:
 
 Narrow inaccurate metadata:
 
+- For `keep` groups only, if `category` or `impact` is missing or outside the controlled vocabulary, replace it with the closest controlled value. If membership changes make a previously valid category or impact unsupported by the remaining evidence, correct the affected value; otherwise do not rewrite it for style.
 - If a `keep` group summary claims a stronger layer, sink, trust boundary, or impact than its members support, narrow the summary/evidence or split the group.
 - If a `suppress` reason overclaims why items are suppressible, narrow the reason or split the group.
 - Do not rewrite metadata for style only.

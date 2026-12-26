@@ -106,6 +106,15 @@ def sections(path: Path) -> list[Section]:
         elif token.type == "html_block":
             if marker := FACT_MARKER_RE.fullmatch(token.content):
                 section.markers.append(" ".join(marker[1].split()))
+        elif token.type == "inline":
+            for child in token.children or []:
+                if child.type != "link_open":
+                    continue
+                title = child.attrGet("title")
+                if isinstance(title, str) and re.fullmatch(
+                    r"checked=[0-9]{4}-[0-9]{2}-[0-9]{2}", title
+                ):
+                    section.markers.append(f"{title}; source={child.attrGet('href')}")
         elif token.type == "fence":
             assert token.map is not None
             start, end = token.map

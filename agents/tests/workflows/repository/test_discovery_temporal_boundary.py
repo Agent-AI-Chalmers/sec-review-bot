@@ -43,7 +43,7 @@ class ScanBoundaryParentWorkflow:
         )
         # This assertion runs in the parent sandbox after child-result decoding.
         assert isinstance(result.triage_result.cases[0], TriageCase)
-        assert result.triage_result.metadata.batch_size is None
+        assert result.triage_result.metadata.batch_size == 30
         return result
 
 
@@ -113,8 +113,10 @@ async def test_temporal_converter_rejects_missing_required_manifest_fields() -> 
 @pytest.mark.asyncio
 async def test_discovery_production_activities_cross_temporal_boundary(
     tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Exercise sandboxed workflow and real activities; only the LLM is replaced."""
+    monkeypatch.delenv("AGENT_TRIAGE_MODE", raising=False)
     manifest = prepare_manifest(tmp_path)
     snapshot = create_workspace_snapshot_tar(
         workspace_path=Path(manifest.workspace_root),
@@ -144,7 +146,8 @@ async def test_discovery_production_activities_cross_temporal_boundary(
                 kind="keep",
                 item_ids=workbench_state.ordered_item_ids,
                 summary="Anchored candidate",
-                category="example",
+                category="improper_authorization",
+                impact=["integrity"],
                 evidence=["print('ok')"],
             )
 

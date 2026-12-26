@@ -66,7 +66,8 @@ def scan_result_fixture(
             cases=[
                 TriageCase(
                     case_id=f"case-{index}",
-                    category="example",
+                    category="unknown",
+                    impact=["unknown"],
                     summary="Example case",
                     evidence=[],
                     member_candidate_ids=[],

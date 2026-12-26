@@ -38,9 +38,15 @@ Discovery 产出结构化 `candidate`，包括位置、类别、理由和置信�
 
 `triage` 位于 `discovery` 之后、`analyzer` 之前，负责把高召回的文件级 candidate 去噪并收束成少量高价值 case。
 
+<!-- doc-default: AGENT_TRIAGE_MODE; source=agents/src/sec_review_agents/scan_stages/triage/stage.py -->
+
+Triage 默认采用 `batched`：先按批次执行 draft，再由一次全局 refinement 汇总全部 candidate。部署侧可以设置 `AGENT_TRIAGE_MODE=single`，改用一次 draft 加一次全局 refinement。
+
 Triage 基于仓库可观察证据，决定哪些 candidate 应 keep、suppress 或 merge。merge 表示这些 candidate 描述的是同一个可观察安全问题，而不是宽泛的同类模式。
 
 它不应仅因为同文件、同路由或同类漏洞而过度 merge，也不应仅因为行为被文档描述、带有 internal/debug/legacy 语义，或存在不完整防护检查，就过早 suppress。只有值得继续分析的 case 会进入 Analyzer。
+
+关于 case 数量、逐案验证成本与独立复核，见[召回、验证与审查成本](CASE_VOLUME_AND_VALIDATION.zh.md)。
 
 ### `analyzer`
 

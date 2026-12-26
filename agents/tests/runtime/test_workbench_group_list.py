@@ -54,7 +54,11 @@ async def test_last_group_of_an_offloaded_group_list_is_readable(
         )
         for item_id in item_ids:
             state.create_group(
-                item_ids=[item_id], summary=text, category="xss", evidence=["A"]
+                item_ids=[item_id],
+                summary=text,
+                category="cross_site_scripting",
+                impact=["integrity"],
+                evidence=["A"],
             )
         schema = triage_agent._triage_done_model(state)
     else:
