@@ -9,8 +9,8 @@ import type { ReviewRunWorkflow } from '../contracts.js'
 import type { Database } from '../database/database.js'
 import { transaction } from '../database/transaction.js'
 import { SUBMISSION_STATE_UNCERTAIN } from '../errors.js'
-import { skipPendingExecutions } from './execution-skip.js'
-import { abandonInFlightPublication, abandonInFlightPublications } from './publication-abandon.js'
+import { skipPendingExecution } from './execution-skip.js'
+import { abandonInFlightPublication } from './publication-abandon.js'
 import { appendEvent } from './review-run-events.js'
 import { queueRunNotice } from './run-notices.js'
 
@@ -303,15 +303,14 @@ export class PreparationStore {
     // Execution never ran, so it is skipped, not failed. The failure reason stays on the
     // preparation row (and is surfaced through the run's preparation summary). A run whose
     // execution already left `pending` contradicts that premise: refuse to overwrite it.
-    const skippedRuns = await skipPendingExecutions(client, this.connectorId, [runId])
-    if (skippedRuns.length !== 1) {
+    if (!(await skipPendingExecution(client, this.connectorId, runId))) {
       throw new ExpiryUnreconcilableError(
         'EXECUTION_ALREADY_ADVANCED',
         `preparation ${runId} expired with its execution no longer pending`
       )
     }
     // Publication is not applicable either; the helper converges an in-flight publication too.
-    const abandoned = await abandonInFlightPublications(client, this.connectorId, [runId])
+    const publicationFrom = await abandonInFlightPublication(client, this.connectorId, runId)
     await queueRunNotice(client, {
       runId,
       connectorId: this.connectorId,
@@ -327,8 +326,7 @@ export class PreparationStore {
       fromStatus: 'pending',
       toStatus: 'skipped'
     })
-    const publicationFrom = abandoned.get(runId)
-    if (publicationFrom !== undefined) {
+    if (publicationFrom !== null) {
       await appendEvent(client, {
         runId,
         connectorId: this.connectorId,
@@ -426,10 +424,8 @@ export class PreparationStore {
         }
       } else {
         // Execution never ran, so it is skipped rather than failed. The reason stays on the
-        // preparation row. Comparing the returned ids against the request makes a run that was
-        // no longer `pending` surface as a lost transition instead of passing silently.
-        const skipped = await skipPendingExecutions(client, this.connectorId, [runId])
-        if (skipped.length !== 1) {
+        // preparation row. Refuse to overwrite an execution that has already advanced.
+        if (!(await skipPendingExecution(client, this.connectorId, runId))) {
           throw new Error(`Execution for ${runId} was not pending when preparation failed.`)
         }
       }
