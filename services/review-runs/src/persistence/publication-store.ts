@@ -52,33 +52,24 @@ async function syncPublicationStatusFromSteps(
     from_status: string
     to_status: string
   }>(
-    `WITH previous AS (
-       SELECT run_id, status FROM publications
-       WHERE run_id = $1 AND connector_id = $2
-         AND status = ANY($3::text[])
-       FOR UPDATE
-     ),
-     derived AS (
-       SELECT p.run_id, p.status AS from_status,
-              CASE
-                WHEN EXISTS (SELECT 1 FROM publication_steps s
-                             WHERE s.run_id = p.run_id AND s.connector_id = p.connector_id
-                               AND s.status = 'disconnected') THEN 'disconnected'
-                WHEN EXISTS (SELECT 1 FROM publication_steps s
-                             WHERE s.run_id = p.run_id AND s.connector_id = p.connector_id
-                               AND s.status = 'uncertain') THEN 'uncertain'
-                WHEN p.status IN ('uncertain', 'disconnected') THEN 'publishing'
-                ELSE p.status
+    // withOwnedPublication already holds the parent lock for every step transition.
+    `WITH derived AS (
+       SELECT CASE
+                WHEN EXISTS (SELECT 1 FROM publication_steps
+                             WHERE run_id = $1 AND connector_id = $2 AND status = 'disconnected')
+                  THEN 'disconnected'
+                WHEN EXISTS (SELECT 1 FROM publication_steps
+                             WHERE run_id = $1 AND connector_id = $2 AND status = 'uncertain')
+                  THEN 'uncertain'
+                ELSE 'publishing'
               END AS to_status
-       FROM publications p
-       JOIN previous ON previous.run_id = p.run_id
      )
      UPDATE publications p
      SET status = derived.to_status, updated_at = clock_timestamp()
      FROM derived
-     WHERE p.run_id = derived.run_id
-       AND derived.from_status <> derived.to_status
-     RETURNING derived.from_status, p.status AS to_status`,
+     WHERE p.run_id = $1 AND p.connector_id = $2 AND p.status = ANY($3::text[])
+       AND p.status <> derived.to_status
+     RETURNING OLD.status AS from_status, NEW.status AS to_status`,
     [runId, connectorId, OWNED_PUBLICATION_STATUSES]
   )
   const changed = result.rows[0]
@@ -193,23 +184,18 @@ export class PublicationStore {
   }
 
   async complete(runId: string, token: string): Promise<boolean> {
-    return await transaction(this.pool, async (client) => {
+    // Read steps in a fresh READ COMMITTED snapshot after acquiring the publication lock.
+    // A concurrent initializer may have committed the first required steps while we waited.
+    return await this.withOwnedPublication(runId, token, async (client) => {
       const result = await client.query<{ from_status: string }>(
-        `WITH previous AS (
-           SELECT run_id, status FROM publications
-           WHERE run_id = $1 AND connector_id = $2
-             AND status = ANY($4::text[]) AND claim_token = $3
-           FOR UPDATE
-         )
-         UPDATE publications p SET status = 'published', claim_token = NULL, claimed_at = NULL,
+        `UPDATE publications SET status = 'published', claim_token = NULL, claimed_at = NULL,
            finished_at = clock_timestamp(),
            failure_code = NULL, failure_message = NULL, updated_at = clock_timestamp()
-         FROM previous
-         WHERE p.run_id = previous.run_id
+         WHERE run_id = $1 AND connector_id = $2 AND status = ANY($3::text[])
            AND NOT EXISTS (SELECT 1 FROM publication_steps
              WHERE run_id = $1 AND connector_id = $2 AND status <> 'succeeded')
-         RETURNING previous.status AS from_status`,
-        [runId, this.connectorId, token, CONCLUDABLE_PUBLICATION_STATUSES]
+         RETURNING OLD.status AS from_status`,
+        [runId, this.connectorId, CONCLUDABLE_PUBLICATION_STATUSES]
       )
       const completed = result.rows[0]
       if (completed === undefined) {
@@ -376,7 +362,7 @@ export class PublicationStore {
     })
   }
 
-  /** Lock the publication before reading or writing steps. If ownership was lost,
+  /** Lock the publication before reading or writing steps or concluding success. If ownership was lost,
    * return false without running the callback. */
   private async withOwnedPublication(
     runId: string,
