@@ -38,4 +38,14 @@ export async function assertPublicationAxesFollowSteps(
     drift.rows.filter((row) => row.stored !== row.derived),
     'a live publication axis must equal the strongest state of its steps'
   ).toStrictEqual([])
+
+  const incomplete = await pool.query(
+    `SELECT p.run_id, s.step_key, s.status
+     FROM publications p
+     JOIN publication_steps s USING (run_id, connector_id)
+     WHERE p.connector_id = ANY($1::text[])
+       AND p.status = 'published' AND s.status <> 'succeeded'`,
+    [connectorIds]
+  )
+  expect(incomplete.rows, 'every step of a published run must have succeeded').toStrictEqual([])
 }

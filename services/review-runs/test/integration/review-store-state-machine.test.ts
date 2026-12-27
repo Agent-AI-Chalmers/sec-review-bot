@@ -4336,6 +4336,42 @@ test('an execution failure and an in-flight step commit converge on one outcome'
   }
 })
 
+// Vitest retries errors thrown inside expect.poll. Stop polling on early settlement
+// and await the original operation outside the callback to preserve its error.
+async function expectPublicationLockWait(
+  observer: Pool,
+  holderPid: number,
+  operation: Promise<unknown>,
+  applicationName?: string
+): Promise<void> {
+  let settled = false
+  const markSettled = () => {
+    settled = true
+  }
+  void operation.then(markSettled, markSettled)
+  await expect
+    .poll(
+      async () => {
+        if (settled) {
+          return true
+        }
+        const waiting = await observer.query(
+          `SELECT 1 FROM pg_stat_activity
+           WHERE $1 = ANY(pg_blocking_pids(pid))
+             AND ($2::text IS NULL OR application_name = $2)`,
+          [holderPid, applicationName ?? null]
+        )
+        return waiting.rows.length > 0
+      },
+      { timeout: 5_000, interval: 20 }
+    )
+    .toBe(true)
+  if (settled) {
+    await operation
+    throw new Error('Publication operation finished before waiting for the lock')
+  }
+}
+
 test('a step claim is refused once another path has concluded the publication', async () => {
   // `claimPublicationStep` used to be a single UPDATE whose WHERE read `publications`, which
   // takes a snapshot: a concurrent path that moved the publication to `skipped` could commit in
@@ -4372,23 +4408,10 @@ test('a step claim is refused once another path has concluded the publication', 
        WHERE run_id=$1 AND connector_id=$2`,
       [runId, store.connectorId]
     )
-    claim = store.publications.requirePublicationStepClaim(runId, token, 's')
     const holder = await blocker.query<{ pid: number }>('SELECT pg_backend_pid() AS pid')
     expect.assert(holder.rows[0])
-    const holderPid = holder.rows[0].pid
-    await expect
-      .poll(
-        async () => {
-          const waiting = await pool.query(
-            `SELECT 1 FROM pg_stat_activity WHERE application_name=$1
-         AND $2=ANY(pg_blocking_pids(pid))`,
-            [applicationName, holderPid]
-          )
-          return waiting.rowCount
-        },
-        { timeout: 5_000, interval: 20 }
-      )
-      .toBeGreaterThan(0)
+    claim = store.publications.requirePublicationStepClaim(runId, token, 's')
+    await expectPublicationLockWait(pool, holder.rows[0].pid, claim, applicationName)
     await blocker.query('COMMIT')
     holding = false
 
@@ -4949,7 +4972,11 @@ test('a waiting publication claim reads step uncertainty committed by the lock h
     }
     await holder.query('BEGIN')
     holding = true
-    await holder.query('SELECT 1 FROM publications WHERE run_id=$1 FOR UPDATE', [runId])
+    const lock = await holder.query<{ pid: number }>(
+      'SELECT pg_backend_pid() AS pid FROM publications WHERE run_id=$1 FOR UPDATE',
+      [runId]
+    )
+    expect.assert(lock.rows[0])
     // Hold the valid exhaustion transition uncommitted while the claimant starts.
     await holder.query(
       `UPDATE publication_steps SET status='uncertain', claimed_by=NULL WHERE run_id=$1`,
@@ -4957,22 +4984,7 @@ test('a waiting publication claim reads step uncertainty committed by the lock h
     )
     await holder.query(`UPDATE publications SET status='uncertain' WHERE run_id=$1`, [runId])
     pending = store.publicationClaims.claim(runId)
-    await expect
-      .poll(
-        async () => {
-          const activity = await observer.query(
-            `SELECT 1 FROM pg_stat_activity WHERE application_name=$1 AND wait_event_type='Lock'`,
-            [applicationName]
-          )
-          return activity.rowCount
-        },
-        {
-          timeout: 5_000,
-          interval: 20,
-          message: 'the claimant must be waiting before the holder commits'
-        }
-      )
-      .toBeGreaterThan(0)
+    await expectPublicationLockWait(observer, lock.rows[0].pid, pending, applicationName)
     await holder.query('COMMIT')
     holding = false
     const claimed = await pending
@@ -5090,6 +5102,49 @@ test('publication ownership constraints reject missing, partial and unexpected l
     }
   } finally {
     await pool.end()
+    await store.close()
+  }
+})
+
+test('publication completion sees steps committed while waiting for the publication lock', async () => {
+  const store = await createStore()
+  const observer = new Pool({ connectionString: requireTestDatabase() })
+  const holder = await observer.connect()
+  let completion: Promise<boolean> | undefined
+  try {
+    const runId = await createSuccessfulRun(store)
+    const token = await store.publicationClaims.claim(runId)
+    expect.assert(token)
+    const before = await store.queries.listEvents(runId)
+
+    // Pause step initialization before commit, while the old snapshot still has zero steps.
+    await holder.query('BEGIN')
+    const lock = await holder.query<{ pid: number }>(
+      'SELECT pg_backend_pid() AS pid FROM publications WHERE run_id=$1 FOR UPDATE',
+      [runId]
+    )
+    expect.assert(lock.rows[0])
+    const holderPid = lock.rows[0].pid
+    await holder.query(
+      `INSERT INTO publication_steps (connector_id, run_id, step_key)
+       VALUES ($1, $2, 'required')`,
+      [store.connectorId, runId]
+    )
+    completion = store.publications.complete(runId, token)
+    await expectPublicationLockWait(observer, holderPid, completion)
+    await holder.query('COMMIT')
+
+    expect(await completion).toBe(false)
+    expect(await store.queries.listEvents(runId)).toStrictEqual(before)
+    expect((await store.queries.getRun(runId))?.publication.status).toBe('publishing')
+    await store.publications.requirePublicationStepClaim(runId, token, 'required')
+    expect(await store.publications.completePublicationStep(runId, token, 'required')).toBe(true)
+    expect(await store.publications.complete(runId, token)).toBe(true)
+  } finally {
+    // Disconnect to release the lock even if polling failed before COMMIT.
+    holder.release(true)
+    await completion?.catch(() => undefined)
+    await observer.end()
     await store.close()
   }
 })
