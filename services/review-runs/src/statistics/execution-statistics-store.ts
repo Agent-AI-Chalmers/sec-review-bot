@@ -1,4 +1,5 @@
 import crypto from 'node:crypto'
+import { readFileSync } from 'node:fs'
 
 import { Pool } from 'pg'
 
@@ -19,6 +20,11 @@ interface ClaimedRow {
   execution_started_at: string
   execution_finished_at: string
 }
+
+const DEFER_RATE_LIMITED_STATISTICS = readFileSync(
+  new URL('../sql/queries/defer-rate-limited-statistics.sql', import.meta.url),
+  'utf8'
+)
 
 const TOKEN_COLUMNS = TOKEN_FIELDS.join(', ')
 
@@ -85,8 +91,8 @@ export class ExecutionStatisticsStore {
   /** Discover work once per pass. Concurrent passes may see the same missing rows. */
   async admitTerminalExecutions(): Promise<void> {
     await this.pool.query(
-      `INSERT INTO execution_statistics (run_id, status, next_attempt_at)
-       SELECT e.run_id, 'pending',
+      `INSERT INTO execution_statistics (run_id, connector_id, status, next_attempt_at)
+       SELECT e.run_id, e.connector_id, 'pending',
               e.finished_at + ($2::bigint * INTERVAL '1 millisecond')
        FROM executions e
        WHERE e.connector_id = $1 AND e.status IN ('succeeded', 'failed')
@@ -102,12 +108,12 @@ export class ExecutionStatisticsStore {
   async claimNext(): Promise<ExecutionStatisticsWork | null> {
     const token = crypto.randomUUID()
     return await transaction(this.pool, async (client) => {
+      // Fix the due-work cutoff for this scan so the index can stop at the first future job.
       const selected = await client.query<{ run_id: string }>(
         `SELECT s.run_id
          FROM execution_statistics s
-         JOIN review_runs r ON r.run_id = s.run_id
-         WHERE r.connector_id = $1
-           AND s.next_attempt_at <= clock_timestamp()
+         WHERE s.connector_id = $1
+           AND s.next_attempt_at <= statement_timestamp()
            AND (
              s.status = 'pending'
              OR (s.status = 'reconciling'
@@ -255,36 +261,7 @@ export class ExecutionStatisticsStore {
     retryDelayMs: number
   ): Promise<'pending' | 'unavailable'> {
     const result = await this.pool.query<{ status: 'pending' | 'unavailable' }>(
-      `WITH timing AS (
-         SELECT clock_timestamp() AS now, reconciliation_deadline_at
-         FROM execution_statistics
-         WHERE run_id = $1 AND status = 'reconciling' AND claim_token = $2
-         FOR UPDATE
-       ), decision AS (
-         SELECT now,
-                now+($3::bigint * INTERVAL '1 millisecond') >= reconciliation_deadline_at AS exhausted,
-                LEAST(
-                  now+($3::bigint * INTERVAL '1 millisecond'),
-                  reconciliation_deadline_at
-                ) AS next_attempt_at
-         FROM timing
-       )
-       UPDATE execution_statistics AS statistics
-       SET status = CASE WHEN decision.exhausted THEN 'unavailable' ELSE 'pending' END,
-           ingestion_status = CASE WHEN decision.exhausted THEN 'unavailable' ELSE NULL END,
-           failure_code = CASE
-             WHEN decision.exhausted THEN 'LANGFUSE_RATE_LIMITED'
-             ELSE NULL
-           END,
-           next_attempt_at = decision.next_attempt_at,
-           claim_token = NULL, claimed_at = NULL,
-           settled_at = CASE WHEN decision.exhausted THEN decision.now ELSE NULL END,
-           updated_at = decision.now
-       FROM decision
-       WHERE statistics.run_id = $1
-         AND statistics.status = 'reconciling'
-         AND statistics.claim_token = $2
-       RETURNING statistics.status`,
+      DEFER_RATE_LIMITED_STATISTICS,
       [work.runId, work.claimToken, retryDelayMs]
     )
     const status = result.rows[0]?.status

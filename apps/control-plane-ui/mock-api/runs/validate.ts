@@ -154,13 +154,14 @@ export function validateRun(run: FixtureRun, steps: readonly FixtureStep[]): voi
     fail('the failure notice must match the phase and reason that ended the run')
   }
   if (
-    failedAxis === null &&
-    preparation.status !== 'disconnected' &&
-    execution !== 'disconnected' &&
-    publication !== 'disconnected' &&
-    run.notices.some((notice) => notice.status === 'pending' || notice.status === 'delivering')
+    run.notices.some(
+      (notice) =>
+        notice.kind === 'attention' &&
+        (notice.status === 'pending' || notice.status === 'delivering') &&
+        run[notice.axis].status !== 'disconnected'
+    )
   ) {
-    fail('only a failed or disconnected run has an outstanding notice')
+    fail('an outstanding attention notice requires a disconnected axis')
   }
   const attentionReasons = {
     preparation: preparation.disconnect_reason,

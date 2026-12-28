@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs'
+
 import type { Pool } from 'pg'
 
 import type {
@@ -86,15 +88,32 @@ const EXTRACTION_COLUMNS = `extraction.extraction_id, extraction.source_workflow
     FROM observations WHERE extraction_id = extraction.extraction_id), '[]'::jsonb) AS observations,
   extraction.created_at`
 
-const VERSION_SELECT = `SELECT version.version, version.predecessor_version, version.source_kind,
-       version.operation_id, version.trajectory_reference,
-       version.maintenance_report, version.actor,
-       coalesce(array_agg(observation.observation_id ORDER BY observation.observation_id)
-         FILTER (WHERE observation.observation_id IS NOT NULL), '{}') AS observation_ids,
-       version.memory_tree_reference, version.created_at
-FROM memory_tree_versions version
-LEFT JOIN observations observation
-  ON observation.consumed_version = version.version`
+// Version reads and replay checks must use the same database ordering.
+export const VERSION_OBSERVATION_IDS = `ARRAY(
+  SELECT observation_id FROM observations
+  WHERE consumed_version = v.version ORDER BY observation_id
+)`
+
+export const ACTIVE_MEMORY_TREE = `SELECT state.active_version AS version, version.memory_tree_reference
+FROM memory_tree_state state
+LEFT JOIN memory_tree_versions version ON version.version = state.active_version
+WHERE state.singleton = TRUE`
+
+const LIST_OBSERVATIONS = readFileSync(
+  new URL('./sql/queries/list-observations.sql', import.meta.url),
+  'utf8'
+)
+
+const OVERVIEW = readFileSync(
+  new URL('./sql/queries/catalog-overview.sql', import.meta.url),
+  'utf8'
+)
+
+const VERSION_SELECT = `SELECT v.version, v.predecessor_version, v.source_kind,
+       v.operation_id, v.trajectory_reference, v.maintenance_report, v.actor,
+       ${VERSION_OBSERVATION_IDS} AS observation_ids,
+       v.memory_tree_reference, v.created_at
+FROM memory_tree_versions v`
 
 interface VersionRow {
   version: string
@@ -207,30 +226,13 @@ export class PostgresMemoryCatalogQueries implements MemoryCatalogQueries {
       consumed_version: string | null
       created_at: Date
       cursor_created_at: string
-    }>(
-      `SELECT observation.observation_id, observation.extraction_id, extraction.source_run_id,
-              extraction.source_unit_id,
-              observation.body_markdown,
-              observation.consumed_version, observation.created_at,
-              observation.created_at::text AS cursor_created_at
-       FROM observations observation
-       JOIN extractions extraction USING (extraction_id)
-       WHERE ($1::timestamptz IS NULL OR
-                (observation.created_at, observation.observation_id) < ($1, $2))
-         AND ($3::text IS NULL OR
-              ($3 = 'pending' AND observation.consumed_version IS NULL) OR
-              ($3 = 'consumed' AND observation.consumed_version IS NOT NULL))
-         AND ($4::bigint IS NULL OR observation.consumed_version = $4)
-       ORDER BY observation.created_at DESC, observation.observation_id DESC
-       LIMIT $5`,
-      [
-        cursor?.createdAt ?? null,
-        cursor?.rowId ?? null,
-        filters.status ?? null,
-        filters.consumedVersion ?? null,
-        limit + 1
-      ]
-    )
+    }>(LIST_OBSERVATIONS, [
+      cursor?.createdAt ?? null,
+      cursor?.rowId ?? null,
+      filters.status ?? null,
+      filters.consumedVersion ?? null,
+      limit + 1
+    ])
     const rows = result.rows.slice(0, limit)
     const last = rows.at(-1)
     return {
@@ -268,134 +270,19 @@ export class PostgresMemoryCatalogQueries implements MemoryCatalogQueries {
   }
 
   async getCatalogOverview(range: CatalogOverviewRange): Promise<CatalogOverview> {
-    // Totals and workflow counts cover all history. Only the trend uses the requested range.
-    const [totals, workflows, trend] = await Promise.all([
-      this.overviewTotals(),
-      this.overviewWorkflows(),
-      this.overviewTrend(range)
-    ])
-    return { totals, workflows, ...trend }
-  }
-
-  private async overviewTotals(): Promise<CatalogOverview['totals']> {
-    const result = await this.pool.query<{
-      completed_extraction_count: string
-      extracted_unit_count: string
-      units_with_observation_count: string
-      units_without_observation_count: string
-      observation_count: string
-      pending_observation_count: string
-      consumed_observation_count: string
-    }>(
-      `WITH unit_outcomes AS (
-         SELECT extraction.source_run_id, extraction.source_unit_id,
-                bool_or(observation.extraction_id IS NOT NULL) AS has_observation
-         FROM extractions extraction
-         LEFT JOIN observations observation USING (extraction_id)
-         GROUP BY extraction.source_run_id, extraction.source_unit_id
-       )
-       SELECT (SELECT count(*) FROM extractions) AS completed_extraction_count,
-              count(*) AS extracted_unit_count,
-              count(*) FILTER (WHERE has_observation) AS units_with_observation_count,
-              count(*) FILTER (WHERE NOT has_observation) AS units_without_observation_count,
-              (SELECT count(*) FROM observations) AS observation_count,
-              (SELECT count(*) FROM observations WHERE consumed_version IS NULL) AS pending_observation_count,
-              (SELECT count(*) FROM observations WHERE consumed_version IS NOT NULL) AS consumed_observation_count
-       FROM unit_outcomes`
-    )
-    const totals = result.rows[0]
-    if (!totals) {
-      throw new Error('Catalog overview totals query returned no row.')
-    }
-    return {
-      completed_extraction_count: Number(totals.completed_extraction_count),
-      extracted_unit_count: Number(totals.extracted_unit_count),
-      units_with_observation_count: Number(totals.units_with_observation_count),
-      units_without_observation_count: Number(totals.units_without_observation_count),
-      observation_count: Number(totals.observation_count),
-      pending_observation_count: Number(totals.pending_observation_count),
-      consumed_observation_count: Number(totals.consumed_observation_count)
-    }
-  }
-
-  private async overviewWorkflows(): Promise<CatalogOverview['workflows']> {
-    const result = await this.pool.query<{
-      source_workflow: string
-      extracted_unit_count: string
-      units_with_observation_count: string
-      units_without_observation_count: string
-    }>(
-      `WITH unit_outcomes AS (
-         SELECT extraction.source_workflow, extraction.source_run_id, extraction.source_unit_id,
-                bool_or(observation.extraction_id IS NOT NULL) AS has_observation
-         FROM extractions extraction
-         LEFT JOIN observations observation USING (extraction_id)
-         GROUP BY extraction.source_workflow, extraction.source_run_id, extraction.source_unit_id
-       )
-       SELECT source_workflow,
-              count(*) AS extracted_unit_count,
-              count(*) FILTER (WHERE has_observation) AS units_with_observation_count,
-              count(*) FILTER (WHERE NOT has_observation) AS units_without_observation_count
-       FROM unit_outcomes GROUP BY source_workflow
-       ORDER BY extracted_unit_count DESC, source_workflow`
-    )
-    return result.rows.map((row) => ({
-      source_workflow: row.source_workflow,
-      extracted_unit_count: Number(row.extracted_unit_count),
-      units_with_observation_count: Number(row.units_with_observation_count),
-      units_without_observation_count: Number(row.units_without_observation_count)
-    }))
-  }
-
-  private async overviewTrend(
-    range: CatalogOverviewRange
-  ): Promise<Pick<CatalogOverview, 'trend_granularity' | 'trend_points'>> {
+    // Use one statement so a concurrent registration cannot appear in only part of the overview.
+    // Only the trend is bounded. A null lookback starts at the first extraction's UTC month.
     const granularity = range === 'all' ? 'month' : 'day'
-    // Both endpoints count. A null lookback starts at the first extraction's UTC month.
     const lookbackDays = range === 'all' ? null : range === '30d' ? 29 : 89
-    const result = await this.pool.query<{
-      period_start: string
-      extracted_unit_count: string
-      units_with_observation_count: string
-    }>(
-      `WITH calendar AS (
-         SELECT date_trunc($1, CURRENT_TIMESTAMP AT TIME ZONE 'UTC') AS current_period
-       ), bounds AS (
-         SELECT current_period,
-                coalesce(current_period - $2::integer * INTERVAL '1 day',
-                         (SELECT date_trunc('month', min(created_at) AT TIME ZONE 'UTC') FROM extractions),
-                         current_period) AS first_period
-         FROM calendar
-       ), periods AS (
-         SELECT generate_series(first_period, current_period,
-                  CASE WHEN $1 = 'day' THEN INTERVAL '1 day' ELSE INTERVAL '1 month' END) AS period
-         FROM bounds
-       ), unit_outcomes AS (
-         SELECT date_trunc($1, extraction.created_at AT TIME ZONE 'UTC') AS period,
-                extraction.source_run_id, extraction.source_unit_id,
-                bool_or(observation.extraction_id IS NOT NULL) AS has_observation
-         FROM extractions extraction
-         LEFT JOIN observations observation USING (extraction_id)
-         CROSS JOIN bounds
-         WHERE extraction.created_at >= (bounds.first_period AT TIME ZONE 'UTC')
-         GROUP BY period, extraction.source_run_id, extraction.source_unit_id
-       )
-       SELECT periods.period::date::text AS period_start,
-              count(unit_outcomes.source_unit_id) AS extracted_unit_count,
-              count(*) FILTER (WHERE has_observation) AS units_with_observation_count
-       FROM periods
-       LEFT JOIN unit_outcomes USING (period)
-       GROUP BY periods.period ORDER BY periods.period`,
-      [granularity, lookbackDays]
-    )
-    return {
-      trend_granularity: granularity,
-      trend_points: result.rows.map((row) => ({
-        period_start: row.period_start,
-        extracted_unit_count: Number(row.extracted_unit_count),
-        units_with_observation_count: Number(row.units_with_observation_count)
-      }))
+    const result = await this.pool.query<Omit<CatalogOverview, 'trend_granularity'>>(OVERVIEW, [
+      granularity,
+      lookbackDays
+    ])
+    const overview = result.rows[0]
+    if (!overview) {
+      throw new Error('Catalog overview query returned no row.')
     }
+    return { ...overview, trend_granularity: granularity }
   }
 
   async getMemoryTreeAutomation(): Promise<MemoryTreeAutomation> {
@@ -411,14 +298,21 @@ export class PostgresMemoryCatalogQueries implements MemoryCatalogQueries {
   }
 
   async getMemoryTree(): Promise<MemoryTree> {
-    return await readActiveMemoryTree(this.pool)
+    const result = await this.pool.query<{
+      version: string
+      memory_tree_reference: ArtifactReference | null
+    }>(ACTIVE_MEMORY_TREE)
+    const row = result.rows[0]
+    if (!row) {
+      throw new Error('Memory tree state row is missing.')
+    }
+    return { version: Number(row.version), memory_tree_reference: row.memory_tree_reference }
   }
 
   async getMemoryTreeVersion(version: number): Promise<MemoryTreeVersion | undefined> {
     const result = await this.pool.query<VersionRow>(
       `${VERSION_SELECT}
-       WHERE version.version = $1
-       GROUP BY version.version`,
+       WHERE v.version = $1`,
       [version]
     )
     const row = result.rows[0]
@@ -431,9 +325,8 @@ export class PostgresMemoryCatalogQueries implements MemoryCatalogQueries {
   ): Promise<MemoryTreeVersionList> {
     const result = await this.pool.query<VersionRow>(
       `${VERSION_SELECT}
-       WHERE ($1::bigint IS NULL OR version.version < $1)
-       GROUP BY version.version
-       ORDER BY version.version DESC LIMIT $2`,
+       WHERE ($1::bigint IS NULL OR v.version < $1)
+       ORDER BY v.version DESC LIMIT $2`,
       [beforeVersion ?? null, limit + 1]
     )
     const rows = result.rows.slice(0, limit)
@@ -443,26 +336,6 @@ export class PostgresMemoryCatalogQueries implements MemoryCatalogQueries {
       next_before_version:
         result.rows.length > limit && last !== undefined ? Number(last.version) : null
     }
-  }
-}
-
-export async function readActiveMemoryTree(client: Pick<Pool, 'query'>): Promise<MemoryTree> {
-  const result = await client.query<{
-    version: string
-    memory_tree_reference: ArtifactReference | null
-  }>(
-    `SELECT state.active_version AS version, version.memory_tree_reference
-     FROM memory_tree_state state
-     LEFT JOIN memory_tree_versions version ON version.version = state.active_version
-     WHERE state.singleton = TRUE`
-  )
-  const row = result.rows[0]
-  if (row === undefined) {
-    throw new Error('Memory tree state row is missing.')
-  }
-  return {
-    version: Number(row.version),
-    memory_tree_reference: row.memory_tree_reference
   }
 }
 

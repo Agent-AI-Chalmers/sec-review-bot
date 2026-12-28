@@ -90,6 +90,79 @@ const test = base.extend<{
   }
 })
 
+// Run real reads on one connection, committing a write on a second connection just
+// after the first result. Queue later reads behind the write even if issued concurrently.
+async function readAcrossCommit<T>(
+  pool: Pool,
+  commit: () => Promise<unknown>,
+  read: (reader: PostgresMemoryCatalogStore) => Promise<T>
+): Promise<T> {
+  const client = await pool.connect()
+  try {
+    let committed = false
+    let ready = Promise.resolve()
+    const query = (sql: string, values?: unknown[]) => {
+      const result = ready.then(() => client.query(sql, values))
+      ready = result.then(async ({ command }) => {
+        if (!committed && command === 'SELECT') {
+          await commit()
+          committed = true
+        }
+      })
+      return ready.then(() => result)
+    }
+    const reader = new PostgresMemoryCatalogStore('unused', {
+      on: () => {},
+      query,
+      connect: async () => ({ query, release: () => {} })
+    } as unknown as Pool)
+    const result = await read(reader)
+    expect(committed).toBe(true)
+    return result
+  } finally {
+    client.release()
+  }
+}
+
+test('overview totals, workflows and trends agree across a concurrent registration', async ({
+  catalog: { store, pool }
+}) => {
+  const intent = { registration: extraction, summary: 'New observation.' }
+  await store.reserveExtractionPublication(intent)
+  await store.confirmExtractionPublication(intent)
+  const overview = await readAcrossCommit(
+    pool,
+    () => store.registerExtraction(extraction),
+    (reader) => reader.queries.getCatalogOverview('all')
+  )
+  expect(overview.totals.extracted_unit_count).toBe(0)
+  expect(overview.workflows).toStrictEqual([])
+  expect(overview.trend_points.map((point) => point.extracted_unit_count)).toStrictEqual([0])
+  expect((await store.queries.getCatalogOverview('all')).totals.extracted_unit_count).toBe(1)
+})
+
+test('learning input pairs pending observations with their pre-commit tree', async ({
+  catalog: { store, pool }
+}) => {
+  const intent = { registration: extraction, summary: 'New observation.' }
+  await store.reserveExtractionPublication(intent)
+  await store.confirmExtractionPublication(intent)
+  await store.registerExtraction(extraction)
+  await store.reserveVersionPublication(versionInput)
+  await store.confirmVersionPublication(versionInput)
+  const input = await readAcrossCommit(
+    pool,
+    () => store.createMemoryTreeVersion(versionInput),
+    (reader) => reader.getLearningInput(1)
+  )
+  expect(input).toStrictEqual({
+    expected_active_version: 0,
+    active_memory_tree_reference: null,
+    observations: extraction.observations
+  })
+  expect(await store.getLearningInput(1)).toBeNull()
+})
+
 test('extractions are idempotent and learning consumes observations atomically', async ({
   catalog: { store }
 }) => {
@@ -191,6 +264,60 @@ test('extractions are idempotent and learning consumes observations atomically',
       }
     })
   ).rejects.toThrow(MemoryTreeVersionConflictError)
+})
+
+test('a duplicate within one batch rolls back all observations and publication selection', async ({
+  catalog: { store }
+}) => {
+  const registration = {
+    ...extraction,
+    observations: ['first', 'second', 'second', 'first'].map((observation_id) => ({
+      observation_id,
+      body_markdown: observationBody
+    }))
+  }
+  const intent = { registration, summary: 'Repeated IDs.' }
+  await store.reserveExtractionPublication(intent)
+  await store.confirmExtractionPublication(intent)
+  await expect(store.registerExtraction(registration)).rejects.toThrow(
+    new ExtractionConflictError('Observation ID is already occupied: second')
+  )
+  expect((await store.listExtractionPublications(registration.extraction_id))[0]?.status).toBe(
+    'present'
+  )
+  expect(await store.queries.getExtraction(registration.extraction_id)).toBeUndefined()
+  expect((await store.queries.getObservationBacklog()).pending_count).toBe(0)
+})
+
+test('competing batches report the first occupied ID and leave only the winning batch', async ({
+  catalog: { store }
+}) => {
+  const batches = ['left', 'right'].map((extraction_id) => ({
+    ...extraction,
+    extraction_id,
+    observations: [extraction_id, 'shared-z', 'shared-a'].map((observation_id) => ({
+      observation_id,
+      body_markdown: extraction_id
+    }))
+  }))
+  for (const registration of batches) {
+    const intent = { registration, summary: 'Overlapping batches.' }
+    await store.reserveExtractionPublication(intent)
+    await store.confirmExtractionPublication(intent)
+  }
+  const results = await Promise.allSettled(batches.map((batch) => store.registerExtraction(batch)))
+  const winner = batches[results.findIndex((result) => result.status === 'fulfilled')]
+  expect.assert(winner)
+  const failure = results.find((result) => result.status === 'rejected')
+  expect.assert(failure)
+  expect(failure.reason).toBeInstanceOf(ExtractionConflictError)
+  expect(failure.reason).toEqual(
+    new ExtractionConflictError('Observation ID is already occupied: shared-z')
+  )
+  const byId = (a: { observation_id: string }, b: { observation_id: string }) =>
+    a.observation_id.localeCompare(b.observation_id)
+  const pending = await store.getLearningInput(10)
+  expect(pending?.observations.toSorted(byId)).toStrictEqual(winner.observations.toSorted(byId))
 })
 
 test('a missing learning observation rolls back candidate selection and leaves the others pending', async ({
@@ -615,20 +742,44 @@ test('one extraction publishes multiple observations that paginate and consume i
     observations: [extraction.observations[1]]
   })
   expect((await store.queries.getObservationBacklog()).pending_count).toBe(1)
+  const ids = ['lesson-b', 'lesson-a']
+  const overlapping = {
+    ...version,
+    expected_active_version: 1,
+    source: {
+      ...version.source,
+      operation_id: 'learn-both',
+      observation_ids: ids,
+      maintenance_report: learningReport(ids)
+    }
+  }
+  await store.reserveVersionPublication(overlapping)
+  await store.confirmVersionPublication(overlapping)
+  await expect(store.createMemoryTreeVersion(overlapping)).rejects.toThrow(
+    MemoryTreeVersionConflictError
+  )
+  expect((await store.getLearningInput(10))?.observations).toStrictEqual([
+    extraction.observations[1]
+  ])
+  expect(await store.queries.getMemoryTreeVersion(2)).toBeUndefined()
   const overview = await store.queries.getCatalogOverview('all')
-  expect(overview.totals.completed_extraction_count).toBe(1)
-  expect(overview.totals.extracted_unit_count).toBe(1)
-  expect(overview.totals.observation_count).toBe(2)
+  expect(overview.totals).toStrictEqual({
+    completed_extraction_count: 1,
+    extracted_unit_count: 1,
+    units_with_observation_count: 1,
+    units_without_observation_count: 0,
+    observation_count: 2,
+    pending_observation_count: 1,
+    consumed_observation_count: 1
+  })
 })
 
 test('overview counts distinct units in UTC days and months even outside UTC', async ({
   catalog: { pool }
 }) => {
-  // The overview runs three queries concurrently on the same transaction snapshot.
   const client = new Client({
     connectionString: databaseUrl,
-    options: pool.options.options,
-    pipeline: true
+    options: pool.options.options
   })
   await client.connect()
   try {

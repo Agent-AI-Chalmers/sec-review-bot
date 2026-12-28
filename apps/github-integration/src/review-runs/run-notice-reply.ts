@@ -1,9 +1,5 @@
 import type { Octokit } from 'octokit'
 
-// Sends the connector-facing acknowledgement that a run failed. Any axis can produce this: the
-// review may never have started, may have started and not finished, or may have finished with a
-// result that could not be delivered. The wording follows `axis` so the reply says how
-// far the run actually got instead of always claiming it never started.
 import { createIssueCommentUnlessMarkerExists } from '../github/comment-service.js'
 import { repositoryFullName } from '../github/repository-service.js'
 import { ensureSummaryIssueNumber } from '../reviews/repositories/publish.js'
@@ -91,11 +87,26 @@ async function assertRepositoryAccessible(
 
 export type RunNoticeAxis = 'preparation' | 'execution' | 'publication'
 
-/** How far the run got, in words the requester can act on. */
-const STAGE_SENTENCE: Record<RunNoticeAxis, string> = {
-  preparation: 'Security review could not be started after automatic retries.',
-  execution: 'Security review started but could not be completed.',
-  publication: 'Security review completed but its result could not be delivered.'
+// Giving up ends local recovery. The remote operation may already have succeeded.
+function failureMessage(axis: RunNoticeAxis, reason: string | null): string {
+  switch (axis) {
+    case 'preparation':
+      if (reason === 'PREPARATION_ABANDONED_BY_OPERATOR') {
+        return 'An operator abandoned preparation because execution had already advanced.'
+      }
+      if (reason === 'PREPARATION_GIVEN_UP_BY_OPERATOR') {
+        return 'An operator stopped waiting for preparation. The review may already have been submitted.'
+      }
+      return 'Security review preparation failed.'
+    case 'execution':
+      return reason === 'SUBMISSION_RECOVERY_GIVEN_UP_BY_OPERATOR'
+        ? 'An operator stopped waiting for confirmation of the review submission. The review may still run.'
+        : 'The execution stage of the security review failed.'
+    case 'publication':
+      return reason === 'PUBLICATION_GIVEN_UP_BY_OPERATOR'
+        ? 'An operator stopped waiting for delivery confirmation. Some results may already be on GitHub.'
+        : 'The security review completed, but publication failed.'
+  }
 }
 
 /** The summary issue that reports for a repository scan.
@@ -172,7 +183,10 @@ export async function sendRunNoticeReply(
 
   // A source event produces one notice and one comment. The notice id is intentionally in the
   // marker: a later disconnected transition for the same run is a new fact, not a duplicate.
-  const attention = args.kind === 'attention'
+  const message =
+    args.kind === 'attention'
+      ? 'Automatic recovery has stopped. An operator needs to check the review outcome.'
+      : failureMessage(args.axis, args.reason_code)
   const marker = `<!-- sec-review-notice:${args.notice_id} -->`
   const reason =
     args.reason_code === null
@@ -181,7 +195,7 @@ export async function sendRunNoticeReply(
   const posted = await createIssueCommentUnlessMarkerExists(octokit, {
     ...target,
     marker,
-    body: `${marker}\n\n${attention ? 'The review outcome could not be confirmed. Automatic recovery has stopped and this requires operator follow-up; this is not a failure report.' : STAGE_SENTENCE[args.axis]} Reference: \`${args.run_id}\`. ${reason}`,
+    body: `${marker}\n\n${message} Reference: \`${args.run_id}\`. ${reason}`,
     assert_publication_claim: args.assert_notice_claim
   })
   return { comment_url: posted.html_url }

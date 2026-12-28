@@ -36,7 +36,7 @@ test('applies the complete catalog schema as version 1', async () => {
   await applySchemaVersions(poolWithAppliedVersions([], statements))
 
   const sql = await readFile(
-    new URL('../src/database/schema-versions/001_initial_catalog.sql', import.meta.url),
+    new URL('../src/sql/schema-versions/001_initial_catalog.sql', import.meta.url),
     'utf8'
   )
   const applied = statements.findIndex((statement) => statement.sql === sql)

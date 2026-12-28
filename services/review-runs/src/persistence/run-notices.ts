@@ -27,13 +27,8 @@ export async function queueRunNotice(
   )
 }
 
-/** Make an undelivered attention notice historical when its disconnected axis is resumed.
- *
- * This must run in the same transaction as the resume. In particular, changing a currently
- * `delivering` row clears its token immediately, so an old connector owner cannot renew or
- * complete a notice whose statement ("operator intervention is required") is no longer true.
- * Failure notices are intentionally excluded: they report terminal outcomes, not live attention
- * requirements, and no resume transition can make those outcomes disappear. */
+// Resume and closure both resolve the request for attention. Revoke any delivery
+// token in the same transaction and keep delivered notices as historical evidence.
 export async function supersedeRunAttentionNotices(
   client: PoolClient,
   args: {

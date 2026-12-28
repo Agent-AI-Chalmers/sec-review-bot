@@ -96,7 +96,17 @@ export class SubmissionTransitionStore {
       }
       // Execution may have accepted the saved request just as the lease elapsed. Finish
       // recording that acknowledgement only if no expiry/takeover has replaced this owner.
-      await client.query(`SELECT run_id FROM preparations WHERE run_id = $1 FOR UPDATE`, [runId])
+      const preparation = await client.query(
+        `UPDATE preparations
+         SET status = 'submitted', claim_token = NULL, claimed_at = NULL,
+             finished_at = clock_timestamp(), updated_at = clock_timestamp()
+         WHERE run_id = $1 AND connector_id = $2 AND status = 'preparing'
+           AND claim_token = $3`,
+        [runId, this.connectorId, token]
+      )
+      if (preparation.rowCount !== 1) {
+        throw new Error(`Review run ${runId} cannot transition from pending to queued.`)
+      }
       const publication = await client.query(
         `UPDATE publications
          SET input = $2::jsonb, updated_at = clock_timestamp()
@@ -113,30 +123,12 @@ export class SubmissionTransitionStore {
          SET status = 'queued', started_at = COALESCE(started_at, clock_timestamp()),
              failure_code = NULL, failure_message = NULL,
              observed_at = clock_timestamp(), updated_at = clock_timestamp()
-         WHERE run_id = $1 AND connector_id = $3
-           AND status = 'pending' AND EXISTS (
-             SELECT 1 FROM preparations
-             WHERE preparations.run_id = executions.run_id
-               AND preparations.connector_id = $3 AND preparations.status = 'preparing'
-               AND preparations.claim_token = $2
-           )`,
-        [runId, token, this.connectorId]
+         WHERE run_id = $1 AND connector_id = $2
+           AND status = 'pending'`,
+        [runId, this.connectorId]
       )
       if (publication.rowCount !== 1 || execution.rowCount !== 1) {
         throw new Error(`Review run ${runId} cannot transition from pending to queued.`)
-      }
-      const preparation = await client.query(
-        `UPDATE preparations
-         SET status = 'submitted', claim_token = NULL, claimed_at = NULL,
-             finished_at = clock_timestamp(), updated_at = clock_timestamp()
-         WHERE run_id = $1 AND connector_id = $2 AND status = 'preparing'
-           AND claim_token = $3`,
-        [runId, this.connectorId, token]
-      )
-      if (preparation.rowCount !== 1) {
-        throw new Error(
-          `Preparation ${runId} lost its claim before the queued transition completed.`
-        )
       }
       await appendEvent(client, {
         runId,

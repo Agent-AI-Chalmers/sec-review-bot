@@ -2,6 +2,7 @@
   "schema_fixtures": {
     "valid-artifact-reference.json": "ArtifactReference",
     "valid-extraction-id.json": "ExtractionId",
+    "valid-observation-id.json": "ObservationId",
     "valid-operation-id.json": "OperationId",
     "valid-actor.json": "Actor",
     "valid-extraction-observation.json": "ExtractionObservation",
@@ -239,6 +240,8 @@
     "invalid-learning-input-result-empty-observations.json": "LearningInputResult",
     "invalid-version-publication-list-nested-intent.json": "VersionPublicationList",
     "invalid-extraction-publication-list-nested-status.json": "ExtractionPublicationList",
+    "invalid-observation-id-empty.json": "ObservationId",
+    "invalid-observation-id-pattern.json": "ObservationId",
     "invalid-extraction-id-null.json": "ExtractionId",
     "invalid-operation-id-null.json": "OperationId",
     "invalid-memory-tree-version-source-null.json": "MemoryTreeVersionSource",

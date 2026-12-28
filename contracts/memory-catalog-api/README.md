@@ -44,4 +44,4 @@ pnpm test
 
 Each extraction produces zero or more observations. `extraction_id` identifies the invocation and its provenance; `observation_id` identifies an independently maintained lesson. Extraction registration publishes the complete `observations` array atomically. Learning consumes `observation_ids` and reports one decision per observation.
 
-Observation IDs are globally unique opaque identifiers; the API does not require an extraction-ID prefix. Reusing an occupied observation ID in another extraction returns HTTP 409 and rolls back the entire registration. Pagination cursors are opaque and bind their ordering position to the listed row ID.
+Observation IDs are globally unique opaque identifiers. They contain one or more ASCII letters, digits, or characters from `._:-`. The API does not require an extraction-ID prefix. Reusing an occupied observation ID in another extraction returns HTTP 409 and rolls back the entire registration. Pagination cursors are opaque and bind their ordering position to the listed row ID.

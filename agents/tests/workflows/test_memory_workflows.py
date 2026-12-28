@@ -85,6 +85,8 @@ def _commit_input(
         ({"expected_active_version": True}, "expected_active_version"),
         ({"expected_active_version": -1}, "expected_active_version"),
         ({"observation_ids": ()}, "observation_ids"),
+        ({"observation_ids": ("",)}, "observation_ids"),
+        ({"observation_ids": ("extraction-1\n",)}, "exactly once"),
         ({"observation_ids": ("extraction-1", "extraction-1")}, "unique"),
         ({"maintenance_report": _report(("extraction-2",))}, "exactly once"),
         ({"maintenance_report": {"summary": "x"}}, "maintenance report"),
@@ -372,7 +374,10 @@ async def test_prepare_extraction_returns_complete_serializable_payload(
 
 
 @pytest.mark.asyncio
-async def test_extraction_payload_round_trips_through_temporal_converter() -> None:
+@pytest.mark.parametrize("ids", [[], ["obs.01_a-b:2", "Obs.01_a-b:2"]])
+async def test_extraction_payload_round_trips_through_temporal_converter(
+    ids: list[str],
+) -> None:
     payload = MemoryExtractionRegistrationPayload(
         extraction_id="extraction-1",
         source_workflow="issue-review",
@@ -380,10 +385,12 @@ async def test_extraction_payload_round_trips_through_temporal_converter() -> No
         source_unit_id="review",
         execution_archive_digest=_reference().digest,
         trajectory_reference=_reference(),
-        observations=[],
-        skipped=True,
-        summary="No durable memory observation produced.",
-        observation_produced=False,
+        observations=[
+            {"observation_id": item, "body_markdown": "lesson"} for item in ids
+        ],
+        skipped=not ids,
+        summary="Extraction complete.",
+        observation_produced=bool(ids),
     )
 
     encoded = await DataConverter.default.encode([payload])
@@ -1387,6 +1394,8 @@ async def test_prepare_after_abandonment_does_not_fail_workflow(monkeypatch):
         [None],
         [{}],
         [{"observation_id": 1, "body_markdown": "lesson"}],
+        [{"observation_id": "", "body_markdown": "lesson"}],
+        [{"observation_id": " ", "body_markdown": "lesson"}],
         [{"observation_id": "id", "body_markdown": " "}],
         [{"observation_id": "id", "body_markdown": "lesson"}] * 2,
     ],

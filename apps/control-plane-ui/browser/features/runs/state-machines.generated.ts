@@ -85,9 +85,9 @@ export const STATE_MACHINES_BY_LANGUAGE: Readonly<Record<Language, readonly Stat
         failed: {
           label: 'Failed',
           summary:
-            'Preparation failed permanently or was stopped manually. Failure skips execution; manual closure may leave a remote task running.',
+            'Preparation ended before submission, without confirmation, or by operator decision. Check execution for the outcome.',
           description:
-            'Preparation ended without a usable result, in one of two ways: (1) it failed for good (retry budget exhausted, or the input could not be built), so the Execution API provider was never handed input and execution is skipped; (2) an operator gave up on or abandoned a disconnected preparation. After an operator decision the input may already have been submitted, and the task may still be running remotely.'
+            'Preparation ended without a usable result. (1) If preparation failed before submission because the retry budget was exhausted or the input could not be built, the Execution API provider never received the input and execution is skipped. (2) If submission could not be confirmed, execution can recover and succeed while preparation remains `failed`. (3) If an operator gave up on or abandoned a disconnected preparation, the input may already have been submitted and the task may still be running remotely.'
         }
       },
       transitions: [
@@ -619,9 +619,10 @@ export const STATE_MACHINES_BY_LANGUAGE: Readonly<Record<Language, readonly Stat
         },
         failed: {
           label: '失败',
-          summary: '准备已永久失败或由人工结束。永久失败会跳过执行；人工结束后远端任务仍可能继续。',
+          summary:
+            '准备在提交前失败、未能确认提交结果，或由管理员手动结束。请查看执行阶段了解实际结果。',
           description:
-            '准备阶段已结束，未得到可用结果。可能是准备永久失败（重试次数用尽或无法构建输入），此时输入从未提交给 Execution API 提供方，执行会被跳过；也可能是管理员对失联的准备任务选择放弃等待或作废运行，此时输入可能已经提交，任务可能仍在远端执行。'
+            '准备阶段已结束，未得到可用结果。（1）如果提交前因重试次数用尽或无法构建输入而失败，输入从未提交给 Execution API 提供方，执行会被跳过。（2）如果未能确认提交结果，执行仍可能恢复并成功，准备阶段则保留 `failed`。（3）如果管理员对失联的准备任务选择放弃等待或作废运行，输入可能已经提交，任务可能仍在远端执行。'
         }
       },
       transitions: [

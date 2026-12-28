@@ -4,8 +4,11 @@ import type {
   PublicationStepRecord,
   PublicationStepStore
 } from '../../../src/review-runs/client.js'
-import { ensureSummaryIssueNumber } from '../../../src/reviews/repositories/publish.js'
-import { publishDeliveryDraftPrs } from '../../../src/reviews/repositories/publish.js'
+import { classifyPublicationFailure } from '../../../src/review-runs/publication-failure.js'
+import {
+  ensureSummaryIssueNumber,
+  publishDeliveryDraftPrs
+} from '../../../src/reviews/repositories/publish.js'
 import { REPOSITORY_SECURITY_SUMMARY_ISSUE_TITLE } from '../../../src/reviews/repositories/renderer.js'
 import type { RepositoryDelivery } from '../../../src/reviews/repositories/result.js'
 import { fakeGitHub, githubJson, unusedGitHub } from '../../github-client.js'
@@ -170,7 +173,11 @@ test('repository delivery continues after a deterministic failure', async () => 
   expect(published.map((item) => item.html_url)).toStrictEqual(['https://example.test/pull/12'])
 })
 
-test('repository delivery stops the publication when the credential is refused', async () => {
+test.each([
+  { status: 401, limited: false },
+  { status: 403, limited: false },
+  { status: 403, limited: true }
+])('delivery preserves GitHub $status (rate limited=$limited)', async ({ status, limited }) => {
   const steps = [step('repository:delivery:delivery-a'), step('repository:delivery:delivery-b')]
   const attempted: string[] = []
   const failures: Array<{ stepKey: string; retry: boolean | undefined }> = []
@@ -192,8 +199,6 @@ test('repository delivery stops the publication when the credential is refused',
     }
   } satisfies PublicationStepStore
 
-  // A 401 belongs to the credential, not to this delivery: every remaining delivery would fail
-  // the same way, so the publication must stop rather than record the same failure again.
   await expect(
     publishDeliveryDraftPrs({
       octokit: unusedGitHub().octokit,
@@ -213,19 +218,22 @@ test('repository delivery stops the publication when the credential is refused',
       assert_publication_claim: async () => {},
       create_delivery_draft_pr: async ({ delivery }) => {
         attempted.push(delivery.delivery_id)
-        throw Object.assign(new Error('Bad credentials'), {
-          response: {
-            status: 401,
-            headers: {},
-            data: { message: 'Bad credentials' }
-          }
+        throw Object.assign(new Error('Request refused'), {
+          response: { status, headers: limited ? { 'retry-after': '60' } : {} }
         })
       }
     })
-  ).rejects.toSatisfy(() => true)
+  ).rejects.toSatisfy((error: unknown) => {
+    expect(classifyPublicationFailure(error)).toMatchObject({
+      retry: limited,
+      code: limited ? null : 'GITHUB_AUTH_REJECTED',
+      reason: limited ? 'github-rate-limited' : 'github-auth-rejected'
+    })
+    return true
+  })
 
   expect(attempted).toStrictEqual(['delivery-a'])
-  expect(failures).toStrictEqual([{ stepKey: 'repository:delivery:delivery-a', retry: false }])
+  expect(failures).toStrictEqual([{ stepKey: 'repository:delivery:delivery-a', retry: limited }])
 })
 
 test('repository delivery recovery skips terminal failures and reaches later work', async () => {
@@ -544,10 +552,11 @@ test('a deterministic reconciliation failure skips only its delivery', async () 
   ])
 })
 
-test('a transient reconciliation failure still lets later deliveries publish before the retry', async () => {
-  // The failed lookup belongs to its own step and is already recorded there. Stopping the loop on
-  // it would skip the deliveries after it on every pass until that step parks, so they are
-  // attempted first and the publication is still returned for retry afterwards.
+test.each([
+  { status: 401, retry: false },
+  { status: 403, retry: false },
+  { status: 502, retry: true }
+])('reconciliation defers only retryable errors ($status)', async ({ status, retry }) => {
   const steps = [step('repository:delivery:delivery-a'), step('repository:delivery:delivery-b')]
   const writes: string[] = []
   const store = {
@@ -582,7 +591,7 @@ test('a transient reconciliation failure still lets later deliveries publish bef
 
   const { octokit } = fakeGitHub(({ method, url }) => {
     if (new URL(url).pathname.endsWith('/pulls') && method === 'GET') {
-      return githubJson({ message: 'Bad Gateway' }, 502)
+      return githubJson({ message: 'Lookup failed' }, status)
     }
     return githubJson({})
   })
@@ -616,12 +625,19 @@ test('a transient reconciliation failure still lets later deliveries publish bef
           reused: false
         })
       })
-    ).rejects.toThrow(/delivery-a.*Bad Gateway/)
+    ).rejects.toSatisfy((error: unknown) => {
+      expect(classifyPublicationFailure(error)).toMatchObject({
+        retry,
+        scope: 'publication',
+        code: retry ? null : 'GITHUB_AUTH_REJECTED'
+      })
+      return true
+    })
   } finally {
     console.error = restore
   }
   expect(writes).toStrictEqual([
-    'fail repository:delivery:delivery-a retry=true',
-    'complete repository:delivery:delivery-b'
+    `fail repository:delivery:delivery-a retry=${String(retry)}`,
+    ...(retry ? ['complete repository:delivery:delivery-b'] : [])
   ])
 })

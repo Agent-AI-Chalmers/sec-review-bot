@@ -442,7 +442,7 @@ export function eventsFor(run: FixtureRun, steps: readonly FixtureStep[]): RunEv
         'preparation',
         'preparing',
         run.preparation.status,
-        run.preparation.finished_at ?? run.preparation.started_at ?? run.created_at,
+        run.preparation.updated_at,
         run.preparation.disconnect_reason ?? run.preparation.failure_code
       )
     )
@@ -646,8 +646,6 @@ function preparationFor(
         : (finishedAt ?? createdAt)
     ),
     failure_code: failureCode,
-    // Set by the derivation below, not by a scenario: a disconnected run is a state no scenario
-    // describes, and adding it as one would shift every other run's (scenario, workflow) pairing.
     disconnect_reason: null
   }
 }
@@ -667,15 +665,20 @@ function stepsFor(scenario: Scenario, workflow: Workflow, index: number): Fixtur
     const status: StepStatus =
       position < lastPosition ? 'succeeded' : step === 'running' ? 'running' : step
     const failed = status === 'terminal_failed'
+    const exhausted = status === 'disconnected' || status === 'uncertain'
     return {
       step_key,
       status,
       // An attempt is spent by starting one, not by failing: `succeeded` and `failed` steps have
       // run once, and a step that exhausted its budget ran as many times as the budget allows.
-      attempt_count: status === 'pending' ? 0 : failed ? 3 : 1,
+      attempt_count: status === 'pending' ? 0 : failed || exhausted ? 3 : 1,
       remote_object_url: status === 'succeeded' ? remoteUrlFor(step_key, index) : null,
-      failure_code: failed ? scenario.failure_code : null,
-      failure_message: failed ? 'GitHub rejected the publication payload.' : null
+      failure_code: failed ? scenario.failure_code : exhausted ? 'GITHUB_TIMEOUT' : null,
+      failure_message: failed
+        ? 'GitHub rejected the publication payload.'
+        : exhausted
+          ? 'Reconciliation could not establish whether this step took effect.'
+          : null
     }
   })
 }
@@ -874,25 +877,6 @@ export function createRunFixtures(now: number) {
     }
   })
 
-  // The operator queue, shaped exactly as coordination would leave it. `EXECUTION_ALREADY_ADVANCED`
-  // means an expired preparation lease could not be concluded because execution had already moved
-  // past `pending`: writing "the Execution Gateway never ran" would overwrite a real result. So the two runs
-  // below are put into that contradictory state - preparation still `preparing`, execution advanced,
-  // publication still waiting - rather than just being labelled with the code. A marker on a run
-  // whose axes are consistent would teach the console a state Review Runs cannot produce.
-  // The two runs standing in for the queue are chosen by scenario, not by position: the shape this
-  // mutation needs is "execution really finished", so it borrows the first scenarios that already
-  // describe a completed execution (with its own duration and artifact) rather than inheriting
-  // whatever happens to sit at the front of the table. Taking `slice(0, 2)` used to land on
-  // `execution: pending` rows, and forcing them to `succeeded` produced a zero-second execution
-  // with no artifact - a run that reported success it could not have had.
-  // The mutation needs a run that both ran to completion AND published its result, because that is
-  // the shape it is meant to show: an unpublishable preparation that stopped nothing. A `pending`
-  // or `publishing` publication would reintroduce exactly the false impression this fixture exists
-  // to correct - that the result is waiting for the operator.
-  // Steps are built before the parked-run mutations below, because parking a publication means
-  // parking one of its steps: the axis is derived from its strongest step, so the steps have to
-  // exist before the axis can be described.
   const stepsByRun = new Map<string, FixtureStep[]>(
     runs.map((run, index) => [run.run_id, stepsFor(scenarioFor(index), run.workflow, index)])
   )
@@ -910,25 +894,10 @@ export function createRunFixtures(now: number) {
     retriedStep.attempt_count = 2
   }
 
-  const BLOCKED_SCENARIO_INDEXES = SCENARIOS.map((scenario, index) =>
-    scenario.execution_status === 'succeeded' && scenario.publication_status === 'published'
-      ? index
-      : -1
-  )
-    .filter((index) => index >= 0)
-    .slice(0, 2)
-  // Every run parked on any axis, including the execution and publication cases below.
-  const parkedIndexes = new Set<number>()
-  for (const index of BLOCKED_SCENARIO_INDEXES) {
-    const run = runs[index]
-    if (!run) {
-      break
-    }
+  // A preparation lease can expire after a result was published. Preserve that result
+  // and its steps while parking preparation for an operator decision.
+  for (const run of runs.filter((item) => item.publication.status === 'published').slice(0, 2)) {
     run.preparation.status = 'disconnected'
-    // A run in this state has necessarily been claimed at least once, so the phase has a start.
-    if (run.preparation.started_at === null) {
-      run.preparation.started_at = run.created_at
-    }
     run.preparation.finished_at = null
     run.preparation.failure_code = null
     run.preparation.disconnect_reason = 'EXECUTION_ALREADY_ADVANCED'
@@ -942,89 +911,6 @@ export function createRunFixtures(now: number) {
         comment_url: null
       }
     ]
-    // Execution keeps the start, end, and artifact its scenario already gave it: it really did
-    // run to completion, and pretending otherwise would show success with no evidence. The
-    // publication is left as the scenario wrote it - completed - because that is the point of
-    // this run: publishing does not wait on preparation. Rewinding it to `pending` would imply
-    // the result is waiting for the operator's decision, which it never is.
-    // A run-level failure code would contradict a succeeded execution.
-    run.failure_code = null
-    parkedIndexes.add(index)
-  }
-
-  // The other two axes park too, and an operator has to be able to find them. They are built from
-  // runs that finished their earlier phases, because that is what the real paths require: an
-  // execution only disconnects after a submission went unconfirmed, and a publication only parks
-  // after its side effects started.
-  const executionParkedIndex = runs.findIndex(
-    (run, index) =>
-      !parkedIndexes.has(index) &&
-      // Preparation must have completed normally: a run whose preparation is also disconnected
-      // cannot resume execution, so building the sample from it would leave the fixtures with no
-      // resumable run at all and the console's Resume action unreachable locally.
-      run.preparation.status === 'submitted' &&
-      run.execution.status === 'succeeded'
-  )
-  if (executionParkedIndex >= 0) {
-    const run = runs[executionParkedIndex]!
-    parkedIndexes.add(executionParkedIndex)
-    // The original handoff lost its response. Execution owns subsequent recovery.
-    run.preparation.status = 'failed'
-    run.preparation.failure_code = 'SUBMISSION_STATE_UNCERTAIN'
-    run.execution.status = 'disconnected'
-    run.execution.started_at = null
-    run.execution.finished_at = null
-    run.publication.status = 'pending'
-    run.publication.started_at = null
-    run.publication.finished_at = null
-    // A disconnected execution has no result yet, so there is no execution archive to report.
-    run.artifact_storage = null
-    run.execution_statistics = null
-    run.failure_code = run.preparation.failure_code
-    run.notices = noticesFor(
-      {
-        ...scenarioFor(executionParkedIndex),
-        execution_status: 'disconnected',
-        execution_attention_notice: 'pending'
-      },
-      run.preparation,
-      'disconnected',
-      'pending'
-    )
-  }
-
-  const publicationParkedIndex = runs.findIndex(
-    (run, index) => !parkedIndexes.has(index) && run.publication.status === 'published'
-  )
-  if (publicationParkedIndex >= 0) {
-    const run = runs[publicationParkedIndex]!
-    parkedIndexes.add(publicationParkedIndex)
-    // The axis follows its strongest step, so a disconnected axis without a disconnected step
-    // describes a state the store cannot produce: every step succeeded, so nothing is unsettled
-    // and the publication would simply be published. The parked step is the one that ran out of
-    // reconciliation attempts; the rest keep the result they already delivered.
-    const parkedSteps = stepsByRun.get(run.run_id) ?? []
-    const lastStep = parkedSteps.at(-1)
-    if (lastStep !== undefined) {
-      lastStep.status = 'disconnected'
-      lastStep.attempt_count = 3
-      lastStep.remote_object_url = null
-      lastStep.failure_code = 'GITHUB_TIMEOUT'
-      lastStep.failure_message = 'Reconciliation could not establish whether this step took effect.'
-    }
-    run.publication.status = 'disconnected'
-    run.publication.finished_at = null
-    run.failure_code = null
-    run.notices = noticesFor(
-      {
-        ...scenarioFor(publicationParkedIndex),
-        publication_status: 'disconnected',
-        publication_attention_notice: 'pending'
-      },
-      run.preparation,
-      run.execution.status,
-      'disconnected'
-    )
   }
 
   for (const run of runs) {
@@ -1034,5 +920,5 @@ export function createRunFixtures(now: number) {
     throw new Error('mock API runs must not reuse a run id.')
   }
 
-  return { runs, stepsByRun, parkedIndexes }
+  return { runs, stepsByRun }
 }

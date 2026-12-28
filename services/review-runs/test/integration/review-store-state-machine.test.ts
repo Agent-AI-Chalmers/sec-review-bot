@@ -191,8 +191,8 @@ test('ReviewRunStore persists queued runs and keeps preparing runs out of pollin
     const queued = await store.queries.getRun(queuedId)
     expect(queued?.execution.status).toBe('queued')
     expect(queued?.artifact_storage).toStrictEqual(artifactStorage)
-    expect((await store.queries.listActiveRuns()).runs.map((entry) => entry.run_id)).toStrictEqual([
-      queuedId
+    expect((await store.queries.listActiveRuns()).runs).toStrictEqual([
+      { run_id: queuedId, workflow: 'issue-review', execution: { status: 'queued' } }
     ])
   } finally {
     await store.close()
@@ -1643,8 +1643,9 @@ test('every terminal path that concludes a run queues a failure notice', async (
 
   const noticeFor = async (runId: string): Promise<string | null> => {
     const run = await store.queries.getRun(runId)
-    expect(run?.notices?.[0]?.status, `${runId} ended without queueing a notice`).toBe('pending')
-    return run?.notices?.[0]?.axis ?? null
+    const failure = run?.notices.find((notice) => notice.kind === 'failure')
+    expect(failure?.status, `${runId} ended without queueing a failure notice`).toBe('pending')
+    return failure?.axis ?? null
   }
 
   try {
@@ -2678,10 +2679,10 @@ test('markQueued refuses to submit into a publication that already ended', async
   // It used to check the workflow but not the publication status, so an out-of-band conclusion
   // (forced repair, or a future write path) let it record `execution=queued` next to a terminal
   // publication — a run that is running while its result can never be delivered.
-  const store = await createStore()
+  const store = await createStore({ claimTimeoutMs: 60_000 })
   const pool = new Pool({ connectionString: requireTestDatabase() })
   try {
-    // Positive control: the untouched publication is `pending`, so the submit succeeds.
+    // A late acknowledgement still belongs to the original owner until expiry is processed.
     const admitted = `run-${randomUUID()}`
     const admission = await store.admissions.create({
       workflow: 'issue-review',
@@ -2689,8 +2690,19 @@ test('markQueued refuses to submit into a publication that already ended', async
       publish_context: {}
     })
     expect.assert(admission.preparation_token)
+    await pool.query(
+      `UPDATE preparations SET claimed_at = clock_timestamp() - interval '2 minutes' WHERE run_id = $1`,
+      [admitted]
+    )
     await store.submissionTransitions.markQueued(admitted, admission.preparation_token, {})
-    expect((await store.queries.getRun(admitted))?.execution.status).toBe('queued')
+    const queued = await store.queries.getRun(admitted)
+    expect(queued?.execution.status).toBe('queued')
+    expect(queued?.preparation.status).toBe('submitted')
+    expect.assert(queued?.preparation.finished_at)
+    expect.assert(queued?.execution.started_at)
+    expect(Date.parse(queued.preparation.finished_at)).toBeLessThanOrEqual(
+      Date.parse(queued.execution.started_at)
+    )
 
     // Negative: once publication is concluded, the same submit must fail and roll back whole.
     const refused = `run-${randomUUID()}`
@@ -2705,6 +2717,7 @@ test('markQueued refuses to submit into a publication that already ended', async
        WHERE run_id=$1`,
       [refused]
     )
+    const events = await store.queries.listEvents(refused)
     await expect(
       store.submissionTransitions.markQueued(refused, refusedAdmission.preparation_token, {}),
       'a concluded publication must reject the submission'
@@ -2718,6 +2731,10 @@ test('markQueued refuses to submit into a publication that already ended', async
       record?.preparation.status,
       'the refused submission must leave the preparation claim intact'
     ).toBe('preparing')
+    expect(await store.queries.listEvents(refused)).toStrictEqual(events)
+    expect(await store.preparations.renewClaim(refused, refusedAdmission.preparation_token)).toBe(
+      true
+    )
   } finally {
     await pool.end()
     await store.close()
@@ -3160,6 +3177,10 @@ test('abandoning a disconnected run concludes its open axes and keeps the execut
       runId,
       'execution result will not be delivered'
     )
+    expect(abandoned.notices).toMatchObject([
+      { kind: 'attention', status: 'superseded' },
+      { kind: 'failure', status: 'pending' }
+    ])
     expect(abandoned.preparation.status).toBe('failed')
     // The abandonment is recorded as the operator's decision, not as the contradiction that
     // parked the row, so the audit log tells the two apart.
@@ -3394,54 +3415,76 @@ test('a disconnected execution has no automatic way out, so an operator resumes 
   }
 })
 
-test('giving up on a disconnected execution stops waiting without claiming it never ran', async () => {
-  // The decision this covers is "we will not wait for this outcome", not "the task never ran".
-  // The Execution may have accepted and be executing the task right now, so the failure code has to
-  // name the decision, and publication must be skipped for "no result to deliver" rather than
-  // for "nothing was produced".
-  const store = await createStore()
-  try {
-    const runId = `run-${randomUUID()}`
-    const admission = await store.admissions.create({
-      workflow: 'issue-review',
-      run_id: runId,
-      publish_context: {}
-    })
-    await store.preparations.fail(runId, admission.preparation_token as string, {
-      code: 'SUBMISSION_STATE_UNCERTAIN',
-      message: 'unknown'
-    })
-    expect(await store.executions.disconnectExhaustedSubmissionRecovery(runId, 0)).toBe(true)
+test.each(['delivering', 'delivered'])(
+  'giving up on a disconnected execution preserves history for a %s notice',
+  async (status) => {
+    // The decision this covers is "we will not wait for this outcome", not "the task never ran".
+    // The Execution may have accepted and be executing the task right now, so the failure code has to
+    // name the decision, and publication must be skipped for "no result to deliver" rather than
+    // for "nothing was produced".
+    const store = await createStore()
+    try {
+      const runId = `run-${randomUUID()}`
+      const admission = await store.admissions.create({
+        workflow: 'issue-review',
+        run_id: runId,
+        publish_context: {}
+      })
+      await store.preparations.fail(runId, admission.preparation_token as string, {
+        code: 'SUBMISSION_STATE_UNCERTAIN',
+        message: 'unknown'
+      })
+      expect(await store.executions.disconnectExhaustedSubmissionRecovery(runId, 0)).toBe(true)
 
-    await expect(store.operatorDecisions.giveUpDisconnectedRun(runId, '   ')).rejects.toSatisfy(
-      (error: unknown) => {
-        expect((error as { statusCode?: number }).statusCode).toBe(400)
-        return true
-      }
-    )
+      await expect(store.operatorDecisions.giveUpDisconnectedRun(runId, '   ')).rejects.toSatisfy(
+        (error: unknown) => {
+          expect((error as { statusCode?: number }).statusCode).toBe(400)
+          return true
+        }
+      )
 
-    const givenUp = await store.operatorDecisions.giveUpDisconnectedRun(runId, 'operator stopped')
-    expect(givenUp.execution.status).toBe('failed')
-    expect(givenUp.failure_code, 'the code names the decision, not an unproven "never ran"').toBe(
-      'SUBMISSION_RECOVERY_GIVEN_UP_BY_OPERATOR'
-    )
-    expect(givenUp.publication.status).toBe('skipped')
-    // A failure notice is queued so the requester learns the outcome was abandoned, and it is a
-    // failure (not an attention notice): the run is over.
-    expect.assert(
-      givenUp.notices.some((notice) => notice.axis === 'execution' && notice.kind === 'failure')
-    )
-    // The decision is final: neither resuming nor giving up again applies.
-    await expect(store.operatorDecisions.resumeDisconnectedRun(runId)).rejects.toSatisfy(
-      (error: unknown) => {
-        expect((error as { statusCode?: number }).statusCode).toBe(409)
-        return true
+      const attention = await store.notices.claimNext()
+      expect.assert(attention)
+      if (status === 'delivered') {
+        expect(
+          await store.notices.complete(
+            attention.notice_id,
+            attention.claim_token,
+            true,
+            'https://example.test/comment'
+          )
+        ).toBe(true)
       }
-    )
-  } finally {
-    await store.close()
+      const givenUp = await store.operatorDecisions.giveUpDisconnectedRun(runId, 'operator stopped')
+      expect(givenUp.execution.status).toBe('failed')
+      expect(givenUp.failure_code, 'the code names the decision, not an unproven "never ran"').toBe(
+        'SUBMISSION_RECOVERY_GIVEN_UP_BY_OPERATOR'
+      )
+      expect(givenUp.publication.status).toBe('skipped')
+      expect(givenUp.notices).toMatchObject([
+        {
+          kind: 'attention',
+          status: status === 'delivered' ? 'delivered' : 'superseded',
+          axis: 'execution'
+        },
+        { kind: 'failure', status: 'pending', axis: 'execution' }
+      ])
+      expect(await store.notices.renewClaim(attention.notice_id, attention.claim_token)).toBe(false)
+      expect(await store.notices.complete(attention.notice_id, attention.claim_token, false)).toBe(
+        false
+      )
+      // The decision is final: neither resuming nor giving up again applies.
+      await expect(store.operatorDecisions.resumeDisconnectedRun(runId)).rejects.toSatisfy(
+        (error: unknown) => {
+          expect((error as { statusCode?: number }).statusCode).toBe(409)
+          return true
+        }
+      )
+    } finally {
+      await store.close()
+    }
   }
-})
+)
 
 test('giving up on a disconnected publication fails rather than skipping', async () => {
   // A step in this state may already have taken effect on GitHub, so the axis must not report
@@ -3487,6 +3530,11 @@ test('giving up on a disconnected publication fails rather than skipping', async
     expect((await store.queries.getRun(runId))?.publication.status).toBe('disconnected')
 
     const givenUp = await store.operatorDecisions.giveUpDisconnectedRun(runId, 'operator stopped')
+    expect(givenUp.notices).toMatchObject([
+      { kind: 'attention', status: 'superseded', axis: 'publication' },
+      { kind: 'failure', status: 'pending', axis: 'publication' }
+    ])
+    expect((await store.notices.claimNext())?.kind).toBe('failure')
     expect(givenUp.publication.status).toBe('failed')
     expect(givenUp.failure_code).toBe('PUBLICATION_GIVEN_UP_BY_OPERATOR')
     // The step is untouched: it is the record of which side effect could not be confirmed.
@@ -4514,29 +4562,32 @@ test('a step failure records its code and message on the right fields', async ()
   }
 })
 
-test('an owner cannot claim a publication step it already holds', async () => {
-  // A step left `running` may belong to a publisher that died mid-effect, so a *different*
-  // publication token must be able to take it over. The same token must not: it would start a
-  // second attempt for one side effect, inflating the attempt count that reconciliation reads to
-  // decide whether an earlier owner already ran. Before `claimed_by` existed the two cases were
-  // indistinguishable, and claiming twice under one token silently incremented the count.
+test('a duplicate claim cannot displace the owner even on its last attempt', async () => {
   const store = await createStore()
-  const runId = await createSuccessfulRun(store)
   try {
+    const runId = await createSuccessfulRun(store)
     const token = await store.publicationClaims.claim(runId)
     expect.assert(token)
     await store.publications.initializePublicationSteps(runId, token, ['s'])
-
-    await store.publications.requirePublicationStepClaim(runId, token, 's')
-    expect((await store.publications.listPublicationSteps(runId))[0]?.attempt_count).toBe(1)
-    await expect(
-      store.publications.requirePublicationStepClaim(runId, token, 's'),
-      'the holder must not start a second attempt on its own running step'
-    ).rejects.toThrow(/not claimable/)
-    expect(
-      (await store.publications.listPublicationSteps(runId))[0]?.attempt_count,
-      'the refused claim must not touch the attempt count'
-    ).toBe(1)
+    for (let attempt = 1; attempt <= 3; attempt++) {
+      await store.publications.requirePublicationStepClaim(runId, token, 's')
+      await expect(
+        store.publications.requirePublicationStepClaim(runId, token, 's')
+      ).rejects.toMatchObject({ code: 'PUBLICATION_STEP_NOT_CLAIMABLE' })
+      expect(await store.publications.listPublicationSteps(runId)).toMatchObject([
+        { attempt_count: attempt, status: 'running' }
+      ])
+      if (attempt < 3) {
+        await store.publications.failPublicationStep(
+          runId,
+          token,
+          's',
+          { message: 'retry' },
+          { retry: true }
+        )
+      }
+    }
+    expect(await store.publications.completePublicationStep(runId, token, 's')).toBe(true)
   } finally {
     await store.close()
   }

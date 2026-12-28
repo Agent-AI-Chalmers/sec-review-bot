@@ -29,15 +29,15 @@ Memory Catalog provides an HTTP API to record completed extractions, manage pend
 
 ### Storage And Pagination
 
-The service uses its own PostgreSQL database, with applied schema versions recorded in `schema_versions`. The default integrated deployment shares a PostgreSQL instance with Review Runs but uses separate databases.
+The service uses its own PostgreSQL database. The `schema_versions` table tracks applied files from `src/sql/schema-versions`. Standalone queries live in `src/sql/queries`. The default integrated deployment shares a PostgreSQL instance with Review Runs but uses separate databases.
 
-Extractions and observations are ordered by `created_at` and then `extraction_id`, both descending. Callers should paginate with the returned cursor without interpreting its contents; the next page excludes the cursor item.
+Extractions and observations sort by `created_at` descending, then by `extraction_id` or `observation_id` respectively, also descending. Pass the returned cursor unchanged to fetch the next page.
 
 ### Versions And Memory-Tree Automation
 
 Version sources use `learning` for incorporating new observations, `reorganization` for reorganizing existing memory, and `manual` for human edits. `predecessor_version` records the version active at creation. Restoring an earlier version only changes the active version; it creates no new version, and later version numbers continue increasing. Manual edits do not consume pending observations. Learning and reorganization versions store the maintainer's `maintenance_report`; the server rejects a report that does not decide each consumed observation exactly once, or that names no edited topics for a non-skipped decision.
 
-<!-- doc-default: memory-tree-automation-state; source=services/memory-catalog/src/database/schema-versions/001_initial_catalog.sql -->
+<!-- doc-default: memory-tree-automation-state; source=services/memory-catalog/src/sql/schema-versions/001_initial_catalog.sql -->
 
 Memory-tree automation supports `enabled` and `paused`, initially `enabled`. This state controls admission of new `learning` and `reorganization` version commits, not worker execution. Pause and resume requests require `operation_id` and `expected_version`; responses contain `created` and an `automation` snapshot. Paused commits return HTTP 409 with `AUTOMATION_PAUSED`. Pausing does not cancel running work or block extraction registration, artifact publication, manual versions, restores, or identical replays of successful commits.
 
@@ -85,4 +85,4 @@ pnpm run test:integration
 
 Each extraction produces zero or more observations. `extraction_id` identifies the invocation and its provenance; `observation_id` identifies an independently maintained lesson. Extraction registration publishes the complete `observations` array atomically. Learning consumes `observation_ids` and reports one decision per observation.
 
-Observation IDs are globally unique opaque identifiers; the API does not require an extraction-ID prefix. Reusing an occupied observation ID in another extraction returns HTTP 409 and rolls back the entire registration. Pagination cursors are opaque and bind their ordering position to the listed row ID.
+Observation IDs are globally unique opaque identifiers. They contain one or more ASCII letters, digits, or characters from `._:-`. The API does not require an extraction-ID prefix. Reusing an occupied observation ID in another extraction returns HTTP 409 and rolls back the entire registration. Pagination cursors are opaque and bind their ordering position to the listed row ID.

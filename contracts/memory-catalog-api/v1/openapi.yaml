@@ -43,6 +43,11 @@ components:
       type: string
       minLength: 1
       pattern: "^[A-Za-z0-9._:-]+$"
+    ObservationId:
+      type: string
+      minLength: 1
+      # Python's $ can match before a final newline. Require the actual end of input.
+      pattern: '^[A-Za-z0-9._:-]+(?![\s\S])'
     OperationId:
       type: string
       minLength: 1
@@ -64,8 +69,7 @@ components:
       required: [observation_id, body_markdown]
       properties:
         observation_id:
-          type: string
-          minLength: 1
+          $ref: "#/components/schemas/ObservationId"
         body_markdown: { type: string, minLength: 1 }
     ExtractionRegistration:
       type: object
@@ -203,8 +207,7 @@ components:
         - created_at
       properties:
         observation_id:
-          type: string
-          minLength: 1
+          $ref: "#/components/schemas/ObservationId"
         extraction_id:
           $ref: "#/components/schemas/ExtractionId"
         source_run_id: { type: string, minLength: 1 }
@@ -309,8 +312,7 @@ components:
       required: [observation_id, body_markdown]
       properties:
         observation_id:
-          type: string
-          minLength: 1
+          $ref: "#/components/schemas/ObservationId"
         body_markdown: { type: string, minLength: 1 }
     LearningInput:
       type: object
@@ -347,8 +349,7 @@ components:
       required: [observation_id, action, topics, reason]
       properties:
         observation_id:
-          type: string
-          minLength: 1
+          $ref: "#/components/schemas/ObservationId"
         action:
           type: string
           enum: [added, merged, skipped, conflict]
@@ -388,7 +389,7 @@ components:
           minItems: 1
           uniqueItems: true
           items:
-            $ref: "#/components/schemas/ExtractionId"
+            $ref: "#/components/schemas/ObservationId"
         trajectory_reference:
           $ref: "#/components/schemas/ArtifactReference"
         maintenance_report:

@@ -31,15 +31,15 @@ Memory Catalog 提供 HTTP API，登记 extraction（一次已完成的经验提
 
 ### 数据存储与分页
 
-该服务使用独立的 PostgreSQL 数据库，`schema_versions` 记录已执行的数据库结构版本。默认集成部署中，它与 Review Runs 共用 PostgreSQL 实例，但使用不同数据库。
+该服务使用独立的 PostgreSQL 数据库，`schema_versions` 记录 `src/sql/schema-versions` 中已执行的数据库结构版本。独立查询位于 `src/sql/queries`。默认集成部署中，它与 Review Runs 共用 PostgreSQL 实例，但使用不同数据库。
 
-extraction 和 observation 按 `created_at`、`extraction_id` 降序排列。调用方应使用服务返回的游标翻页，不解析游标内容；下一页不重复包含游标对应项。
+提取记录和观察记录均按 `created_at` 降序排列，时间相同时分别按 `extraction_id` 和 `observation_id` 降序排列。翻页时原样传回服务返回的游标。
 
 ### 版本与记忆树自动更新
 
-版本通过 `learning`（吸收新 observation）、`reorganization`（整理现有记忆）或 `manual`（人工编辑）区分产生方式。`predecessor_version` 记录创建时的生效版本；恢复旧版本只改变当前生效版本，不创建新版本，后续版本编号仍递增。人工编辑不消费待处理 observation。`learning` 和 `reorganization` 版本保存 maintainer 的 `maintenance_report`；如果报告没有对每个已消费提取恰好给出一条决定，或非 `skipped` 决定未列出修改的主题，服务会拒绝请求。
+版本通过 `learning`（吸收新 observation）、`reorganization`（整理现有记忆）或 `manual`（人工编辑）区分产生方式。`predecessor_version` 记录创建时的生效版本；恢复旧版本只改变当前生效版本，不创建新版本，后续版本编号仍递增。人工编辑不消费待处理 observation。`learning` 和 `reorganization` 版本保存 maintainer 的 `maintenance_report`；如果报告没有对每条已消费的观察记录恰好给出一条决定，或非 `skipped` 决定未列出修改的主题，服务会拒绝请求。
 
-<!-- doc-default: memory-tree-automation-state; source=services/memory-catalog/src/database/schema-versions/001_initial_catalog.sql -->
+<!-- doc-default: memory-tree-automation-state; source=services/memory-catalog/src/sql/schema-versions/001_initial_catalog.sql -->
 
 记忆树自动更新支持 `enabled` 和 `paused`，初始状态为 `enabled`。该状态控制是否允许提交新的 `learning` 和 `reorganization` 版本，不代表 worker 的运行状态。暂停、恢复请求包含 `operation_id` 和 `expected_version`；响应包含 `created` 和 `automation` 状态快照。暂停期间，这些提交返回 HTTP 409 和 `AUTOMATION_PAUSED`。暂停不会中止正在运行的任务，也不阻止 extraction 登记、产物发布、人工版本、恢复版本或成功提交的相同请求重放。
 
@@ -87,4 +87,4 @@ pnpm run test:integration
 
 每次 extraction 可以产出零到多条 observation。`extraction_id` 标识调用及其来源；`observation_id` 标识可独立维护的经验。注册操作原子发布完整的 `observations` 数组；learning 消费 `observation_ids`，并为每条 observation 记录一个决定。
 
-Observation ID 是全局唯一的不透明标识，API 不要求 extraction ID 前缀。另一条 extraction 使用已占用的 observation ID 时，返回 HTTP 409，并回滚整次注册。分页游标是不透明的，排序位置使用当前列表的行 ID。
+Observation ID 是全局唯一的不透明标识，至少包含一个字符，只允许 ASCII 字母、数字和 `._:-`。API 不要求 extraction ID 前缀。另一条 extraction 使用已占用的 observation ID 时，返回 HTTP 409，并回滚整次注册。分页游标是不透明的，排序位置使用当前列表的行 ID。

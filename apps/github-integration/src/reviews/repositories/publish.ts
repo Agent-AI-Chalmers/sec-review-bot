@@ -184,11 +184,8 @@ export async function publishDeliveryDraftPrs({
   const persistedSteps = new Map(
     (await store.listPublicationSteps(run_id)).map((step) => [step.step_key, step])
   )
-  // A reconciliation lookup that could not reach an answer is about its own step: the failure is
-  // already recorded there and spends that step's budget. Stopping the loop on it would starve
-  // the deliveries after it on every pass until the step parks, so it is held until the others
-  // have been attempted and only then rethrown, which still returns the publication for retry.
-  let deferredReconciliationFailure: Error | null = null
+  // A recorded transient lookup failure can wait until the other deliveries have had a turn.
+  let deferredReconciliationFailure: ReconciliationLookupFailure | undefined
 
   for (const delivery of deliveries) {
     const deliveryId = String(delivery.delivery_id ?? '')
@@ -289,19 +286,16 @@ export async function publishDeliveryDraftPrs({
         repo: repo.repo_full_name
       })
       if (failure.scope === 'publication') {
-        const publicationFailure = new Error(
-          `Failed to publish repository delivery ${String(delivery?.delivery_id ?? '(unknown)')}: ${errorMessage}`,
-          { cause: error }
-        )
-        if (reconciliationFailure?.recording !== 'accepted') {
-          throw publicationFailure
+        // The coordinator needs the original GitHub status and rate-limit headers.
+        if (!failure.retry || reconciliationFailure?.recording !== 'accepted') {
+          throw error
         }
-        deferredReconciliationFailure ??= publicationFailure
+        deferredReconciliationFailure ??= reconciliationFailure
       }
     }
   }
-  if (deferredReconciliationFailure !== null) {
-    throw deferredReconciliationFailure
+  if (deferredReconciliationFailure) {
+    throw deferredReconciliationFailure.error
   }
 
   return published_delivery_entries

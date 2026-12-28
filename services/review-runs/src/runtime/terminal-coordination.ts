@@ -1,6 +1,6 @@
 import type { ExecutionArtifactStorage } from '../contracts.js'
 import type { ExecutionRunStatus } from '../execution-client.js'
-import type { ReviewRunRecord } from '../persistence/review-run-store.js'
+import type { ActiveRun } from '../persistence/review-run-queries.js'
 
 interface ObservationStore {
   executions: {
@@ -24,8 +24,8 @@ export type ExecutionObservationResult = 'active' | 'succeeded' | 'failed' | 'po
 export interface ExecutionObservationEvent {
   kind: 'execution_poll_retry' | 'execution_state_changed' | 'execution_terminal_recorded'
   run_id: string
-  workflow: ReviewRunRecord['workflow']
-  from: ReviewRunRecord['execution']['status']
+  workflow: ActiveRun['workflow']
+  from: ActiveRun['execution']['status']
   to: ExecutionObservationResult
   error_code?: string
 }
@@ -44,11 +44,28 @@ function errorInfo(error: unknown): { code: string; message: string } {
 /** Persists Execution state only; connector-specific interpretation and publication happen later. */
 export async function observeExecutionRun(
   store: ObservationStore,
-  run: ReviewRunRecord,
-  getStatus: (runId: string, workflow: ReviewRunRecord['workflow']) => Promise<ExecutionRunStatus>,
+  run: ActiveRun,
+  getStatus: (runId: string, workflow: ActiveRun['workflow']) => Promise<ExecutionRunStatus>,
   isTerminalPollingError: (error: unknown) => boolean,
   onEvent: (event: ExecutionObservationEvent) => void = () => {}
 ): Promise<ExecutionObservationResult> {
+  async function recordFailure(
+    error: { code: string; message: string },
+    storage?: ExecutionArtifactStorage
+  ): Promise<'failed'> {
+    if (await store.failExecution(run.run_id, error, storage)) {
+      onEvent({
+        kind: 'execution_terminal_recorded',
+        run_id: run.run_id,
+        workflow: run.workflow,
+        from: run.execution.status,
+        to: 'failed',
+        error_code: error.code
+      })
+    }
+    return 'failed'
+  }
+
   let status: ExecutionRunStatus
   try {
     status = await getStatus(run.run_id, run.workflow)
@@ -63,16 +80,7 @@ export async function observeExecutionRun(
       })
       return 'poll_retry'
     }
-    await store.failExecution(run.run_id, errorInfo(error))
-    onEvent({
-      kind: 'execution_terminal_recorded',
-      run_id: run.run_id,
-      workflow: run.workflow,
-      from: run.execution.status,
-      to: 'failed',
-      error_code: errorInfo(error).code
-    })
-    return 'failed'
+    return await recordFailure(errorInfo(error))
   }
   if (status.status === 'running') {
     // `markRunning` only writes on the queued -> running transition; when the run is already
@@ -98,52 +106,21 @@ export async function observeExecutionRun(
     return 'active'
   }
   if (status.status === 'failed') {
-    const recorded = await store.failExecution(
-      run.run_id,
-      status.error === undefined
-        ? {
-            code: 'EXECUTION_FAILED',
-            message: `Execution run failed without an error: ${run.run_id}`
-          }
-        : {
-            code: status.error.code ?? 'EXECUTION_FAILED',
-            message: status.error.message ?? 'Execution failed.'
-          },
+    return await recordFailure(
+      {
+        code: status.error?.code ?? 'EXECUTION_FAILED',
+        message: status.error?.message ?? `Execution run failed without an error: ${run.run_id}`
+      },
       status.artifact_storage
     )
-    if (!recorded) {
-      return 'failed'
-    }
-    onEvent({
-      kind: 'execution_terminal_recorded',
-      run_id: run.run_id,
-      workflow: run.workflow,
-      from: run.execution.status,
-      to: 'failed',
-      error_code: status.error?.code ?? 'EXECUTION_FAILED'
-    })
-    return 'failed'
   }
-  // Only a missing field is checked here, not a null one. A top-level `null` cannot arrive:
-  // the Execution validates the result against the v1 contract before it reports `succeeded`
-  // in Execution Gateway before reporting success. Checking for null here would be
-  // defensive code for an unreachable input. It matters that the assumption stays true: a
-  // stored JSON `null` would be excluded by the `jsonb_typeof(...) <> 'null'` guard on every
-  // publication claim, stranding the run with a publication no claim can pick up.
+  // The gateway validates the result before reporting success. A missing result
+  // cannot support publication, so record the protocol failure instead.
   if (!Object.hasOwn(status, 'result')) {
-    await store.failExecution(run.run_id, {
+    return await recordFailure({
       code: 'EXECUTION_RESULT_MISSING',
       message: 'Execution succeeded without a workflow result.'
     })
-    onEvent({
-      kind: 'execution_terminal_recorded',
-      run_id: run.run_id,
-      workflow: run.workflow,
-      from: run.execution.status,
-      to: 'failed',
-      error_code: 'EXECUTION_RESULT_MISSING'
-    })
-    return 'failed'
   }
   if (
     !(await store.executions.recordExecutionSuccess(

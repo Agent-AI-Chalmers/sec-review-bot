@@ -81,7 +81,7 @@ run 主干和各条生命周期轴分别存放在不同的表中。`review_runs`
 | `review_runs`                 | 所有轴共享的接纳身份（没有更新路径）                                   | —                                                                                             |
 | `preparations`                | 可领取的 input preparation                                             | `pending`、`preparing`、`uncertain`、`disconnected`、`submitted`、`failed`                    |
 | `input_bundle_candidates`     | 持久 input publication 提案与原子选择                                  | `reserved`, `present`, `selected`, `abandoned`                                                |
-| `run_notices`                 | connector 所有的用户可见失败与待确认通知                               | `pending`、`delivering`、`delivered`、`failed`                                                |
+| `run_notices`                 | connector 所有的用户可见失败与待确认通知                               | `pending`、`delivering`、`delivered`、`failed`、`superseded`                                  |
 | `executions`                  | Execution API 服务提交、观察和终态结果                                 | `pending`、`queued`、`running`、`uncertain`、`disconnected`、`succeeded`、`skipped`、`failed` |
 | `publications`                | 整体发布的所有权和结果                                                 | `pending`、`publishing`、`uncertain`、`disconnected`、`published`、`failed`、`skipped`        |
 | `publication_steps`           | 可恢复的单个 connector 副作用                                          | `pending`、`running`、`uncertain`、`disconnected`、`succeeded`、`failed`、`terminal_failed`   |
@@ -144,6 +144,8 @@ Publication 被持有期间，轴状态跟随其 steps，报告最强的 step �
 | `POST /v1/admin/runs/{run_id}/give-up` | 任意 disconnected 轴                               | 停止等待，将 disconnected 轴收敛为 failed，并创建相应 notice。该决定不表示远端操作从未发生。                                                                                                      |
 | `POST /v1/admin/runs/{run_id}/abandon` | 因 `EXECUTION_ALREADY_ADVANCED` 停下的 preparation | 使用 `PREPARATION_ABANDONED_BY_OPERATOR` 使 preparation 失败，结束仍开放的下游轴，跳过 publication，并保留已经记录的终态 execution result。                                                       |
 
+操作员恢复或结束某个阶段后，该阶段待发送和发送中的提醒会标为 `superseded`，已送达的提醒仍保留在历史记录中。
+
 Run 不满足适用条件时，这些操作返回 409。它们不幂等：第一次决策移动该轴后，同一请求将找不到可处理的 disconnected row。Resume publication 可能再次执行尚未完成的远端副作用；每次决策都会写入 event log。
 
 ### 可重放 Preparation
@@ -179,7 +181,7 @@ Temporal history、PostgreSQL 协调状态和对象存储 artifact 是彼此独�
 
 service token 用于协调 run 的各个组件，read token 用于脱敏读取，可选的 admin token 用于 `/v1/admin` 下的运维面。这些 token 分别授予不同能力：持有 service token 无法访问 admin 路由，admin token 也不能接纳 run 或让 run 走正常生命周期。只有在配置了 `REVIEW_RUNS_ADMIN_TOKEN` 时 `/v1/admin` 才存在。否则这些路径返回 404 而不是 401，因此未配置的部署不会暴露运维面。查看 parked 队列（三轴合一的"停止重试"列表）只需要 read token，因为"知道某个 run 卡住了"并不属于特权；只有"决定放弃它、不再等待它、或把它交回自动恢复"才需要 admin token。
 
-查询响应以形状一致的嵌套对象报告彼此独立的生命周期轴：`preparation`、`execution` 与 `publication`。每组各自带有 `status`、`started_at`、`finished_at` 与 `updated_at`。preparation 摘要额外给出 `attempt_count` 以及`failure_code`（等待重试时也可能有值），但绝不包含其 opaque input 或 claim token。`notices` 包含 run 的某个环节失败或需要关注时应由集成展示给用户的消息。消息按产生时间从早到晚排列；同一 run 发生多次独立事件时会保留多条，不会合并。
+查询响应以形状一致的嵌套对象报告彼此独立的生命周期轴：`preparation`、`execution` 与 `publication`。每组各自带有 `status`、`started_at`、`finished_at` 与 `updated_at`。preparation 摘要额外给出 `attempt_count` 以及 `failure_code`（等待重试时也可能有值），但绝不包含其 opaque input 或 claim token。`notices` 包含 run 的某个环节失败或需要关注时应由集成展示给用户的消息。消息按产生时间从早到晚排列；同一 run 发生多次独立事件时会保留多条，不会合并。
 
 `/healthz` 只证明 HTTP 进程仍存活。`/readyz` 会验证当前 PostgreSQL 连接池可以执行 schema ledger 查询，且 ledger 的完整版本集合与本应用完全一致；否则返回不含数据库细节的 `503 {"status":"unavailable"}`。Compose 将 `/readyz` 用作 Review Runs healthcheck。Execution API 服务与 GitHub 被有意排除：它们的瞬时不可达不会使 durable admission、读取或 PostgreSQL 支持的恢复变得不安全，其故障由各自的状态机恢复路径处理。
 
@@ -217,7 +219,7 @@ service token 用于协调 run 的各个组件，read token 用于脱敏读取�
 
 ## 数据库 schema
 
-Schema 文件位于 `src/database/schema-versions`。已执行版本及 SHA-256 checksum 记录在 `schema_versions`。启动时使用 PostgreSQL advisory lock 串行执行 schema，并在数据库记录的 checksum 与当前文件不一致时拒绝启动。实验部署策略允许破坏性 schema reset。如果已应用的 `001` 校验和与当前文件不一致，启动前需要显式升级或重建数据库。
+Schema 文件位于 `src/sql/schema-versions`，独立查询位于 `src/sql/queries`。已执行版本及 SHA-256 checksum 记录在 `schema_versions`。启动时使用 PostgreSQL advisory lock 串行执行 schema，并在数据库记录的 checksum 与当前文件不一致时拒绝启动。实验部署策略允许破坏性 schema reset。如果已应用的 `001` 校验和与当前文件不一致，启动前需要显式升级或重建数据库。
 
 ## 执行统计
 

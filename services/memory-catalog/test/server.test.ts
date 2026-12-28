@@ -29,14 +29,14 @@ const version = {
   source: {
     kind: 'learning' as const,
     operation_id: 'maintenance-1',
-    observation_ids: ['extraction-1'],
+    observation_ids: ['obs.01_a-b:2'],
     trajectory_reference: {
       uri: 's3://sec-review/memory/trajectories/memory-maintainer/trajectory.v1.jsonl.zst',
       digest: `sha256:${'b'.repeat(64)}`,
       media_type: 'application/zstd',
       size_bytes: 21
     },
-    maintenance_report: learningReport(['extraction-1'])
+    maintenance_report: learningReport(['obs.01_a-b:2'])
   },
   created_at: '2026-10-23T00:00:00.000Z'
 }
@@ -59,7 +59,7 @@ const extraction = {
     media_type: 'application/zstd',
     size_bytes: 42
   },
-  observations: [{ observation_id: 'extraction-1', body_markdown: 'Remember this.' }]
+  observations: [{ observation_id: 'obs.01_a-b:2', body_markdown: 'Remember this.' }]
 }
 
 const emptyOverview = {
@@ -147,6 +147,15 @@ test('the contract authenticates and validates extraction registration', async (
     }
   })
   expect(duplicate.statusCode).toBe(400)
+  for (const observation_id of ['obs/01', ' obs', 'obs\n', 'a`b']) {
+    const response = await app.inject({
+      method: 'POST',
+      url: '/v1/extractions',
+      headers: workerHeaders,
+      payload: { ...extraction, observations: [{ observation_id, body_markdown: 'A lesson.' }] }
+    })
+    expect(response.statusCode).toBe(400)
+  }
   const registered = await app.inject({
     method: 'POST',
     url: '/v1/extractions',
@@ -415,7 +424,7 @@ test('UI catalog reads expose paginated records and durable control state', asyn
           observations: [
             {
               extraction_id: 'extraction-1',
-              observation_id: 'extraction-1',
+              observation_id: 'obs.01_a-b:2',
               source_run_id: 'run-1',
               source_unit_id: 'review',
               body_markdown: 'Remember this.',
@@ -565,7 +574,7 @@ test('learning input is read and a version is created with resource semantics', 
   const learningInput = {
     expected_active_version: 0,
     active_memory_tree_reference: null,
-    observations: [{ observation_id: 'extraction-1', body_markdown: 'Remember this.' }]
+    observations: [{ observation_id: 'obs.01_a-b:2', body_markdown: 'Remember this.' }]
   }
   const store: MemoryCatalogStore = {
     reserveExtractionPublication: () => Promise.reject(new Error('unused')),

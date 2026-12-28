@@ -50,7 +50,7 @@ export function ParkedRuns({ blocked }: { blocked: ParkedRun[] }): React.JSX.Ele
                   <Text size="sm" fw={600}>
                     {t('parkedRunsTitle')}
                   </Text>
-                  <Badge size="sm" color="orange" variant="light">
+                  <Badge size="sm" color="orange" variant="light" c="var(--mantine-color-text)">
                     {blocked.length}
                   </Badge>
                 </Group>

@@ -8,7 +8,7 @@ const SCHEMA_VERSIONS = [
   {
     version: 1,
     name: 'initial_coordination_schema',
-    file: 'schema-versions/001_initial_coordination_schema.sql'
+    file: '../sql/schema-versions/001_initial_coordination_schema.sql'
   }
 ] as const
 

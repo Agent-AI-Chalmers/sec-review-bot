@@ -13,7 +13,10 @@ from jsonschema import Draft202012Validator
 from jsonschema.exceptions import ValidationError
 from pydantic import ValidationError as ModelValidationError
 
-from sec_review_agents.agents.memory_maintainer.model import MemoryMaintenanceOutput
+from sec_review_agents.agents.memory_maintainer.model import (
+    MemoryMaintenanceOutput,
+    memory_maintenance_output_model,
+)
 from sec_review_agents.artifacts.reference import ArtifactReference
 from sec_review_agents.contract_versions import MEMORY_CATALOG_API_VERSION
 from sec_review_agents.memory.catalog_client import (
@@ -22,6 +25,7 @@ from sec_review_agents.memory.catalog_client import (
     MemoryCatalogConflictError,
     MemoryPublicationAbandonedError,
 )
+from sec_review_agents.memory.version_commit_input import MemoryTreeVersionCommitInput
 from tests.project_paths import CONTRACTS_ROOT
 
 CONTRACT_PATH = CONTRACTS_ROOT / "memory-catalog-api" / "v1" / "openapi.yaml"
@@ -83,6 +87,51 @@ def _artifact(
         media_type=media_type,
         size_bytes=42,
     )
+
+
+def test_learning_preserves_independent_observation_ids() -> None:
+    ids = ["obs.01_a-b:2", "Obs.01_a-b:2"]
+    report = memory_maintenance_output_model(ids).model_validate(_report(ids))
+    commit = MemoryTreeVersionCommitInput(
+        operation_id="maintenance-1",
+        expected_active_version=0,
+        observation_ids=tuple(ids),
+        memory_tree_reference=_artifact("tree"),
+        trajectory_reference=_artifact("trajectory", media_type="application/zstd"),
+        maintenance_report=report,
+    )
+    client = _RecordingClient([{}])
+    client.create_learning_version(
+        operation_id=commit.operation_id,
+        expected_active_version=commit.expected_active_version,
+        observation_ids=list(commit.observation_ids),
+        memory_tree_reference=commit.memory_tree_reference,
+        trajectory_reference=commit.trajectory_reference,
+        maintenance_report=commit.maintenance_report,
+    )
+    _, _, body = client.requests[0]
+    assert body is not None
+    source = body["source"]
+    _validator("LearningVersionSource").validate(source)
+    assert source["observation_ids"] == ids
+    assert source["maintenance_report"] == _report(ids)
+
+
+@pytest.mark.parametrize(
+    "invalid", ["", " ", " obs", "obs ", "obs/01", "a`b", "obs\n02", "obs\n", "经验"]
+)
+def test_catalog_rejects_invalid_observation_ids(invalid: str) -> None:
+    assert not _validator("ExtractionObservation").is_valid(
+        {"observation_id": invalid, "body_markdown": "A lesson."}
+    )
+    assert not _validator("MaintenanceReport").is_valid(_report([invalid]))
+
+
+def test_maintainer_matches_local_filename_stems_exactly() -> None:
+    model = memory_maintenance_output_model(["经验 01"])
+    model.model_validate(_report(["经验 01"]))
+    with pytest.raises(ModelValidationError):
+        model.model_validate(_report([" 经验 01 "]))
 
 
 def test_client_wire_values_match_memory_catalog_contract() -> None:

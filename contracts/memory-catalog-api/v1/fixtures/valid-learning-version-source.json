@@ -2,7 +2,7 @@
   "kind": "learning",
   "operation_id": "sample",
   "observation_ids": [
-    "sample"
+    "obs.01_a-b:2"
   ],
   "trajectory_reference": {
     "uri": "s3://catalog/memory/tree.tar.zst",
@@ -14,7 +14,7 @@
     "summary": "sample",
     "observation_decisions": [
       {
-        "observation_id": "sample",
+        "observation_id": "obs.01_a-b:2",
         "action": "skipped",
         "topics": [],
         "reason": "No new lesson."
