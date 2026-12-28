@@ -6,29 +6,9 @@
 
 这是内部运维控制台，用于查看和处置 run、下载执行归档、管理 Agent 记忆和阅读执行轨迹。浏览器通过本应用的同源服务端（BFF）访问后端数据；BFF 保存服务凭据，只代理允许的路由。独立的执行轨迹查看器在浏览器本地处理上传或粘贴的内容。
 
-## 界面预览
-
-> 以下测试数据截图同时也是提交到仓库的 Playwright 视觉基线。
-
-### Runs
-
-<img src="test/e2e/visual.spec.ts-snapshots/runs-list-light-desktop-linux.png" alt="浅色主题下桌面视口的 run 列表" width="900">
-
-可以按工作流、平台、生命周期阶段或时间范围筛选 run。在移动端，点击“筛选”展开控件；收起后仍显示已应用的条件。“清除筛选”会移除条件并返回第一页，同时保留每页数量偏好。
-
-切换筛选条件或翻页时，结果区域显示加载状态。请求失败后仍可调整筛选条件或点击“重试”。刷新当前页时，即使相对时间范围随时间推移，列表也会保留上次结果。刷新失败的提示会保留到请求成功为止。
-
-首页的相对时间范围随当前时间移动。翻页后，列表和分享链接沿用提供游标的首页请求的时间范围。返回首页后恢复实时更新。固定时间范围内的任务状态仍可能变化。
-
-### Memory
-
-<img src="test/e2e/visual.spec.ts-snapshots/memory-light-desktop-linux.png" alt="浅色主题下的 memory 概览" width="900">
-
-### Viewer
-
-<img src="test/e2e/visual.spec.ts-snapshots/viewer-light-desktop-linux.png" alt="浅色主题下的执行轨迹查看器" width="900">
-
 ## 本地运行
+
+### 使用模拟数据预览
 
 在 `apps/control-plane-ui` 中安装依赖，并启动使用测试数据的预览：
 
@@ -45,15 +25,30 @@ pnpm dev:mock
 - `/memory/versions/404/trajectory` 显示执行轨迹加载失败。
 - `/runs/fixture-artifact-load-error/files` 显示 run 文件加载失败。
 
-<!-- doc-default: control-plane-ui.viewer-input; source=apps/control-plane-ui/shared/trajectory-events.ts -->
+新增运行场景时，编辑 [run-scenarios.json](mock-api/data/run-scenarios.json)。[Mock API](mock-api/README.md) 在本地校验已建模的状态组合。涉及运维操作时，还要在 `test/checks/mock-api.test.ts` 中检查操作后的事件历史。
 
-查看器完全在浏览器内运行，接受从文件上传或粘贴的项目事件 JSONL。每个非空行必须包含带递增序号的完整事件，消息事件必须有消息 ID；不支持消息数组或包装对象。输入不会上传到 BFF。
+### 连接 Review Runs
 
-查看器按 [token-usage v1](../../contracts/token-usage/v1/SPEC.zh.md#汇总) 汇总整个文件的用量，筛选消息不影响统计。总量未知时，查看器会显示已知下限，以及记录的调用中有多少次报齐了输入和输出。文件里只有消息时，查看器汇总助手消息的用量。仅凭消息无法确定调用次数，因此省略次数。
+安装依赖后，在一个终端中启动 BFF。将 `local-read-token` 换成 [Review Runs](../../services/review-runs/README.zh.md#开发) 配置的读取令牌。
 
-<!-- doc-default: control-plane-ui.viewer-navigation; source=apps/control-plane-ui/browser/app/App.tsx -->
+```bash
+pnpm run build
+REVIEW_RUNS_READ_TOKEN=local-read-token \
+CONTROL_PLANE_UI_ACCESS_TOKEN=local-ui-token \
+pnpm run server
+```
 
-在同一标签页内切换页面时，Viewer 的内容和阅读状态保留在内存中，返回后可继续查看。“清空查看器”会丢弃当前内容；刷新或关闭标签页后也会清空，轨迹内容不会写入浏览器存储。
+再在另一个终端中启动 Vite：
+
+```bash
+pnpm run dev
+```
+
+Vite 会将 `/api` 请求代理到 `http://127.0.0.1:8091` 上的 BFF。BFF 默认连接 `http://127.0.0.1:8090` 上的 Review Runs；若 Review Runs 位于其他地址，请设置 `REVIEW_RUNS_URL`。下载产物还需要配置[本地集成部署](../../docs/operations/LOCAL_INTEGRATED_DEPLOYMENT.zh.md)中列出的 S3 参数。AWS 可以使用默认接口地址和 `SEC_REVIEW_ARTIFACT_S3_ADDRESSING_STYLE=auto`；本地 RustFS 部署会提供接口地址并使用 `path`。
+
+使用完整 Compose 部署时，默认访问地址为 `http://127.0.0.1:8091`。
+
+控制台支持持续更新的现代浏览器。请保持浏览器更新；旧版浏览器不在支持范围内。
 
 ## 源码布局
 
@@ -78,32 +73,7 @@ scripts/              命令行检查与报告工具
 test/                 browser 与 server 测试
 ```
 
-[Mock API](mock-api/README.md) 说明开发模拟服务、共享场景数据及状态生命周期的职责边界。
-
 功能域之间不得相互 import。可复用的浏览器能力放在 `browser/features/` 或 `browser/shared/`；包级 `shared/` 仅用于真正跨越 browser/server 运行时边界的代码。
-
-测试数据按 Review Runs 的默认页大小提供数十条 run，并实现了它的游标契约，因此翻页、状态筛选、详情时间线和已结算的模型用量快照都能在没有后端的情况下走通。每条生成的 run 都会对照存储实现实际可能产生的状态做校验，所以不可能出现的组合会直接让数据生成失败，不会混成看似合理的演示数据。
-
-如需连接正在运行的 Review Runs，先在一个终端中构建并启动 BFF：
-
-```bash
-pnpm run build
-REVIEW_RUNS_READ_TOKEN=local-read-token \
-CONTROL_PLANE_UI_ACCESS_TOKEN=local-ui-token \
-pnpm run server
-```
-
-再在另一个终端中启动 Vite：
-
-```bash
-pnpm run dev
-```
-
-Vite 会将 `/api` 请求代理到 `http://127.0.0.1:8091` 上的 BFF。BFF 默认连接 `http://127.0.0.1:8090` 上的 Review Runs；若 Review Runs 位于其他地址，请设置 `REVIEW_RUNS_URL`。下载产物还需要配置[本地集成部署](../../docs/operations/LOCAL_INTEGRATED_DEPLOYMENT.zh.md)中列出的 S3 参数。AWS 可以使用默认接口地址和 `SEC_REVIEW_ARTIFACT_S3_ADDRESSING_STYLE=auto`；本地 RustFS 部署会提供接口地址并使用 `path`。
-
-使用完整 Compose 部署时，默认访问地址为 `http://127.0.0.1:8091`。
-
-控制台支持持续更新的现代浏览器。请保持浏览器更新；旧版浏览器不在支持范围内。
 
 ## 本地检查
 
@@ -208,3 +178,35 @@ BFF 负责访问 Catalog 和对象存储，并在返回产物前校验大小和 
 发生版本冲突后，当前弹窗会禁用提交按钮。编辑时遇到冲突，请先复制草稿，再关闭编辑器。刷新页面后，重新打开最新的记忆树并应用修改。恢复版本时遇到冲突，请关闭弹窗，等列表刷新后重新选择要恢复的版本。
 
 新建文件会拒绝已有路径，重命名为原路径时不改变文件。在窄屏上，版本和观察列表将记录身份与操作放在一起，选择图节点后会将详情带入视野。产物预览失败后可在当前页面重试。
+
+## 界面预览
+
+> 以下测试数据截图同时也是提交到仓库的 Playwright 视觉基线。
+
+### Runs
+
+<img src="test/e2e/visual.spec.ts-snapshots/runs-list-light-desktop-linux.png" alt="浅色主题下桌面视口的 run 列表" width="900">
+
+可以按工作流、平台、生命周期阶段或时间范围筛选 run。在移动端，点击“筛选”展开控件；收起后仍显示已应用的条件。“清除筛选”会移除条件并返回第一页，同时保留每页数量偏好。
+
+切换筛选条件或翻页时，结果区域显示加载状态。请求失败后仍可调整筛选条件或点击“重试”。刷新当前页时，即使相对时间范围随时间推移，列表也会保留上次结果。刷新失败的提示会保留到请求成功为止。
+
+首页的相对时间范围随当前时间移动。翻页后，列表和分享链接沿用提供游标的首页请求的时间范围。返回首页后恢复实时更新。固定时间范围内的任务状态仍可能变化。
+
+### Memory
+
+<img src="test/e2e/visual.spec.ts-snapshots/memory-light-desktop-linux.png" alt="浅色主题下的 memory 概览" width="900">
+
+### Viewer
+
+<img src="test/e2e/visual.spec.ts-snapshots/viewer-light-desktop-linux.png" alt="浅色主题下的执行轨迹查看器" width="900">
+
+<!-- doc-default: control-plane-ui.viewer-input; source=apps/control-plane-ui/shared/trajectory-events.ts -->
+
+查看器完全在浏览器内运行，接受从文件上传或粘贴的项目事件 JSONL。每个非空行必须包含带递增序号的完整事件，消息事件必须有消息 ID；不支持消息数组或包装对象。输入不会上传到 BFF。
+
+查看器按 [token-usage v1](../../contracts/token-usage/v1/SPEC.zh.md#汇总) 汇总整个文件的用量，筛选消息不影响统计。总量未知时，查看器会显示已知下限，以及记录的调用中有多少次报齐了输入和输出。文件里只有消息时，查看器汇总助手消息的用量。仅凭消息无法确定调用次数，因此省略次数。
+
+<!-- doc-default: control-plane-ui.viewer-navigation; source=apps/control-plane-ui/browser/app/App.tsx -->
+
+在同一标签页内切换页面时，Viewer 的内容和阅读状态保留在内存中，返回后可继续查看。“清空查看器”会丢弃当前内容；刷新或关闭标签页后也会清空，轨迹内容不会写入浏览器存储。

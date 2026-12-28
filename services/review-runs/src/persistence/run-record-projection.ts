@@ -155,21 +155,14 @@ export function rowToRecord(row: ReviewRunRow): ReviewRunRecord {
   ) {
     throw new Error(`run ${trunk.run_id} has an incomplete axis row`)
   }
-  // The run-level failure code names the axis that actually stopped the run, in the order the
-  // phases run:
-  // - a `failed` publication is the terminal failure: report its own code, even when that code
-  //   is null. Falling back to the execution/preparation code here would attribute another
-  //   axis' reason to the publication that genuinely failed.
-  // - otherwise execution is next, then preparation. A skipped execution still reports the
-  //   preparation failure that caused it, and a publication skipped because execution failed
-  //   reports that execution reason, because publication itself never failed.
-  // A preparation retry can carry the same code without handing off to execution.
-  // After handoff, execution owns the current outcome and preparation keeps the history.
+  // A retry or skipped execution can still need this preparation error. Once execution
+  // takes over, the same code on preparation is historical.
   const handedOff =
     preparation.failure_code === SUBMISSION_STATE_UNCERTAIN &&
     execution.status !== 'pending' &&
     execution.status !== 'skipped'
   const preparationFailure = handedOff ? null : preparation
+  // A failed publication owns the summary even when its own error fields are null.
   const publicationFailure = publication.status === 'failed'
   return {
     run_id: trunk.run_id,

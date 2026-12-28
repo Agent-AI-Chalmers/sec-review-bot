@@ -4,6 +4,27 @@ Language: English | [中文](README.zh.md)
 
 Review Runs is the review-run coordination service. It accepts review requests, persists state, and coordinates input preparation, execution, and result publication. After a restart, it can resume processing from database records.
 
+[Run locally](#development) · [Lost submission response](#lost-submission-response) · [Operator decisions](#operator-decisions) · [Configuration](#configuration)
+
+## Development
+
+<!-- doc-default: review-runs.minimum-postgresql; source=services/review-runs/src/database/schema-version-runner.ts -->
+
+Use PostgreSQL 19 or later. Set `DATABASE_URL` for Review Runs only, and set separate `REVIEW_RUNS_SERVICE_TOKEN` and `REVIEW_RUNS_READ_TOKEN` values. Configure `EXECUTION_API_URL` before submitting or polling runs. See [configuration](#configuration) for authentication requirements.
+
+Install dependencies and start the service from this directory:
+
+```bash
+pnpm install --frozen-lockfile
+pnpm run server
+```
+
+In another terminal, check database readiness on the default port. This check excludes the Execution API and GitHub.
+
+```bash
+curl -fsS http://127.0.0.1:8090/readyz
+```
+
 ## Where it fits
 
 ```mermaid
@@ -23,52 +44,31 @@ flowchart LR
 
 See the [system architecture](../../docs/architecture/SYSTEM_ARCHITECTURE.md) for the complete data flow.
 
-## What it does
-
-- Admits a validated request and assigns its `run_id` before input preparation begins.
-- Deduplicates replayed GitHub webhook and Actions ingress identities.
-- Persists prepared Execution input before submitting it, so an uncertain submission can be recovered.
-- Polls Execution API service and records execution progress, final workflow results, and artifact references.
-- Makes successful terminal results claimable by the owning integration for GitHub publication.
-- Persists publication steps so completed remote side effects are not repeated after restart.
-- Reconciles terminal-run model-call totals from external Langfuse without changing execution or publication outcomes.
-- Exposes redacted run queries, including the optional execution-statistics snapshot, for the Control Plane UI.
-
 ## Run lifecycle
 
-A run begins in `pending` immediately after admission: on the Execution API service axis its input has not been submitted yet. Preparation progress is tracked separately in `preparations`, whose own `preparing` state means a preparer currently owns the claim that fences input construction. GitHub Integration prepares and uploads the input bundle, then submits the replayable Execution input under that claim. Review Runs records the input and moves the run to `queued` only after Execution API service accepts it.
+1. Review Runs assigns a `run_id` and deduplicates GitHub webhook and Actions requests. Preparation starts as `preparing` while execution is still `pending`.
+2. GitHub Integration uploads the input bundle. Review Runs saves the replayable input **before** calling the Execution API. Once the API confirms acceptance, a single transaction marks preparation `submitted` and execution `queued`.
+3. Review Runs polls `queued` and `running` executions. Once execution succeeds, GitHub Integration can claim publication, initialize its steps and record each GitHub operation. Completed steps survive restarts.
 
-Input bundle publication has its own `input_bundle_candidates` ledger. The connector reserves the complete artifact reference, prepared input, and publish context before uploading bytes, confirms presence, and selects the candidate in the same transaction that saves the prepared submission. Reservation, confirmation, and selection require the current unexpired preparation claim. A replacement preparer checks existing publication intents before rebuilding: a matching object resumes the original submission, a missing unused object is abandoned, and an unavailable store remains an error rather than evidence of absence. Exact publication intent re-reservation may reactivate an abandoned candidate while preparation is still active; selected input cannot be replaced.
+If preparation permanently fails before submission, execution and publication become `skipped`. A confirmed execution failure also skips publication. The connector receives a failure notice for the phase that stopped the run.
 
-S3 input objects use run-scoped digest keys. Unused candidates are abandoned when another input is selected or preparation ends; abandonment does not delete remote bytes, because an old uploader may still finish and objects can be shared by identical publication intents. No automatic object garbage collection is performed. The initial SQL can be edited for fresh deployments, but an existing database with an applied `001` checksum must be recreated or explicitly upgraded before this version starts.
+### Lost submission response
 
-Review Runs polls `queued` and `running` runs. A successful Execution result is stored as `succeeded` and becomes eligible for publication. The integration claims that work, performs the GitHub side effects, and records either `published`, a retryable publication failure, or a terminal publication failure.
+<!-- doc-default: submission-recovery.failure-summary; source=services/review-runs/src/persistence/run-record-projection.ts -->
 
-<!-- doc-default: DEFAULT_CLAIM_TIMEOUT_MS; source=services/review-runs/src/persistence/review-run-store.ts -->
-
-Re-admitting an already-observed ingress identity is a read-only replay: it returns the existing run and does not claim its preparation. Admission creates that row as `preparing`, which only the original admitter owns, so a process that died mid-preparation is recovered through lease expiry rather than by the replayed request. With the default claim timeout this means a replay can take up to ten minutes to make progress, so a client must not treat "the request returned" as "the work resumed".
-
-If Execution API service submission may have succeeded but its response was lost, the run enters recovery instead of creating a second identity. Entering that state is not a failure and queues no notice: an unconfirmed submission may still be accepted on replay, so announcing it would state a conclusion the run may contradict, and a posted comment cannot be taken back.
-
-Replay outcomes are handled as follows:
+Preparation can be `failed` even when execution later becomes `succeeded`. If the submission response is lost, execution enters `uncertain` and publication stays `pending`. Review Runs replays the saved input with the same `run_id` without queuing a failure notice.
 
 <!-- doc-default: MAX_UNRESOLVED_SUBMISSION_RECOVERIES; source=services/review-runs/src/runtime/submission-recovery.ts -->
 
-- **Accepted:** the run returns to normal progress.
-- **Definitively rejected by the Execution API service:** the run fails, publication becomes `skipped`, and a failure notice is queued.
-- **Still unknown when the replay budget is exhausted** (`executions.unresolved_recovery_count`, currently eight): execution becomes `disconnected` and queues an attention notice with `SUBMISSION_RECOVERY_EXHAUSTED`. Exhaustion does not establish failure or make publication `skipped`. Automatic replay stops so an operator can investigate the remote outcome and decide whether to resume recovery or give up waiting.
+- **Accepted.** Execution proceeds. The run summary drops the submission error, but `preparation.failure_code` retains `SUBMISSION_STATE_UNCERTAIN`.
+- **Rejected.** Execution fails, publication becomes `skipped`, and the service queues a failure notice.
+- **Still unknown at the replay limit** (currently eight unresolved attempts in `executions.unresolved_recovery_count`). Execution becomes `disconnected` and publication stays `pending`. The service stops replaying and queues a `SUBMISSION_RECOVERY_EXHAUSTED` notice. An operator can investigate the remote outcome and [resume recovery or give up waiting](#operator-decisions).
 
-Without that budget, unresolved submissions could keep generating automatic replays indefinitely.
+If execution is still `pending` or was `skipped`, the summary keeps the preparation error.
 
 <!-- doc-default: submission-recovery.outcome; source=services/review-runs/src/runtime/server-runtime.ts -->
 
 Recovery logs record `execution_submission_recovery_finished` with an `outcome` describing that recovery call, rather than an execution status. An unclaimed or superseded recovery does not report success; a recovery whose result is still unknown retains its lease until expiry. Claims alone do not increase `unresolved_recovery_count`.
-
-If preparation fails before submission, execution and publication become `skipped`. A confirmed execution failure also skips publication. The connector receives a failure notice for the phase that stopped the run.
-
-<!-- doc-default: submission-recovery.failure-summary; source=services/review-runs/src/persistence/run-record-projection.ts -->
-
-When the submission response is lost, preparation can end as `failed` while execution enters `uncertain`. Publication stays `pending` and no failure notice is queued. Once recovery confirms acceptance, the run summary clears the submission error. The preparation record retains `SUBMISSION_STATE_UNCERTAIN` for diagnosis. If execution is still `pending` or was `skipped`, the summary continues to report the preparation error.
 
 ## Persistence model
 
@@ -89,13 +89,13 @@ The run trunk and the lifecycle axes are separate tables. `review_runs` holds on
 
 What each status means and every allowed transition, with diagrams, are in the generated [state machine reference](../../contracts/review-runs-api/v1/STATE_MACHINES.md). This guide covers how the service carries them out: claims, budgets, recovery, and operator decisions.
 
-The axes are connected by three cross-axis triggers. These are orchestration triggers, not status transitions within one table:
+### Input bundles
 
-- a submitted preparation causes Execution input submission;
-- a succeeded execution makes publication claimable;
-- claiming publication initializes its connector side effects.
+Input bundle publication has its own `input_bundle_candidates` ledger. The connector reserves the complete artifact reference, prepared input, and publish context before uploading bytes, confirms presence, and selects the candidate in the same transaction that saves the prepared submission. Reservation, confirmation, and selection require the current unexpired preparation claim. A replacement preparer checks existing publication intents before rebuilding: a matching object resumes the original submission, a missing unused object is abandoned, and an unavailable store remains an error rather than evidence of absence. Exact publication intent re-reservation may reactivate an abandoned candidate while preparation is still active; selected input cannot be replaced.
 
-**The two `publication_steps` budgets**
+S3 input objects use run-scoped digest keys. Unused candidates are abandoned when another input is selected or preparation ends; abandonment does not delete remote bytes, because an old uploader may still finish and objects can be shared by identical publication intents. No automatic object garbage collection is performed.
+
+### Publication step budgets
 
 | Field                       | Counts                                              | Advances when                                                                                                               |
 | --------------------------- | --------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------- |
@@ -105,8 +105,6 @@ The axes are connected by three cross-axis triggers. These are orchestration tri
 <!-- doc-default: MAX_PUBLICATION_STEP_ATTEMPTS, MAX_PUBLICATION_STEP_UNRESOLVED_RECOVERIES; source=services/review-runs/src/persistence/publication-store.ts -->
 
 Each budget is currently three. A step whose `attempt_count` reaches it is refused a new attempt and goes to the connector for reconciliation; a step whose `unresolved_recovery_count` reaches it becomes `disconnected`.
-
-Whether another attempt is allowed depends only on `attempt_count`, not on failures, crashes, or elapsed time. Nothing stores a separate failure total: each `failed` transition is already recorded by `failure_code`, `failure_message`, and the run's event log.
 
 **An exhausted step goes to the connector for a check, not a verdict.** Any attempt that started may have completed its side effect on the remote system before its owner died or its response was lost, and Review Runs cannot see that system. So:
 
@@ -119,6 +117,10 @@ Whether another attempt is allowed depends only on `attempt_count`, not on failu
 ### Claim leases
 
 Preparation, submission recovery, publication, publication-step commits, and run notices use claim tokens to reject writes from stale owners. GitHub Integration renews active preparation and publication claims. A lease expiry makes the work recoverable; it does not by itself establish whether the previous owner completed a remote operation.
+
+<!-- doc-default: DEFAULT_CLAIM_TIMEOUT_MS; source=services/review-runs/src/persistence/review-run-store.ts -->
+
+Replaying a GitHub request returns the existing run without claiming preparation. If the original preparer crashed, recovery must wait for its lease to expire (ten minutes by default).
 
 ### Automatic recovery
 
@@ -175,7 +177,7 @@ Read responses omit `execution_input` and `publish_context`. They retain `source
 
 The service token authenticates components coordinating a run; the read token authenticates redacted reads; an optional admin token authenticates the operator surface under `/v1/admin`. These tokens grant separate capabilities: holding the service token does not reach an admin route, and the admin token cannot admit runs or move a run through its normal lifecycle. `/v1/admin` exists only when `REVIEW_RUNS_ADMIN_TOKEN` is configured. Otherwise the paths answer 404 rather than 401, so an unconfigured deployment does not advertise an operator surface. Reading the parked-run queue needs only the read token, because knowing a run is stuck is not privileged; only the decisions that conclude one are.
 
-Read responses report the independent lifecycle axes as nested objects of the same shape: `preparation`, `execution`, and `publication`. Each carries its own `status`, `started_at`, `finished_at`, and `updated_at`. The preparation summary adds `attempt_count` and its terminal `failure_code`, but never its opaque input, claim token, or connector identity. `notices` contains messages that an integration should show when part of the run fails or needs attention. They are ordered from oldest to newest, and separate events remain separate entries.
+Read responses report the independent lifecycle axes as nested objects of the same shape: `preparation`, `execution`, and `publication`. Each carries its own `status`, `started_at`, `finished_at`, and `updated_at`. The preparation summary adds `attempt_count` and its `failure_code` (also present during some retries), but never its opaque input, claim token, or connector identity. `notices` contains messages that an integration should show when part of the run fails or needs attention. They are ordered from oldest to newest, and separate events remain separate entries.
 
 `/healthz` only proves the HTTP process is alive. `/readyz` verifies that the current PostgreSQL pool can execute a schema-ledger query and that its complete version set exactly matches this application; it returns `503 {"status":"unavailable"}` without database details otherwise. Compose uses `/readyz` for its Review Runs healthcheck. Execution API service and GitHub are deliberately excluded: their transient reachability does not make durable admission, reads, or PostgreSQL-backed recovery unsafe, and their failures have separate state-machine recovery paths.
 
@@ -190,7 +192,7 @@ Read responses report the independent lifecycle axes as nested objects of the sa
 | `REVIEW_RUNS_READ_TOKEN`                        | Yes                                                 | Redacted read API; the console backend and any read-only consumer use this one                           |
 | `REVIEW_RUNS_SERVICE_TOKEN`                     | Yes                                                 | Component coordination (admission, claims, terminal outcomes); cannot reach `/v1/admin`                  |
 | `REVIEW_RUNS_ADMIN_TOKEN`                       | No                                                  | Operator authentication for `/v1/admin/*`; when unset the whole admin surface answers 404                |
-| `EXECUTION_API_URL`                             | Yes                                                 | Execution API service base URL                                                                           |
+| `EXECUTION_API_URL`                             | For submission and polling                          | Execution API service base URL                                                                           |
 | `EXECUTION_API_TOKEN`                           | For non-loopback or protected Execution API service | Execution API service authentication                                                                     |
 | `REVIEW_RUNS_PORT`                              | No                                                  | Listen port; default `8090`                                                                              |
 | `CONNECTOR_ID`                                  | No                                                  | Coordination namespace; default `github-integration:default`                                             |
@@ -213,11 +215,9 @@ Read responses report the independent lifecycle axes as nested objects of the sa
 
 ## Database schema
 
-<!-- doc-default: review-runs.minimum-postgresql; source=services/review-runs/src/database/schema-version-runner.ts -->
+Schema files live in `src/database/schema-versions`. Applied versions and SHA-256 checksums are recorded in `schema_versions`. Startup uses a PostgreSQL advisory lock to serialize schema work and rejects a database whose recorded checksum differs from the checked-in file. The experimental deployment policy permits destructive schema resets. If the applied `001` checksum differs, explicitly upgrade or recreate the database before starting the service.
 
-Use PostgreSQL 19 or later. The service checks the server version before initializing the schema.
-
-Schema files live in `src/database/schema-versions`. Applied versions and SHA-256 checksums are recorded in `schema_versions`. Startup uses a PostgreSQL advisory lock to serialize schema work and rejects a database whose recorded checksum differs from the checked-in file. The experimental deployment policy permits destructive schema resets.
+## Execution statistics
 
 Execution statistics are stored in `execution_statistics`, which owns reconciliation state and run totals, and `execution_statistics_groups`, which stores totals by case, delivery, agent phase, feedback retry, draft batch, discovery chunk, agent, provider, and model. Model-call records remain in external Langfuse. A snapshot is `settled` only after two matching reads that contain at least one review root; reaching the reconciliation deadline first produces `partial_window`, or `no_observations` when no review root arrived before that deadline.
 
@@ -227,18 +227,9 @@ The service and the [Python probe](../../scripts/README.md#langfuse-run-statisti
 
 Langfuse HTTP 429 responses defer the claimed run according to `Retry-After` (falling back to `EXECUTION_STATISTICS_RETRY_DELAY_MS`) without consuming the consecutive-failure budget. If that delay reaches the settlement deadline, reconciliation concludes as `unavailable` with failure code `LANGFUSE_RATE_LIMITED` instead of remaining pending indefinitely.
 
-## Development
+## Local checks
 
-The service runs as an independent Node.js process on port `8090` by default. PostgreSQL credentials are provided only to Review Runs.
-
-Install dependencies and start the service from this directory:
-
-```bash
-pnpm install --frozen-lockfile
-pnpm run server
-```
-
-Checks:
+`pnpm run test:integration` uses `TEST_DATABASE_URL` or `DATABASE_URL` when one is supplied; it must point to a disposable PostgreSQL database. Without either variable, the command starts a short-lived local Docker container from the PostgreSQL image declared in the repository-root `compose.yaml`, then removes it after the tests. Docker pulls that image when it is not local, so this fallback requires both Docker and registry access; set `TEST_POSTGRES_IMAGE` to use another image explicitly.
 
 ```bash
 pnpm run format:check
@@ -253,5 +244,3 @@ pnpm run test:integration
 `pnpm test` builds the service and runs isolated tests. To run one file during development, use `pnpm test test/env.test.ts`. Run integration tests separately through `pnpm run test:integration`, which also accepts a test path or runner options.
 
 The contract itself is linted (Spectral) and its projections are freshness-checked by the family tools under [`contracts/review-runs-api/tools`](../../contracts/review-runs-api/tools/README.md).
-
-`pnpm run test:integration` uses `TEST_DATABASE_URL` or `DATABASE_URL` when one is supplied; it must point to a disposable PostgreSQL database. Without either variable, the command starts a short-lived local Docker container from the PostgreSQL image declared in the repository-root `compose.yaml`, then removes it after the tests. Docker pulls that image when it is not local, so this fallback requires both Docker and registry access; set `TEST_POSTGRES_IMAGE` to use another image explicitly.

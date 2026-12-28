@@ -4,29 +4,9 @@ Language: English | [中文](README.zh.md)
 
 Internal web console for inspecting and operating review runs, execution archives and artifacts, agent memory, and trajectories. Server-backed data goes only through this application's same-origin BFF, which holds upstream credentials and proxies explicit route allowlists; the standalone trajectory Viewer processes uploaded or pasted input entirely in the browser.
 
-## Interface preview
-
-> The following fixture screenshots are also committed Playwright visual baselines.
-
-### Runs
-
-<img src="test/e2e/visual.spec.ts-snapshots/runs-list-light-desktop-linux.png" alt="Runs list on a desktop viewport in the light theme" width="900">
-
-Filter runs by workflow, platform, lifecycle stage, or time range. On mobile, open **Filters** to edit the controls; applied conditions remain visible when the controls are collapsed. **Clear filters** removes the conditions and returns to the first page while keeping the page-size preference.
-
-Changing filters or pages replaces the results with a loading indicator. If the request fails, the filters and **Retry** remain available. Refreshing the same selection keeps the last results visible, even as a relative time range advances. A refresh error stays visible until a request succeeds.
-
-Relative ranges advance on the first page. Later pages and their links keep the time window of the first request that supplied the cursor. Returning to the first page resumes live updates. Run statuses can still change within that window.
-
-### Memory
-
-<img src="test/e2e/visual.spec.ts-snapshots/memory-light-desktop-linux.png" alt="Memory overview in the light theme" width="900">
-
-### Viewer
-
-<img src="test/e2e/visual.spec.ts-snapshots/viewer-light-desktop-linux.png" alt="Trajectory viewer in the light theme" width="900">
-
 ## Local development
+
+### Preview with mock data
 
 From `apps/control-plane-ui`, install dependencies and start the fixture-backed preview:
 
@@ -43,15 +23,30 @@ The fixture server also exposes stable full-page error states for visual inspect
 - `/memory/versions/404/trajectory` shows a trajectory load failure.
 - `/runs/fixture-artifact-load-error/files` shows a run-files load failure.
 
-<!-- doc-default: control-plane-ui.viewer-input; source=apps/control-plane-ui/shared/trajectory-events.ts -->
+To add a run, edit [run-scenarios.json](mock-api/data/run-scenarios.json). The [Mock API](mock-api/README.md) checks modeled state combinations locally. For operator actions, also test the resulting event history in `test/checks/mock-api.test.ts`.
 
-The Viewer page runs entirely in the browser and accepts the project's event-based JSONL trajectory contract from a file or pasted content. Each nonempty line must contain a complete event with an increasing sequence number; message events require message IDs. Message arrays and wrapper objects are not supported. Input is not uploaded to the BFF.
+### Connect to Review Runs
 
-The Viewer uses [token-usage v1](../../contracts/token-usage/v1/SPEC.md#aggregation) for the whole file, even when you filter messages. When a total is missing, it shows the known lower bound and how many recorded calls reported both input and output. For files with messages alone, the Viewer sums assistant usage and omits the call count because messages do not establish invocation boundaries.
+After installing dependencies, start the BFF in one terminal. Replace `local-read-token` with the read token configured for [Review Runs](../../services/review-runs/README.md#development).
 
-<!-- doc-default: control-plane-ui.viewer-navigation; source=apps/control-plane-ui/browser/app/App.tsx -->
+```bash
+pnpm run build
+REVIEW_RUNS_READ_TOKEN=local-read-token \
+CONTROL_PLANE_UI_ACCESS_TOKEN=local-ui-token \
+pnpm run server
+```
 
-Viewer content and reading state stay in memory while navigating within the same tab. Returning restores the investigation; **Clear viewer** discards it. Reloading or closing the tab clears it, and no trajectory content is written to browser storage.
+Then start Vite in another terminal:
+
+```bash
+pnpm run dev
+```
+
+Vite proxies `/api` requests to the BFF at `http://127.0.0.1:8091`. The BFF connects to Review Runs at `http://127.0.0.1:8090` by default; set `REVIEW_RUNS_URL` when it runs elsewhere. Artifact downloads additionally require the S3 settings documented in [Local Integrated Deployment](../../docs/operations/LOCAL_INTEGRATED_DEPLOYMENT.md). AWS can use its default endpoint with `SEC_REVIEW_ARTIFACT_S3_ADDRESSING_STYLE=auto`; the local RustFS deployment supplies its endpoint and uses `path`.
+
+The complete Compose deployment is available at `http://127.0.0.1:8091` by default.
+
+The console supports continuously updated modern browsers. Keep your browser up to date; legacy browser versions are outside the support scope.
 
 ## Source layout
 
@@ -77,31 +72,6 @@ test/                 browser and server tests
 ```
 
 Feature domains must not import one another. Reusable browser capabilities live under `browser/features/` or `browser/shared/`, while package-level `shared/` is reserved for code that genuinely crosses the browser/server runtime boundary.
-
-See [Mock API](mock-api/README.md) for development-server ownership, shared scenario data, and state lifetime.
-
-The fixtures serve a few dozen runs at Review Runs' default page size and implement its cursor contract, so paging, the status filters, the detail timeline, and settled model-usage snapshots are all exercised without a backend. Every generated run is checked against the states the store can actually produce, so an unreachable combination fails data generation instead of appearing as plausible-looking demo data.
-
-To develop against a running Review Runs, build and start the BFF in one terminal:
-
-```bash
-pnpm run build
-REVIEW_RUNS_READ_TOKEN=local-read-token \
-CONTROL_PLANE_UI_ACCESS_TOKEN=local-ui-token \
-pnpm run server
-```
-
-Then start Vite in another terminal:
-
-```bash
-pnpm run dev
-```
-
-Vite proxies `/api` requests to the BFF at `http://127.0.0.1:8091`. The BFF connects to Review Runs at `http://127.0.0.1:8090` by default; set `REVIEW_RUNS_URL` when it runs elsewhere. Artifact downloads additionally require the S3 settings documented in [Local Integrated Deployment](../../docs/operations/LOCAL_INTEGRATED_DEPLOYMENT.md). AWS can use its default endpoint with `SEC_REVIEW_ARTIFACT_S3_ADDRESSING_STYLE=auto`; the local RustFS deployment supplies its endpoint and uses `path`.
-
-The complete Compose deployment is available at `http://127.0.0.1:8091` by default.
-
-The console supports continuously updated modern browsers. Keep your browser up to date; legacy browser versions are outside the support scope.
 
 ## Local checks
 
@@ -206,3 +176,35 @@ Editing and restoring leave automatic memory updates unchanged. If either operat
 A version conflict disables submission in the open dialog. For an edit, copy your draft before closing the editor. Refresh the page, reopen the latest tree and reapply your changes. For a restore, close the dialog and select the version again after the list refreshes.
 
 File creation rejects existing paths, and renaming a file to its current path leaves it unchanged. On narrow screens, version and observation lists keep identity and actions together, and selecting a graph node brings its details into view. Failed artifact previews can be retried without leaving the page.
+
+## Interface preview
+
+> The following fixture screenshots are also committed Playwright visual baselines.
+
+### Runs
+
+<img src="test/e2e/visual.spec.ts-snapshots/runs-list-light-desktop-linux.png" alt="Runs list on a desktop viewport in the light theme" width="900">
+
+Filter runs by workflow, platform, lifecycle stage, or time range. On mobile, open **Filters** to edit the controls; applied conditions remain visible when the controls are collapsed. **Clear filters** removes the conditions and returns to the first page while keeping the page-size preference.
+
+Changing filters or pages replaces the results with a loading indicator. If the request fails, the filters and **Retry** remain available. Refreshing the same selection keeps the last results visible, even as a relative time range advances. A refresh error stays visible until a request succeeds.
+
+Relative ranges advance on the first page. Later pages and their links keep the time window of the first request that supplied the cursor. Returning to the first page resumes live updates. Run statuses can still change within that window.
+
+### Memory
+
+<img src="test/e2e/visual.spec.ts-snapshots/memory-light-desktop-linux.png" alt="Memory overview in the light theme" width="900">
+
+### Viewer
+
+<img src="test/e2e/visual.spec.ts-snapshots/viewer-light-desktop-linux.png" alt="Trajectory viewer in the light theme" width="900">
+
+<!-- doc-default: control-plane-ui.viewer-input; source=apps/control-plane-ui/shared/trajectory-events.ts -->
+
+The Viewer page runs entirely in the browser and accepts the project's event-based JSONL trajectory contract from a file or pasted content. Each nonempty line must contain a complete event with an increasing sequence number; message events require message IDs. Message arrays and wrapper objects are not supported. Input is not uploaded to the BFF.
+
+The Viewer uses [token-usage v1](../../contracts/token-usage/v1/SPEC.md#aggregation) for the whole file, even when you filter messages. When a total is missing, it shows the known lower bound and how many recorded calls reported both input and output. For files with messages alone, the Viewer sums assistant usage and omits the call count because messages do not establish invocation boundaries.
+
+<!-- doc-default: control-plane-ui.viewer-navigation; source=apps/control-plane-ui/browser/app/App.tsx -->
+
+Viewer content and reading state stay in memory while navigating within the same tab. Returning restores the investigation; **Clear viewer** discards it. Reloading or closing the tab clears it, and no trajectory content is written to browser storage.
