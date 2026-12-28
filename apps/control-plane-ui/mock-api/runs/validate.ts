@@ -20,9 +20,11 @@ export function validateRun(run: FixtureRun, steps: readonly FixtureStep[]): voi
   // Each axis records a start and an end, and the fixture must respect the same rules the store
   // enforces: a start exists once the phase has begun, an end exists once it is terminal, and
   // neither may be present on a phase that never got that far.
-  const preparationStarted = preparation.status !== 'pending'
-  if ((preparation.started_at !== null) !== preparationStarted) {
-    fail('preparation.started_at is set exactly when the phase has begun')
+  if (
+    preparation.started_at === null &&
+    (preparation.status !== 'pending' || preparation.failure_code !== null)
+  ) {
+    fail('a claimed preparation retains its start when queued for retry')
   }
   const preparationFinished = preparation.status === 'submitted' || preparation.status === 'failed'
   if ((preparation.finished_at !== null) !== preparationFinished) {
@@ -34,21 +36,26 @@ export function validateRun(run: FixtureRun, steps: readonly FixtureStep[]): voi
   ) {
     fail('execution_finished_at is set exactly when the execution is terminal')
   }
-  // `skipped` ends the axis without starting it: preparation failed before the Execution Gateway was ever
-  // called, so there is an end but no `execution.started_at`. Every other terminal state ran.
-  if (run.execution.finished_at !== null && execution !== 'skipped') {
-    if (run.execution.started_at === null) {
-      fail('an execution that ran to a terminal state must also have started')
-    }
+  // An unconfirmed submission can end without ever establishing an execution start.
+  if (['queued', 'running', 'succeeded'].includes(execution) && run.execution.started_at === null) {
+    fail('an accepted execution requires a start')
   }
-  if (execution === 'skipped' && run.execution.started_at !== null) {
-    fail('a skipped execution was never submitted, so it has no start')
+  if (
+    ['pending', 'uncertain', 'disconnected', 'skipped'].includes(execution) &&
+    run.execution.started_at !== null
+  ) {
+    fail('an unaccepted or skipped execution has no start')
   }
-  if ((run.publication.started_at !== null) !== startedPublication) {
-    fail('publication_started_at is set exactly when the publication has begun')
+  if (startedPublication && run.publication.started_at === null) {
+    fail('a claimed publication must have a start')
   }
 
-  if (startedPublication && execution !== 'succeeded') {
+  // Resume keeps the first claim time. A repair can skip an already-started publication.
+  if (
+    publication !== 'skipped' &&
+    run.publication.started_at !== null &&
+    execution !== 'succeeded'
+  ) {
     fail(`publication ${publication} requires a succeeded execution`)
   }
   const startedAt = Date.parse(run.created_at)
@@ -98,60 +105,77 @@ export function validateRun(run: FixtureRun, steps: readonly FixtureStep[]): voi
     // skip it, and the state machine has no `skipped -> pending` edge to undo an early skip.
     fail('an unconfirmed submission keeps its publication pending')
   }
-  // A blocked run is the deliberate exception: coordination found preparation unfinished while
-  // execution had already advanced, which is exactly the contradiction it refuses to resolve on
-  // its own. That state is unreachable by a normal write path but reachable by a partial repair,
-  // and the console has to be able to render it, so the fixture models it here.
+  // Losing the submission response ends preparation but leaves execution recoverable.
+  // Its historical error survives an accepted replay without a preparation failure notice.
+  const lostResponse =
+    preparation.status === 'failed' && preparation.failure_code === 'SUBMISSION_STATE_UNCERTAIN'
+  const stoppedPreparation =
+    preparation.status === 'failed' &&
+    (preparation.failure_code === 'PREPARATION_GIVEN_UP_BY_OPERATOR' ||
+      preparation.failure_code === 'PREPARATION_ABANDONED_BY_OPERATOR')
+  if (
+    execution === 'failed' &&
+    run.execution.started_at === null &&
+    !lostResponse &&
+    !stoppedPreparation
+  ) {
+    fail('a failed execution without a start requires an unconfirmed submission')
+  }
+  if ((execution === 'uncertain' || execution === 'disconnected') && !lostResponse) {
+    fail('submission recovery requires an unconfirmed handoff')
+  }
+  if (preparation.status === 'failed' && execution === 'pending') {
+    fail('a failed preparation must resolve the pending execution')
+  }
   if (
     preparation.status !== 'submitted' &&
+    !lostResponse &&
+    !stoppedPreparation &&
     execution !== 'pending' &&
     execution !== 'skipped' &&
     preparation.disconnect_reason === null
   ) {
-    fail('only a pending or skipped run can have unfinished preparation')
+    fail('advanced execution requires submission, recovery or a blocked preparation')
   }
-  if (preparation.status === 'failed' && execution !== 'skipped') {
-    fail('a terminal preparation failure skips execution')
-  }
-  // `preparation_notice` is only meaningful while preparation is failed, exactly as `step`
-  // is only meaningful once a publication has started: a scenario may name either without
-  // the other, so the pairing is checked here rather than in the type.
-  // A notice is queued by whichever axis ended the run, so the pairing is with the run being
-  // over, not with preparation having failed. A run whose execution failed carries an execution
-  // notice even though its preparation completed normally.
   const failedAxis =
-    preparation.status === 'failed' ? 'preparation' : execution === 'failed' ? 'execution' : null
-  if (failedAxis !== null && run.notices.length === 0) {
-    fail('a run that failed on an axis names the stage its failure notice reached')
+    stoppedPreparation || execution === 'skipped'
+      ? 'preparation'
+      : execution === 'failed'
+        ? 'execution'
+        : publication === 'failed'
+          ? 'publication'
+          : null
+  // Give up appends a failure notice after any earlier attention notices.
+  const failure = run.notices.find((notice) => notice.kind === 'failure')
+  if (
+    (failure?.axis ?? null) !== failedAxis ||
+    (failure && failure.reason_code !== run.failure_code)
+  ) {
+    fail('the failure notice must match the phase and reason that ended the run')
   }
-  // A parked run is not a failed run, but the requester is still told that automation stopped,
-  // so an attention notice exists for exactly those two parked states and nothing else.
   if (
     failedAxis === null &&
+    preparation.status !== 'disconnected' &&
     execution !== 'disconnected' &&
     publication !== 'disconnected' &&
-    run.notices.length > 0
+    run.notices.some((notice) => notice.status === 'pending' || notice.status === 'delivering')
   ) {
-    fail('only a failed or disconnected run has a notice')
+    fail('only a failed or disconnected run has an outstanding notice')
   }
-  if (run.notices.length > 0 && failedAxis !== null && run.notices[0]?.axis !== failedAxis) {
-    fail('a failure notice names the axis that actually failed')
+  const attentionReasons = {
+    preparation: preparation.disconnect_reason,
+    execution: 'SUBMISSION_RECOVERY_EXHAUSTED',
+    publication: 'PUBLICATION_RECOVERY_EXHAUSTED'
   }
-  if (execution === 'disconnected') {
-    const notice = run.notices[0]
-    if (
-      run.notices.length !== 1 ||
-      notice?.kind !== 'attention' ||
-      notice.axis !== 'execution' ||
-      notice.reason_code !== 'SUBMISSION_RECOVERY_EXHAUSTED'
-    ) {
-      fail('a disconnected execution queues one execution attention notice')
+  for (const axis of ['preparation', 'execution', 'publication'] as const) {
+    if (run[axis].status !== 'disconnected') {
+      continue
     }
-  }
-  if (publication === 'disconnected') {
-    const notice = run.notices[0]
-    if (run.notices.length !== 1 || notice?.kind !== 'attention' || notice.axis !== 'publication') {
-      fail('a disconnected publication queues one publication attention notice')
+    const attention = run.notices.find(
+      (notice) => notice.kind === 'attention' && notice.axis === axis
+    )
+    if (!attention || attention.reason_code !== attentionReasons[axis]) {
+      fail(`a disconnected ${axis} requires an attention notice`)
     }
   }
   if (
@@ -166,32 +190,23 @@ export function validateRun(run: FixtureRun, steps: readonly FixtureStep[]): voi
   if (run.artifact_storage !== null && !['succeeded', 'failed'].includes(execution)) {
     fail('the execution archive is only reported at execution terminal')
   }
-  const failedOnAnAxis =
-    execution === 'failed' || execution === 'skipped' || publication === 'failed'
-  if (failedOnAnAxis && run.failure_code === null) {
-    fail('a terminal failure carries its failure code')
-  }
-  if (
+  if (execution === 'pending' && preparation.status === 'pending') {
+    if (run.failure_code !== preparation.failure_code) {
+      fail('a pending retry reports the current preparation error')
+    }
+  } else if (failedAxis !== null) {
+    if (run.failure_code === null) {
+      fail('a terminal failure carries its failure code')
+    }
+  } else if (
     run.failure_code !== null &&
-    !failedOnAnAxis &&
     execution !== 'uncertain' &&
-    execution !== 'disconnected' // an unconfirmed submission keeps its code
+    execution !== 'disconnected'
   ) {
-    fail('only a terminal failure or unconfirmed submission carries a failure code')
+    fail('unexpected run failure code outside failure, preparation retry or submission recovery')
   }
   if (run.created_at > run.execution.updated_at) {
     fail('execution.updated_at must not precede created_at')
-  }
-  if (
-    (execution === 'pending' ||
-      execution === 'uncertain' ||
-      execution === 'disconnected' ||
-      execution === 'skipped') !==
-    (run.execution.started_at === null)
-  ) {
-    fail(
-      'an unaccepted, pending, or skipped execution has no execution.started_at, and every other state has one'
-    )
   }
   if (run.execution.started_at !== null && run.execution.started_at < run.created_at) {
     fail('execution.started_at must not precede created_at')
@@ -237,11 +252,11 @@ export function validateRun(run: FixtureRun, steps: readonly FixtureStep[]): voi
     fail('run ids are UUID v4, as Review Runs assigns them')
   }
 
-  if (steps.length > 0 && !startedPublication) {
+  if (steps.length > 0 && run.publication.started_at === null) {
     fail('publication steps only exist once the publication has started')
   }
-  if (startedPublication && steps.length === 0) {
-    fail('a started publication always has steps')
+  if (startedPublication && publication !== 'published' && steps.length === 0) {
+    fail('expected steps for this publication scenario')
   }
   if (publication === 'published' && steps.some((step) => step.status !== 'succeeded')) {
     fail('a published run has only succeeded steps')
@@ -249,16 +264,13 @@ export function validateRun(run: FixtureRun, steps: readonly FixtureStep[]): voi
   if (publication === 'publishing' && steps.every((step) => step.status === 'succeeded')) {
     fail('a publishing run still has work outstanding')
   }
-  if (
-    publication === 'failed' &&
-    steps.filter((step) => step.status === 'terminal_failed').length !== 1
-  ) {
-    fail('a failed publication has exactly one terminal step')
+  if (publication === 'failed') {
+    if (run.failure_code === 'PUBLICATION_GIVEN_UP_BY_OPERATOR') {
+      if (!steps.some((step) => step.status === 'disconnected')) {
+        fail('giving up publication preserves the unresolved step')
+      }
+    } else if (steps.filter((step) => step.status === 'terminal_failed').length !== 1) {
+      fail('a failed publication has exactly one terminal step')
+    }
   }
 }
-
-/** A stand-in for the comment URL GitHub returns when the notice is delivered.
- *
- * Only a delivered notice has one: it is the comment the requester can open, and inventing one
- * for a pending or failed delivery would show a link that goes nowhere.
- */

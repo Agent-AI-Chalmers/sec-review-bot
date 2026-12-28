@@ -1,6 +1,7 @@
 import type { Pool, PoolClient } from 'pg'
 
 import type { ReviewRunWorkflow, ExecutionArtifactStorage } from '../contracts.js'
+import { SUBMISSION_STATE_UNCERTAIN } from '../errors.js'
 import {
   normalizeArtifactStorage,
   type ExecutionStatus,
@@ -154,14 +155,14 @@ export function rowToRecord(row: ReviewRunRow): ReviewRunRecord {
   ) {
     throw new Error(`run ${trunk.run_id} has an incomplete axis row`)
   }
-  // The run-level failure code names the axis that actually stopped the run, in the order the
-  // phases run:
-  // - a `failed` publication is the terminal failure: report its own code, even when that code
-  //   is null. Falling back to the execution/preparation code here would attribute another
-  //   axis' reason to the publication that genuinely failed.
-  // - otherwise execution is next, then preparation. A skipped execution still reports the
-  //   preparation failure that caused it, and a publication skipped because execution failed
-  //   reports that execution reason, because publication itself never failed.
+  // A retry or skipped execution can still need this preparation error. Once execution
+  // takes over, the same code on preparation is historical.
+  const handedOff =
+    preparation.failure_code === SUBMISSION_STATE_UNCERTAIN &&
+    execution.status !== 'pending' &&
+    execution.status !== 'skipped'
+  const preparationFailure = handedOff ? null : preparation
+  // A failed publication owns the summary even when its own error fields are null.
   const publicationFailure = publication.status === 'failed'
   return {
     run_id: trunk.run_id,
@@ -199,10 +200,10 @@ export function rowToRecord(row: ReviewRunRow): ReviewRunRecord {
     created_at: iso(trunk.created_at),
     failure_code: publicationFailure
       ? publication.failure_code
-      : (execution.failure_code ?? preparation.failure_code),
+      : (execution.failure_code ?? preparationFailure?.failure_code ?? null),
     failure_message: publicationFailure
       ? publication.failure_message
-      : (execution.failure_message ?? preparation.failure_message),
+      : (execution.failure_message ?? preparationFailure?.failure_message ?? null),
     artifact_storage: normalizeArtifactStorage(execution.artifact_storage, `run ${trunk.run_id}`),
     notices: row.notices,
     ...(trunk.ingress_kind ? { ingress_kind: trunk.ingress_kind } : {}),

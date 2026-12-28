@@ -378,17 +378,9 @@ export class PreparationStore {
           return { retry_scheduled: true }
         }
       }
-      // Whether execution is "uncertain" or "skipped" depends on whether the Execution may have
-      // been reached. An uncertain submission may have been accepted but unconfirmed, so
-      // execution is `uncertain` (a recovery replays it) — not a failure. Any other terminal
-      // preparation failure means the Execution was never called, so execution is `skipped`.
-      // Matching the shared constant keeps this in step with the submission paths that stamp it.
+      // A lost confirmation requires replay. A definite rejection can safely skip execution.
       const submissionUncertain = error.code === SUBMISSION_STATE_UNCERTAIN
-      // Close the preparation row first. This UPDATE is also the claim check: it only matches
-      // while the row is still `preparing` under our token, so a lease that expired between the
-      // claim and here makes it match nothing. Doing it before the execution write means the
-      // execution write no longer has to repeat the claim EXISTS, and a lost claim aborts before
-      // any other axis is touched.
+      // Fence downstream writes by closing preparation under the current token first.
       const prepared = await client.query(
         `UPDATE preparations SET status = 'failed', claim_token = NULL, claimed_at = NULL,
            failure_code = $4, failure_message = $5,
@@ -397,13 +389,8 @@ export class PreparationStore {
          WHERE run_id = $1 AND connector_id = $2 AND status = 'preparing' AND claim_token = $3`,
         [runId, this.connectorId, token, error.code ?? null, error.message]
       )
-      if (prepared.rowCount !== 1)
-      // Losing the compare-and-set is the expected result when a lease expiry or another
-      // owner concludes this preparation first. The token fence did its job: this caller must
-      // not write a second terminal transition, but it also must not turn the winner's valid
-      // transition into a server error. `false` means that this invocation scheduled no retry;
-      // the durable row and its audit event belong to whichever owner won the fence.
-      {
+      if (prepared.rowCount !== 1) {
+        // Another transition won the claim. Leave its state and audit event intact.
         return { retry_scheduled: false }
       }
       // An `uncertain` execution deliberately keeps `started_at` NULL: the submission may never

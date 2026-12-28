@@ -6,6 +6,27 @@
 
 Review Runs 是 review run 协调服务。它接收审查请求，保存状态，并协调输入准备、执行和结果发布；服务重启后仍可根据数据库记录恢复处理。
 
+[本地启动](#开发) · [提交响应丢失](#提交响应丢失) · [运维决策](#operator-决策) · [配置](#配置)
+
+## 开发
+
+<!-- doc-default: review-runs.minimum-postgresql; source=services/review-runs/src/database/schema-version-runner.ts -->
+
+准备 PostgreSQL 19 或更高版本的数据库。仅向 Review Runs 提供 `DATABASE_URL`，并分别设置 `REVIEW_RUNS_SERVICE_TOKEN` 和 `REVIEW_RUNS_READ_TOKEN`。提交或轮询任务前还要设置 `EXECUTION_API_URL`，鉴权要求见[配置](#配置)。
+
+在本目录安装依赖并启动服务：
+
+```bash
+pnpm install --frozen-lockfile
+pnpm run server
+```
+
+在另一个终端通过默认端口检查数据库是否就绪。此检查不涉及 Execution API 和 GitHub。
+
+```bash
+curl -fsS http://127.0.0.1:8090/readyz
+```
+
 ## 在系统中的位置
 
 ```mermaid
@@ -25,48 +46,31 @@ flowchart LR
 
 完整数据流见[SYSTEM_ARCHITECTURE](../../docs/architecture/SYSTEM_ARCHITECTURE.zh.md)。
 
-## 功能
-
-- 在 input 准备开始前接纳已校验请求并分配 `run_id`。
-- 对重复送达的 GitHub webhook 和 Actions 入口身份进行去重。
-- 在提交 Execution API 服务前持久化已准备的 Execution input，使状态不确定的提交可以恢复。
-- 轮询 Execution API 服务，并记录执行进度、workflow 最终结果和产物引用。
-- 让所属 integration 可以领取成功终态并执行 GitHub 发布。
-- 保存 publication step，避免进程重启后重复已完成的远程操作。
-- 从外部 Langfuse 协调终态 run 的模型调用总量，但不改变 execution 或 publication 结果。
-- 为 Control Plane UI 提供脱敏的 run 查询，包括可选的 execution-statistics snapshot。
-
 ## Run 生命周期
 
-Run 在接纳后立即进入 `pending`：在 Execution API 服务轴上表示其 input 尚未提交。准备进度单独记录在 `preparations` 中，其自身的 `preparing` 状态表示当前有 preparer 持有用于隔离 input 构造的 claim。GitHub Integration 准备并上传 input bundle，再使用该 claim 提交可重放的 Execution input。Review Runs 记录 input，并且只在 Execution API 服务接受请求后将 run 转为 `queued`。
+1. Review Runs 为新请求分配 `run_id`，并对 GitHub Webhook 和 Actions 请求去重。此时准备阶段为 `preparing`，执行阶段仍为 `pending`。
+2. GitHub Integration 上传输入包。Review Runs **先保存可重放的输入，再调用 Execution API**。收到接受确认后，服务在同一事务中将准备阶段标为 `submitted`、执行阶段标为 `queued`。
+3. Review Runs 轮询 `queued` 和 `running` 的任务。执行成功后，GitHub Integration 可以认领发布任务、初始化步骤并逐项记录 GitHub 操作。重启后无需重复已完成的步骤。
 
-Input bundle publication 由独立的 `input_bundle_candidates` ledger 跟踪。Connector 在上传字节前预约完整 artifact reference、prepared input 和 publish context，确认对象存在后，在保存 prepared submission 的同一事务中选中候选。预约、确认和选择都要求当前未过期的 preparation claim。接管者先检查已有提案再重建：对象匹配则恢复原提交，未采用对象确实缺失则放弃候选，存储不可访问只能视为错误，不能当成对象不存在。Preparation 仍有效时，完全相同的提案可以重新预约并激活已放弃的候选；已选中的 input 不能替换。
+如果准备阶段在提交前最终失败，执行和发布都会变为 `skipped`。确认执行失败后也会跳过发布。连接器会收到失败通知，说明哪个阶段导致了运行终止。
 
-S3 input 对象使用包含 run 和 digest 的 key。选中另一份 input 或 preparation 终止时会放弃未采用候选；放弃不删除远端字节，因为旧上传者仍可能完成，同一内容的提案也可能共享对象。系统不自动回收对象。初始 SQL 可用于新部署，但已应用 `001` checksum 的数据库需要重建或显式升级，才能启动此版本。
+### 提交响应丢失
 
-Review Runs 轮询 `queued` 和 `running` run。Execution API 服务成功后，Review Runs 将结果保存为 `succeeded`，使其可以被领取并发布。Integration 领取该工作，执行 GitHub 副作用，再记录 `published`、可重试的 publication 失败或终态 publication 失败。
+<!-- doc-default: submission-recovery.failure-summary; source=services/review-runs/src/persistence/run-record-projection.ts -->
 
-<!-- doc-default: DEFAULT_CLAIM_TIMEOUT_MS; source=services/review-runs/src/persistence/review-run-store.ts -->
-
-重复接纳一个已经见过的 ingress 身份是一次只读重放：它返回既有的 run，不会去 claim 它的 preparation。接纳时创建的 preparation 行是 `preparing`，只由最初的接纳方持有，因此在中途崩溃的进程是靠租约过期恢复的，而不是靠重放请求。在默认 claim 超时下，这意味着一次重放最多要等十分钟才能推进，所以客户端不能把"请求返回了"当成"工作已继续"。
-
-如果 Execution API 服务 submission 可能成功但响应丢失，run 会进入 recovery，而不是创建第二个身份。进入该状态不是失败，也不会创建 notice：未确认的提交仍可能在重放时被接受，此时宣告失败就是在陈述一个 run 可能推翻的结论，而已发布的评论无法撤回。
-
-重放结果按以下方式处理：
+准备阶段为 `failed` 时，执行阶段仍可能最终变为 `succeeded`。提交响应丢失后，执行进入 `uncertain`，发布保持 `pending`。Review Runs 会用同一个 `run_id` 重放已保存的输入，此时不会发送失败通知。
 
 <!-- doc-default: MAX_UNRESOLVED_SUBMISSION_RECOVERIES; source=services/review-runs/src/runtime/submission-recovery.ts -->
 
-- **被接受：** run 恢复正常推进。
-- **被 Execution API 服务明确拒绝：** run 失败，publication 标为 `skipped`，并创建 failure notice。
-- **重放预算耗尽时结果仍未知**（`executions.unresolved_recovery_count`，当前为八次）：execution 进入 `disconnected`，并创建带有 `SUBMISSION_RECOVERY_EXHAUSTED` 的 attention notice。预算耗尽不代表失败，也不会使 publication 变为 `skipped`。自动重放会停止，由运维人员查证远端结果，再决定恢复自动重试还是放弃等待。
+- **确认接受**后，执行继续。运行摘要清除这次提交错误，`preparation.failure_code` 仍保留 `SUBMISSION_STATE_UNCERTAIN`。
+- **明确拒绝**后，执行失败，发布变为 `skipped`，服务将失败通知加入队列。
+- **重放次数用尽仍无法确认**时（`executions.unresolved_recovery_count` 当前上限为八次），执行变为 `disconnected`，发布仍为 `pending`。服务停止自动重放，发出 `SUBMISSION_RECOVERY_EXHAUSTED` 提醒。运维人员查证远端结果后，可以[恢复重试或放弃等待](#operator-决策)。
 
-若没有这个预算，未解决的提交可能无限地产生自动重放。
+如果执行仍为 `pending` 或已变为 `skipped`，运行摘要会保留准备阶段的错误。
 
 <!-- doc-default: submission-recovery.outcome; source=services/review-runs/src/runtime/server-runtime.ts -->
 
 恢复日志通过 `execution_submission_recovery_finished` 及其 `outcome` 记录本次恢复调用的结果，而不是执行状态。未认领或已失去所有权的恢复不会报告成功；恢复结果仍未知时保留租约，直到租约到期。仅认领不会增加 `unresolved_recovery_count`。
-
-Preparation 或 Execution API 服务的终态失败会将 publication 标为 `skipped`。任一轴的终态失败都会创建 connector 所有的 notice work，因此即使观察到失败的进程已崩溃，connector 仍可告知用户；notice 会记录失败发生在哪一轴，回复便可说明 run 实际走到了哪一步。
 
 ## 持久化模型
 
@@ -87,13 +91,13 @@ run 主干和各条生命周期轴分别存放在不同的表中。`review_runs`
 
 每个状态的含义和全部允许的转换（含状态图）见生成的[状态机参考](../../contracts/review-runs-api/v1/STATE_MACHINES.zh.md)。本说明讲服务如何执行它们：领取、预算、恢复和 operator 决策。
 
-各轴之间由三个跨轴触发连接。它们是 orchestration trigger，不是同一张表内的状态迁移：
+### 输入包
 
-- preparation 进入 `submitted` 后，提交 Execution input；
-- execution 进入 `succeeded` 后，publication 变为可领取；
-- publication 被领取后，初始化 connector 副作用。
+Input bundle publication 由独立的 `input_bundle_candidates` ledger 跟踪。Connector 在上传字节前预约完整 artifact reference、prepared input 和 publish context，确认对象存在后，在保存 prepared submission 的同一事务中选中候选。预约、确认和选择都要求当前未过期的 preparation claim。接管者先检查已有提案再重建：对象匹配则恢复原提交，未采用对象确实缺失则放弃候选，存储不可访问只能视为错误，不能当成对象不存在。Preparation 仍有效时，完全相同的提案可以重新预约并激活已放弃的候选；已选中的 input 不能替换。
 
-**`publication_steps` 的两个预算**
+S3 input 对象使用包含 run 和 digest 的 key。选中另一份 input 或 preparation 终止时会放弃未采用候选；放弃不删除远端字节，因为旧上传者仍可能完成，同一内容的提案也可能共享对象。系统不自动回收对象。
+
+### 发布步骤的重试与恢复预算
 
 | 字段                        | 计量什么                         | 何时增加                                                                       |
 | --------------------------- | -------------------------------- | ------------------------------------------------------------------------------ |
@@ -103,8 +107,6 @@ run 主干和各条生命周期轴分别存放在不同的表中。`review_runs`
 <!-- doc-default: MAX_PUBLICATION_STEP_ATTEMPTS, MAX_PUBLICATION_STEP_UNRESOLVED_RECOVERIES; source=services/review-runs/src/persistence/publication-store.ts -->
 
 两个预算当前都是三次。`attempt_count` 用尽的步骤不再获准新的尝试，而是交给 connector 核对；`unresolved_recovery_count` 用尽的步骤进入 `disconnected`。
-
-能否再试一次只看 `attempt_count`，不看失败次数、崩溃次数或经过的时间。系统也不另存失败次数：每次 `failed` 迁移已经由 `failure_code`、`failure_message` 和 run 的事件日志记录下来。
 
 **尝试用尽后交给 connector 查证，而不是直接判失败**。任何启动过的尝试，都可能在所有者死亡或响应丢失前已经在远端完成了副作用，而 Review Runs 看不到远端系统。因此：
 
@@ -117,6 +119,10 @@ run 主干和各条生命周期轴分别存放在不同的表中。`review_runs`
 ### Claim 租约
 
 Preparation、submission recovery、publication、publication step 提交和 run notice 都使用 claim token 拒绝过期 owner 的写入。GitHub Integration 会续租活跃的 preparation 和 publication claim。租约过期只会使工作进入可恢复状态，不能单独证明上一位 owner 是否完成了远端操作。
+
+<!-- doc-default: DEFAULT_CLAIM_TIMEOUT_MS; source=services/review-runs/src/persistence/review-run-store.ts -->
+
+重复发送 GitHub 请求只会返回原有运行记录，不会重新认领准备任务。原处理进程崩溃后，恢复流程需要等待租约到期，默认租期为十分钟。
 
 ### 自动恢复
 
@@ -173,7 +179,7 @@ Temporal history、PostgreSQL 协调状态和对象存储 artifact 是彼此独�
 
 service token 用于协调 run 的各个组件，read token 用于脱敏读取，可选的 admin token 用于 `/v1/admin` 下的运维面。这些 token 分别授予不同能力：持有 service token 无法访问 admin 路由，admin token 也不能接纳 run 或让 run 走正常生命周期。只有在配置了 `REVIEW_RUNS_ADMIN_TOKEN` 时 `/v1/admin` 才存在。否则这些路径返回 404 而不是 401，因此未配置的部署不会暴露运维面。查看 parked 队列（三轴合一的"停止重试"列表）只需要 read token，因为"知道某个 run 卡住了"并不属于特权；只有"决定放弃它、不再等待它、或把它交回自动恢复"才需要 admin token。
 
-查询响应以形状一致的嵌套对象报告彼此独立的生命周期轴：`preparation`、`execution` 与 `publication`。每组各自带有 `status`、`started_at`、`finished_at` 与 `updated_at`。preparation 摘要额外给出 `attempt_count` 以及终态的 `failure_code`，但绝不包含其 opaque input 或 claim token。`notices` 包含 run 的某个环节失败或需要关注时应由集成展示给用户的消息。消息按产生时间从早到晚排列；同一 run 发生多次独立事件时会保留多条，不会合并。
+查询响应以形状一致的嵌套对象报告彼此独立的生命周期轴：`preparation`、`execution` 与 `publication`。每组各自带有 `status`、`started_at`、`finished_at` 与 `updated_at`。preparation 摘要额外给出 `attempt_count` 以及`failure_code`（等待重试时也可能有值），但绝不包含其 opaque input 或 claim token。`notices` 包含 run 的某个环节失败或需要关注时应由集成展示给用户的消息。消息按产生时间从早到晚排列；同一 run 发生多次独立事件时会保留多条，不会合并。
 
 `/healthz` 只证明 HTTP 进程仍存活。`/readyz` 会验证当前 PostgreSQL 连接池可以执行 schema ledger 查询，且 ledger 的完整版本集合与本应用完全一致；否则返回不含数据库细节的 `503 {"status":"unavailable"}`。Compose 将 `/readyz` 用作 Review Runs healthcheck。Execution API 服务与 GitHub 被有意排除：它们的瞬时不可达不会使 durable admission、读取或 PostgreSQL 支持的恢复变得不安全，其故障由各自的状态机恢复路径处理。
 
@@ -188,7 +194,7 @@ service token 用于协调 run 的各个组件，read token 用于脱敏读取�
 | `REVIEW_RUNS_READ_TOKEN`                        | 是                                            | 脱敏读 API；控制台后端与任何只读消费方都用它                           |
 | `REVIEW_RUNS_SERVICE_TOKEN`                     | 是                                            | 组件协调（接纳、领取、终态）；无法访问 `/v1/admin`                     |
 | `REVIEW_RUNS_ADMIN_TOKEN`                       | 否                                            | `/v1/admin/*` 的运维认证；未配置时整个 admin 面返回 404                |
-| `EXECUTION_API_URL`                             | 是                                            | Execution API 服务 base URL                                            |
+| `EXECUTION_API_URL`                             | 提交和轮询时需要                              | Execution API 服务 base URL                                            |
 | `EXECUTION_API_TOKEN`                           | 非 loopback 或受保护的 Execution API 服务必需 | Execution API 服务认证                                                 |
 | `REVIEW_RUNS_PORT`                              | 否                                            | 监听端口；默认 `8090`                                                  |
 | `CONNECTOR_ID`                                  | 否                                            | 协调 namespace；默认 `github-integration:default`                      |
@@ -211,11 +217,9 @@ service token 用于协调 run 的各个组件，read token 用于脱敏读取�
 
 ## 数据库 schema
 
-<!-- doc-default: review-runs.minimum-postgresql; source=services/review-runs/src/database/schema-version-runner.ts -->
+Schema 文件位于 `src/database/schema-versions`。已执行版本及 SHA-256 checksum 记录在 `schema_versions`。启动时使用 PostgreSQL advisory lock 串行执行 schema，并在数据库记录的 checksum 与当前文件不一致时拒绝启动。实验部署策略允许破坏性 schema reset。如果已应用的 `001` 校验和与当前文件不一致，启动前需要显式升级或重建数据库。
 
-请使用 PostgreSQL 19 或更高版本。服务会在初始化 schema 前检查数据库服务器版本。
-
-Schema 文件位于 `src/database/schema-versions`。已执行版本及 SHA-256 checksum 记录在 `schema_versions`。启动时使用 PostgreSQL advisory lock 串行执行 schema，并在数据库记录的 checksum 与当前文件不一致时拒绝启动。实验部署策略允许破坏性 schema reset。
+## 执行统计
 
 Execution statistics 存储在 `execution_statistics` 和 `execution_statistics_groups` 中：前者保存 reconciliation 状态和 run totals，后者保存按 case、delivery、Agent 阶段、反馈重试、draft batch、discovery chunk、agent、provider 和 model 聚合的 totals。每次模型调用的记录继续保留在外部 Langfuse。至少包含一个审查 root 的连续两次读取结果相同后，snapshot 才是 `settled`；先到达 reconciliation 截止时间则标记为 `partial_window`，如果截止前没有出现审查 root，则标记为 `no_observations`。
 
@@ -225,18 +229,9 @@ Execution statistics 存储在 `execution_statistics` 和 `execution_statistics_
 
 Langfuse 返回 HTTP 429 时，已领取的 run 按 `Retry-After` 延期；缺少该响应头时使用 `EXECUTION_STATISTICS_RETRY_DELAY_MS`，且不会增加连续失败次数。如果这次延期已经到达 settlement deadline，reconciliation 会收敛为 `unavailable` 并记录 `LANGFUSE_RATE_LIMITED`，不会无限停留在 `pending`。
 
-## 开发
+## 本地检查
 
-服务作为独立 Node.js 进程运行，默认监听 `8090`。PostgreSQL 凭据只提供给 Review Runs。
-
-在本目录安装依赖并启动服务：
-
-```bash
-pnpm install --frozen-lockfile
-pnpm run server
-```
-
-检查命令：
+`pnpm run test:integration` 在提供 `TEST_DATABASE_URL` 或 `DATABASE_URL` 时使用该地址；它必须指向可清空的 PostgreSQL 数据库。两个变量都未提供时，该命令会用仓库根目录 `compose.yaml` 声明的 PostgreSQL 镜像启动一个短生命周期本地 Docker 容器，并在测试完成后删除。Docker 在本地缺少该镜像时会拉取，因此此回退方式要求 Docker 可用且能访问镜像仓库；可通过 `TEST_POSTGRES_IMAGE` 显式使用其他镜像。
 
 ```bash
 pnpm run format:check
@@ -251,5 +246,3 @@ pnpm run test:integration
 `pnpm test` 构建服务并运行隔离测试。开发时可用 `pnpm test test/env.test.ts` 只运行一个文件。集成测试通过 `pnpm run test:integration` 单独运行，也可以追加测试路径或测试运行选项。
 
 契约本身由族工具（位于 [`contracts/review-runs-api/tools`](../../contracts/review-runs-api/tools/README.md)）用 Spectral 检查，其投影也由该工具做新鲜度校验。
-
-`pnpm run test:integration` 在提供 `TEST_DATABASE_URL` 或 `DATABASE_URL` 时使用该地址；它必须指向可清空的 PostgreSQL 数据库。两个变量都未提供时，该命令会用仓库根目录 `compose.yaml` 声明的 PostgreSQL 镜像启动一个短生命周期本地 Docker 容器，并在测试完成后删除。Docker 在本地缺少该镜像时会拉取，因此此回退方式要求 Docker 可用且能访问镜像仓库；可通过 `TEST_POSTGRES_IMAGE` 显式使用其他镜像。

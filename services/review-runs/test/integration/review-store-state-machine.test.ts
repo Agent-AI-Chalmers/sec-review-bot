@@ -995,7 +995,7 @@ test('ReviewRunStore leaves ingress replay read-only and lets the coordinator ta
 
 test('ReviewRunStore recovers an uncertain submission with a fenced claim', async () => {
   const store = await createStore({ claimTimeoutMs: 0 })
-  const runId = `run-${randomUUID()}`
+  const runId = randomUUID()
   try {
     const admission = await store.admissions.create({
       workflow: 'issue-review',
@@ -1015,6 +1015,9 @@ test('ReviewRunStore recovers an uncertain submission with a fenced claim', asyn
       code: 'SUBMISSION_STATE_UNCERTAIN',
       message: 'response lost'
     })
+    const uncertain = await store.queries.getRun(runId)
+    expect(uncertain?.failure_code).toBe('SUBMISSION_STATE_UNCERTAIN')
+    expect(uncertain?.failure_message).toBe('response lost')
     const staleToken = await store.executions.claimSubmissionRecovery(
       runId,
       MAX_UNRESOLVED_SUBMISSION_RECOVERIES
@@ -1046,6 +1049,26 @@ test('ReviewRunStore recovers an uncertain submission with a fenced claim', asyn
     expect(
       (await store.queries.listActiveRuns()).runs.some((entry) => entry.run_id === runId)
     ).toBe(true)
+
+    expect.assert(recovered)
+    await store.executions.recordExecutionSuccess(
+      runId,
+      { run_id: runId },
+      { status: 'unavailable' }
+    )
+    const publicationToken = await store.publicationClaims.claim(runId)
+    expect.assert(publicationToken)
+    expect(await store.publications.complete(runId, publicationToken)).toBe(true)
+    const published = await store.queries.getRun(runId)
+    expect.assert(published)
+    for (const run of [recovered, published]) {
+      expect(run.preparation).toMatchObject({
+        status: 'failed',
+        failure_code: 'SUBMISSION_STATE_UNCERTAIN'
+      })
+      expect.soft(run.failure_code).toBeNull()
+      expect.soft(run.failure_message).toBeNull()
+    }
   } finally {
     await store.close()
   }
@@ -2337,85 +2360,104 @@ test('a preparation retry does not move the phase start', async () => {
   }
 })
 
-test('an exhausted preparation keeps the last real failure reason instead of the lease code', async () => {
-  // Walks the real coordinator path, because the interesting step is the one a bare SQL fixture
-  // would skip: a retryable failure records the reason, then `claimNext` starts the next
-  // attempt and clears the per-attempt failure fields. If that attempt's lease expires on the
-  // final allowed attempt, the only surviving record of the real cause is
-  // `last_failure_code`; without it the user is told "lease expired" and loses the actionable
-  // reason.
-  const store = await createStore({ claimTimeoutMs: 1 })
-  const runId = `run-${randomUUID()}`
-  const pool = new Pool({ connectionString: requireTestDatabase() })
-  try {
-    const admission = await store.admissions.create({
-      workflow: 'issue-review',
-      run_id: runId,
-      publish_context: {}
-    })
-    expect.assert(admission.preparation_token)
-    await store.preparations.fail(
-      runId,
-      admission.preparation_token,
-      { code: 'GITHUB_RATE_LIMITED', message: 'rate limited' },
-      { retry: true }
-    )
+test.each([
+  { code: 'GITHUB_RATE_LIMITED', message: 'rate limited' },
+  { code: 'SUBMISSION_STATE_UNCERTAIN', message: 'response lost' }
+])(
+  'a retry keeps $code until reclaimed and restores it on final lease expiry',
+  async ({ code, message }) => {
+    // Walks the real coordinator path, because the interesting step is the one a bare SQL fixture
+    // would skip: a retryable failure records the reason, then `claimNext` starts the next
+    // attempt and clears the per-attempt failure fields. If that attempt's lease expires on the
+    // final allowed attempt, the only surviving record of the real cause is
+    // `last_failure_code`; without it the user is told "lease expired" and loses the actionable
+    // reason.
+    const store = await createStore({ claimTimeoutMs: 1 })
+    const runId = `run-${randomUUID()}`
+    const pool = new Pool({ connectionString: requireTestDatabase() })
+    try {
+      const admission = await store.admissions.create({
+        workflow: 'issue-review',
+        run_id: runId,
+        publish_context: {}
+      })
+      expect.assert(admission.preparation_token)
+      await store.preparations.fail(
+        runId,
+        admission.preparation_token,
+        { code, message },
+        { retry: true }
+      )
 
-    // The coordinator claims the retry. This is the step that erases `failure_code`.
-    const work = await store.preparations.claimNext()
-    expect(work?.run_id).toBe(runId)
-    const afterClaim = await pool.query<{
-      failure_code: string | null
-      last_failure_code: string | null
-    }>('SELECT failure_code, last_failure_code FROM preparations WHERE run_id=$1', [runId])
-    expect(afterClaim.rows[0]?.failure_code, 'a new attempt starts without a current failure').toBe(
-      null
-    )
-    expect(
-      afterClaim.rows[0]?.last_failure_code,
-      'the durable reason must survive the claim that clears failure_code'
-    ).toBe('GITHUB_RATE_LIMITED')
+      expect(await store.queries.getRun(runId)).toMatchObject({
+        execution: { status: 'pending' },
+        failure_code: code,
+        failure_message: message
+      })
 
-    // That attempt dies on its final allowed lease.
-    await pool.query(
-      `UPDATE preparations
+      // The coordinator claims the retry. This is the step that erases `failure_code`.
+      const work = await store.preparations.claimNext()
+      expect(work?.run_id).toBe(runId)
+      const afterClaim = await pool.query<{
+        failure_code: string | null
+        last_failure_code: string | null
+      }>('SELECT failure_code, last_failure_code FROM preparations WHERE run_id=$1', [runId])
+      expect(
+        afterClaim.rows[0]?.failure_code,
+        'a new attempt starts without a current failure'
+      ).toBe(null)
+      expect(
+        afterClaim.rows[0]?.last_failure_code,
+        'the durable reason must survive the claim that clears failure_code'
+      ).toBe(code)
+
+      // That attempt dies on its final allowed lease.
+      await pool.query(
+        `UPDATE preparations
          SET attempt_count=8, claimed_at=clock_timestamp()-interval '1 hour'
        WHERE run_id=$1`,
-      [runId]
-    )
-    await store.preparations.expireStale()
+        [runId]
+      )
+      await store.preparations.expireStale()
 
-    const preparation = await pool.query<{
-      status: string
-      failure_code: string | null
-      failure_message: string | null
-    }>('SELECT status, failure_code, failure_message FROM preparations WHERE run_id=$1', [runId])
-    expect(preparation.rows[0]?.status).toBe('failed')
-    expect(
-      preparation.rows[0]?.failure_code,
-      'the real failure reason must survive the lease expiry'
-    ).toBe('GITHUB_RATE_LIMITED')
-    expect(preparation.rows[0]?.failure_message).toBe('rate limited')
+      expect(await store.queries.getRun(runId)).toMatchObject({
+        execution: { status: 'skipped' },
+        failure_code: code,
+        failure_message: message
+      })
 
-    // The publication axis moved in the same pass, and its event names the state it actually
-    // left. On this path that is always `pending`: a publication only reaches `publishing` after
-    // execution succeeded, and this pass only concludes runs whose execution is still pending.
-    // The helper still reports the origin instead of assuming it, so an in-flight publication
-    // converged through some other write path cannot be misreported - but that case is not
-    // reachable here, so this assertion pins the reachable behaviour only.
-    const publicationEvents = (await store.queries.listEvents(runId))
-      .filter((event) => event.axis === 'publication' && event.step_key === null)
-      .map((event) => `${event.from_status}->${event.to_status}`)
-    expect(publicationEvents).toStrictEqual(['null->pending', 'pending->skipped'])
+      const preparation = await pool.query<{
+        status: string
+        failure_code: string | null
+        failure_message: string | null
+      }>('SELECT status, failure_code, failure_message FROM preparations WHERE run_id=$1', [runId])
+      expect(preparation.rows[0]?.status).toBe('failed')
+      expect(
+        preparation.rows[0]?.failure_code,
+        'the real failure reason must survive the lease expiry'
+      ).toBe(code)
+      expect(preparation.rows[0]?.failure_message).toBe(message)
 
-    const notice = await store.notices.claimNext()
-    expect.assert(notice)
-    expect(notice.reason_code).toBe('GITHUB_RATE_LIMITED')
-  } finally {
-    await pool.end()
-    await store.close()
+      // The publication axis moved in the same pass, and its event names the state it actually
+      // left. On this path that is always `pending`: a publication only reaches `publishing` after
+      // execution succeeded, and this pass only concludes runs whose execution is still pending.
+      // The helper still reports the origin instead of assuming it, so an in-flight publication
+      // converged through some other write path cannot be misreported - but that case is not
+      // reachable here, so this assertion pins the reachable behaviour only.
+      const publicationEvents = (await store.queries.listEvents(runId))
+        .filter((event) => event.axis === 'publication' && event.step_key === null)
+        .map((event) => `${event.from_status}->${event.to_status}`)
+      expect(publicationEvents).toStrictEqual(['null->pending', 'pending->skipped'])
+
+      const notice = await store.notices.claimNext()
+      expect.assert(notice)
+      expect(notice.reason_code).toBe(code)
+    } finally {
+      await pool.end()
+      await store.close()
+    }
   }
-})
+)
 
 test('a preparation failure with no recorded reason still reports the exhaustion code', async () => {
   // The complement of the test above: when no attempt ever recorded a code, the generic
