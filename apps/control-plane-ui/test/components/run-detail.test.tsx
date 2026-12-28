@@ -16,7 +16,12 @@ test('run detail updates elapsed time until the run finishes and then stops poll
     vi.setSystemTime(now)
     const { runs } = createRunFixtures(now)
     const active = runs.find((item) => item.execution.status === 'running')!
-    const finished = runs.find((item) => item.publication.status === 'published')!
+    const finished = runs.find(
+      (item) =>
+        item.publication.status === 'published' &&
+        item.notices.length === 0 &&
+        item.execution_statistics?.reconciliation_status === 'settled'
+    )!
     let run = {
       ...active,
       execution: { ...active.execution, updated_at: new Date(now).toISOString() }
@@ -59,6 +64,7 @@ test('a slow poll cannot overwrite the refresh after an operator decision', asyn
   const snapshot = (status: string) =>
     Response.json({
       run: {
+        notices: [],
         preparation: { status: 'submitted' },
         execution: { status },
         publication: { status: 'pending' }
@@ -97,6 +103,7 @@ test('navigating to another run does not wait for the previous detail requests',
       return Response.json({
         run: {
           run_id: 'new',
+          notices: [],
           preparation: { status: 'submitted' },
           publication: { status: 'pending' },
           execution: { status: 'queued' }
@@ -116,6 +123,7 @@ test('navigating to another run does not wait for the previous detail requests',
       Response.json({
         run: {
           run_id: 'old',
+          notices: [],
           preparation: { status: 'submitted' },
           publication: { status: 'pending' },
           execution: { status: 'running' }
@@ -137,6 +145,7 @@ test.each(['poll', 'focus', 'reconnect'])(
         getRun.mockResolvedValueOnce(
           Response.json({
             run: {
+              notices: [],
               preparation: { status: 'submitted' },
               execution: { status: 'succeeded', started_at: finished_at, finished_at },
               publication: { status: 'published' },
@@ -191,6 +200,49 @@ test.each(['poll', 'focus', 'reconnect'])(
   }
 )
 
+test('a skipped execution keeps refreshing its notice until delivery', async () => {
+  vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] })
+  try {
+    const run = createRunFixtures(Date.now()).runs.find(
+      (item) => item.execution.status === 'skipped' && item.notices[0]?.status === 'pending'
+    )!
+    const notice = run.notices[0]!
+    const getRun = vi.fn(() => Response.json({ run }))
+    const related = vi.fn(() => Response.json({ publication_steps: [], events: [] }))
+    vi.stubGlobal('fetch', async (path: string) =>
+      path === '/api/runs/example' ? getRun() : related()
+    )
+    const { result } = renderHook(() => useRunDetail('example'), { wrapper: ConsoleQueries })
+    await vi.waitFor(() => expect(result.current.run?.notices[0]?.status).toBe('pending'))
+
+    // A connector may be unavailable for a long time. Only notice delivery is still changing.
+    act(() => {
+      vi.advanceTimersByTime(15_000)
+    })
+    expect(getRun).toHaveBeenCalledTimes(1)
+    notice.status = 'delivering'
+    act(() => {
+      vi.advanceTimersByTime(15_000)
+    })
+    await vi.waitFor(() => expect(result.current.run?.notices[0]?.status).toBe('delivering'))
+
+    notice.status = 'delivered'
+    notice.comment_url = 'https://github.com/example/example/issues/1#issuecomment-1'
+    act(() => {
+      document.dispatchEvent(new Event('visibilitychange', { bubbles: true }))
+    })
+    await vi.waitFor(() => expect(result.current.run?.notices[0]).toEqual(notice))
+    getRun.mockClear()
+    act(() => {
+      vi.advanceTimersByTime(60_000)
+    })
+    expect(getRun).not.toHaveBeenCalled()
+    expect(related).toHaveBeenCalledTimes(2)
+  } finally {
+    vi.useRealTimers()
+  }
+})
+
 test('the final detail includes steps and events committed with publication', async () => {
   let published = false
   vi.stubGlobal('fetch', async (path: string) => {
@@ -200,6 +252,7 @@ test('the final detail includes steps and events committed with publication', as
       published = true
       return Response.json({
         run: {
+          notices: [],
           preparation: { status: 'submitted' },
           execution: { status: 'succeeded' },
           publication: { status: 'published' },
@@ -224,6 +277,7 @@ test('abandon refreshes preparation events even when execution already failed', 
     if (path === '/api/runs/example') {
       return Response.json({
         run: {
+          notices: [],
           preparation: { status: events.at(-1)?.to_status },
           execution: { status: 'failed' },
           publication: { status: 'skipped' }
@@ -247,6 +301,7 @@ test('waiting time advances after execution failure without polling a settled ou
     const base = createRunFixtures(now).runs[0]!
     const run = {
       ...base,
+      notices: [],
       preparation: {
         ...base.preparation,
         status: 'disconnected',

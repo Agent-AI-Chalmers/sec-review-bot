@@ -6,21 +6,24 @@ import { api, type PublicationStep, type Run, type RunEvent } from '../api.js'
 import { hasRunOutcome } from '../format.js'
 import { STATE_MACHINES } from '../state-machines.generated.js'
 
-function shouldRefresh(run: Run | undefined, trigger: 'poll' | 'focus' | 'reconnect'): boolean {
+function refreshMode(run: Run | undefined): 'poll' | 'notice' | 'onReturn' | 'stop' {
   if (!run || !hasRunOutcome(run)) {
-    return true
+    return 'poll'
   }
   const status = run.execution_statistics?.reconciliation_status
-  if (status) {
-    return status === 'pending' || status === 'reconciling'
+  if (status === 'pending' || status === 'reconciling') {
+    return 'poll'
   }
-  // Admission is asynchronous and may be disabled. Limit background polling,
-  // but check for late statistics when the user returns or reconnects.
+  // Statistics admission can lag behind completion or be disabled.
   const { started_at, finished_at } = run.execution
-  if (!started_at || !finished_at) {
-    return false
+  const awaitingStatistics = !status && started_at && finished_at
+  if (awaitingStatistics && Date.now() - Date.parse(finished_at) < 60_000) {
+    return 'poll'
   }
-  return trigger !== 'poll' || Date.now() - Date.parse(finished_at) < 60_000
+  if (run.notices.some(({ status }) => status === 'pending' || status === 'delivering')) {
+    return 'notice'
+  }
+  return awaitingStatistics ? 'onReturn' : 'stop'
 }
 
 /** Load a run and its related records together; keep route changes isolated by run ID. */
@@ -55,12 +58,18 @@ export function useRunDetail(runId: string) {
       ])
       return { run: runValue.run, steps: stepValue.publication_steps, events: eventValue.events }
     },
-    refetchInterval: (q) =>
-      shouldRefresh(q.state.data?.run, 'poll') ? polling.refetchInterval : false,
+    refetchInterval: (q) => {
+      const mode = refreshMode(q.state.data?.run)
+      // A notice can wait for a connector long after the run finishes.
+      if (mode === 'notice' && polling.refetchInterval) {
+        return Math.max(30_000, polling.refetchInterval)
+      }
+      return mode === 'poll' ? polling.refetchInterval : false
+    },
     refetchOnWindowFocus: (q) =>
-      polling.refetchOnWindowFocus && shouldRefresh(q.state.data?.run, 'focus'),
+      polling.refetchOnWindowFocus && refreshMode(q.state.data?.run) !== 'stop',
     refetchOnReconnect: (q) =>
-      polling.refetchOnReconnect && shouldRefresh(q.state.data?.run, 'reconnect')
+      polling.refetchOnReconnect && refreshMode(q.state.data?.run) !== 'stop'
   })
   const { run, steps = [], events = [] } = data ?? {}
   // A successful decision supersedes any in-flight read of the previous state.
