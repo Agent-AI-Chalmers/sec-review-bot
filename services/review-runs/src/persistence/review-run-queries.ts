@@ -243,8 +243,7 @@ export class ReviewRunQueries {
           'updated_at', s.updated_at
         ) AS statistics
        FROM execution_statistics s
-       JOIN review_runs r ON r.run_id = s.run_id
-       WHERE r.connector_id = $1 AND s.run_id = ANY($2::text[])`,
+       WHERE s.connector_id = $1 AND s.run_id = ANY($2::text[])`,
       [this.connectorId, runIds]
     )
     return new Map(result.rows.map(({ run_id, statistics }) => [run_id, statistics]))

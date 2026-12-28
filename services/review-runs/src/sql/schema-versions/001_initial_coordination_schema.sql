@@ -130,14 +130,12 @@ COMMENT ON COLUMN preparations.finished_at IS
 COMMENT ON COLUMN preparations.disconnect_reason IS
   'Why preparation is `disconnected`: the automatic path stopped without a conclusion and a person must decide. Non-NULL means coordination deliberately skips this row instead of retrying a transition that must keep failing. Cleared when an operator resumes the row into `uncertain`, or concludes it.';
 
+-- Claims span two states in one queue. Expiry and operator lookups each select a single state.
 CREATE INDEX preparations_claimable_idx
-  ON preparations (connector_id, status, available_at, updated_at);
-
--- A disconnected row is excluded from the claimable index's predicate; this one finds the rows
--- an operator still has to act on, without scanning every pending preparation.
-CREATE INDEX preparations_disconnected_idx
-  ON preparations (connector_id, updated_at)
-  WHERE status = 'disconnected';
+  ON preparations (connector_id, updated_at, run_id)
+  WHERE status IN ('pending', 'uncertain');
+CREATE INDEX preparations_by_status_idx
+  ON preparations (connector_id, status, updated_at, run_id);
 
 -- Durable intent precedes the external object write. The intent retains everything needed
 -- to finish submission after the uploader dies; selected is the sole attachment authority.
@@ -505,14 +503,19 @@ COMMENT ON COLUMN run_notices.axis IS
   'Lifecycle axis whose event caused this notice.';
 COMMENT ON COLUMN run_notices.reason_code IS
   'Event reason captured at creation, so delivery reports the original conclusion rather than re-reading mutable snapshot state.';
+CREATE INDEX run_notices_by_run ON run_notices (run_id);
 CREATE INDEX run_notices_claimable_idx
-  ON run_notices (connector_id, status, updated_at);
+  ON run_notices (connector_id, updated_at, run_id)
+  WHERE status IN ('pending', 'delivering');
 
 -- Statistics reconciliation is deliberately separate from the execution axis. Execution reaches
 -- its terminal state without waiting for Langfuse, while this table records a later, best-effort
 -- read of the observations that arrived for that run.
 CREATE TABLE execution_statistics (
   run_id text PRIMARY KEY REFERENCES executions(run_id) ON DELETE CASCADE,
+  -- Scope the due-work index to the connector without scanning other connectors' backlogs.
+  connector_id text NOT NULL,
+  FOREIGN KEY (run_id, connector_id) REFERENCES review_runs(run_id, connector_id) ON DELETE CASCADE,
   status text NOT NULL CHECK (status IN ('pending', 'reconciling', 'settled', 'unavailable')),
   ingestion_status text CHECK (ingestion_status IN ('settled', 'partial_window', 'no_observations', 'unavailable')),
   observation_set_hash text,
@@ -575,7 +578,7 @@ COMMENT ON COLUMN execution_statistics.reconciliation_deadline_at IS
   'End of the observation-settling window, established when this run is first claimed. Backlog time before the first Langfuse read does not consume the window.';
 
 CREATE INDEX execution_statistics_claimable_idx
-  ON execution_statistics (next_attempt_at, run_id)
+  ON execution_statistics (connector_id, next_attempt_at, run_id)
   WHERE status IN ('pending', 'reconciling');
 
 CREATE TABLE execution_statistics_groups (

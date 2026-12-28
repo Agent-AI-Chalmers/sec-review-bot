@@ -403,7 +403,45 @@ test('rate limiting concludes at the reconciliation deadline without spending fa
   }
 })
 
-test('statistics cannot exist without their execution', async () => {
+test('statistics claims skip work belonging to another connector', async () => {
+  const runId = randomUUID()
+  const owner = randomUUID()
+  const reviewStore = new ReviewRunStore({ connectionString: databaseUrl(), connectorId: owner })
+  await reviewStore.initialize()
+  const observer = new Pool({ connectionString: databaseUrl() })
+  const queue = (connectorId: string) =>
+    new ExecutionStatisticsStore({
+      connectionString: databaseUrl(),
+      connectorId,
+      claimTimeoutMs: 60_000,
+      initialDelayMs: 0,
+      settlementWindowMs: 60_000
+    })
+  const own = queue(owner)
+  const other = queue(randomUUID())
+  try {
+    await observer.query(
+      `INSERT INTO review_runs (run_id, connector_id, workflow, source_platform)
+       VALUES ($1, $2, 'issue-review', 'github')`,
+      [runId, owner]
+    )
+    await observer.query(
+      `INSERT INTO executions (run_id, connector_id, status, started_at, finished_at)
+       VALUES ($1, $2, 'succeeded', now() - interval '2 minutes', now() - interval '1 minute')`,
+      [runId, owner]
+    )
+    await own.admitTerminalExecutions()
+    expect((await reviewStore.queries.getExecutionStatistics([runId])).has(runId)).toBe(true)
+    expect(await other.claimNext()).toBeNull()
+    const claims = await Promise.all([own.claimNext(), own.claimNext()])
+    expect(claims.map((work) => work?.runId).filter(Boolean)).toEqual([runId])
+  } finally {
+    await observer.query('DELETE FROM review_runs WHERE run_id = $1', [runId])
+    await Promise.all([observer.end(), own.close(), other.close(), reviewStore.close()])
+  }
+})
+
+test('statistics require an execution owned by the same connector', async () => {
   const connectorId = `statistics-owner:${randomUUID()}`
   const runId = `run-${randomUUID()}`
   const reviewStore = new ReviewRunStore({
@@ -422,9 +460,9 @@ test('statistics cannot exist without their execution', async () => {
     await expect(
       observer.query(
         `INSERT INTO execution_statistics
-           (run_id,status,next_attempt_at,reconciliation_deadline_at)
-         VALUES ($1,'pending',clock_timestamp(),clock_timestamp())`,
-        [runId]
+           (run_id,connector_id,status,next_attempt_at,reconciliation_deadline_at)
+         VALUES ($1,$2,'pending',clock_timestamp(),clock_timestamp())`,
+        [runId, connectorId]
       )
     ).rejects.toSatisfy(
       (error: unknown) =>
@@ -435,11 +473,18 @@ test('statistics cannot exist without their execution', async () => {
        VALUES ($1,$2,'pending')`,
       [runId, connectorId]
     )
+    await expect(
+      observer.query(
+        `INSERT INTO execution_statistics (run_id,connector_id,status,next_attempt_at)
+         VALUES ($1,$2,'pending',clock_timestamp())`,
+        [runId, randomUUID()]
+      )
+    ).rejects.toMatchObject({ code: '23503' })
     await observer.query(
       `INSERT INTO execution_statistics
-           (run_id,status,next_attempt_at,reconciliation_deadline_at)
-         VALUES ($1,'pending',clock_timestamp(),clock_timestamp())`,
-      [runId]
+           (run_id,connector_id,status,next_attempt_at,reconciliation_deadline_at)
+         VALUES ($1,$2,'pending',clock_timestamp(),clock_timestamp())`,
+      [runId, connectorId]
     )
   } finally {
     await observer.query('DELETE FROM review_runs WHERE run_id=$1', [runId])
