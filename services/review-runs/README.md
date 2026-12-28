@@ -79,7 +79,7 @@ The run trunk and the lifecycle axes are separate tables. `review_runs` holds on
 | `review_runs`                 | Admission identity shared by all axes (no update path)             | —                                                                                             |
 | `preparations`                | Claimable input preparation                                        | `pending`, `preparing`, `uncertain`, `disconnected`, `submitted`, `failed`                    |
 | `input_bundle_candidates`     | Durable input publication intents and atomic selection             | `reserved`, `present`, `selected`, `abandoned`                                                |
-| `run_notices`                 | Connector-owned user-visible failure and attention work            | `pending`, `delivering`, `delivered`, `failed`                                                |
+| `run_notices`                 | Connector-owned user-visible failure and attention work            | `pending`, `delivering`, `delivered`, `failed`, `superseded`                                  |
 | `executions`                  | Execution API service submission, observation, and terminal result | `pending`, `queued`, `running`, `uncertain`, `disconnected`, `succeeded`, `skipped`, `failed` |
 | `publications`                | Whole-publication ownership and outcome                            | `pending`, `publishing`, `uncertain`, `disconnected`, `published`, `failed`, `skipped`        |
 | `publication_steps`           | Recoverable individual connector side effects                      | `pending`, `running`, `uncertain`, `disconnected`, `succeeded`, `failed`, `terminal_failed`   |
@@ -141,6 +141,8 @@ While publication is owned, its axis status follows its steps and reports the st
 | `POST /v1/admin/runs/{run_id}/resume`  | A resumable disconnected axis                      | Preparation and execution return to `uncertain` with fresh recovery budgets. Publication returns to `pending`; disconnected steps return to `pending` with fresh attempt and reconciliation budgets. Succeeded steps remain unchanged. |
 | `POST /v1/admin/runs/{run_id}/give-up` | Any disconnected axis                              | Stops waiting, concludes the disconnected axis as failed, and queues the applicable notice. It does not assert that the remote operation never happened.                                                                               |
 | `POST /v1/admin/runs/{run_id}/abandon` | Preparation parked by `EXECUTION_ALREADY_ADVANCED` | Fails preparation with `PREPARATION_ABANDONED_BY_OPERATOR`, concludes any open downstream axes, skips publication, and preserves an already-recorded terminal execution result.                                                        |
+
+Resuming or closing a phase marks its pending and in-flight reminders as `superseded`. Delivered reminders stay in the history.
 
 These operations return 409 when the run is not eligible. They are not idempotent: after the first decision moves the axis, the same request no longer has a disconnected row to act on. Publication resume may issue an unfinished side effect again; every such decision is recorded in the event log.
 

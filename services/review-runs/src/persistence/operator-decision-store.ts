@@ -1,4 +1,4 @@
-import type { Pool } from 'pg'
+import type { Pool, PoolClient } from 'pg'
 
 import type { Database } from '../database/database.js'
 import { transaction } from '../database/transaction.js'
@@ -6,7 +6,7 @@ import type { ReviewRunRecord } from '../shapes.js'
 import { ExecutionStore } from './execution-store.js'
 import { abandonInFlightPublication } from './publication-abandon.js'
 import { PublicationStore } from './publication-store.js'
-import { appendEvent } from './review-run-events.js'
+import { appendEvent, type CoordinationAxis } from './review-run-events.js'
 import { queueRunNotice, supersedeRunAttentionNotices } from './run-notices.js'
 import { findRunRecord } from './run-record-projection.js'
 
@@ -22,6 +22,47 @@ export class OperatorDecisionStore {
     private readonly publications: PublicationStore,
     private readonly executions: ExecutionStore
   ) {}
+
+  private async recordOperatorFailure(
+    client: PoolClient,
+    runId: string,
+    axis: CoordinationAxis,
+    reasonCode: string
+  ): Promise<void> {
+    const target = { runId, connectorId: this.connectorId, axis }
+    const sourceEventId = await appendEvent(client, {
+      ...target,
+      fromStatus: 'disconnected',
+      toStatus: 'failed',
+      reasonCode
+    })
+    await supersedeRunAttentionNotices(client, target)
+    await queueRunNotice(client, { ...target, sourceEventId, kind: 'failure', reasonCode })
+  }
+
+  private async failDisconnectedPreparation(
+    client: PoolClient,
+    runId: string,
+    reason: string,
+    code: 'PREPARATION_ABANDONED_BY_OPERATOR' | 'PREPARATION_GIVEN_UP_BY_OPERATOR'
+  ): Promise<void> {
+    // The guarded update claims the decision. A competing operator sees zero rows after waiting.
+    const failed = await client.query(
+      `UPDATE preparations
+       SET status = 'failed', failure_code = $4, failure_message = $3,
+           last_failure_code = $4, last_failure_message = $3,
+           finished_at = clock_timestamp(), disconnect_reason = NULL,
+           updated_at = clock_timestamp()
+       WHERE run_id = $1 AND connector_id = $2 AND status = 'disconnected'`,
+      [runId, this.connectorId, reason, code]
+    )
+    if (failed.rowCount !== 1) {
+      throw Object.assign(new Error(`Review run ${runId} is not a disconnected preparation.`), {
+        statusCode: 409
+      })
+    }
+    await this.recordOperatorFailure(client, runId, 'preparation', code)
+  }
 
   /** Abandon a blocked run at an operator's explicit request.
    *
@@ -46,66 +87,8 @@ export class OperatorDecisionStore {
       })
     }
     return await transaction(this.pool, async (client) => {
-      // Claim the decision: only one caller may abandon a given disconnected row, and its state
-      // doubles as the "still needs a decision" flag.
-      const blocked = await client.query(
-        `SELECT 1 FROM preparations
-         WHERE run_id = $1 AND connector_id = $2
-           AND status = 'disconnected'
-         FOR UPDATE`,
-        [runId, this.connectorId]
-      )
-      if (blocked.rowCount !== 1) {
-        throw Object.assign(new Error(`Review run ${runId} is not a disconnected preparation.`), {
-          statusCode: 409
-        })
-      }
-
-      // The decision is recorded under its own name; the contradiction that parked the row
-      // (`disconnect_reason`) was already recorded when it was parked.
       const abandonCode = 'PREPARATION_ABANDONED_BY_OPERATOR'
-      const failed = await client.query(
-        `UPDATE preparations
-         SET status = 'failed', claim_token = NULL, claimed_at = NULL,
-             failure_code = $4,
-             failure_message = $3,
-             last_failure_code = $4,
-             last_failure_message = $3,
-             finished_at = clock_timestamp(),
-             disconnect_reason = NULL,
-             updated_at = clock_timestamp()
-         WHERE run_id = $1 AND connector_id = $2 AND status = 'disconnected'`,
-        [runId, this.connectorId, reason, abandonCode]
-      )
-      if (failed.rowCount !== 1)
-      // The row was selected `FOR UPDATE` above, so nothing else can change it while this
-      // transaction runs: reaching here means the stored row disagrees with itself, never a
-      // lost race. That is a caller-visible fact about the run rather than a server fault, so
-      // it answers 409 like every other "this run is not in a state this operation may act on".
-      {
-        throw Object.assign(
-          new Error(
-            `Preparation ${runId} is disconnected but its state changed; nothing was written.`
-          ),
-          { statusCode: 409 }
-        )
-      }
-      const preparationEventId = await appendEvent(client, {
-        runId,
-        connectorId: this.connectorId,
-        axis: 'preparation',
-        fromStatus: 'disconnected',
-        toStatus: 'failed',
-        reasonCode: abandonCode
-      })
-      await queueRunNotice(client, {
-        runId,
-        connectorId: this.connectorId,
-        sourceEventId: preparationEventId,
-        kind: 'failure',
-        axis: 'preparation',
-        reasonCode: abandonCode
-      })
+      await this.failDisconnectedPreparation(client, runId, reason, abandonCode)
       // This ends execution tracking in Review Runs. No cancellation is sent to the execution system.
       // The execution axis must not outlive the run's decision. A blocked run is blocked
       // precisely because execution already advanced, so it may still be `queued` or `running`
@@ -266,39 +249,12 @@ export class OperatorDecisionStore {
     reason: string
   ): Promise<ReviewRunRecord> {
     return await transaction(this.pool, async (client) => {
-      const gaveUp = await client.query(
-        `UPDATE preparations
-         SET status = 'failed', claim_token = NULL, claimed_at = NULL,
-             failure_code = 'PREPARATION_GIVEN_UP_BY_OPERATOR',
-             failure_message = $3,
-             last_failure_code = 'PREPARATION_GIVEN_UP_BY_OPERATOR',
-             last_failure_message = $3,
-             finished_at = clock_timestamp(), disconnect_reason = NULL,
-             updated_at = clock_timestamp()
-         WHERE run_id = $1 AND connector_id = $2 AND status = 'disconnected'`,
-        [runId, this.connectorId, reason]
+      await this.failDisconnectedPreparation(
+        client,
+        runId,
+        reason,
+        'PREPARATION_GIVEN_UP_BY_OPERATOR'
       )
-      if (gaveUp.rowCount !== 1) {
-        throw Object.assign(new Error(`Review run ${runId} is not a disconnected preparation.`), {
-          statusCode: 409
-        })
-      }
-      const eventId = await appendEvent(client, {
-        runId,
-        connectorId: this.connectorId,
-        axis: 'preparation',
-        fromStatus: 'disconnected',
-        toStatus: 'failed',
-        reasonCode: 'PREPARATION_GIVEN_UP_BY_OPERATOR'
-      })
-      await queueRunNotice(client, {
-        runId,
-        connectorId: this.connectorId,
-        sourceEventId: eventId,
-        kind: 'failure',
-        axis: 'preparation',
-        reasonCode: 'PREPARATION_GIVEN_UP_BY_OPERATOR'
-      })
       const publicationFrom = await abandonInFlightPublication(client, this.connectorId, runId)
       if (publicationFrom !== null) {
         await appendEvent(client, {
@@ -344,22 +300,12 @@ export class OperatorDecisionStore {
           statusCode: 409
         })
       }
-      const eventId = await appendEvent(client, {
+      await this.recordOperatorFailure(
+        client,
         runId,
-        connectorId: this.connectorId,
-        axis: 'execution',
-        fromStatus: 'disconnected',
-        toStatus: 'failed',
-        reasonCode: 'SUBMISSION_RECOVERY_GIVEN_UP_BY_OPERATOR'
-      })
-      await queueRunNotice(client, {
-        runId,
-        connectorId: this.connectorId,
-        sourceEventId: eventId,
-        kind: 'failure',
-        axis: 'execution',
-        reasonCode: 'SUBMISSION_RECOVERY_GIVEN_UP_BY_OPERATOR'
-      })
+        'execution',
+        'SUBMISSION_RECOVERY_GIVEN_UP_BY_OPERATOR'
+      )
       const publicationFrom = await abandonInFlightPublication(client, this.connectorId, runId)
       if (publicationFrom !== null) {
         await appendEvent(client, {
@@ -406,22 +352,12 @@ export class OperatorDecisionStore {
           statusCode: 409
         })
       }
-      const eventId = await appendEvent(client, {
+      await this.recordOperatorFailure(
+        client,
         runId,
-        connectorId: this.connectorId,
-        axis: 'publication',
-        fromStatus: 'disconnected',
-        toStatus: 'failed',
-        reasonCode: 'PUBLICATION_GIVEN_UP_BY_OPERATOR'
-      })
-      await queueRunNotice(client, {
-        runId,
-        connectorId: this.connectorId,
-        sourceEventId: eventId,
-        kind: 'failure',
-        axis: 'publication',
-        reasonCode: 'PUBLICATION_GIVEN_UP_BY_OPERATOR'
-      })
+        'publication',
+        'PUBLICATION_GIVEN_UP_BY_OPERATOR'
+      )
       const record = await findRunRecord(client, this.connectorId, runId)
       if (record === null) {
         throw new Error(`Review run ${runId} disappeared during the decision.`)

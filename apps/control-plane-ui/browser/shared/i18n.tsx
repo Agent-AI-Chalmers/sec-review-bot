@@ -467,7 +467,7 @@ export const messages = {
     attentionNoticeNotDelivered:
       'The requester could not be told that this outcome needs confirmation',
     attentionNoticeDelivering: 'Telling the requester that this outcome needs confirmation',
-    attentionNoticeSuperseded: 'This notice no longer applies because recovery was resumed'
+    attentionNoticeSuperseded: 'This notice no longer applies'
   },
   zh: {
     language: '语言',
@@ -908,7 +908,7 @@ export const messages = {
     attentionNoticeDelivered: '已通知发起人：此次结果仍待确认',
     attentionNoticeNotDelivered: '结果待确认的通知发送失败',
     attentionNoticeDelivering: '正在发送结果待确认的通知',
-    attentionNoticeSuperseded: '自动恢复已重启，此通知不再适用'
+    attentionNoticeSuperseded: '此通知不再适用'
   }
 } as const
 

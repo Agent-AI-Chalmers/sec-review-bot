@@ -255,6 +255,9 @@ test('a notice without a failure code says so instead of inventing one', async (
   expect(body, 'no synthesized code may appear').not.toMatch(/[A-Z_]+_FAILED/)
   expect(body, 'there is no reason to state').not.toMatch(/Reason:/)
   expect(body).toMatch(/no failure code/i)
+  expect(body, 'execution failure can also mean the submission was rejected').not.toMatch(
+    /review started/i
+  )
   expect(body, 'the run is still identified').toMatch(/run-no-code/)
 })
 
@@ -281,6 +284,32 @@ test('a notice with a failure code still states it', async () => {
   expect(report.bodies).toHaveLength(1)
   expect(report.bodies[0]!).toMatch(/Reason: `EXECUTION_RESULT_MISSING`\./)
 })
+
+test.each([
+  ['preparation', 'PREPARATION_GIVEN_UP_BY_OPERATOR', /stopped waiting for preparation/i],
+  ['preparation', 'PREPARATION_ABANDONED_BY_OPERATOR', /abandoned preparation/i],
+  ['execution', 'SUBMISSION_RECOVERY_GIVEN_UP_BY_OPERATOR', /stopped waiting.*submission/i],
+  ['publication', 'PUBLICATION_GIVEN_UP_BY_OPERATOR', /stopped waiting.*delivery/i]
+] as const)(
+  'the public comment describes %s decision %s without claiming a remote outcome',
+  async (axis, reason_code, decision) => {
+    const bodies: string[] = []
+    await sendRunNoticeReply(
+      stubOctokit({ created: [], commented: [], installed: ['octo/example'], bodies }),
+      {
+        run_id: 'run-1',
+        notice_id: 'notice-1',
+        input: { issue: { owner_login: 'octo', repo_name: 'example', issue_number: 7 } },
+        kind: 'failure',
+        axis,
+        reason_code,
+        assert_notice_claim: keepNoticeClaim
+      }
+    )
+    expect(bodies[0]).toMatch(decision)
+    expect(bodies[0]).not.toMatch(/could not be started|review started|could not be delivered/i)
+  }
+)
 
 test('a lost notice claim stops before the public comment write', async () => {
   const report = {

@@ -1643,8 +1643,9 @@ test('every terminal path that concludes a run queues a failure notice', async (
 
   const noticeFor = async (runId: string): Promise<string | null> => {
     const run = await store.queries.getRun(runId)
-    expect(run?.notices?.[0]?.status, `${runId} ended without queueing a notice`).toBe('pending')
-    return run?.notices?.[0]?.axis ?? null
+    const failure = run?.notices.find((notice) => notice.kind === 'failure')
+    expect(failure?.status, `${runId} ended without queueing a failure notice`).toBe('pending')
+    return failure?.axis ?? null
   }
 
   try {
@@ -3160,6 +3161,10 @@ test('abandoning a disconnected run concludes its open axes and keeps the execut
       runId,
       'execution result will not be delivered'
     )
+    expect(abandoned.notices).toMatchObject([
+      { kind: 'attention', status: 'superseded' },
+      { kind: 'failure', status: 'pending' }
+    ])
     expect(abandoned.preparation.status).toBe('failed')
     // The abandonment is recorded as the operator's decision, not as the contradiction that
     // parked the row, so the audit log tells the two apart.
@@ -3394,54 +3399,76 @@ test('a disconnected execution has no automatic way out, so an operator resumes 
   }
 })
 
-test('giving up on a disconnected execution stops waiting without claiming it never ran', async () => {
-  // The decision this covers is "we will not wait for this outcome", not "the task never ran".
-  // The Execution may have accepted and be executing the task right now, so the failure code has to
-  // name the decision, and publication must be skipped for "no result to deliver" rather than
-  // for "nothing was produced".
-  const store = await createStore()
-  try {
-    const runId = `run-${randomUUID()}`
-    const admission = await store.admissions.create({
-      workflow: 'issue-review',
-      run_id: runId,
-      publish_context: {}
-    })
-    await store.preparations.fail(runId, admission.preparation_token as string, {
-      code: 'SUBMISSION_STATE_UNCERTAIN',
-      message: 'unknown'
-    })
-    expect(await store.executions.disconnectExhaustedSubmissionRecovery(runId, 0)).toBe(true)
+test.each(['delivering', 'delivered'])(
+  'giving up on a disconnected execution preserves history for a %s notice',
+  async (status) => {
+    // The decision this covers is "we will not wait for this outcome", not "the task never ran".
+    // The Execution may have accepted and be executing the task right now, so the failure code has to
+    // name the decision, and publication must be skipped for "no result to deliver" rather than
+    // for "nothing was produced".
+    const store = await createStore()
+    try {
+      const runId = `run-${randomUUID()}`
+      const admission = await store.admissions.create({
+        workflow: 'issue-review',
+        run_id: runId,
+        publish_context: {}
+      })
+      await store.preparations.fail(runId, admission.preparation_token as string, {
+        code: 'SUBMISSION_STATE_UNCERTAIN',
+        message: 'unknown'
+      })
+      expect(await store.executions.disconnectExhaustedSubmissionRecovery(runId, 0)).toBe(true)
 
-    await expect(store.operatorDecisions.giveUpDisconnectedRun(runId, '   ')).rejects.toSatisfy(
-      (error: unknown) => {
-        expect((error as { statusCode?: number }).statusCode).toBe(400)
-        return true
-      }
-    )
+      await expect(store.operatorDecisions.giveUpDisconnectedRun(runId, '   ')).rejects.toSatisfy(
+        (error: unknown) => {
+          expect((error as { statusCode?: number }).statusCode).toBe(400)
+          return true
+        }
+      )
 
-    const givenUp = await store.operatorDecisions.giveUpDisconnectedRun(runId, 'operator stopped')
-    expect(givenUp.execution.status).toBe('failed')
-    expect(givenUp.failure_code, 'the code names the decision, not an unproven "never ran"').toBe(
-      'SUBMISSION_RECOVERY_GIVEN_UP_BY_OPERATOR'
-    )
-    expect(givenUp.publication.status).toBe('skipped')
-    // A failure notice is queued so the requester learns the outcome was abandoned, and it is a
-    // failure (not an attention notice): the run is over.
-    expect.assert(
-      givenUp.notices.some((notice) => notice.axis === 'execution' && notice.kind === 'failure')
-    )
-    // The decision is final: neither resuming nor giving up again applies.
-    await expect(store.operatorDecisions.resumeDisconnectedRun(runId)).rejects.toSatisfy(
-      (error: unknown) => {
-        expect((error as { statusCode?: number }).statusCode).toBe(409)
-        return true
+      const attention = await store.notices.claimNext()
+      expect.assert(attention)
+      if (status === 'delivered') {
+        expect(
+          await store.notices.complete(
+            attention.notice_id,
+            attention.claim_token,
+            true,
+            'https://example.test/comment'
+          )
+        ).toBe(true)
       }
-    )
-  } finally {
-    await store.close()
+      const givenUp = await store.operatorDecisions.giveUpDisconnectedRun(runId, 'operator stopped')
+      expect(givenUp.execution.status).toBe('failed')
+      expect(givenUp.failure_code, 'the code names the decision, not an unproven "never ran"').toBe(
+        'SUBMISSION_RECOVERY_GIVEN_UP_BY_OPERATOR'
+      )
+      expect(givenUp.publication.status).toBe('skipped')
+      expect(givenUp.notices).toMatchObject([
+        {
+          kind: 'attention',
+          status: status === 'delivered' ? 'delivered' : 'superseded',
+          axis: 'execution'
+        },
+        { kind: 'failure', status: 'pending', axis: 'execution' }
+      ])
+      expect(await store.notices.renewClaim(attention.notice_id, attention.claim_token)).toBe(false)
+      expect(await store.notices.complete(attention.notice_id, attention.claim_token, false)).toBe(
+        false
+      )
+      // The decision is final: neither resuming nor giving up again applies.
+      await expect(store.operatorDecisions.resumeDisconnectedRun(runId)).rejects.toSatisfy(
+        (error: unknown) => {
+          expect((error as { statusCode?: number }).statusCode).toBe(409)
+          return true
+        }
+      )
+    } finally {
+      await store.close()
+    }
   }
-})
+)
 
 test('giving up on a disconnected publication fails rather than skipping', async () => {
   // A step in this state may already have taken effect on GitHub, so the axis must not report
@@ -3487,6 +3514,11 @@ test('giving up on a disconnected publication fails rather than skipping', async
     expect((await store.queries.getRun(runId))?.publication.status).toBe('disconnected')
 
     const givenUp = await store.operatorDecisions.giveUpDisconnectedRun(runId, 'operator stopped')
+    expect(givenUp.notices).toMatchObject([
+      { kind: 'attention', status: 'superseded', axis: 'publication' },
+      { kind: 'failure', status: 'pending', axis: 'publication' }
+    ])
+    expect((await store.notices.claimNext())?.kind).toBe('failure')
     expect(givenUp.publication.status).toBe('failed')
     expect(givenUp.failure_code).toBe('PUBLICATION_GIVEN_UP_BY_OPERATOR')
     // The step is untouched: it is the record of which side effect could not be confirmed.
