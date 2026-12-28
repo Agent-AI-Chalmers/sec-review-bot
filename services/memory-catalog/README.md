@@ -29,7 +29,7 @@ Memory Catalog provides an HTTP API to record completed extractions, manage pend
 
 ### Storage And Pagination
 
-The service uses its own PostgreSQL database, with applied schema versions recorded in `schema_versions`. The default integrated deployment shares a PostgreSQL instance with Review Runs but uses separate databases.
+The service uses its own PostgreSQL database. The `schema_versions` table tracks applied files from `src/sql/schema-versions`. Standalone queries live in `src/sql/queries`. The default integrated deployment shares a PostgreSQL instance with Review Runs but uses separate databases.
 
 Extractions and observations sort by `created_at` descending, then by `extraction_id` or `observation_id` respectively, also descending. Pass the returned cursor unchanged to fetch the next page.
 
@@ -37,7 +37,7 @@ Extractions and observations sort by `created_at` descending, then by `extractio
 
 Version sources use `learning` for incorporating new observations, `reorganization` for reorganizing existing memory, and `manual` for human edits. `predecessor_version` records the version active at creation. Restoring an earlier version only changes the active version; it creates no new version, and later version numbers continue increasing. Manual edits do not consume pending observations. Learning and reorganization versions store the maintainer's `maintenance_report`; the server rejects a report that does not decide each consumed observation exactly once, or that names no edited topics for a non-skipped decision.
 
-<!-- doc-default: memory-tree-automation-state; source=services/memory-catalog/src/database/schema-versions/001_initial_catalog.sql -->
+<!-- doc-default: memory-tree-automation-state; source=services/memory-catalog/src/sql/schema-versions/001_initial_catalog.sql -->
 
 Memory-tree automation supports `enabled` and `paused`, initially `enabled`. This state controls admission of new `learning` and `reorganization` version commits, not worker execution. Pause and resume requests require `operation_id` and `expected_version`; responses contain `created` and an `automation` snapshot. Paused commits return HTTP 409 with `AUTOMATION_PAUSED`. Pausing does not cancel running work or block extraction registration, artifact publication, manual versions, restores, or identical replays of successful commits.
 

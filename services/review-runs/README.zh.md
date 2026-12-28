@@ -219,7 +219,7 @@ service token 用于协调 run 的各个组件，read token 用于脱敏读取�
 
 ## 数据库 schema
 
-Schema 文件位于 `src/database/schema-versions`。已执行版本及 SHA-256 checksum 记录在 `schema_versions`。启动时使用 PostgreSQL advisory lock 串行执行 schema，并在数据库记录的 checksum 与当前文件不一致时拒绝启动。实验部署策略允许破坏性 schema reset。如果已应用的 `001` 校验和与当前文件不一致，启动前需要显式升级或重建数据库。
+Schema 文件位于 `src/sql/schema-versions`，独立查询位于 `src/sql/queries`。已执行版本及 SHA-256 checksum 记录在 `schema_versions`。启动时使用 PostgreSQL advisory lock 串行执行 schema，并在数据库记录的 checksum 与当前文件不一致时拒绝启动。实验部署策略允许破坏性 schema reset。如果已应用的 `001` 校验和与当前文件不一致，启动前需要显式升级或重建数据库。
 
 ## 执行统计
 

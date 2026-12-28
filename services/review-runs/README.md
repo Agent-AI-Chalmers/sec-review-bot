@@ -217,7 +217,7 @@ Read responses report the independent lifecycle axes as nested objects of the sa
 
 ## Database schema
 
-Schema files live in `src/database/schema-versions`. Applied versions and SHA-256 checksums are recorded in `schema_versions`. Startup uses a PostgreSQL advisory lock to serialize schema work and rejects a database whose recorded checksum differs from the checked-in file. The experimental deployment policy permits destructive schema resets. If the applied `001` checksum differs, explicitly upgrade or recreate the database before starting the service.
+Schema files live in `src/sql/schema-versions` and standalone queries in `src/sql/queries`. Applied versions and SHA-256 checksums are recorded in `schema_versions`. Startup uses a PostgreSQL advisory lock to serialize schema work and rejects a database whose recorded checksum differs from the checked-in file. The experimental deployment policy permits destructive schema resets. If the applied `001` checksum differs, explicitly upgrade or recreate the database before starting the service.
 
 ## Execution statistics
 

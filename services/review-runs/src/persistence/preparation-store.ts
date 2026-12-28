@@ -1,6 +1,8 @@
 // Owns Review Runs's durable preparation work: claim leases, recoverable input
 // checkpoints, and retry exhaustion.
+
 import crypto from 'node:crypto'
+import { readFileSync } from 'node:fs'
 
 import { Pool, type PoolClient } from 'pg'
 
@@ -13,6 +15,11 @@ import { skipPendingExecution } from './execution-skip.js'
 import { abandonInFlightPublication } from './publication-abandon.js'
 import { appendEvent } from './review-run-events.js'
 import { queueRunNotice } from './run-notices.js'
+
+const CLAIMABLE_PREPARATION = readFileSync(
+  new URL('../sql/queries/claimable-preparation.sql', import.meta.url),
+  'utf8'
+)
 
 type JsonObject = Record<string, unknown>
 
@@ -88,23 +95,7 @@ export class PreparationStore {
         input: JsonObject
         attempt_count: number
         from_status: 'pending' | 'uncertain'
-      }>(
-        `SELECT p.run_id, r.workflow, p.input_version, p.input, p.attempt_count,
-                p.status AS from_status
-         FROM preparations p
-         JOIN review_runs r ON r.run_id = p.run_id AND r.connector_id = p.connector_id
-         JOIN executions e ON e.run_id = p.run_id AND e.connector_id = p.connector_id
-         -- uncertain is claimable alongside pending: a pending row has never been worked, while an
-         -- uncertain one may already have handed its input over, so a claim on it starts a new
-         -- attempt rather than a first one. The difference is Review Runs's own bookkeeping, so
-         -- it stays here instead of travelling to the connector.
-         WHERE p.connector_id = $1 AND p.status IN ('pending', 'uncertain')
-           AND p.available_at <= clock_timestamp()
-           AND p.input_version IS NOT NULL AND p.input IS NOT NULL
-           AND e.status = 'pending'
-         ORDER BY p.updated_at, p.run_id FOR UPDATE OF p SKIP LOCKED LIMIT 1`,
-        [this.connectorId]
-      )
+      }>(CLAIMABLE_PREPARATION, [this.connectorId])
       const work = candidate.rows[0]
       if (work === undefined) {
         return null

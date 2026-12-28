@@ -1,5 +1,7 @@
 // Owns publication lease renewal, completion, failure, and step progress.
 // PublicationClaimStore selects work across execution and publication axes.
+import { readFileSync } from 'node:fs'
+
 import { Pool, type PoolClient } from 'pg'
 
 import type { Database } from '../database/database.js'
@@ -8,6 +10,11 @@ import { DeterministicReviewRunError, PUBLICATION_STEP_ERROR_CODES } from '../er
 import type { PublicationStatus, PublicationStepRecord } from '../shapes.js'
 import { appendEvent, type AppendEventFields } from './review-run-events.js'
 import { queueRunNotice, supersedeRunAttentionNotices } from './run-notices.js'
+
+const SYNC_PUBLICATION_STATUS = readFileSync(
+  new URL('../sql/queries/sync-publication-status.sql', import.meta.url),
+  'utf8'
+)
 
 /** Step writes lock the publication row before reading or changing steps.
  *
@@ -44,23 +51,7 @@ async function syncPublicationStatusFromSteps(
     to_status: string
   }>(
     // withOwnedPublication already holds the parent lock for every step transition.
-    `WITH derived AS (
-       SELECT CASE
-                WHEN EXISTS (SELECT 1 FROM publication_steps
-                             WHERE run_id = $1 AND connector_id = $2 AND status = 'disconnected')
-                  THEN 'disconnected'
-                WHEN EXISTS (SELECT 1 FROM publication_steps
-                             WHERE run_id = $1 AND connector_id = $2 AND status = 'uncertain')
-                  THEN 'uncertain'
-                ELSE 'publishing'
-              END AS to_status
-     )
-     UPDATE publications p
-     SET status = derived.to_status, updated_at = clock_timestamp()
-     FROM derived
-     WHERE p.run_id = $1 AND p.connector_id = $2 AND p.claim_token IS NOT NULL
-       AND p.status <> derived.to_status
-     RETURNING OLD.status AS from_status, NEW.status AS to_status`,
+    SYNC_PUBLICATION_STATUS,
     [runId, connectorId]
   )
   const changed = result.rows[0]

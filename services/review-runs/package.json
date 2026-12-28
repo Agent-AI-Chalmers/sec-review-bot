@@ -6,9 +6,9 @@
   "type": "module",
   "scripts": {
     "clean": "rm -rf dist",
-    "copy:schema": "mkdir -p dist/database && cp -R src/database/schema-versions dist/database/",
+    "copy:sql": "cp -R src/sql dist/",
     "copy:spec": "cp ../../contracts/review-runs-api/v1/openapi.yaml dist/openapi.yaml",
-    "build": "pnpm run clean && tsc -p tsconfig.build.json && pnpm run copy:schema && pnpm run copy:spec",
+    "build": "pnpm run clean && tsc -p tsconfig.build.json && pnpm run copy:sql && pnpm run copy:spec",
     "server": "pnpm run build && node dist/server.js",
     "test": "pnpm run build && vitest run --project unit",
     "test:integration": "node --import tsx scripts/postgres-integration-test-launcher.ts",

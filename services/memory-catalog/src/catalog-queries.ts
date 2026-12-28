@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs'
+
 import type { Pool } from 'pg'
 
 import type {
@@ -97,68 +99,15 @@ FROM memory_tree_state state
 LEFT JOIN memory_tree_versions version ON version.version = state.active_version
 WHERE state.singleton = TRUE`
 
-const OVERVIEW_TOTALS = `
-WITH unit_outcomes AS (
-  SELECT extraction.source_run_id, extraction.source_unit_id,
-         bool_or(observation.extraction_id IS NOT NULL) AS has_observation
-  FROM extractions extraction
-  LEFT JOIN observations observation USING (extraction_id)
-  GROUP BY extraction.source_run_id, extraction.source_unit_id
+const LIST_OBSERVATIONS = readFileSync(
+  new URL('./sql/queries/list-observations.sql', import.meta.url),
+  'utf8'
 )
-SELECT (SELECT count(*) FROM extractions) AS completed_extraction_count,
-       units.*, observations.*
-FROM (SELECT count(*) AS extracted_unit_count,
-             count(*) FILTER (WHERE has_observation) AS units_with_observation_count,
-             count(*) FILTER (WHERE NOT has_observation) AS units_without_observation_count
-      FROM unit_outcomes) units
-CROSS JOIN (SELECT count(*) AS observation_count,
-                   count(*) FILTER (WHERE consumed_version IS NULL) AS pending_observation_count,
-                   count(consumed_version) AS consumed_observation_count
-            FROM observations) observations`
 
-const OVERVIEW_WORKFLOWS = `
-WITH unit_outcomes AS (
-  SELECT extraction.source_workflow, extraction.source_run_id, extraction.source_unit_id,
-         bool_or(observation.extraction_id IS NOT NULL) AS has_observation
-  FROM extractions extraction
-  LEFT JOIN observations observation USING (extraction_id)
-  GROUP BY extraction.source_workflow, extraction.source_run_id, extraction.source_unit_id
+const OVERVIEW = readFileSync(
+  new URL('./sql/queries/catalog-overview.sql', import.meta.url),
+  'utf8'
 )
-SELECT source_workflow,
-       count(*) AS extracted_unit_count,
-       count(*) FILTER (WHERE has_observation) AS units_with_observation_count,
-       count(*) FILTER (WHERE NOT has_observation) AS units_without_observation_count
-FROM unit_outcomes GROUP BY source_workflow`
-
-const OVERVIEW_TREND = `
-WITH calendar AS (
-  SELECT date_trunc($1, CURRENT_TIMESTAMP AT TIME ZONE 'UTC') AS current_period
-), bounds AS (
-  SELECT current_period,
-         coalesce(current_period - $2::integer * INTERVAL '1 day',
-                  (SELECT date_trunc('month', min(created_at) AT TIME ZONE 'UTC') FROM extractions),
-                  current_period) AS first_period
-  FROM calendar
-), periods AS (
-  SELECT generate_series(first_period, current_period,
-           CASE WHEN $1 = 'day' THEN INTERVAL '1 day' ELSE INTERVAL '1 month' END) AS period
-  FROM bounds
-), unit_outcomes AS (
-  SELECT date_trunc($1, extraction.created_at AT TIME ZONE 'UTC') AS period,
-         extraction.source_run_id, extraction.source_unit_id,
-         bool_or(observation.extraction_id IS NOT NULL) AS has_observation
-  FROM extractions extraction
-  LEFT JOIN observations observation USING (extraction_id)
-  CROSS JOIN bounds
-  WHERE extraction.created_at >= (bounds.first_period AT TIME ZONE 'UTC')
-  GROUP BY period, extraction.source_run_id, extraction.source_unit_id
-)
-SELECT periods.period::date::text AS period_start,
-       count(unit_outcomes.source_unit_id) AS extracted_unit_count,
-       count(*) FILTER (WHERE has_observation) AS units_with_observation_count
-FROM periods
-LEFT JOIN unit_outcomes USING (period)
-GROUP BY periods.period`
 
 const VERSION_SELECT = `SELECT v.version, v.predecessor_version, v.source_kind,
        v.operation_id, v.trajectory_reference, v.maintenance_report, v.actor,
@@ -277,30 +226,13 @@ export class PostgresMemoryCatalogQueries implements MemoryCatalogQueries {
       consumed_version: string | null
       created_at: Date
       cursor_created_at: string
-    }>(
-      `SELECT observation.observation_id, observation.extraction_id, extraction.source_run_id,
-              extraction.source_unit_id,
-              observation.body_markdown,
-              observation.consumed_version, observation.created_at,
-              observation.created_at::text AS cursor_created_at
-       FROM observations observation
-       JOIN extractions extraction USING (extraction_id)
-       WHERE ($1::timestamptz IS NULL OR
-                (observation.created_at, observation.observation_id) < ($1, $2))
-         AND ($3::text IS NULL OR
-              ($3 = 'pending' AND observation.consumed_version IS NULL) OR
-              ($3 = 'consumed' AND observation.consumed_version IS NOT NULL))
-         AND ($4::bigint IS NULL OR observation.consumed_version = $4)
-       ORDER BY observation.created_at DESC, observation.observation_id DESC
-       LIMIT $5`,
-      [
-        cursor?.createdAt ?? null,
-        cursor?.rowId ?? null,
-        filters.status ?? null,
-        filters.consumedVersion ?? null,
-        limit + 1
-      ]
-    )
+    }>(LIST_OBSERVATIONS, [
+      cursor?.createdAt ?? null,
+      cursor?.rowId ?? null,
+      filters.status ?? null,
+      filters.consumedVersion ?? null,
+      limit + 1
+    ])
     const rows = result.rows.slice(0, limit)
     const last = rows.at(-1)
     return {
@@ -342,17 +274,10 @@ export class PostgresMemoryCatalogQueries implements MemoryCatalogQueries {
     // Only the trend is bounded. A null lookback starts at the first extraction's UTC month.
     const granularity = range === 'all' ? 'month' : 'day'
     const lookbackDays = range === 'all' ? null : range === '30d' ? 29 : 89
-    const result = await this.pool.query<Omit<CatalogOverview, 'trend_granularity'>>(
-      `WITH totals AS (${OVERVIEW_TOTALS}),
-            workflows AS (${OVERVIEW_WORKFLOWS}),
-            trend AS (${OVERVIEW_TREND})
-       SELECT row_to_json(totals) AS totals,
-              COALESCE((SELECT json_agg(workflows ORDER BY extracted_unit_count DESC, source_workflow)
-                        FROM workflows), '[]') AS workflows,
-              COALESCE((SELECT json_agg(trend ORDER BY period_start) FROM trend), '[]') AS trend_points
-       FROM totals`,
-      [granularity, lookbackDays]
-    )
+    const result = await this.pool.query<Omit<CatalogOverview, 'trend_granularity'>>(OVERVIEW, [
+      granularity,
+      lookbackDays
+    ])
     const overview = result.rows[0]
     if (!overview) {
       throw new Error('Catalog overview query returned no row.')
