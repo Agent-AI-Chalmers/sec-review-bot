@@ -1,6 +1,7 @@
 import { clearImmediate, clearInterval } from 'node:timers'
 
 import type { ExecutionRunStatusBatch } from '../execution-client.js'
+import type { ActiveRun } from '../persistence/review-run-queries.js'
 import type {
   DroppedRunRow,
   PreparationExpiryBlocked,
@@ -16,8 +17,8 @@ export type CoordinationStore = {
 export interface ReviewRunCoordinationHandlers {
   recoverSubmission: (run: ReviewRunRecord) => Promise<void>
   /** Read the whole pass's execution statuses in one request. */
-  readExecutionStatuses: (runs: readonly ReviewRunRecord[]) => Promise<ExecutionRunStatusBatch>
-  observeActiveRun: (run: ReviewRunRecord, statuses: ExecutionRunStatusBatch) => Promise<void>
+  readExecutionStatuses: (runs: readonly ActiveRun[]) => Promise<ExecutionRunStatusBatch>
+  observeActiveRun: (run: ActiveRun, statuses: ExecutionRunStatusBatch) => Promise<void>
   /** Report a stored row the contract cannot represent. The pass continues without it, so a
    * single corrupt row degrades one run's coordination instead of stopping the whole pass. */
   onDroppedRunRow: (dropped: DroppedRunRow) => void

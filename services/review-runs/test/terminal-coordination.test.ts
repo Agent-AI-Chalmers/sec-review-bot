@@ -207,3 +207,28 @@ test('a stale successful observation does not emit a terminal event', async () =
   expect(result).toBe('succeeded')
   expect(events).toStrictEqual([])
 })
+
+test.each(['poll error', 'missing result', 'remote failure'])(
+  'a stale %s does not announce a terminal write',
+  async (scenario) => {
+    const events: unknown[] = []
+    const result = await observeExecutionRun(
+      { ...store([]), failExecution: async () => false },
+      run,
+      async () => {
+        if (scenario === 'poll error') {
+          throw new Error('terminal')
+        }
+        return {
+          run_id: run.run_id,
+          workflow: run.workflow,
+          status: scenario === 'missing result' ? 'succeeded' : 'failed'
+        }
+      },
+      () => true,
+      (event) => events.push(event)
+    )
+    expect(result).toBe('failed')
+    expect(events).toStrictEqual([])
+  }
+)

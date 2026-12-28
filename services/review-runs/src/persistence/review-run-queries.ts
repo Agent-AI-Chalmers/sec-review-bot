@@ -2,8 +2,9 @@
 // pagination, coordination queues, parked work, events, and execution statistics.
 import type { Pool } from 'pg'
 
-import type { ReviewRunWorkflow } from '../contracts.js'
+import type { ReviewRunWorkflow, ExecutionArtifactStorage } from '../contracts.js'
 import type { Database } from '../database/database.js'
+import { normalizeArtifactStorage } from '../shapes.js'
 import type {
   ExecutionStatisticsSummary,
   ExecutionStatus,
@@ -75,8 +76,8 @@ export interface DroppedRunRow {
 }
 
 /** A fan-out read's result: the rows that project cleanly, and the ones that do not. */
-export interface RunRowsProjection {
-  runs: ReviewRunRecord[]
+export interface RunRowsProjection<T = ReviewRunRecord> {
+  runs: T[]
   dropped: DroppedRunRow[]
 }
 
@@ -91,6 +92,10 @@ function projectRunRows(rows: ReviewRunRow[]): RunRowsProjection {
     }
   }
   return { runs, dropped }
+}
+
+export type ActiveRun = Pick<ReviewRunRecord, 'run_id' | 'workflow'> & {
+  execution: Pick<ReviewRunRecord['execution'], 'status'>
 }
 
 export interface ListRunsOptions {
@@ -350,14 +355,38 @@ export class ReviewRunQueries {
     return projectRunRows(result.rows)
   }
 
-  async listActiveRuns(): Promise<RunRowsProjection> {
-    const result = await this.pool.query<ReviewRunRow>(
-      `${RUN_SELECT}
-      WHERE r.connector_id = $1
-        AND e.status IN ('queued', 'running')
-      ORDER BY e.updated_at`,
+  async listActiveRuns(): Promise<RunRowsProjection<ActiveRun>> {
+    // Polling needs no replay input, publication context or notice history. Still
+    // isolate broken records before a coordinator can act on them.
+    const result = await this.pool.query<{
+      run_id: string
+      workflow: ReviewRunWorkflow
+      status: ExecutionStatus
+      missing_preparation: boolean
+      artifact_storage: ExecutionArtifactStorage | null
+    }>(
+      `SELECT r.run_id, r.workflow, e.status, e.artifact_storage, pr.run_id IS NULL AS missing_preparation
+       FROM review_runs r
+       JOIN executions e USING (run_id, connector_id)
+       JOIN publications p USING (run_id, connector_id)
+       LEFT JOIN preparations pr USING (run_id, connector_id)
+       WHERE r.connector_id = $1 AND e.status IN ('queued', 'running')
+       ORDER BY e.updated_at`,
       [this.connectorId]
     )
-    return projectRunRows(result.rows)
+    const runs: ActiveRun[] = []
+    const dropped: DroppedRunRow[] = []
+    for (const { run_id, workflow, status, missing_preparation, artifact_storage } of result.rows) {
+      try {
+        if (missing_preparation) {
+          throw new Error(`run ${run_id} has no preparations row`)
+        }
+        normalizeArtifactStorage(artifact_storage, `run ${run_id}`)
+        runs.push({ run_id, workflow, execution: { status } })
+      } catch (error) {
+        dropped.push({ run_id, error })
+      }
+    }
+    return { runs, dropped }
   }
 }

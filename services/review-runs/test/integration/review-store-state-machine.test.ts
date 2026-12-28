@@ -191,8 +191,8 @@ test('ReviewRunStore persists queued runs and keeps preparing runs out of pollin
     const queued = await store.queries.getRun(queuedId)
     expect(queued?.execution.status).toBe('queued')
     expect(queued?.artifact_storage).toStrictEqual(artifactStorage)
-    expect((await store.queries.listActiveRuns()).runs.map((entry) => entry.run_id)).toStrictEqual([
-      queuedId
+    expect((await store.queries.listActiveRuns()).runs).toStrictEqual([
+      { run_id: queuedId, workflow: 'issue-review', execution: { status: 'queued' } }
     ])
   } finally {
     await store.close()
