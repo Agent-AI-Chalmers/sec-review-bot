@@ -21,19 +21,53 @@ export function createRunsHandler(
   { runs, stepsByRun, parkedIndexes }: ReturnType<typeof createRunFixtures>,
   now: () => number
 ): (request: IncomingMessage, response: ServerResponse) => Promise<void> {
-  // Runs the operator abandoned while this dev server has been running. Remembering them is
-  // what makes the abandon button actually work locally: the queue shrinks and the detail
-  // page stops offering the decision, instead of the button being permanently inert.
-  const abandoned = new Set<string>()
-  const resumedEvents = new Map<string, RunEvent[]>()
-  // Runs the operator stopped waiting for. Giving up is the third decision the queue offers, so
-  // it has to work locally too; the run leaves the queue and its disconnected axis ends as the
-  // failure Review Runs records, rather than the button failing with a 404.
-  const gaveUp = new Set<string>()
-  // The runs the mutation above parked, read from their own axes rather than from the index
-  // set that produced them. Deriving from state is what lets all three axes appear in the
-  // queue: a run parked on execution or publication is as invisible to an operator as one
-  // parked on preparation if the list is built from a preparation-only source.
+  // Capture the original timeline before the first operator mutation. The new state
+  // alone cannot distinguish an operator decision from an ordinary failure.
+  const histories = new Map<string, RunEvent[]>()
+  function history(run: FixtureRun): RunEvent[] {
+    let events = histories.get(run.run_id)
+    if (!events) {
+      events = eventsFor(run, stepsByRun.get(run.run_id) ?? [])
+      histories.set(run.run_id, events)
+    }
+    return events
+  }
+
+  function conclude(run: FixtureRun, axis: RunEvent['axis'], reason: string) {
+    const events = history(run)
+    const timestamp = new Date(now()).toISOString()
+    const end = (target: RunEvent['axis'], status: 'failed' | 'skipped', code: string) => {
+      const phase = run[target]
+      appendEvent(events, target, phase.status, status, code, timestamp)
+      phase.status = status
+      phase.finished_at = timestamp
+      phase.updated_at = timestamp
+    }
+    end(axis, 'failed', reason)
+    run.failure_code = reason
+    if (axis === 'preparation') {
+      run.preparation.failure_code = reason
+      run.preparation.disconnect_reason = null
+      if (
+        reason === 'PREPARATION_ABANDONED_BY_OPERATOR' &&
+        ['queued', 'running', 'uncertain'].includes(run.execution.status)
+      ) {
+        end('execution', 'failed', reason)
+      }
+    }
+    if (run.publication.status === 'pending' || run.publication.status === 'publishing') {
+      end('publication', 'skipped', 'PUBLICATION_ABANDONED')
+    }
+    run.notices.push({
+      notice_id: `fixture-${run.run_id}-${reason}`,
+      kind: 'failure',
+      status: 'pending',
+      axis,
+      reason_code: reason,
+      comment_url: null
+    })
+  }
+
   const parkedAxis = (run: FixtureRun): 'preparation' | 'execution' | 'publication' | null =>
     run.preparation.status === 'disconnected'
       ? 'preparation'
@@ -51,9 +85,6 @@ export function createRunsHandler(
       }
       const axis = parkedAxis(run)
       if (axis === null) {
-        return []
-      }
-      if (abandoned.has(run.run_id) || gaveUp.has(run.run_id)) {
         return []
       }
       return [
@@ -229,45 +260,13 @@ export function createRunsHandler(
         response.end(JSON.stringify({ error: 'not_found' }))
         return
       }
-      // The same conclusion Review Runs performs: the disconnected axis ends as a failure whose
-      // code names the decision, whatever the run would still have produced is not published,
-      // and the notice says the outcome was given up on rather than that nothing happened.
-      const timestamp = new Date(now()).toISOString()
       const reasonCode =
         axis === 'preparation'
           ? 'PREPARATION_GIVEN_UP_BY_OPERATOR'
           : axis === 'execution'
             ? 'SUBMISSION_RECOVERY_GIVEN_UP_BY_OPERATOR'
             : 'PUBLICATION_GIVEN_UP_BY_OPERATOR'
-      if (axis === 'preparation') {
-        run.preparation.status = 'failed'
-        run.preparation.failure_code = reasonCode
-        run.preparation.finished_at = timestamp
-        run.preparation.disconnect_reason = null
-      } else if (axis === 'execution') {
-        run.execution.status = 'failed'
-        run.execution.finished_at = timestamp
-        run.failure_code = reasonCode
-      } else {
-        run.publication.status = 'failed'
-        run.publication.finished_at = timestamp
-        run.failure_code = reasonCode
-      }
-      if (run.publication.status === 'pending' || run.publication.status === 'publishing') {
-        run.publication.status = 'skipped'
-        run.publication.finished_at = timestamp
-      }
-      run.notices = [
-        {
-          notice_id: `fixture-${run.run_id}-given-up`,
-          kind: 'failure',
-          status: 'pending',
-          axis,
-          reason_code: reasonCode,
-          comment_url: null
-        }
-      ]
-      gaveUp.add(runId)
+      conclude(run, axis, reasonCode)
       response.end(JSON.stringify({ run }))
       return
     }
@@ -291,9 +290,7 @@ export function createRunsHandler(
         return
       }
       const steps = stepsByRun.get(runId) ?? []
-      // Preserve the history before resumption; deriving it from the new state would
-      // invent lifecycle edges and lose the operator's actual decision.
-      const events = eventsFor(run, steps)
+      const events = history(run)
       const timestamp = new Date(now()).toISOString()
       const toStatus = axis === 'publication' ? 'pending' : 'uncertain'
       const reasonCode =
@@ -302,17 +299,7 @@ export function createRunsHandler(
           : axis === 'execution'
             ? 'SUBMISSION_RECOVERY_RESUMED_BY_OPERATOR'
             : 'PUBLICATION_RESUMED_BY_OPERATOR'
-      const appendResume = (stepKey: string | null = null): void => {
-        events.push({
-          event_id: Math.max(0, ...events.map((event) => event.event_id)) + 1,
-          axis,
-          step_key: stepKey,
-          from_status: 'disconnected',
-          to_status: toStatus,
-          reason_code: reasonCode,
-          occurred_at: timestamp
-        })
-      }
+      appendEvent(events, axis, 'disconnected', toStatus, reasonCode, timestamp)
       if (axis === 'preparation') {
         run.preparation.status = 'uncertain'
         run.preparation.disconnect_reason = null
@@ -326,13 +313,20 @@ export function createRunsHandler(
         run.publication.status = 'pending'
         run.publication.updated_at = timestamp
       }
-      appendResume()
       if (axis === 'publication') {
         for (const step of steps) {
           if (step.status === 'disconnected') {
             step.status = 'pending'
             step.attempt_count = 0
-            appendResume(step.step_key)
+            appendEvent(
+              events,
+              axis,
+              'disconnected',
+              toStatus,
+              reasonCode,
+              timestamp,
+              step.step_key
+            )
           }
         }
       }
@@ -345,7 +339,6 @@ export function createRunsHandler(
           notice.status = 'superseded'
         }
       }
-      resumedEvents.set(runId, events)
       response.end(JSON.stringify({ run }))
       return
     }
@@ -374,30 +367,7 @@ export function createRunsHandler(
         response.end(JSON.stringify({ error: 'not_blocked_preparation' }))
         return
       }
-      // The same transition Review Runs performs: conclude the axes that were still
-      // open, keep the execution result, and record why. Clearing only the marker would show
-      // the operator a run that looks untouched after an irreversible decision.
-      const timestamp = new Date(now()).toISOString()
-      run.preparation.status = 'failed'
-      run.preparation.failure_code = 'PREPARATION_ABANDONED_BY_OPERATOR'
-      run.notices = [
-        {
-          notice_id: `fixture-${run.run_id}-abandoned`,
-          kind: 'failure',
-          status: 'pending',
-          axis: 'preparation',
-          reason_code: 'PREPARATION_ABANDONED_BY_OPERATOR',
-          comment_url: null
-        }
-      ]
-      run.preparation.finished_at = timestamp
-      run.preparation.status = 'failed'
-      run.preparation.disconnect_reason = null
-      if (run.publication.status === 'pending' || run.publication.status === 'publishing') {
-        run.publication.status = 'skipped'
-        run.publication.finished_at = timestamp
-      }
-      abandoned.add(runId)
+      conclude(run, 'preparation', 'PREPARATION_ABANDONED_BY_OPERATOR')
       response.end(JSON.stringify({ run }))
       return
     }
@@ -436,7 +406,7 @@ export function createRunsHandler(
       response.end(
         JSON.stringify({
           run_id: run.run_id,
-          events: resumedEvents.get(run.run_id) ?? eventsFor(run, stepsByRun.get(run.run_id) ?? [])
+          events: history(run)
         } satisfies OperationResponseById['listRunEvents'])
       )
       return
@@ -454,6 +424,26 @@ export function createRunsHandler(
       }
     }
   }
+}
+
+function appendEvent(
+  events: RunEvent[],
+  axis: RunEvent['axis'],
+  from: string,
+  to: string,
+  reason: string,
+  timestamp: string,
+  stepKey: string | null = null
+): void {
+  events.push({
+    event_id: Math.max(0, ...events.map((event) => event.event_id)) + 1,
+    axis,
+    step_key: stepKey,
+    from_status: from,
+    to_status: to,
+    reason_code: reason,
+    occurred_at: timestamp
+  })
 }
 
 interface Cursor {

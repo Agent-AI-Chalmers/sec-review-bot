@@ -89,7 +89,7 @@
     "artifact": null,
     "executionMs": 143000,
     "step": null,
-    "preparation_status": "submitted",
+    "preparation_status": "failed",
     "preparation_notice": null
   },
   {
@@ -99,7 +99,7 @@
     "artifact": null,
     "executionMs": 221000,
     "step": null,
-    "preparation_status": "submitted",
+    "preparation_status": "failed",
     "preparation_notice": null,
     "execution_attention_notice": "pending"
   },
@@ -110,7 +110,7 @@
     "artifact": null,
     "executionMs": 221000,
     "step": null,
-    "preparation_status": "submitted",
+    "preparation_status": "failed",
     "preparation_notice": null,
     "execution_attention_notice": "delivering"
   },
@@ -121,7 +121,7 @@
     "artifact": null,
     "executionMs": 221000,
     "step": null,
-    "preparation_status": "submitted",
+    "preparation_status": "failed",
     "preparation_notice": null,
     "execution_attention_notice": "delivered"
   },
@@ -132,7 +132,7 @@
     "artifact": null,
     "executionMs": 221000,
     "step": null,
-    "preparation_status": "submitted",
+    "preparation_status": "failed",
     "preparation_notice": null,
     "execution_attention_notice": "failed"
   },
@@ -209,7 +209,8 @@
     "executionMs": 247000,
     "publicationMs": 612000,
     "step": "succeeded",
-    "preparation_status": "submitted",
+    "preparation_status": "failed",
+    "preparation_failure_code": "SUBMISSION_STATE_UNCERTAIN",
     "preparation_notice": null
   },
   {

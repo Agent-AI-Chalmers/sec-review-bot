@@ -43,14 +43,10 @@ export interface Scenario {
   /** Milliseconds from admission to the last publication-side change; omitted
    * when the publication row was never touched after admission. */
   publicationMs?: number
-  /** Where the run's preparation stopped. Like the two status axes above, this is the one
-   * free choice the scenario makes about preparation; its attempt count, failure code, and
-   * timestamps are derived, the way each publication step's `attempt_count` and remote
-   * object are. */
   preparation_status: PreparationStatus
-  /** The failure-notice stage the run is in, or null when its preparation did not fail.
-   * This mirrors `step`: a free choice that only has meaning in one preparation state
-   * (`failed`), exactly as `step` only has meaning once a publication has started. */
+  /** Historical reason when the run has since recovered or failed on another axis. */
+  preparation_failure_code?: string
+  /** A preparation failure queues a notice only when execution was skipped. */
   preparation_notice: NoticeStage | null
   /** The attention-notice stage after exhausted submission recovery. It only applies to a
    * disconnected execution: the external task outcome is unknown, but telling the requester
@@ -447,23 +443,36 @@ export function eventsFor(run: FixtureRun, steps: readonly FixtureStep[]): RunEv
         'preparing',
         run.preparation.status,
         run.preparation.finished_at ?? run.preparation.started_at ?? run.created_at,
-        run.preparation.status === 'failed' ? run.preparation.failure_code : null
+        run.preparation.disconnect_reason ?? run.preparation.failure_code
       )
     )
   }
-  if (run.execution.status === 'uncertain' || run.execution.status === 'disconnected') {
-    // An unresolved submission never reached `queued`: Review Runs moves `pending` straight to
-    // `uncertain` when the Execution Gateway call's acceptance could not be confirmed. The recovery then
-    // resolves it to `queued` or `failed`, which is why this originates at `pending`.
+  const submissionRecovery =
+    run.preparation.failure_code === 'SUBMISSION_STATE_UNCERTAIN' &&
+    run.execution.status !== 'pending' &&
+    run.execution.status !== 'skipped'
+  if (submissionRecovery) {
     events.push(
       push(
         'execution',
         'pending',
         'uncertain',
-        run.execution.updated_at,
+        run.preparation.finished_at ?? run.execution.updated_at,
         'SUBMISSION_STATE_UNCERTAIN'
       )
     )
+    // Represent one recovery claim even when repeated attempts never confirmed acceptance.
+    if (run.execution.started_at !== null || run.execution.status === 'disconnected') {
+      events.push(
+        push(
+          'execution',
+          'uncertain',
+          'uncertain',
+          run.execution.started_at ?? run.execution.updated_at,
+          'SUBMISSION_RECOVERY_CLAIMED'
+        )
+      )
+    }
     if (run.execution.status === 'disconnected') {
       events.push(
         push(
@@ -475,8 +484,16 @@ export function eventsFor(run: FixtureRun, steps: readonly FixtureStep[]): RunEv
         )
       )
     }
-  } else if (run.execution.started_at !== null) {
-    events.push(push('execution', 'pending', 'queued', run.execution.started_at))
+  }
+  if (run.execution.started_at !== null) {
+    events.push(
+      push(
+        'execution',
+        submissionRecovery ? 'uncertain' : 'pending',
+        'queued',
+        run.execution.started_at
+      )
+    )
     if (run.execution.status !== 'queued') {
       events.push(
         push(
@@ -497,7 +514,10 @@ export function eventsFor(run: FixtureRun, steps: readonly FixtureStep[]): RunEv
     // A started publication was claimed first; its steps run between the claim and the
     // conclusion, so the axis brackets them on the timeline.
     events.push(push('publication', 'pending', 'publishing', run.publication.started_at))
-    if (run.publication.status !== 'publishing') {
+    if (run.publication.status === 'disconnected') {
+      events.push(push('publication', 'publishing', 'uncertain', run.publication.updated_at))
+      events.push(push('publication', 'uncertain', 'disconnected', run.publication.updated_at))
+    } else if (run.publication.status !== 'publishing') {
       events.push(
         push(
           'publication',
@@ -598,29 +618,24 @@ function stepEventsFor(run: FixtureRun, steps: readonly FixtureStep[]): StepTran
   return transitions
 }
 
-/**
- * A scenario names only where preparation stopped; how many times it tried and which
- * failure it recorded follow from that state, the way each publication step's
- * `attempt_count` follows from whether that step ran. `failed` necessarily means the
- * retry budget was exhausted, so it is derived with more than one attempt rather than the
- * one attempt a still-live preparation has.
- */
 function preparationFor(
   scenario: Scenario,
   createdAt: number,
   now: number
 ): FixtureRun['preparation'] {
   const status = scenario.preparation_status
-  // `pending` has not been claimed yet, so the phase has no start; every other state was
-  // reached by a claim. `submitted` and `failed` are terminal, so they also have an end.
-  const startedAt = status === 'pending' ? null : createdAt
+  // A pending retry keeps the start of its first attempt.
+  const failureCode =
+    scenario.preparation_failure_code ??
+    (status === 'failed' || status === 'pending' ? scenario.failure_code : null)
+  const startedAt = status === 'pending' && failureCode === null ? null : createdAt
   const finishedAt =
     status === 'submitted' || status === 'failed'
       ? createdAt + Math.min(scenario.executionMs, 60_000)
       : null
   return {
     status,
-    attempt_count: status === 'failed' ? 8 : 1,
+    attempt_count: scenario.failure_code === 'PREPARATION_RETRY_EXHAUSTED' ? 8 : 1,
     started_at: startedAt === null ? null : iso(startedAt),
     finished_at: finishedAt === null ? null : iso(finishedAt),
     // The axis keeps being written while a preparer owns it (claim heartbeats, input
@@ -630,7 +645,7 @@ function preparationFor(
         ? now - Math.min(5_000, scenario.executionMs)
         : (finishedAt ?? createdAt)
     ),
-    failure_code: status === 'failed' ? scenario.failure_code : null,
+    failure_code: failureCode,
     // Set by the derivation below, not by a scenario: a disconnected run is a state no scenario
     // describes, and adding it as one would shift every other run's (scenario, workflow) pairing.
     disconnect_reason: null
@@ -665,13 +680,6 @@ function stepsFor(scenario: Scenario, workflow: Workflow, index: number): Fixtur
   })
 }
 
-/**
- * Rejects any generated run that Review Runs could never produce. The
- * checks mirror the store's write paths: publication only starts after a
- * succeeded execution, every terminal failure marks the publication
- * `skipped` in the same transaction, and the execution archive is
- * reported only when the execution is terminal.
- */
 function noticeCommentUrl(status: NoticeStage): string | null {
   if (status !== 'delivered') {
     return null
@@ -681,20 +689,13 @@ function noticeCommentUrl(status: NoticeStage): string | null {
   return 'https://github.com/example/example/issues/1#issuecomment-1'
 }
 
-/** The notice a terminal failure or disconnected recovery queues.
- *
- * Publication failures are excluded deliberately: a run whose result could not be delivered is
- * still `failed` on that axis, but the fixture's scenario table does not distinguish "the step
- * failed" from "the run is over", and guessing would put a notice on runs the real store would
- * leave alone.
- */
 function noticesFor(
   scenario: Scenario,
   preparation: { status: PreparationStatus; failure_code: string | null },
   execution: ExecutionStatus,
   publication: PublicationStatus
 ): FixtureRun['notices'] {
-  if (preparation.status === 'failed' && scenario.preparation_notice !== null) {
+  if (execution === 'skipped' && scenario.preparation_notice !== null) {
     return [
       {
         notice_id: `fixture-${scenario.failure_code ?? 'none'}-preparation`,
@@ -706,13 +707,14 @@ function noticesFor(
       }
     ]
   }
-  if (execution === 'failed') {
+  if (execution === 'failed' || publication === 'failed') {
+    const axis = execution === 'failed' ? 'execution' : 'publication'
     return [
       {
-        notice_id: `fixture-${scenario.failure_code ?? 'none'}-execution`,
+        notice_id: `fixture-${scenario.failure_code ?? 'none'}-${axis}`,
         kind: 'failure',
         status: 'pending',
-        axis: 'execution',
+        axis,
         reason_code: scenario.failure_code,
         comment_url: null
       }
@@ -747,7 +749,7 @@ function noticesFor(
         kind: 'attention',
         status,
         axis: 'publication',
-        reason_code: 'PUBLICATION_RECONCILIATION_EXHAUSTED',
+        reason_code: 'PUBLICATION_RECOVERY_EXHAUSTED',
         comment_url: noticeCommentUrl(status)
       }
     ]
@@ -868,12 +870,6 @@ export function createRunFixtures(now: number) {
       },
       failure_code: scenario.failure_code,
       artifact_storage: artifactFor(run_id, scenario.artifact),
-      // A failed preparation queues the acknowledgement the connector delivers. Derived here rather
-      // than stored on the scenario: the notice is a consequence of the failure, not an independent
-      // choice the fixture should make.
-      // Any axis that ends a run queues a notice, so the fixture derives one from whichever axis
-      // actually failed. Modelling only the preparation case taught the console a narrower world
-      // than Review Runs produces.
       notices: noticesFor(scenario, preparation, execution, scenario.publication_status)
     }
   })
@@ -935,8 +931,17 @@ export function createRunFixtures(now: number) {
     }
     run.preparation.finished_at = null
     run.preparation.failure_code = null
-    run.notices = []
     run.preparation.disconnect_reason = 'EXECUTION_ALREADY_ADVANCED'
+    run.notices = [
+      {
+        notice_id: `fixture-${run.run_id}-preparation-attention`,
+        kind: 'attention',
+        axis: 'preparation',
+        status: 'pending',
+        reason_code: run.preparation.disconnect_reason,
+        comment_url: null
+      }
+    ]
     // Execution keeps the start, end, and artifact its scenario already gave it: it really did
     // run to completion, and pretending otherwise would show success with no evidence. The
     // publication is left as the scenario wrote it - completed - because that is the point of
@@ -963,7 +968,9 @@ export function createRunFixtures(now: number) {
   if (executionParkedIndex >= 0) {
     const run = runs[executionParkedIndex]!
     parkedIndexes.add(executionParkedIndex)
-    // Execution is the parked axis; preparation completed normally, so the run got this far.
+    // The original handoff lost its response. Execution owns subsequent recovery.
+    run.preparation.status = 'failed'
+    run.preparation.failure_code = 'SUBMISSION_STATE_UNCERTAIN'
     run.execution.status = 'disconnected'
     run.execution.started_at = null
     run.execution.finished_at = null
@@ -973,7 +980,7 @@ export function createRunFixtures(now: number) {
     // A disconnected execution has no result yet, so there is no execution archive to report.
     run.artifact_storage = null
     run.execution_statistics = null
-    run.failure_code = null
+    run.failure_code = run.preparation.failure_code
     run.notices = noticesFor(
       {
         ...scenarioFor(executionParkedIndex),

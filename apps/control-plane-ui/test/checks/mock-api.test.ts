@@ -11,6 +11,7 @@ import type {
 } from '../../browser/features/memory/api-types.generated.js'
 import type {
   OperationResponseById,
+  PublicationStep,
   Run,
   RunEvent
 } from '../../browser/features/runs/api-types.generated.js'
@@ -256,8 +257,8 @@ test('mock API answers the give-up decision the queue offers', async () => {
     const record = (await givenUp.json()) as {
       run: { notices: { kind: string; reason_code: string | null }[] }
     }
-    expect(record.run.notices[0]?.kind).toBe('failure')
-    expect(record.run.notices[0]?.reason_code ?? '').toMatch(/BY_OPERATOR$/)
+    expect(record.run.notices.at(-1)?.kind).toBe('failure')
+    expect(record.run.notices.at(-1)?.reason_code ?? '').toMatch(/BY_OPERATOR$/)
 
     const after = (await (await fetch(`${fixture.base}/api/runs/parked`)).json()) as {
       blocks: { run_id: string }[]
@@ -689,7 +690,7 @@ test('abandoning a contradictory preparation uses the current production reason'
     }
     expect(run.preparation.status).toBe('failed')
     expect(run.preparation.failure_code).toBe('PREPARATION_ABANDONED_BY_OPERATOR')
-    expect(run.notices[0]?.reason_code).toBe('PREPARATION_ABANDONED_BY_OPERATOR')
+    expect(run.notices.at(-1)?.reason_code).toBe('PREPARATION_ABANDONED_BY_OPERATOR')
   } finally {
     await fixture.close()
   }
@@ -848,7 +849,9 @@ test.each(['execution', 'publication'] as const)(
       }
       const afterSteps = (await (
         await fetch(`${fixture.base}/api/runs/${runId}/publication-steps`)
-      ).json()) as typeof beforeSteps
+      ).json()) as { publication_steps: PublicationStep[] }
+      const { validateRun } = await import('../../mock-api/runs/validate.js')
+      validateRun(after, afterSteps.publication_steps)
       expect(afterSteps.publication_steps).toStrictEqual(
         beforeSteps.publication_steps.map((step) =>
           axis === 'publication' && step.status === 'disconnected'
@@ -914,4 +917,151 @@ test('scenario validation rejects statistics before execution reaches a terminal
     (run) => run.execution_statistics !== null
   )!.execution_statistics
   expect(() => validateRun(active, stepsByRun.get(active.run_id) ?? [])).toThrow()
+})
+
+test('pending publication cannot have started while submission is uncertain', async () => {
+  const { createRunFixtures } = await import('../../mock-api/runs/generate.js')
+  const { validateRun } = await import('../../mock-api/runs/validate.js')
+  const { runs, stepsByRun } = createRunFixtures(Date.now())
+  const run = runs.find((item) => item.execution.status === 'uncertain')
+  const publishing = runs.find((item) => item.publication.status === 'publishing')
+  expect.assert(run && publishing)
+  const steps = stepsByRun.get(publishing.run_id)
+  expect.assert(steps?.length)
+  run.publication.started_at = run.execution.updated_at
+  run.publication.updated_at = run.execution.updated_at
+  expect(() => validateRun(run, steps)).toThrow()
+})
+
+test('accepted submission replay keeps the preparation error only in its history', async () => {
+  const { createRunFixtures, eventsFor } = await import('../../mock-api/runs/generate.js')
+  const { validateRun } = await import('../../mock-api/runs/validate.js')
+  const { runs, stepsByRun } = createRunFixtures(Date.now())
+  const uncertain = runs.find((run) => run.execution.status === 'uncertain')
+  expect.assert(uncertain)
+  expect(uncertain.preparation).toMatchObject({
+    status: 'failed',
+    failure_code: 'SUBMISSION_STATE_UNCERTAIN'
+  })
+  expect(uncertain.notices).toHaveLength(0)
+  const recovered = runs.find(
+    (run) =>
+      run.publication.status === 'published' &&
+      run.preparation.failure_code === 'SUBMISSION_STATE_UNCERTAIN'
+  )
+  expect.assert(recovered)
+  expect(recovered.preparation.status).toBe('failed')
+  expect(recovered.failure_code).toBeNull()
+  expect(recovered.notices).toHaveLength(0)
+  const steps = stepsByRun.get(recovered.run_id) ?? []
+  expect(
+    eventsFor(recovered, steps)
+      .filter((event) => event.axis === 'execution')
+      .map((event) => [event.from_status, event.to_status, event.reason_code])
+  ).toStrictEqual([
+    [null, 'pending', null],
+    ['pending', 'uncertain', 'SUBMISSION_STATE_UNCERTAIN'],
+    ['uncertain', 'uncertain', 'SUBMISSION_RECOVERY_CLAIMED'],
+    ['uncertain', 'queued', null],
+    ['queued', 'succeeded', null]
+  ])
+  expect(() => validateRun(recovered, [])).not.toThrow()
+  expect(() =>
+    validateRun({ ...recovered, failure_code: uncertain.preparation.failure_code }, steps)
+  ).toThrow()
+})
+
+test('a preparation retry can retain the submission code without execution recovery', async () => {
+  const { createRunFixtures } = await import('../../mock-api/runs/generate.js')
+  const { validateRun } = await import('../../mock-api/runs/validate.js')
+  const { runs } = createRunFixtures(Date.now())
+  for (const status of ['pending', 'skipped'] as const) {
+    const run = runs.find(
+      (item) =>
+        item.execution.status === status &&
+        item.preparation.status === (status === 'pending' ? 'pending' : 'failed')
+    )
+    expect.assert(run)
+    const code = 'SUBMISSION_STATE_UNCERTAIN'
+    run.preparation.started_at = run.created_at
+    run.preparation.failure_code = code
+    run.failure_code = code
+    for (const notice of run.notices) {
+      notice.reason_code = code
+    }
+    expect(() => validateRun(run, [])).not.toThrow()
+    if (status === 'pending') {
+      for (const failure_code of [null, 'OTHER']) {
+        expect(() => validateRun({ ...run, failure_code }, [])).toThrow()
+      }
+    }
+  }
+})
+
+test.each([
+  ['preparation', 'give-up', 'PREPARATION_GIVEN_UP_BY_OPERATOR'],
+  ['execution', 'give-up', 'SUBMISSION_RECOVERY_GIVEN_UP_BY_OPERATOR'],
+  ['publication', 'give-up', 'PUBLICATION_GIVEN_UP_BY_OPERATOR'],
+  ['preparation', 'abandon', 'PREPARATION_ABANDONED_BY_OPERATOR']
+] as const)('%s %s preserves history and records the decision', async (axis, action, reason) => {
+  const { validateRun } = await import('../../mock-api/runs/validate.js')
+  const fixture = await startFixtureServer()
+  try {
+    const { blocks } = (await (await fetch(`${fixture.base}/api/runs/parked`)).json()) as {
+      blocks: { run_id: string; axis: string }[]
+    }
+    const id = blocks.find((block) => block.axis === axis)?.run_id
+    expect.assert(id)
+    const url = `${fixture.base}/api/runs/${id}`
+    const history = async () =>
+      ((await (await fetch(`${url}/events`)).json()) as { events: RunEvent[] }).events
+    const before = await history()
+    const original = ((await (await fetch(url)).json()) as { run: Run }).run
+    const response = await fetch(`${fixture.base}/api/admin/runs/${id}/${action}`, {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        'x-review-runs-admin-token': 'fixture-admin-token'
+      },
+      body: JSON.stringify({ reason: 'stop waiting' })
+    })
+    expect(response.status).toBe(200)
+    const { run } = (await response.json()) as { run: Run }
+    const after = await history()
+    expect(after.slice(0, before.length)).toStrictEqual(before)
+    const decisions = after.slice(before.length)
+    expect(decisions).toHaveLength(axis === 'execution' ? 2 : 1)
+    expect(decisions[0]).toMatchObject({
+      axis,
+      step_key: null,
+      from_status: 'disconnected',
+      to_status: 'failed',
+      reason_code: reason,
+      occurred_at: run[axis].finished_at
+    })
+    expect(run[axis].status).toBe('failed')
+    expect(run.failure_code).toBe(reason)
+    expect(original.notices).toContainEqual(expect.objectContaining({ kind: 'attention', axis }))
+    expect(run.notices.slice(0, -1)).toStrictEqual(original.notices)
+    expect(run.notices.at(-1)).toMatchObject({ axis, kind: 'failure', reason_code: reason })
+    if (axis === 'execution') {
+      expect(
+        before.filter((event) => event.axis === axis).map((event) => event.reason_code)
+      ).toContain('SUBMISSION_RECOVERY_CLAIMED')
+      expect(run.execution.started_at).toBeNull()
+      expect(run.publication.status).toBe('skipped')
+      expect(decisions[1]).toMatchObject({
+        axis: 'publication',
+        from_status: 'pending',
+        to_status: 'skipped',
+        reason_code: 'PUBLICATION_ABANDONED'
+      })
+    }
+    const { publication_steps } = (await (await fetch(`${url}/publication-steps`)).json()) as {
+      publication_steps: PublicationStep[]
+    }
+    validateRun(run, publication_steps)
+  } finally {
+    await fixture.close()
+  }
 })
