@@ -2679,10 +2679,10 @@ test('markQueued refuses to submit into a publication that already ended', async
   // It used to check the workflow but not the publication status, so an out-of-band conclusion
   // (forced repair, or a future write path) let it record `execution=queued` next to a terminal
   // publication — a run that is running while its result can never be delivered.
-  const store = await createStore()
+  const store = await createStore({ claimTimeoutMs: 60_000 })
   const pool = new Pool({ connectionString: requireTestDatabase() })
   try {
-    // Positive control: the untouched publication is `pending`, so the submit succeeds.
+    // A late acknowledgement still belongs to the original owner until expiry is processed.
     const admitted = `run-${randomUUID()}`
     const admission = await store.admissions.create({
       workflow: 'issue-review',
@@ -2690,8 +2690,19 @@ test('markQueued refuses to submit into a publication that already ended', async
       publish_context: {}
     })
     expect.assert(admission.preparation_token)
+    await pool.query(
+      `UPDATE preparations SET claimed_at = clock_timestamp() - interval '2 minutes' WHERE run_id = $1`,
+      [admitted]
+    )
     await store.submissionTransitions.markQueued(admitted, admission.preparation_token, {})
-    expect((await store.queries.getRun(admitted))?.execution.status).toBe('queued')
+    const queued = await store.queries.getRun(admitted)
+    expect(queued?.execution.status).toBe('queued')
+    expect(queued?.preparation.status).toBe('submitted')
+    expect.assert(queued?.preparation.finished_at)
+    expect.assert(queued?.execution.started_at)
+    expect(Date.parse(queued.preparation.finished_at)).toBeLessThanOrEqual(
+      Date.parse(queued.execution.started_at)
+    )
 
     // Negative: once publication is concluded, the same submit must fail and roll back whole.
     const refused = `run-${randomUUID()}`
@@ -2706,6 +2717,7 @@ test('markQueued refuses to submit into a publication that already ended', async
        WHERE run_id=$1`,
       [refused]
     )
+    const events = await store.queries.listEvents(refused)
     await expect(
       store.submissionTransitions.markQueued(refused, refusedAdmission.preparation_token, {}),
       'a concluded publication must reject the submission'
@@ -2719,6 +2731,10 @@ test('markQueued refuses to submit into a publication that already ended', async
       record?.preparation.status,
       'the refused submission must leave the preparation claim intact'
     ).toBe('preparing')
+    expect(await store.queries.listEvents(refused)).toStrictEqual(events)
+    expect(await store.preparations.renewClaim(refused, refusedAdmission.preparation_token)).toBe(
+      true
+    )
   } finally {
     await pool.end()
     await store.close()
