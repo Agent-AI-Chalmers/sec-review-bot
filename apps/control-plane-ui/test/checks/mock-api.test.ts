@@ -113,7 +113,9 @@ test('mock API distinguishes a statistics snapshot from no snapshot', async () =
     'repository-delivery-planner',
     'patch-synthesizer'
   ])
-  const repositoryRun = completed.find((run) => run.workflow === 'repository-review')
+  const repositoryRun = completed.find(
+    (run) => run.workflow === 'repository-review' && run.publication.status === 'published'
+  )
   expect.assert(repositoryRun !== undefined)
   const patchDeliveryIds = repositoryRun.execution_statistics?.groups
     .filter((group) => group.agent_name === 'patch-synthesizer')
@@ -269,6 +271,33 @@ test('mock API answers the give-up decision the queue offers', async () => {
   }
 })
 
+test('the operator queue includes every disconnected run and no others', async () => {
+  const fixture = await startFixtureServer()
+  try {
+    const { runs, next_cursor } = (await (
+      await fetch(`${fixture.base}/api/runs?limit=100`)
+    ).json()) as OperationResponseById['listRuns']
+    expect(next_cursor).toBeNull()
+    const { blocks } = (await (
+      await fetch(`${fixture.base}/api/runs/parked`)
+    ).json()) as OperationResponseById['listParkedRuns']
+    for (const axis of ['preparation', 'execution', 'publication'] as const) {
+      const expected = runs.filter((run) => run[axis].status === 'disconnected')
+      const queued = blocks.filter((block) => block.axis === axis)
+      expect(queued).toHaveLength(expected.length)
+      for (const run of expected) {
+        expect(queued).toContainEqual(
+          expect.objectContaining({ run_id: run.run_id, parked_at: run[axis].updated_at })
+        )
+      }
+    }
+    const times = blocks.map((block) => block.parked_at)
+    expect(times).toEqual(times.toSorted())
+  } finally {
+    await fixture.close()
+  }
+})
+
 test('mutating one fixture server does not change another server’s run state', async () => {
   await using resources = new AsyncDisposableStack()
   const first = await startFixtureServer()
@@ -375,6 +404,13 @@ test('mock API pages the run list in the order their cursor describes', async ()
     ).json() as Promise<OperationResponseById['listRuns']>)
     const firstIds = new Set(first.runs.map((run: { run_id: string }) => run.run_id))
     expect.assert(second.runs.length > 0, 'the cursor must return a second page')
+    const exact = (await (
+      await fetch(
+        `${fixture.base}/api/runs?limit=${second.runs.length}&cursor=${first.next_cursor}`
+      )
+    ).json()) as OperationResponseById['listRuns']
+    expect(exact.runs).toEqual(second.runs)
+    expect(exact.next_cursor).toBeNull()
     for (const run of second.runs as { run_id: string }[]) {
       expect.assert(!firstIds.has(run.run_id), `${run.run_id} appears on both pages`)
     }
@@ -999,69 +1035,75 @@ test('a preparation retry can retain the submission code without execution recov
 })
 
 test.each([
-  ['preparation', 'give-up', 'PREPARATION_GIVEN_UP_BY_OPERATOR'],
-  ['execution', 'give-up', 'SUBMISSION_RECOVERY_GIVEN_UP_BY_OPERATOR'],
-  ['publication', 'give-up', 'PUBLICATION_GIVEN_UP_BY_OPERATOR'],
-  ['preparation', 'abandon', 'PREPARATION_ABANDONED_BY_OPERATOR']
-] as const)('%s %s preserves history and records the decision', async (axis, action, reason) => {
-  const { validateRun } = await import('../../mock-api/runs/validate.js')
-  const fixture = await startFixtureServer()
-  try {
-    const { blocks } = (await (await fetch(`${fixture.base}/api/runs/parked`)).json()) as {
-      blocks: { run_id: string; axis: string }[]
-    }
-    const id = blocks.find((block) => block.axis === axis)?.run_id
-    expect.assert(id)
-    const url = `${fixture.base}/api/runs/${id}`
-    const history = async () =>
-      ((await (await fetch(`${url}/events`)).json()) as { events: RunEvent[] }).events
-    const before = await history()
-    const original = ((await (await fetch(url)).json()) as { run: Run }).run
-    const response = await fetch(`${fixture.base}/api/admin/runs/${id}/${action}`, {
-      method: 'POST',
-      headers: {
-        'content-type': 'application/json',
-        'x-review-runs-admin-token': 'fixture-admin-token'
-      },
-      body: JSON.stringify({ reason: 'stop waiting' })
-    })
-    expect(response.status).toBe(200)
-    const { run } = (await response.json()) as { run: Run }
-    const after = await history()
-    expect(after.slice(0, before.length)).toStrictEqual(before)
-    const decisions = after.slice(before.length)
-    expect(decisions).toHaveLength(axis === 'execution' ? 2 : 1)
-    expect(decisions[0]).toMatchObject({
-      axis,
-      step_key: null,
-      from_status: 'disconnected',
-      to_status: 'failed',
-      reason_code: reason,
-      occurred_at: run[axis].finished_at
-    })
-    expect(run[axis].status).toBe('failed')
-    expect(run.failure_code).toBe(reason)
-    expect(original.notices).toContainEqual(expect.objectContaining({ kind: 'attention', axis }))
-    expect(run.notices.slice(0, -1)).toStrictEqual(original.notices)
-    expect(run.notices.at(-1)).toMatchObject({ axis, kind: 'failure', reason_code: reason })
-    if (axis === 'execution') {
-      expect(
-        before.filter((event) => event.axis === axis).map((event) => event.reason_code)
-      ).toContain('SUBMISSION_RECOVERY_CLAIMED')
-      expect(run.execution.started_at).toBeNull()
-      expect(run.publication.status).toBe('skipped')
-      expect(decisions[1]).toMatchObject({
-        axis: 'publication',
-        from_status: 'pending',
-        to_status: 'skipped',
-        reason_code: 'PUBLICATION_ABANDONED'
+  ['preparation', 'give-up', 'pending', 'superseded', 'PREPARATION_GIVEN_UP_BY_OPERATOR'],
+  ['execution', 'give-up', 'pending', 'superseded', 'SUBMISSION_RECOVERY_GIVEN_UP_BY_OPERATOR'],
+  ['execution', 'give-up', 'delivering', 'superseded', 'SUBMISSION_RECOVERY_GIVEN_UP_BY_OPERATOR'],
+  ['execution', 'give-up', 'delivered', 'delivered', 'SUBMISSION_RECOVERY_GIVEN_UP_BY_OPERATOR'],
+  ['execution', 'give-up', 'failed', 'failed', 'SUBMISSION_RECOVERY_GIVEN_UP_BY_OPERATOR'],
+  ['publication', 'give-up', 'pending', 'superseded', 'PUBLICATION_GIVEN_UP_BY_OPERATOR'],
+  ['preparation', 'abandon', 'pending', 'superseded', 'PREPARATION_ABANDONED_BY_OPERATOR']
+] as const)(
+  '%s %s records the decision and moves a %s reminder to %s',
+  async (axis, action, initial, expected, reason) => {
+    const { validateRun } = await import('../../mock-api/runs/validate.js')
+    const fixture = await startFixtureServer()
+    try {
+      const { runs } = (await (
+        await fetch(`${fixture.base}/api/runs?${axis}_status=disconnected`)
+      ).json()) as OperationResponseById['listRuns']
+      const original = runs.find((run) => run.notices[0]?.status === initial)
+      expect.assert(original)
+      const id = original.run_id
+      const url = `${fixture.base}/api/runs/${id}`
+      const history = async () =>
+        ((await (await fetch(`${url}/events`)).json()) as { events: RunEvent[] }).events
+      const before = await history()
+      const response = await fetch(`${fixture.base}/api/admin/runs/${id}/${action}`, {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          'x-review-runs-admin-token': 'fixture-admin-token'
+        },
+        body: JSON.stringify({ reason: 'stop waiting' })
       })
+      expect(response.status).toBe(200)
+      const { run } = (await response.json()) as { run: Run }
+      const after = await history()
+      expect(after.slice(0, before.length)).toStrictEqual(before)
+      const decisions = after.slice(before.length)
+      expect(decisions).toHaveLength(axis === 'execution' ? 2 : 1)
+      expect(decisions[0]).toMatchObject({
+        axis,
+        step_key: null,
+        from_status: 'disconnected',
+        to_status: 'failed',
+        reason_code: reason,
+        occurred_at: run[axis].finished_at
+      })
+      expect(run[axis].status).toBe('failed')
+      expect(run.failure_code).toBe(reason)
+      expect(original.notices).toContainEqual(expect.objectContaining({ kind: 'attention', axis }))
+      expect(run.notices.slice(0, -1)).toStrictEqual([{ ...original.notices[0], status: expected }])
+      expect(run.notices.at(-1)).toMatchObject({ axis, kind: 'failure', reason_code: reason })
+      if (axis === 'execution') {
+        expect(
+          before.filter((event) => event.axis === axis).map((event) => event.reason_code)
+        ).toContain('SUBMISSION_RECOVERY_CLAIMED')
+        expect(run.execution.started_at).toBeNull()
+        expect(run.publication.status).toBe('skipped')
+        expect(decisions[1]).toMatchObject({
+          axis: 'publication',
+          from_status: 'pending',
+          to_status: 'skipped',
+          reason_code: 'PUBLICATION_ABANDONED'
+        })
+      }
+      const { publication_steps } = (await (await fetch(`${url}/publication-steps`)).json()) as {
+        publication_steps: PublicationStep[]
+      }
+      validateRun(run, publication_steps)
+    } finally {
+      await fixture.close()
     }
-    const { publication_steps } = (await (await fetch(`${url}/publication-steps`)).json()) as {
-      publication_steps: PublicationStep[]
-    }
-    validateRun(run, publication_steps)
-  } finally {
-    await fixture.close()
   }
-})
+)

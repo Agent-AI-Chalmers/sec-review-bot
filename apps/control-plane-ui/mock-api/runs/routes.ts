@@ -18,7 +18,7 @@ import {
 const ARTIFACT_LOAD_ERROR_RUN_ID = 'fixture-artifact-load-error'
 
 export function createRunsHandler(
-  { runs, stepsByRun, parkedIndexes }: ReturnType<typeof createRunFixtures>,
+  { runs, stepsByRun }: ReturnType<typeof createRunFixtures>,
   now: () => number
 ): (request: IncomingMessage, response: ServerResponse) => Promise<void> {
   // Capture the original timeline before the first operator mutation. The new state
@@ -33,11 +33,24 @@ export function createRunsHandler(
     return events
   }
 
+  function supersedeAttention(run: FixtureRun, axis: RunEvent['axis']) {
+    for (const notice of run.notices) {
+      if (
+        notice.kind === 'attention' &&
+        notice.axis === axis &&
+        ['pending', 'delivering'].includes(notice.status)
+      ) {
+        notice.status = 'superseded'
+      }
+    }
+  }
+
   function conclude(run: FixtureRun, axis: RunEvent['axis'], reason: string) {
     const events = history(run)
     const timestamp = new Date(now()).toISOString()
     const end = (target: RunEvent['axis'], status: 'failed' | 'skipped', code: string) => {
       const phase = run[target]
+      supersedeAttention(run, target)
       appendEvent(events, target, phase.status, status, code, timestamp)
       phase.status = status
       phase.finished_at = timestamp
@@ -68,40 +81,16 @@ export function createRunsHandler(
     })
   }
 
-  const parkedAxis = (run: FixtureRun): 'preparation' | 'execution' | 'publication' | null =>
-    run.preparation.status === 'disconnected'
-      ? 'preparation'
-      : run.execution.status === 'disconnected'
-        ? 'execution'
-        : run.publication.status === 'disconnected'
-          ? 'publication'
-          : null
-  const blockedRuns = (): ParkedRun[] =>
-    runs.flatMap((run, index) => {
-      // Only the runs this fixture deliberately parked are queued. A run whose state
-      // merely happens to be `disconnected` in a lifecycle example is not an operator backlog.
-      if (!parkedIndexes.has(index)) {
-        return []
-      }
-      const axis = parkedAxis(run)
-      if (axis === null) {
-        return []
-      }
-      return [
-        {
-          run_id: run.run_id,
-          axis,
-          reason:
-            axis === 'preparation'
-              ? ('EXECUTION_ALREADY_ADVANCED' as const)
-              : axis === 'execution'
-                ? ('SUBMISSION_RECOVERY_EXHAUSTED' as const)
-                : ('PUBLICATION_RECONCILIATION_EXHAUSTED' as const),
-          parked_at: run.created_at
-        }
-      ]
-    })
-  const blockedRunIds = (): string[] => blockedRuns().map((block) => block.run_id)
+  const parkedAxes = (run: FixtureRun) =>
+    (['preparation', 'execution', 'publication'] as const).filter(
+      (axis) => run[axis].status === 'disconnected'
+    )
+  const reasons: Record<ParkedRun['axis'], ParkedRun['reason']> = {
+    preparation: 'EXECUTION_ALREADY_ADVANCED',
+    execution: 'SUBMISSION_RECOVERY_EXHAUSTED',
+    publication: 'PUBLICATION_RECONCILIATION_EXHAUSTED'
+  }
+
   return async (request, response): Promise<void> => {
     const requestUrl = request.url
     if (requestUrl === undefined) {
@@ -184,7 +173,7 @@ export function createRunsHandler(
       const page = ordered.slice(0, limit)
       const last = page.at(-1)
       const nextCursor =
-        last === undefined || page.length < limit
+        last === undefined || ordered.length <= limit
           ? null
           : Buffer.from(`${last.created_at}|${last.run_id}`).toString('base64url')
       response.end(JSON.stringify({ runs: page, next_cursor: nextCursor }))
@@ -248,16 +237,16 @@ export function createRunsHandler(
         response.end(JSON.stringify({ error: 'reason_required' }))
         return
       }
-      if (!blockedRunIds().includes(runId)) {
-        response.statusCode = 409
-        response.end(JSON.stringify({ error: 'not_disconnected' }))
-        return
-      }
       const run = runs.find((item) => item.run_id === runId)
-      const axis = run === undefined ? null : parkedAxis(run)
-      if (run === undefined || axis === null) {
+      if (run === undefined) {
         response.statusCode = 404
         response.end(JSON.stringify({ error: 'not_found' }))
+        return
+      }
+      const [axis] = parkedAxes(run)
+      if (!axis) {
+        response.statusCode = 409
+        response.end(JSON.stringify({ error: 'not_disconnected' }))
         return
       }
       const reasonCode =
@@ -283,8 +272,8 @@ export function createRunsHandler(
         response.end(JSON.stringify({ error: 'not_found' }))
         return
       }
-      const axis = parkedAxis(run)
-      if (axis === null || (axis === 'preparation' && run.execution.status !== 'pending')) {
+      const [axis] = parkedAxes(run)
+      if (!axis || (axis === 'preparation' && run.execution.status !== 'pending')) {
         response.statusCode = 409
         response.end(JSON.stringify({ error: 'not_resumable' }))
         return
@@ -330,15 +319,7 @@ export function createRunsHandler(
           }
         }
       }
-      for (const notice of run.notices) {
-        if (
-          notice.kind === 'attention' &&
-          notice.axis === axis &&
-          ['pending', 'delivering'].includes(notice.status)
-        ) {
-          notice.status = 'superseded'
-        }
-      }
+      supersedeAttention(run, axis)
       response.end(JSON.stringify({ run }))
       return
     }
@@ -351,11 +332,6 @@ export function createRunsHandler(
         return
       }
       const runId = decodeURIComponent(abandonMatch[1] ?? '')
-      if (!blockedRunIds().includes(runId)) {
-        response.statusCode = 409
-        response.end(JSON.stringify({ error: 'not_blocked' }))
-        return
-      }
       const run = runs.find((item) => item.run_id === runId)
       if (run === undefined) {
         response.statusCode = 404
@@ -372,15 +348,18 @@ export function createRunsHandler(
       return
     }
     if (requestUrl === '/api/runs/parked') {
-      // Synthetic: a blocked run is not a lifecycle stage any scenario can describe (it is
-      // the contradictory shape coordination refuses to resolve), so it is invented here
-      // rather than mutating a real run. The ids are real, so following one opens a detail
-      // page that loads.
-      response.end(
-        JSON.stringify({
-          blocks: blockedRuns()
-        } satisfies OperationResponseById['listParkedRuns'])
+      const blocks = runs.flatMap((run) =>
+        parkedAxes(run).map((axis) => ({
+          run_id: run.run_id,
+          axis,
+          reason: reasons[axis],
+          parked_at: run[axis].updated_at
+        }))
       )
+      blocks.sort(
+        (a, b) => a.parked_at.localeCompare(b.parked_at) || a.run_id.localeCompare(b.run_id)
+      )
+      response.end(JSON.stringify({ blocks } satisfies OperationResponseById['listParkedRuns']))
       return
     }
     const stepsMatch = /^\/api\/runs\/([^/?]+)\/publication-steps$/.exec(requestUrl)
