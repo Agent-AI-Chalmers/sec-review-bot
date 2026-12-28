@@ -266,6 +266,60 @@ test('extractions are idempotent and learning consumes observations atomically',
   ).rejects.toThrow(MemoryTreeVersionConflictError)
 })
 
+test('a duplicate within one batch rolls back all observations and publication selection', async ({
+  catalog: { store }
+}) => {
+  const registration = {
+    ...extraction,
+    observations: ['first', 'second', 'second', 'first'].map((observation_id) => ({
+      observation_id,
+      body_markdown: observationBody
+    }))
+  }
+  const intent = { registration, summary: 'Repeated IDs.' }
+  await store.reserveExtractionPublication(intent)
+  await store.confirmExtractionPublication(intent)
+  await expect(store.registerExtraction(registration)).rejects.toThrow(
+    new ExtractionConflictError('Observation ID is already occupied: second')
+  )
+  expect((await store.listExtractionPublications(registration.extraction_id))[0]?.status).toBe(
+    'present'
+  )
+  expect(await store.queries.getExtraction(registration.extraction_id)).toBeUndefined()
+  expect((await store.queries.getObservationBacklog()).pending_count).toBe(0)
+})
+
+test('competing batches report the first occupied ID and leave only the winning batch', async ({
+  catalog: { store }
+}) => {
+  const batches = ['left', 'right'].map((extraction_id) => ({
+    ...extraction,
+    extraction_id,
+    observations: [extraction_id, 'shared-z', 'shared-a'].map((observation_id) => ({
+      observation_id,
+      body_markdown: extraction_id
+    }))
+  }))
+  for (const registration of batches) {
+    const intent = { registration, summary: 'Overlapping batches.' }
+    await store.reserveExtractionPublication(intent)
+    await store.confirmExtractionPublication(intent)
+  }
+  const results = await Promise.allSettled(batches.map((batch) => store.registerExtraction(batch)))
+  const winner = batches[results.findIndex((result) => result.status === 'fulfilled')]
+  expect.assert(winner)
+  const failure = results.find((result) => result.status === 'rejected')
+  expect.assert(failure)
+  expect(failure.reason).toBeInstanceOf(ExtractionConflictError)
+  expect(failure.reason).toEqual(
+    new ExtractionConflictError('Observation ID is already occupied: shared-z')
+  )
+  const byId = (a: { observation_id: string }, b: { observation_id: string }) =>
+    a.observation_id.localeCompare(b.observation_id)
+  const pending = await store.getLearningInput(10)
+  expect(pending?.observations.toSorted(byId)).toStrictEqual(winner.observations.toSorted(byId))
+})
+
 test('a missing learning observation rolls back candidate selection and leaves the others pending', async ({
   catalog: { store }
 }) => {
@@ -688,6 +742,26 @@ test('one extraction publishes multiple observations that paginate and consume i
     observations: [extraction.observations[1]]
   })
   expect((await store.queries.getObservationBacklog()).pending_count).toBe(1)
+  const ids = ['lesson-b', 'lesson-a']
+  const overlapping = {
+    ...version,
+    expected_active_version: 1,
+    source: {
+      ...version.source,
+      operation_id: 'learn-both',
+      observation_ids: ids,
+      maintenance_report: learningReport(ids)
+    }
+  }
+  await store.reserveVersionPublication(overlapping)
+  await store.confirmVersionPublication(overlapping)
+  await expect(store.createMemoryTreeVersion(overlapping)).rejects.toThrow(
+    MemoryTreeVersionConflictError
+  )
+  expect((await store.getLearningInput(10))?.observations).toStrictEqual([
+    extraction.observations[1]
+  ])
+  expect(await store.queries.getMemoryTreeVersion(2)).toBeUndefined()
   const overview = await store.queries.getCatalogOverview('all')
   expect(overview.totals).toStrictEqual({
     completed_extraction_count: 1,

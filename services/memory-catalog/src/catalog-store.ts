@@ -123,24 +123,23 @@ export class PostgresMemoryCatalogStore implements MemoryCatalogStore {
   async reserveExtractionPublication(
     intent: ExtractionPublicationIntent
   ): Promise<ExtractionPublication> {
-    return await inTransaction(this.#pool, async (client) => {
-      const identity = [
-        intent.registration.extraction_id,
-        intent.registration.trajectory_reference.digest
-      ]
-      const result = await client.query<ExtractionPublication & { identical: boolean }>(
-        `INSERT INTO extraction_publications (extraction_id, digest, intent)
-         VALUES ($1, $2, $3)
-         ON CONFLICT (extraction_id, digest) DO SELECT FOR UPDATE
-         RETURNING intent, status, intent = $3::jsonb AS identical`,
-        [...identity, intent]
-      )
-      const row = result.rows[0]!
-      if (!row.identical) {
-        throw new ExtractionConflictError('Extraction publication intent changed.')
-      }
-      return { intent: row.intent, status: row.status }
-    })
+    const identity = [
+      intent.registration.extraction_id,
+      intent.registration.trajectory_reference.digest
+    ]
+    const result = await this.#pool.query<ExtractionPublication>(
+      `INSERT INTO extraction_publications AS p (extraction_id, digest, intent)
+       VALUES ($1, $2, $3)
+       ON CONFLICT (extraction_id, digest)
+       DO SELECT FOR UPDATE WHERE p.intent = EXCLUDED.intent
+       RETURNING intent, status`,
+      [...identity, intent]
+    )
+    const row = result.rows[0]
+    if (!row) {
+      throw new ExtractionConflictError('Extraction publication intent changed.')
+    }
+    return row
   }
 
   async confirmExtractionPublication(
@@ -171,22 +170,21 @@ export class PostgresMemoryCatalogStore implements MemoryCatalogStore {
   async reserveVersionPublication(
     intent: AuthenticatedMemoryTreeVersionCreation
   ): Promise<VersionPublication> {
-    return await inTransaction(this.#pool, async (client) => {
-      const identity = versionPublicationIdentity(intent)
-      const result = await client.query<VersionPublicationRow & { identical: boolean }>(
-        `INSERT INTO memory_version_publications
-         (source_kind, operation_id, tree_digest, trajectory_digest, intent)
-         VALUES ($1, $2, $3, $4, $5)
-         ON CONFLICT (source_kind, operation_id, tree_digest, trajectory_digest) DO SELECT FOR UPDATE
-         RETURNING intent, status, intent = $5::jsonb AS identical`,
-        [...identity, intent]
-      )
-      const row = result.rows[0]!
-      if (!row.identical) {
-        throw new MemoryTreeVersionConflictError('Version publication intent changed.')
-      }
-      return projectVersionPublication(row)
-    })
+    const identity = versionPublicationIdentity(intent)
+    const result = await this.#pool.query<VersionPublicationRow>(
+      `INSERT INTO memory_version_publications AS p
+       (source_kind, operation_id, tree_digest, trajectory_digest, intent)
+       VALUES ($1, $2, $3, $4, $5)
+       ON CONFLICT (source_kind, operation_id, tree_digest, trajectory_digest)
+       DO SELECT FOR UPDATE WHERE p.intent = EXCLUDED.intent
+       RETURNING intent, status`,
+      [...identity, intent]
+    )
+    const row = result.rows[0]
+    if (!row) {
+      throw new MemoryTreeVersionConflictError('Version publication intent changed.')
+    }
+    return projectVersionPublication(row)
   }
 
   async confirmVersionPublication(
@@ -250,16 +248,26 @@ export class PostgresMemoryCatalogStore implements MemoryCatalogStore {
         return false
       }
 
-      for (const observation of input.observations) {
-        const insertedObservation = await client.query(
+      if (input.observations.length > 0) {
+        const observations = await client.query<{ observation_id: string }>(
           `INSERT INTO observations (observation_id, extraction_id, body_markdown)
-           VALUES ($1, $2, $3) ON CONFLICT (observation_id) DO NOTHING`,
-          [observation.observation_id, input.extraction_id, observation.body_markdown]
+           SELECT value->>'observation_id', $1, value->>'body_markdown'
+           FROM jsonb_array_elements($2::jsonb) WITH ORDINALITY
+           ORDER BY ordinality
+           ON CONFLICT (observation_id) DO NOTHING
+           RETURNING observation_id`,
+          [input.extraction_id, JSON.stringify(input.observations)]
         )
-        if (insertedObservation.rowCount !== 1) {
-          throw new ExtractionConflictError(
-            `Observation ID is already occupied: ${observation.observation_id}`
-          )
+        if (observations.rowCount !== input.observations.length) {
+          // Consume each returned ID once to locate the first collision, including batch duplicates.
+          const remaining = new Set(observations.rows.map((row) => row.observation_id))
+          for (const { observation_id } of input.observations) {
+            if (!remaining.delete(observation_id)) {
+              throw new ExtractionConflictError(
+                `Observation ID is already occupied: ${observation_id}`
+              )
+            }
+          }
         }
       }
       return true
@@ -397,16 +405,18 @@ export class PostgresMemoryCatalogStore implements MemoryCatalogStore {
       const activeVersion = await lockActiveVersion(client)
       requireActiveVersion(activeVersion, input.expected_active_version)
 
-      if (source.kind === 'learning') {
-        await lockPendingObservations(client, source.observation_ids)
-      }
       const nextVersion = await insertVersion(client, input)
       if (source.kind === 'learning') {
-        await client.query(
+        const consumed = await client.query(
           `UPDATE observations SET consumed_version = $1
            WHERE observation_id = ANY($2) AND consumed_version IS NULL`,
           [nextVersion, source.observation_ids]
         )
+        if (consumed.rowCount !== source.observation_ids.length) {
+          throw new MemoryTreeVersionConflictError(
+            'One or more source observations are no longer pending.'
+          )
+        }
       }
       await client.query(
         'UPDATE memory_tree_state SET active_version = $1 WHERE singleton = TRUE',
@@ -587,20 +597,15 @@ async function lockConfirmedVersionPublication(
   }>(
     `SELECT status FROM memory_version_publications
      WHERE source_kind = $1 AND operation_id = $2
-       AND tree_digest = $3 AND trajectory_digest = $4 AND intent = $5::jsonb`,
+       AND tree_digest = $3 AND trajectory_digest = $4 AND intent = $5::jsonb
+     FOR UPDATE`,
     [...versionPublicationIdentity(input), input]
   )
-  if (candidate.rows[0]?.status === 'abandoned') {
+  const status = candidate.rows[0]?.status
+  if (status === 'abandoned') {
     throw new PublicationAbandonedError('Version publication has been abandoned.')
   }
-  const publication = await client.query(
-    `SELECT 1 FROM memory_version_publications
-     WHERE source_kind = $1 AND operation_id = $2
-       AND tree_digest = $3 AND trajectory_digest = $4 AND intent = $5::jsonb
-       AND status IN ('present', 'selected') FOR UPDATE`,
-    [...versionPublicationIdentity(input), input]
-  )
-  if (!publication.rows[0]) {
+  if (status !== 'present' && status !== 'selected') {
     throw new MemoryTreeVersionConflictError('A confirmed version publication is required.')
   }
 }
@@ -617,20 +622,6 @@ async function abandonIfAutomationPaused(
   }
   await abandonUnselectedVersionPublications(client, owner, 'automation_paused')
   return true
-}
-
-async function lockPendingObservations(client: PoolClient, ids: string[]): Promise<void> {
-  const pending = await client.query<{ observation_id: string }>(
-    `SELECT observation_id FROM observations
-     WHERE observation_id = ANY($1) AND consumed_version IS NULL FOR UPDATE`,
-    [ids]
-  )
-  const lockedIds = new Set(pending.rows.map((row) => row.observation_id))
-  if (pending.rowCount !== ids.length || !ids.every((id) => lockedIds.has(id))) {
-    throw new MemoryTreeVersionConflictError(
-      'One or more source observations are no longer pending.'
-    )
-  }
 }
 
 async function lockActiveVersion(client: PoolClient): Promise<number | undefined> {
