@@ -84,6 +84,10 @@ CREATE INDEX observations_pending_order
   ON observations (created_at, observation_id)
   WHERE consumed_version IS NULL;
 
+CREATE INDEX observations_by_version
+  ON observations (consumed_version, observation_id)
+  WHERE consumed_version IS NOT NULL;
+
 -- This singleton is only the mutable active pointer. Version zero represents an empty catalog
 -- before the first version commit and deliberately has no memory_tree_versions row.
 CREATE TABLE memory_tree_state (

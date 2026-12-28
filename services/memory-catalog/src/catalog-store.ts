@@ -4,6 +4,7 @@ import {
   PostgresMemoryCatalogQueries,
   projectAutomation,
   ACTIVE_MEMORY_TREE,
+  VERSION_OBSERVATION_IDS,
   type AutomationRow,
   type MemoryCatalogQueries
 } from './catalog-queries.js'
@@ -707,10 +708,8 @@ async function findVersionReplay(
   const result = await client.query<{ version: string; identical: boolean }>(
     `SELECT version,
             (${VERSION_COLUMNS}) IS NOT DISTINCT FROM (${VERSION_PARAMS}) AND
-            (${observationsParam} IS NULL OR ARRAY(
-              SELECT observation_id FROM observations
-              WHERE consumed_version = v.version ORDER BY observation_id
-            ) = array_sort(${observationsParam})) AS identical
+            (${observationsParam} IS NULL OR
+             ${VERSION_OBSERVATION_IDS} = array_sort(${observationsParam})) AS identical
      FROM memory_tree_versions v
      WHERE operation_id = $1`,
     [...values, observations]

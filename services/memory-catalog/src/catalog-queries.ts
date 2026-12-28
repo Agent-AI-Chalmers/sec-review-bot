@@ -86,6 +86,12 @@ const EXTRACTION_COLUMNS = `extraction.extraction_id, extraction.source_workflow
     FROM observations WHERE extraction_id = extraction.extraction_id), '[]'::jsonb) AS observations,
   extraction.created_at`
 
+// Version reads and replay checks must use the same database ordering.
+export const VERSION_OBSERVATION_IDS = `ARRAY(
+  SELECT observation_id FROM observations
+  WHERE consumed_version = v.version ORDER BY observation_id
+)`
+
 export const ACTIVE_MEMORY_TREE = `SELECT state.active_version AS version, version.memory_tree_reference
 FROM memory_tree_state state
 LEFT JOIN memory_tree_versions version ON version.version = state.active_version
@@ -154,15 +160,11 @@ FROM periods
 LEFT JOIN unit_outcomes USING (period)
 GROUP BY periods.period`
 
-const VERSION_SELECT = `SELECT version.version, version.predecessor_version, version.source_kind,
-       version.operation_id, version.trajectory_reference,
-       version.maintenance_report, version.actor,
-       coalesce(array_agg(observation.observation_id ORDER BY observation.observation_id)
-         FILTER (WHERE observation.observation_id IS NOT NULL), '{}') AS observation_ids,
-       version.memory_tree_reference, version.created_at
-FROM memory_tree_versions version
-LEFT JOIN observations observation
-  ON observation.consumed_version = version.version`
+const VERSION_SELECT = `SELECT v.version, v.predecessor_version, v.source_kind,
+       v.operation_id, v.trajectory_reference, v.maintenance_report, v.actor,
+       ${VERSION_OBSERVATION_IDS} AS observation_ids,
+       v.memory_tree_reference, v.created_at
+FROM memory_tree_versions v`
 
 interface VersionRow {
   version: string
@@ -385,8 +387,7 @@ export class PostgresMemoryCatalogQueries implements MemoryCatalogQueries {
   async getMemoryTreeVersion(version: number): Promise<MemoryTreeVersion | undefined> {
     const result = await this.pool.query<VersionRow>(
       `${VERSION_SELECT}
-       WHERE version.version = $1
-       GROUP BY version.version`,
+       WHERE v.version = $1`,
       [version]
     )
     const row = result.rows[0]
@@ -399,9 +400,8 @@ export class PostgresMemoryCatalogQueries implements MemoryCatalogQueries {
   ): Promise<MemoryTreeVersionList> {
     const result = await this.pool.query<VersionRow>(
       `${VERSION_SELECT}
-       WHERE ($1::bigint IS NULL OR version.version < $1)
-       GROUP BY version.version
-       ORDER BY version.version DESC LIMIT $2`,
+       WHERE ($1::bigint IS NULL OR v.version < $1)
+       ORDER BY v.version DESC LIMIT $2`,
       [beforeVersion ?? null, limit + 1]
     )
     const rows = result.rows.slice(0, limit)
