@@ -547,56 +547,34 @@ async function recordEveryPath(): Promise<RecordedEdge[]> {
       'a settled step hands the axis back to its publisher'
     ).toBe('publishing')
 
-    // publication step: running -> running when an expired publication lease lets a new owner
-    // take over a step its predecessor started.
+    // Takeovers can restart a running step until the last attempt. Only a new
+    // owner can send an unreported final attempt to reconciliation.
     const takenOver = await newPublishingRun()
-    await store.publications.requirePublicationStepClaim(
-      takenOver.runId,
-      takenOver.token,
-      'issue:summary-comment'
-    )
-    await pool.query(
-      `UPDATE publications SET claimed_at=clock_timestamp()-interval '1 hour'
-       WHERE run_id=$1`,
-      [takenOver.runId]
-    )
-    const newOwner = await store.publicationClaims.claim(takenOver.runId)
-    expect.assert(newOwner)
-    await store.publications.requirePublicationStepClaim(
-      takenOver.runId,
-      newOwner,
-      'issue:summary-comment'
-    )
-
-    // publication step: running -> uncertain when the last attempt never reported: the claim
-    // that finds no attempt left sends the still-running step to reconciliation.
-    const neverReported = await newPublishingRun()
-    for (let attempt = 0; attempt < 2; attempt += 1) {
-      await store.publications.requirePublicationStepClaim(
-        neverReported.runId,
-        neverReported.token,
-        'issue:summary-comment'
+    const takeOver = async () => {
+      await pool.query(
+        `UPDATE publications SET claimed_at=clock_timestamp()-interval '1 hour'
+         WHERE run_id=$1`,
+        [takenOver.runId]
       )
-      await store.publications.failPublicationStep(
-        neverReported.runId,
-        neverReported.token,
-        'issue:summary-comment',
-        { message: 'response lost' },
-        { retry: true }
+      const token = await store.publicationClaims.claim(takenOver.runId)
+      expect.assert(token)
+      return token
+    }
+    for (let attempt = 1; attempt <= 3; attempt++) {
+      const token = attempt === 1 ? takenOver.token : await takeOver()
+      await store.publications.requirePublicationStepClaim(
+        takenOver.runId,
+        token,
+        'issue:summary-comment'
       )
     }
-    await store.publications.requirePublicationStepClaim(
-      neverReported.runId,
-      neverReported.token,
-      'issue:summary-comment'
-    )
     await expect(
       store.publications.requirePublicationStepClaim(
-        neverReported.runId,
-        neverReported.token,
+        takenOver.runId,
+        await takeOver(),
         'issue:summary-comment'
       )
-    ).rejects.toSatisfy(() => true)
+    ).rejects.toMatchObject({ code: 'PUBLICATION_STEP_RETRY_EXHAUSTED' })
 
     // publication step: uncertain -> failed when a reconciling publisher reports a failure
     // without asking to retry (the next refused claim returns it to uncertain), and

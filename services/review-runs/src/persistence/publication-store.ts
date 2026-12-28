@@ -22,15 +22,6 @@ import { queueRunNotice, supersedeRunAttentionNotices } from './run-notices.js'
  * that a step write waits, then rejects a token released by that transaction.
  */
 
-/** States whose current token may authorize step writes and lease renewal.
- * Uncertain and disconnected steps preserve the owner. Only disconnected blocks overall conclusion.
- */
-const OWNED_PUBLICATION_STATUSES: readonly PublicationStatus[] = [
-  'publishing',
-  'uncertain',
-  'disconnected'
-]
-
 /** A disconnected publication requires an operator decision before overall conclusion. */
 const CONCLUDABLE_PUBLICATION_STATUSES: readonly PublicationStatus[] = ['publishing', 'uncertain']
 
@@ -67,10 +58,10 @@ async function syncPublicationStatusFromSteps(
      UPDATE publications p
      SET status = derived.to_status, updated_at = clock_timestamp()
      FROM derived
-     WHERE p.run_id = $1 AND p.connector_id = $2 AND p.status = ANY($3::text[])
+     WHERE p.run_id = $1 AND p.connector_id = $2 AND p.claim_token IS NOT NULL
        AND p.status <> derived.to_status
      RETURNING OLD.status AS from_status, NEW.status AS to_status`,
-    [runId, connectorId, OWNED_PUBLICATION_STATUSES]
+    [runId, connectorId]
   )
   const changed = result.rows[0]
   if (changed === undefined) {
@@ -121,8 +112,8 @@ export class PublicationStore {
     const result = await this.pool.query(
       `UPDATE publications SET claimed_at = clock_timestamp(), updated_at = clock_timestamp()
        WHERE run_id = $1 AND connector_id = $2
-         AND status = ANY($4::text[]) AND claim_token = $3`,
-      [runId, this.connectorId, token, OWNED_PUBLICATION_STATUSES]
+         AND claim_token = $3`,
+      [runId, this.connectorId, token]
     )
     return result.rowCount === 1
   }
@@ -373,9 +364,9 @@ export class PublicationStore {
       const owner = await client.query(
         `SELECT 1 FROM publications
          WHERE run_id = $1 AND connector_id = $2
-           AND status = ANY($4::text[]) AND claim_token = $3
+           AND claim_token = $3
          FOR UPDATE`,
-        [runId, this.connectorId, token, OWNED_PUBLICATION_STATUSES]
+        [runId, this.connectorId, token]
       )
       if (owner.rowCount !== 1) {
         return false
@@ -423,7 +414,7 @@ export class PublicationStore {
     // Recheck ownership after the failed claim. Commit any uncertainty and its audit
     // event before reporting exhaustion to the connector for remote reconciliation.
     const needsReconciliation = await this.withOwnedPublication(runId, token, async (client) => {
-      const exhausted = await this.markExhaustedStepUncertain(client, runId, stepKey)
+      const exhausted = await this.markExhaustedStepUncertain(client, runId, stepKey, token)
       await syncPublicationStatusFromSteps(client, this.connectorId, runId)
       return exhausted
     })
@@ -442,16 +433,19 @@ export class PublicationStore {
   private async markExhaustedStepUncertain(
     client: PoolClient,
     runId: string,
-    stepKey: string
+    stepKey: string,
+    token: string
   ): Promise<boolean> {
     const params = [runId, this.connectorId, stepKey, MAX_PUBLICATION_STEP_ATTEMPTS]
     const moved = await client.query<{ from_status: 'running' | 'failed' }>(
       `UPDATE publication_steps
        SET status = 'uncertain', claimed_by = NULL, updated_at = clock_timestamp()
        WHERE run_id = $1 AND connector_id = $2 AND step_key = $3
-         AND status IN ('failed', 'running') AND attempt_count >= $4
+         AND attempt_count >= $4
+         -- The current owner may still be completing its last attempt.
+         AND (status = 'failed' OR (status = 'running' AND claimed_by IS DISTINCT FROM $5::uuid))
        RETURNING OLD.status AS from_status`,
-      params
+      [...params, token]
     )
     const transition = moved.rows[0]
     if (transition) {

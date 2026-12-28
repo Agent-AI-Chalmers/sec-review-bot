@@ -4514,29 +4514,32 @@ test('a step failure records its code and message on the right fields', async ()
   }
 })
 
-test('an owner cannot claim a publication step it already holds', async () => {
-  // A step left `running` may belong to a publisher that died mid-effect, so a *different*
-  // publication token must be able to take it over. The same token must not: it would start a
-  // second attempt for one side effect, inflating the attempt count that reconciliation reads to
-  // decide whether an earlier owner already ran. Before `claimed_by` existed the two cases were
-  // indistinguishable, and claiming twice under one token silently incremented the count.
+test('a duplicate claim cannot displace the owner even on its last attempt', async () => {
   const store = await createStore()
-  const runId = await createSuccessfulRun(store)
   try {
+    const runId = await createSuccessfulRun(store)
     const token = await store.publicationClaims.claim(runId)
     expect.assert(token)
     await store.publications.initializePublicationSteps(runId, token, ['s'])
-
-    await store.publications.requirePublicationStepClaim(runId, token, 's')
-    expect((await store.publications.listPublicationSteps(runId))[0]?.attempt_count).toBe(1)
-    await expect(
-      store.publications.requirePublicationStepClaim(runId, token, 's'),
-      'the holder must not start a second attempt on its own running step'
-    ).rejects.toThrow(/not claimable/)
-    expect(
-      (await store.publications.listPublicationSteps(runId))[0]?.attempt_count,
-      'the refused claim must not touch the attempt count'
-    ).toBe(1)
+    for (let attempt = 1; attempt <= 3; attempt++) {
+      await store.publications.requirePublicationStepClaim(runId, token, 's')
+      await expect(
+        store.publications.requirePublicationStepClaim(runId, token, 's')
+      ).rejects.toMatchObject({ code: 'PUBLICATION_STEP_NOT_CLAIMABLE' })
+      expect(await store.publications.listPublicationSteps(runId)).toMatchObject([
+        { attempt_count: attempt, status: 'running' }
+      ])
+      if (attempt < 3) {
+        await store.publications.failPublicationStep(
+          runId,
+          token,
+          's',
+          { message: 'retry' },
+          { retry: true }
+        )
+      }
+    }
+    expect(await store.publications.completePublicationStep(runId, token, 's')).toBe(true)
   } finally {
     await store.close()
   }
