@@ -91,6 +91,19 @@ def test_every_success_operation_checks_shared_cases_at_http_exit(
                     client._request(method, path)
 
 
+def test_learning_input_rejects_invalid_id_before_maintenance() -> None:
+    value = memory_catalog_fixture("valid-learning-input-result.json")
+    value["input"]["observations"][0]["observation_id"] = "obs\n02"
+    with (
+        patch(
+            "sec_review_agents.memory.catalog_client._open_catalog_request",
+            return_value=_Response(value, 200),
+        ),
+        pytest.raises(RuntimeError, match="violates contract"),
+    ):
+        MemoryCatalogClient("http://catalog", "unused").get_learning_input(limit=1)
+
+
 @pytest.mark.parametrize("status", [202, 204])
 def test_undocumented_success_status_is_not_accepted(status: int) -> None:
     client = MemoryCatalogClient("http://catalog", "unused")

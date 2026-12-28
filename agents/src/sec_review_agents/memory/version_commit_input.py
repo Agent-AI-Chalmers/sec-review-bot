@@ -4,7 +4,7 @@ Learning or reorganization has already produced and published the candidate
 memory tree and its trajectory when this value is created. The Catalog has not
 yet assigned a version number or advanced the active version. Temporal
 persists this value between the preparation and commit activities so commit
-retries reuse the same artifacts, extraction IDs, maintenance report, and
+retries reuse the same artifacts, observation IDs, maintenance report, and
 expected active version.
 """
 

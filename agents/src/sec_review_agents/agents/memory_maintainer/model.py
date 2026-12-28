@@ -15,8 +15,9 @@ class ObservationDecision(BaseModel):
     The reason should justify the decision, such as why the lesson is durable, which existing guidance already covers it, or why it is too specific to one run; it should not restate the lesson itself.
     """
 
-    observation_id: NonEmptyText = Field(
-        description="Observation id of one selected observation, exactly as listed in the task."
+    observation_id: str = Field(
+        min_length=1,
+        description="Observation id of one selected observation, exactly as listed in the task.",
     )
     action: Literal["added", "merged", "skipped", "conflict"] = Field(
         description=(

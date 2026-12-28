@@ -31,6 +31,12 @@ export type ExtractionId = string
 
 /**
  * @minLength 1
+ * @pattern ^[A-Za-z0-9._:-]+(?![\s\S])
+ */
+export type ObservationId = string
+
+/**
+ * @minLength 1
  * @pattern ^[A-Za-z0-9._:-]+$
  */
 export type OperationId = string
@@ -46,8 +52,9 @@ export type Actor = {
 export type ExtractionObservation = {
   /**
    * @minLength 1
+   * @pattern ^[A-Za-z0-9._:-]+(?![\s\S])
    */
-  observation_id: string
+  observation_id: ObservationId
   /**
    * @minLength 1
    */
@@ -109,8 +116,9 @@ export type AutomaticVersionPublicationOwner = {
 export type ObservationDecision = {
   /**
    * @minLength 1
+   * @pattern ^[A-Za-z0-9._:-]+(?![\s\S])
    */
-  observation_id: string
+  observation_id: ObservationId
   action: 'added' | 'merged' | 'skipped' | 'conflict'
   /**
    * @description Memory topic paths edited for this decision; empty only for skipped.
@@ -142,7 +150,7 @@ export type LearningVersionSource = {
    * @pattern ^[A-Za-z0-9._:-]+$
    */
   operation_id: OperationId
-  observation_ids: ExtractionId[]
+  observation_ids: ObservationId[]
   trajectory_reference: ArtifactReference
   /**
    * @description Maintainer account of an automatic version. Learning reports carry exactly one decision per consumed observation; reorganization reports carry none.
@@ -238,8 +246,9 @@ export type ExtractionList = {
 export type ObservationRecord = {
   /**
    * @minLength 1
+   * @pattern ^[A-Za-z0-9._:-]+(?![\s\S])
    */
-  observation_id: string
+  observation_id: ObservationId
   /**
    * @minLength 1
    * @pattern ^[A-Za-z0-9._:-]+$
@@ -361,8 +370,9 @@ export type CatalogOverview = {
 export type LearningObservation = {
   /**
    * @minLength 1
+   * @pattern ^[A-Za-z0-9._:-]+(?![\s\S])
    */
-  observation_id: string
+  observation_id: ObservationId
   /**
    * @minLength 1
    */
