@@ -66,7 +66,11 @@ Review Runs 轮询 `queued` 和 `running` run。Execution API 服务成功后，
 
 恢复日志通过 `execution_submission_recovery_finished` 及其 `outcome` 记录本次恢复调用的结果，而不是执行状态。未认领或已失去所有权的恢复不会报告成功；恢复结果仍未知时保留租约，直到租约到期。仅认领不会增加 `unresolved_recovery_count`。
 
-Preparation 或 Execution API 服务的终态失败会将 publication 标为 `skipped`。任一轴的终态失败都会创建 connector 所有的 notice work，因此即使观察到失败的进程已崩溃，connector 仍可告知用户；notice 会记录失败发生在哪一轴，回复便可说明 run 实际走到了哪一步。
+如果准备阶段在提交前失败，执行和发布都会变为 `skipped`。确认执行失败后也会跳过发布。连接器会收到失败通知，说明哪个阶段导致了运行终止。
+
+<!-- doc-default: submission-recovery.failure-summary; source=services/review-runs/src/persistence/run-record-projection.ts -->
+
+提交响应丢失时，准备阶段可能以 `failed` 结束，执行阶段进入 `uncertain`。发布保持 `pending`，此时不会创建失败通知。恢复流程确认任务已被接受后，运行摘要会清除这次提交错误。准备记录仍保留 `SUBMISSION_STATE_UNCERTAIN`，方便排查。如果执行仍为 `pending` 或已被标记为 `skipped`，摘要会继续显示准备阶段的错误。
 
 ## 持久化模型
 

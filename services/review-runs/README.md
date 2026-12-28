@@ -64,7 +64,11 @@ Without that budget, unresolved submissions could keep generating automatic repl
 
 Recovery logs record `execution_submission_recovery_finished` with an `outcome` describing that recovery call, rather than an execution status. An unclaimed or superseded recovery does not report success; a recovery whose result is still unknown retains its lease until expiry. Claims alone do not increase `unresolved_recovery_count`.
 
-A terminal preparation or Execution API service failure makes publication `skipped`. A terminal failure on any axis creates connector-owned notice work, so a connector can tell its user even when the process that observed the failure had already crashed; the notice records which axis failed so the reply describes how far the run actually got.
+If preparation fails before submission, execution and publication become `skipped`. A confirmed execution failure also skips publication. The connector receives a failure notice for the phase that stopped the run.
+
+<!-- doc-default: submission-recovery.failure-summary; source=services/review-runs/src/persistence/run-record-projection.ts -->
+
+When the submission response is lost, preparation can end as `failed` while execution enters `uncertain`. Publication stays `pending` and no failure notice is queued. Once recovery confirms acceptance, the run summary clears the submission error. The preparation record retains `SUBMISSION_STATE_UNCERTAIN` for diagnosis. If execution is still `pending` or was `skipped`, the summary continues to report the preparation error.
 
 ## Persistence model
 
