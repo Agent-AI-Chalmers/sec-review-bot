@@ -3,7 +3,7 @@ import { Pool, type PoolClient } from 'pg'
 import {
   PostgresMemoryCatalogQueries,
   projectAutomation,
-  readActiveMemoryTree,
+  ACTIVE_MEMORY_TREE,
   type AutomationRow,
   type MemoryCatalogQueries
 } from './catalog-queries.js'
@@ -17,6 +17,7 @@ import type {
   MemoryTreeAutomationOperation,
   MemoryTreeAutomationOperationResult,
   LearningInput,
+  ArtifactReference,
   MemoryTreeRestoreOperation,
   MemoryTreeRestoreOperationResult,
   MemoryTreeVersionCreation,
@@ -96,8 +97,7 @@ export class PublicationAbandonedError extends MemoryTreeVersionConflictError {}
 const AUTOMATION_SNAPSHOT = `target_state AS state, expected_version + 1 AS version,
   actor AS changed_by, changed_at`
 
-/** Owns the pool lifecycle, publication ledgers, and atomic catalog transitions.
- * Read-only views live in queries; learning input retains its transaction here. */
+/** Owns the pool lifecycle, publication ledgers, and atomic catalog transitions. */
 export class PostgresMemoryCatalogStore implements MemoryCatalogStore {
   readonly #pool: Pool
   readonly queries: MemoryCatalogQueries
@@ -336,27 +336,37 @@ export class PostgresMemoryCatalogStore implements MemoryCatalogStore {
   }
 
   async getLearningInput(limit: number): Promise<LearningInput | null> {
-    return await inTransaction(this.#pool, async (client) => {
-      const observations = await client.query<{
-        observation_id: string
-        body_markdown: string
-      }>(
-        `SELECT observation_id, body_markdown
+    // A concurrent commit can both consume observations and advance the active version.
+    // Read both sides in one snapshot so learning never starts with an impossible pair.
+    const result = await this.#pool.query<{
+      version: string
+      memory_tree_reference: ArtifactReference | null
+      observations: LearningInput['observations'] | null
+    }>(
+      `WITH pending AS (
+         SELECT observation_id, body_markdown, created_at
          FROM observations
          WHERE consumed_version IS NULL
-         ORDER BY created_at, observation_id LIMIT $1`,
-        [limit]
-      )
-      if (observations.rowCount === 0) {
-        return null
-      }
-      const active = await readActiveMemoryTree(client)
-      return {
-        expected_active_version: active.version,
-        active_memory_tree_reference: active.memory_tree_reference,
-        observations: observations.rows
-      }
-    })
+         ORDER BY created_at, observation_id LIMIT $1
+       )
+       SELECT active.*, (SELECT json_agg(json_build_object(
+                'observation_id', observation_id, 'body_markdown', body_markdown)
+                ORDER BY created_at, observation_id) FROM pending) AS observations
+       FROM (${ACTIVE_MEMORY_TREE}) active`,
+      [limit]
+    )
+    const row = result.rows[0]
+    if (!row) {
+      throw new Error('Memory tree state row is missing.')
+    }
+    if (!row.observations) {
+      return null
+    }
+    return {
+      expected_active_version: Number(row.version),
+      active_memory_tree_reference: row.memory_tree_reference,
+      observations: row.observations
+    }
   }
 
   async createMemoryTreeVersion(

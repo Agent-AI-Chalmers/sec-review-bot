@@ -33,11 +33,11 @@ Memory Catalog 提供 HTTP API，登记 extraction（一次已完成的经验提
 
 该服务使用独立的 PostgreSQL 数据库，`schema_versions` 记录已执行的数据库结构版本。默认集成部署中，它与 Review Runs 共用 PostgreSQL 实例，但使用不同数据库。
 
-extraction 和 observation 按 `created_at`、`extraction_id` 降序排列。调用方应使用服务返回的游标翻页，不解析游标内容；下一页不重复包含游标对应项。
+提取记录和观察记录均按 `created_at` 降序排列，时间相同时分别按 `extraction_id` 和 `observation_id` 降序排列。翻页时原样传回服务返回的游标。
 
 ### 版本与记忆树自动更新
 
-版本通过 `learning`（吸收新 observation）、`reorganization`（整理现有记忆）或 `manual`（人工编辑）区分产生方式。`predecessor_version` 记录创建时的生效版本；恢复旧版本只改变当前生效版本，不创建新版本，后续版本编号仍递增。人工编辑不消费待处理 observation。`learning` 和 `reorganization` 版本保存 maintainer 的 `maintenance_report`；如果报告没有对每个已消费提取恰好给出一条决定，或非 `skipped` 决定未列出修改的主题，服务会拒绝请求。
+版本通过 `learning`（吸收新 observation）、`reorganization`（整理现有记忆）或 `manual`（人工编辑）区分产生方式。`predecessor_version` 记录创建时的生效版本；恢复旧版本只改变当前生效版本，不创建新版本，后续版本编号仍递增。人工编辑不消费待处理 observation。`learning` 和 `reorganization` 版本保存 maintainer 的 `maintenance_report`；如果报告没有对每条已消费的观察记录恰好给出一条决定，或非 `skipped` 决定未列出修改的主题，服务会拒绝请求。
 
 <!-- doc-default: memory-tree-automation-state; source=services/memory-catalog/src/database/schema-versions/001_initial_catalog.sql -->
 

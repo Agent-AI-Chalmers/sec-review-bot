@@ -31,7 +31,7 @@ Memory Catalog provides an HTTP API to record completed extractions, manage pend
 
 The service uses its own PostgreSQL database, with applied schema versions recorded in `schema_versions`. The default integrated deployment shares a PostgreSQL instance with Review Runs but uses separate databases.
 
-Extractions and observations are ordered by `created_at` and then `extraction_id`, both descending. Callers should paginate with the returned cursor without interpreting its contents; the next page excludes the cursor item.
+Extractions and observations sort by `created_at` descending, then by `extraction_id` or `observation_id` respectively, also descending. Pass the returned cursor unchanged to fetch the next page.
 
 ### Versions And Memory-Tree Automation
 
