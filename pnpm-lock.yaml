@@ -358,8 +358,8 @@ importers:
         specifier: ^14.4.0
         version: 14.4.0
       ajv:
-        specifier: ^8.20.0
-        version: 8.20.0
+        specifier: ^8.21.0
+        version: 8.21.0
       dotenv:
         specifier: ^18.0.10
         version: 18.0.10
@@ -621,8 +621,8 @@ importers:
         specifier: 'catalog:'
         version: 26.6.12
       ajv:
-        specifier: ^8.20.0
-        version: 8.20.0
+        specifier: ^8.21.0
+        version: 8.21.0
       oxfmt:
         specifier: 'catalog:'
         version: 0.84.0
@@ -651,8 +651,8 @@ importers:
         specifier: ^1.28.0
         version: 1.28.0(long@5.3.2)(protobufjs@8.8.1)
       ajv:
-        specifier: ^8.20.0
-        version: 8.20.0
+        specifier: ^8.21.0
+        version: 8.21.0
       fastify:
         specifier: ^5.12.10
         version: 5.12.10
@@ -688,11 +688,11 @@ importers:
         specifier: ^5.2.0
         version: 5.2.0
       ajv:
-        specifier: ^8.20.0
-        version: 8.20.0
+        specifier: ^8.21.0
+        version: 8.21.0
       ajv-formats:
         specifier: ^3.0.1
-        version: 3.0.1(ajv@8.20.0)
+        version: 3.0.1(ajv@8.21.0)
       fastify:
         specifier: ^5.12.10
         version: 5.12.10
@@ -747,11 +747,11 @@ importers:
         specifier: ^8.23.1
         version: 8.23.1
       ajv:
-        specifier: ^8.20.0
-        version: 8.20.0
+        specifier: ^8.21.0
+        version: 8.21.0
       ajv-formats:
         specifier: ^3.0.1
-        version: 3.0.1(ajv@8.20.0)
+        version: 3.0.1(ajv@8.21.0)
       oxc-parser:
         specifier: 0.164.0
         version: 0.164.0
@@ -2774,8 +2774,8 @@ packages:
       ajv:
         optional: true
 
-  ajv@8.20.0:
-    resolution: {integrity: sha512-Thbli+OlOj+iMPYFBVBfJ3OmCAnaSyNn4M1vz9T6Gka5Jt9ba/HIR56joy65tY6kx/FCF5VXNB819Y7/GUrBGA==}
+  ajv@8.21.0:
+    resolution: {integrity: sha512-Eyl0v5TPG03C86vR1zCZ0FWzVkgnLBKhjRcw9UgatB4nKgQtjdyJkfz2ZZtELcr8Mi/8hYgaHs8dDN5vRkwgTA==}
 
   ansi-regex@5.0.1:
     resolution: {integrity: sha512-quJQXlTSUGL2LH9SUXo8VwsY4soanhgo6LNSm84E1LBcE8s3O0wpdiRzyR9z/ZZJMlMWv37qOOb9pdJlMUEKFQ==}
@@ -3191,6 +3191,9 @@ packages:
 
   fast-deep-equal@3.1.3:
     resolution: {integrity: sha512-f3qQ9oQy9j2AhBe/H9VC91wLmKBCCU/gDOnKNAYG5hswO7BLKj09Hc5HYNz9cGI++xlpDCIgDaitVs03ATR84Q==}
+
+  fast-deep-equal@3.1.5:
+    resolution: {integrity: sha512-FtbypQDYF6ec2oKHa0VSv9i/6OLyorn5YhL0q72e4VVu8Inec6UaCbRBhvEVluXXr6JO3Y/612ajh9VnS1N2wQ==}
 
   fast-fifo@1.3.2:
     resolution: {integrity: sha512-/d9sfos4yxzpwkDkuN7k2SqFKtYNmCTzgfEpz82x34IM9/zc8KGxQoXg1liNC/izpRM/MBdt44Nmx41ZWqk+FQ==}
@@ -5186,8 +5189,8 @@ snapshots:
 
   '@fastify/ajv-compiler@4.0.9':
     dependencies:
-      ajv: 8.20.0
-      ajv-formats: 3.0.1(ajv@8.20.0)
+      ajv: 8.21.0
+      ajv-formats: 3.0.1(ajv@8.21.0)
       fast-uri: 4.2.4
 
   '@fastify/deepmerge@3.2.4': {}
@@ -5929,9 +5932,9 @@ snapshots:
 
   '@platformatic/openapi-schema-validator@3.0.0':
     dependencies:
-      ajv: 8.20.0
-      ajv-draft-04: 1.0.0(ajv@8.20.0)
-      ajv-formats: 3.0.1(ajv@8.20.0)
+      ajv: 8.21.0
+      ajv-draft-04: 1.0.0(ajv@8.21.0)
+      ajv-formats: 3.0.1(ajv@8.21.0)
       js-yaml: 4.3.3
 
   '@playwright/test@1.66.1':
@@ -5960,12 +5963,12 @@ snapshots:
 
   '@protobufjs/utf8@1.1.2': {}
 
-  '@readme/better-ajv-errors@2.4.0(ajv@8.20.0)':
+  '@readme/better-ajv-errors@2.4.0(ajv@8.21.0)':
     dependencies:
       '@babel/code-frame': 7.29.17
       '@babel/runtime': 7.29.19
       '@humanwhocodes/momoa': 2.0.4
-      ajv: 8.20.0
+      ajv: 8.21.0
       jsonpointer: 5.0.1
       leven: 3.1.0
       picocolors: 1.1.1
@@ -5973,12 +5976,12 @@ snapshots:
   '@readme/openapi-parser@12.0.2(@scalar/openapi-types@0.9.10)':
     dependencies:
       '@apidevtools/json-schema-ref-parser': 16.1.8(@types/json-schema@7.0.15)
-      '@readme/better-ajv-errors': 2.4.0(ajv@8.20.0)
+      '@readme/better-ajv-errors': 2.4.0(ajv@8.21.0)
       '@readme/openapi-schemas': 5.0.0
       '@scalar/openapi-types': 0.9.10
       '@types/json-schema': 7.0.15
-      ajv: 8.20.0
-      ajv-draft-04: 1.0.0(ajv@8.20.0)
+      ajv: 8.21.0
+      ajv-draft-04: 1.0.0(ajv@8.21.0)
 
   '@readme/openapi-schemas@5.0.0':
     dependencies:
@@ -6118,9 +6121,9 @@ snapshots:
     dependencies:
       tslib: 2.9.1
 
-  '@stoplight/better-ajv-errors@1.0.3(ajv@8.20.0)':
+  '@stoplight/better-ajv-errors@1.0.3(ajv@8.21.0)':
     dependencies:
-      ajv: 8.20.0
+      ajv: 8.21.0
       jsonpointer: 5.0.1
       leven: 3.1.0
 
@@ -6160,7 +6163,7 @@ snapshots:
   '@stoplight/spectral-core@1.24.1':
     dependencies:
       '@scarf/scarf': 1.4.0
-      '@stoplight/better-ajv-errors': 1.0.3(ajv@8.20.0)
+      '@stoplight/better-ajv-errors': 1.0.3(ajv@8.21.0)
       '@stoplight/json': 3.21.7
       '@stoplight/path': 1.3.2
       '@stoplight/spectral-parsers': 1.0.5
@@ -6169,8 +6172,8 @@ snapshots:
       '@stoplight/types': 13.6.0
       '@types/es-aggregate-error': 1.0.6
       '@types/json-schema': 7.0.15
-      ajv: 8.20.0
-      ajv-errors: 3.0.0(ajv@8.20.0)
+      ajv: 8.21.0
+      ajv-errors: 3.0.0(ajv@8.21.0)
       ajv-formats: 2.1.1
       es-aggregate-error: 1.0.14
       expr-eval-fork: 3.0.3
@@ -6197,14 +6200,14 @@ snapshots:
   '@stoplight/spectral-functions@1.11.1':
     dependencies:
       '@scarf/scarf': 1.4.0
-      '@stoplight/better-ajv-errors': 1.0.3(ajv@8.20.0)
+      '@stoplight/better-ajv-errors': 1.0.3(ajv@8.21.0)
       '@stoplight/json': 3.21.7
       '@stoplight/spectral-core': 1.24.1
       '@stoplight/spectral-formats': 1.9.0
       '@stoplight/spectral-runtime': 1.1.6
-      ajv: 8.20.0
-      ajv-draft-04: 1.0.0(ajv@8.20.0)
-      ajv-errors: 3.0.0(ajv@8.20.0)
+      ajv: 8.21.0
+      ajv-draft-04: 1.0.0(ajv@8.21.0)
+      ajv-errors: 3.0.0(ajv@8.21.0)
       ajv-formats: 2.1.1
       lodash: 4.18.1
       tslib: 2.9.1
@@ -6232,7 +6235,7 @@ snapshots:
     dependencies:
       '@asyncapi/specs': 6.11.1
       '@scarf/scarf': 1.4.0
-      '@stoplight/better-ajv-errors': 1.0.3(ajv@8.20.0)
+      '@stoplight/better-ajv-errors': 1.0.3(ajv@8.21.0)
       '@stoplight/json': 3.21.7
       '@stoplight/spectral-core': 1.24.1
       '@stoplight/spectral-formats': 1.9.0
@@ -6240,7 +6243,7 @@ snapshots:
       '@stoplight/spectral-runtime': 1.1.6
       '@stoplight/types': 13.20.0
       '@types/json-schema': 7.0.15
-      ajv: 8.20.0
+      ajv: 8.21.0
       ajv-formats: 2.1.1
       json-schema-traverse: 1.0.0
       leven: 3.1.0
@@ -6582,25 +6585,25 @@ snapshots:
 
   abstract-logging@2.0.1: {}
 
-  ajv-draft-04@1.0.0(ajv@8.20.0):
+  ajv-draft-04@1.0.0(ajv@8.21.0):
     optionalDependencies:
-      ajv: 8.20.0
+      ajv: 8.21.0
 
-  ajv-errors@3.0.0(ajv@8.20.0):
+  ajv-errors@3.0.0(ajv@8.21.0):
     dependencies:
-      ajv: 8.20.0
+      ajv: 8.21.0
 
   ajv-formats@2.1.1:
     dependencies:
-      ajv: 8.20.0
+      ajv: 8.21.0
 
-  ajv-formats@3.0.1(ajv@8.20.0):
+  ajv-formats@3.0.1(ajv@8.21.0):
     optionalDependencies:
-      ajv: 8.20.0
+      ajv: 8.21.0
 
-  ajv@8.20.0:
+  ajv@8.21.0:
     dependencies:
-      fast-deep-equal: 3.1.3
+      fast-deep-equal: 3.1.5
       fast-uri: 3.1.9
       json-schema-traverse: 1.0.0
       require-from-string: 2.0.2
@@ -7055,13 +7058,15 @@ snapshots:
 
   fast-deep-equal@3.1.3: {}
 
+  fast-deep-equal@3.1.5: {}
+
   fast-fifo@1.3.2: {}
 
   fast-json-stringify@7.4.1:
     dependencies:
       '@fastify/merge-json-schemas': 0.2.2
-      ajv: 8.20.0
-      ajv-formats: 3.0.1(ajv@8.20.0)
+      ajv: 8.21.0
+      ajv-formats: 3.0.1(ajv@8.21.0)
       fast-uri: 4.2.4
       json-schema-ref-resolver: 3.0.1
       rfdc: 1.4.1
