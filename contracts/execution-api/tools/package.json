@@ -17,7 +17,7 @@
   },
   "dependencies": {
     "@sec-review-bot/contract-codegen": "workspace:*",
-    "json-schema-to-typescript": "16.0.0",
+    "json-schema-to-typescript": "17.0.2",
     "yaml": "^2.9.1"
   },
   "devDependencies": {
