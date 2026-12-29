@@ -29,7 +29,7 @@
     "@types/pg": "^8.23.1",
     "ajv": "^8.21.0",
     "ajv-formats": "^3.0.1",
-    "oxc-parser": "0.164.0",
+    "oxc-parser": "0.165.1",
     "oxfmt": "catalog:",
     "oxlint": "catalog:",
     "oxlint-tsgolint": "catalog:",

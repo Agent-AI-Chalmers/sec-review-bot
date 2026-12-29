@@ -23,7 +23,7 @@
   "devDependencies": {
     "autocorrect-node": "2.14.0",
     "lefthook": "2.3.3",
-    "oxc-parser": "0.164.0",
+    "oxc-parser": "0.165.1",
     "oxc-resolver": "11.25.1",
     "oxfmt": "catalog:",
     "rumdl": "0.4.4"
