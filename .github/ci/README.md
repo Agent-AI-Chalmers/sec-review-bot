@@ -45,7 +45,7 @@ Package checks and service containers live in the workflows; change conditions s
 
 ## Node.js Package Boundaries
 
-After installing dependencies, the shared Node setup action runs the package-boundary checker and its regression tests. To run the check locally after `pnpm install --frozen-lockfile`:
+The Node.js Package Boundaries job runs the checker and its regression tests once for changes to workspace packages or the check itself. It also runs for every merge queue candidate and reports to CI Status. To run the check locally after `pnpm install --frozen-lockfile`:
 
 ```bash
 pnpm run check:boundaries

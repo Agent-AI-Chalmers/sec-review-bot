@@ -27,6 +27,7 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       automation-config: ${{ steps.filter.outputs.automation-config }}
+      node-boundaries: ${{ steps.filter.outputs.node-boundaries }}
       ops: ${{ steps.filter.outputs.ops }}
       smoke: ${{ steps.filter.outputs.smoke }}
       contract-tools: ${{ steps.filter.outputs.contract-tools }}
@@ -82,6 +83,27 @@ jobs:
 
       - name: Test CI aggregation
         run: python3 .github/ci/test_ci.py
+
+  node-boundaries:
+    name: Node.js Package Boundaries
+    needs: changes
+    if: >-
+      github.event_name == 'merge_group' ||
+      needs.changes.outputs.node-boundaries == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Set up Node workspace
+        uses: ./.github/actions/setup-node
+        with:
+          directory: .
+      - name: Check package boundaries
+        run: |
+          node --test .github/ci/check-package-boundaries.test.mjs
+          pnpm run check:boundaries
 
   ops:
     name: Ops
@@ -508,6 +530,7 @@ jobs:
       - changes
       - smoke
       - automation-config
+      - node-boundaries
       - ops
       - contract-tools
       - review-runs

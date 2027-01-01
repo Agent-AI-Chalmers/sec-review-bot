@@ -29,6 +29,18 @@ automation-config:
   # The trusted review setup is executable repository automation.
   - '.sec-review/**'
 
+node-boundaries:
+  - 'apps/**'
+  - 'services/**'
+  - 'contracts/**'
+  - 'smoke-tests/**'
+  - 'package.json'
+  - 'pnpm-workspace.yaml'
+  - 'pnpm-lock.yaml'
+  - '.github/actions/setup-node/**'
+  - '.github/ci/**'
+  - '.github/workflows/ci.yml'
+
 ops:
   - '.oxfmtrc.json'
   # Deployment scripts, Compose topology, and deployment smoke tooling.
