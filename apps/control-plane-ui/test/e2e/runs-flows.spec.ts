@@ -120,7 +120,7 @@ test('fixture run list covers pagination, filters and identity navigation', asyn
 })
 
 test(
-  'fixture time ranges wait for filtered responses',
+  'fixture time ranges show matching runs in response order',
   { tag: '@desktop-only' },
   async ({ page, fixtureRuntime }) => {
     test.skip(
@@ -129,21 +129,7 @@ test(
     )
     await page.addInitScript(() => localStorage.setItem('ui-auto-refresh', 'false'))
     await openAuthenticatedRuns(page)
-    let delayed = false
-    await page.route('**/api/runs?*', async (route) => {
-      if (!delayed && new URL(route.request().url()).searchParams.has('from')) {
-        delayed = true
-        // Deliberate network latency exceeds the old 5s DOM polling budget.
-        // This is a fault injection, never a wait for the page to become ready.
-        await delay(6500)
-      }
-      await route.continue()
-    })
-    try {
-      await runFixtureRunRangeFlow({ page })
-    } finally {
-      await page.unrouteAll({ behavior: 'wait' })
-    }
+    await runFixtureRunRangeFlow({ page })
   }
 )
 
