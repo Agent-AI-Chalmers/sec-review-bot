@@ -1,529 +1,230 @@
 import crypto from 'node:crypto'
-import { createServer } from 'node:http'
+import { createServer, type RequestListener } from 'node:http'
 import { Readable } from 'node:stream'
+import { setTimeout as delay } from 'node:timers/promises'
 
-import { expect, test } from 'vitest'
+import { expect, test, vi, type TestContext } from 'vitest'
 
-import { createControlPlaneUiBffServer } from '../../server/create-bff.ts'
-import { executionArchive, loginCookie } from './support.ts'
+import { createControlPlaneUiBffServer, type ArtifactStore } from '../../server/create-bff.ts'
+import { MAX_EXECUTION_ARCHIVE_VIEW_BYTES } from '../../server/run/execution-archive.ts'
+import { executionEntries, tarZstd } from './archive-fixtures.ts'
+import { expectFailure, listen, loginCookie } from './support.ts'
 
-test('BFF streams only the artifact referenced by an authenticated run', async () => {
-  const runId = 'run-1'
-  const artifactBody = 'artifact'
-  const upstream = createServer((_request, response) => {
-    response.writeHead(200, { 'content-type': 'application/json' })
-    response.end(
-      JSON.stringify({
-        run: {
-          run_id: runId,
-          artifact_storage: {
-            status: 'available',
-            artifact: {
-              kind: 'execution_archive',
-              uri: `s3://sec-review/runs/${runId}/artifacts/execution-archive.v1.tar.zst`,
-              media_type: 'application/tar+zstd',
-              digest: `sha256:${crypto.createHash('sha256').update(artifactBody).digest('hex')}`,
-              size_bytes: 8
-            }
-          }
-        }
-      })
-    )
-  })
-  await new Promise<void>((resolve) => upstream.listen(0, '127.0.0.1', resolve))
-  const upstreamAddress = upstream.address()
-  expect.assert(upstreamAddress && typeof upstreamAddress === 'object')
-  let requestedKey = ''
-  const ui = createControlPlaneUiBffServer({
-    reviewRunsUrl: `http://127.0.0.1:${upstreamAddress.port}`,
-    reviewRunsToken: 'read-secret',
-    accessToken: 'login-secret',
-    artifactStore: {
-      async getObject(key): Promise<{ body: Readable; contentLength: number }> {
-        requestedKey = key
-        return { body: Readable.from([artifactBody]), contentLength: 8 }
-      }
-    }
-  })
-  await new Promise<void>((resolve) => ui.listen(0, '127.0.0.1', resolve))
-  const address = ui.address()
-  expect.assert(address && typeof address === 'object')
-  const base = `http://127.0.0.1:${address.port}`
-  try {
-    expect((await fetch(`${base}/api/runs/${runId}/artifact`)).status).toBe(401)
-    const login = await fetch(`${base}/api/session`, {
-      method: 'POST',
-      headers: { origin: base },
-      body: JSON.stringify({ token: 'login-secret' })
-    })
-    const cookie = login.headers.get('set-cookie')
-    expect.assert(cookie)
-    const download = await fetch(`${base}/api/runs/${runId}/artifact`, {
-      headers: { cookie }
-    })
-    expect(download.status).toBe(200)
-    expect(await download.text()).toBe('artifact')
-    expect(requestedKey).toBe(`runs/${runId}/artifacts/execution-archive.v1.tar.zst`)
-    expect(download.headers.get('content-type')).toBe('application/octet-stream')
-    expect(download.headers.get('content-disposition')).toBe(
-      'attachment; filename="execution-archive.v1.tar.zst"'
-    )
-    expect(download.headers.get('cache-control')).toBe('private, no-store')
-    expect(download.headers.get('x-content-type-options')).toBe('nosniff')
-  } finally {
-    await Promise.all([
-      new Promise<void>((resolve) => ui.close(() => resolve())),
-      new Promise<void>((resolve) => upstream.close(() => resolve()))
-    ])
+const runId = 'run-files-1'
+const key = `runs/${runId}/artifacts/execution-archive.v1.tar.zst`
+const download = `/api/runs/${runId}/artifact`
+const preview = `${download}/content`
+
+async function runArtifacts(
+  t: TestContext,
+  options: Pick<
+    Parameters<typeof createControlPlaneUiBffServer>[0],
+    | 'artifactStore'
+    | 'reviewRunsRequestTimeoutMs'
+    | 'artifactDownloadIdleTimeoutMs'
+    | 'upstreamJsonMaxBytes'
+  > = {}
+) {
+  const bytes = await tarZstd(executionEntries(runId))
+  const artifact = {
+    kind: 'execution_archive',
+    uri: `s3://sec-review/${key}`,
+    media_type: 'application/tar+zstd',
+    digest: `sha256:${crypto.createHash('sha256').update(bytes).digest('hex')}`,
+    size_bytes: bytes.length
   }
+  const run = { run_id: runId, artifact_storage: { status: 'available', artifact } }
+  const metadata = vi.fn<RequestListener>((_request, response) => {
+    response.writeHead(200, { 'content-type': 'application/json' })
+    response.end(JSON.stringify({ run }))
+  })
+  const reviewRunsUrl = await listen(t, createServer(metadata))
+  const getObject = vi.fn<ArtifactStore['getObject']>(async () => ({
+    body: Readable.from([bytes]),
+    contentLength: bytes.length
+  }))
+  const base = await listen(
+    t,
+    createControlPlaneUiBffServer({
+      reviewRunsUrl,
+      reviewRunsToken: 'read-secret',
+      accessToken: 'login-secret',
+      artifactStore: { getObject },
+      ...options
+    })
+  )
+  const cookie = await loginCookie(base)
+  const get = (path: string) => fetch(base + path, { headers: { cookie } })
+  return { base, get, metadata, getObject, bytes, run, artifact }
+}
+
+test('the signed-in download serves the exact archive named by Review Runs', async (t) => {
+  const { base, get, metadata, getObject, bytes } = await runArtifacts(t)
+  expect((await fetch(base + download)).status).toBe(401)
+  expect(metadata).not.toHaveBeenCalled()
+  expect(getObject).not.toHaveBeenCalled()
+  const response = await get(download)
+  expect(response.status).toBe(200)
+  expect(metadata.mock.calls.map(([request]) => request.url)).toStrictEqual([`/v1/runs/${runId}`])
+  expect(getObject.mock.calls.map(([name]) => name)).toStrictEqual([key])
+  expect(response.headers.get('content-type')).toBe('application/octet-stream')
+  expect(response.headers.get('content-disposition')).toBe(
+    'attachment; filename="execution-archive.v1.tar.zst"'
+  )
+  expect(response.headers.get('content-length')).toBe(String(bytes.length))
+  expect(response.headers.get('cache-control')).toBe('private, no-store')
+  expect(response.headers.get('x-content-type-options')).toBe('nosniff')
+  expect(Buffer.from(await response.arrayBuffer())).toStrictEqual(bytes)
 })
 
-test('BFF verifies and reads a execution archive for the run files viewer', async () => {
-  const runId = 'run-files-1'
-  const artifactBody = await executionArchive(runId)
-  const upstream = createServer((_request, response) => {
-    response.writeHead(200, { 'content-type': 'application/json' })
-    response.end(
-      JSON.stringify({
-        run: {
-          run_id: runId,
-          artifact_storage: {
-            status: 'available',
-            artifact: {
-              kind: 'execution_archive',
-              uri: `s3://sec-review/runs/${runId}/artifacts/execution-archive.v1.tar.zst`,
-              media_type: 'application/tar+zstd',
-              digest: `sha256:${crypto.createHash('sha256').update(artifactBody).digest('hex')}`,
-              size_bytes: artifactBody.length
-            }
-          }
-        }
-      })
-    )
+test('archive preview returns the run files even when a progressing body outlives metadata timeout', async (t) => {
+  const { get, metadata, getObject, bytes } = await runArtifacts(t, {
+    reviewRunsRequestTimeoutMs: 300,
+    artifactDownloadIdleTimeoutMs: 3000
   })
-  await new Promise<void>((resolve) => upstream.listen(0, '127.0.0.1', resolve))
-  const upstreamAddress = upstream.address()
-  expect.assert(upstreamAddress && typeof upstreamAddress === 'object')
-  const ui = createControlPlaneUiBffServer({
-    reviewRunsUrl: `http://127.0.0.1:${upstreamAddress.port}`,
-    reviewRunsToken: 'read-secret',
-    accessToken: 'login-secret',
-    artifactStore: {
-      async getObject(): Promise<{ body: Readable; contentLength: number }> {
-        return {
-          body: Readable.from([artifactBody]),
-          contentLength: artifactBody.length
-        }
-      }
-    }
-  })
-  await new Promise<void>((resolve) => ui.listen(0, '127.0.0.1', resolve))
-  const address = ui.address()
-  expect.assert(address && typeof address === 'object')
-  const base = `http://127.0.0.1:${address.port}`
-  try {
-    const cookie = await loginCookie(base)
-    const response = await fetch(`${base}/api/runs/${runId}/artifact/content`, {
-      headers: { cookie }
-    })
-    expect(response.status).toBe(200)
-    expect(response.headers.get('cache-control')).toBe('private, no-store')
-    expect(await response.json()).toStrictEqual({
-      files: {
-        'manifest.json': JSON.stringify({
-          version: 1,
-          run_id: runId,
-          result: 'result.json',
-          review_units: [
-            {
-              id: 'unit-1',
-              trajectories: ['artifact-tree/unit-1/review.jsonl']
-            }
-          ]
-        }),
-        'result.json': '{"status":"completed"}',
-        'artifact-tree/unit-1/review.jsonl': '{"event":"message"}\n'
-      },
-      unpreviewable_files: {}
-    })
-  } finally {
-    await Promise.all([
-      new Promise<void>((resolve) => ui.close(() => resolve())),
-      new Promise<void>((resolve) => upstream.close(() => resolve()))
-    ])
+  async function* chunks() {
+    yield bytes.subarray(0, 1)
+    await delay(500)
+    yield bytes.subarray(1)
   }
+  getObject.mockResolvedValueOnce({ body: Readable.from(chunks()) })
+  const response = await get(preview)
+  expect(response.status).toBe(200)
+  expect(metadata.mock.calls.map(([request]) => request.url)).toStrictEqual([`/v1/runs/${runId}`])
+  expect(getObject.mock.calls.map(([name]) => name)).toStrictEqual([key])
+  expect(response.headers.get('cache-control')).toBe('private, no-store')
+  expect(response.headers.get('content-type')).toBe('application/json; charset=utf-8')
+  expect(await response.json()).toStrictEqual({
+    files: {
+      'manifest.json': JSON.stringify({
+        version: 1,
+        run_id: runId,
+        result: 'result.json',
+        review_units: [{ id: 'unit-1', trajectories: ['artifact-tree/unit-1/review.jsonl'] }]
+      }),
+      'result.json': '{"status":"completed"}',
+      'artifact-tree/unit-1/review.jsonl': '{"event":"message"}\n'
+    },
+    unpreviewable_files: {}
+  })
 })
 
-test('BFF rejects artifact metadata that does not belong to the requested run', async () => {
-  const upstream = createServer((_request, response) => {
-    response.writeHead(200, { 'content-type': 'application/json' })
-    response.end(
-      JSON.stringify({
-        run: {
-          run_id: 'run-1',
-          artifact_storage: {
-            status: 'available',
-            artifact: {
-              kind: 'execution_archive',
-              uri: 's3://sec-review/runs/run-2/artifacts/execution-archive.v1.tar.zst',
-              media_type: 'application/tar+zstd',
-              digest: `sha256:${'a'.repeat(64)}`,
-              size_bytes: 8
-            }
-          }
-        }
-      })
-    )
-  })
-  await new Promise<void>((resolve) => upstream.listen(0, '127.0.0.1', resolve))
-  const upstreamAddress = upstream.address()
-  expect.assert(upstreamAddress && typeof upstreamAddress === 'object')
-  let storageCalled = false
-  const ui = createControlPlaneUiBffServer({
-    reviewRunsUrl: `http://127.0.0.1:${upstreamAddress.port}`,
-    reviewRunsToken: 'read-secret',
-    accessToken: 'login-secret',
-    artifactStore: {
-      async getObject(): Promise<{ body: Readable }> {
-        storageCalled = true
-        return { body: Readable.from([]) }
-      }
-    }
-  })
-  await new Promise<void>((resolve) => ui.listen(0, '127.0.0.1', resolve))
-  const address = ui.address()
-  expect.assert(address && typeof address === 'object')
-  try {
-    const base = `http://127.0.0.1:${address.port}`
-    const login = await fetch(`${base}/api/session`, {
-      method: 'POST',
-      headers: { origin: base },
-      body: JSON.stringify({ token: 'login-secret' })
-    })
-    const cookie = login.headers.get('set-cookie')
-    expect.assert(cookie)
-    const download = await fetch(`${base}/api/runs/run-1/artifact`, {
-      headers: { cookie }
-    })
-    expect(download.status).toBe(409)
-    expect(storageCalled).toBe(false)
-  } finally {
-    await Promise.all([
-      new Promise<void>((resolve) => ui.close(() => resolve())),
-      new Promise<void>((resolve) => upstream.close(() => resolve()))
-    ])
-  }
+test('unconfigured storage is reported before any upstream call', async (t) => {
+  const { get, metadata } = await runArtifacts(t, { artifactStore: undefined })
+  await expectFailure(await get(download), 503, 'artifact_download_unavailable')
+  await expectFailure(await get(preview), 503, 'artifact_view_unavailable')
+  expect(metadata).not.toHaveBeenCalled()
 })
 
-test('BFF rejects an object whose size does not match the available artifact', async () => {
-  const runId = 'run-1'
-  const upstream = createServer((_request, response) => {
-    response.writeHead(200, { 'content-type': 'application/json' })
-    response.end(
-      JSON.stringify({
-        run: {
-          run_id: runId,
-          artifact_storage: {
-            status: 'available',
-            artifact: {
-              kind: 'execution_archive',
-              uri: `s3://sec-review/runs/${runId}/artifacts/execution-archive.v1.tar.zst`,
-              media_type: 'application/tar+zstd',
-              digest: `sha256:${'a'.repeat(64)}`,
-              size_bytes: 8
-            }
-          }
-        }
-      })
-    )
-  })
-  await new Promise<void>((resolve) => upstream.listen(0, '127.0.0.1', resolve))
-  const upstreamAddress = upstream.address()
-  expect.assert(upstreamAddress && typeof upstreamAddress === 'object')
-  const ui = createControlPlaneUiBffServer({
-    reviewRunsUrl: `http://127.0.0.1:${upstreamAddress.port}`,
-    reviewRunsToken: 'read-secret',
-    accessToken: 'login-secret',
-    artifactStore: {
-      async getObject(): Promise<{ body: Readable; contentLength: number }> {
-        return { body: Readable.from(['wrong']), contentLength: 5 }
-      }
+test.for([download, preview])(
+  'rejects an invalid run id before metadata lookup at %s',
+  async (path, t) => {
+    const { get, metadata } = await runArtifacts(t)
+    for (const id of ['a%2Fb', '%E0']) {
+      await expectFailure(await get(path.replace(runId, id)), 400, 'invalid_run_id')
     }
-  })
-  await new Promise<void>((resolve) => ui.listen(0, '127.0.0.1', resolve))
-  const address = ui.address()
-  expect.assert(address && typeof address === 'object')
-  try {
-    const base = `http://127.0.0.1:${address.port}`
-    const login = await fetch(`${base}/api/session`, {
-      method: 'POST',
-      headers: { origin: base },
-      body: JSON.stringify({ token: 'login-secret' })
-    })
-    const cookie = login.headers.get('set-cookie')
-    expect.assert(cookie)
-    const download = await fetch(`${base}/api/runs/${runId}/artifact`, {
-      headers: { cookie }
-    })
-    expect(download.status).toBe(502)
-    expect(await download.json()).toStrictEqual({
-      error: 'artifact_identity_mismatch'
-    })
-  } finally {
-    await Promise.all([
-      new Promise<void>((resolve) => ui.close(() => resolve())),
-      new Promise<void>((resolve) => upstream.close(() => resolve()))
-    ])
+    expect(metadata).not.toHaveBeenCalled()
   }
+)
+
+test.for([download, preview])(
+  'distinguishes absence and upstream failure at %s',
+  async (path, t) => {
+    const { get, metadata, getObject } = await runArtifacts(t)
+    metadata
+      .mockImplementationOnce((_req, res) => {
+        res.writeHead(404).end()
+      })
+      .mockImplementationOnce((_req, res) => {
+        res.writeHead(503).end()
+      })
+    await expectFailure(await get(path), 404, 'artifact_not_found')
+    await expectFailure(await get(path), 502, 'review_runs_unavailable')
+    expect(getObject).not.toHaveBeenCalled()
+  }
+)
+
+test.for([download, preview])(
+  'rejects conflicting or oversized archive metadata at %s',
+  async (path, t) => {
+    const { get, run, artifact, getObject } = await runArtifacts(t)
+    run.run_id = 'run-other'
+    await expectFailure(await get(path), 409, 'artifact_unavailable')
+    run.run_id = runId
+    const { uri } = artifact
+    artifact.uri = uri.replace(runId, 'run-other')
+    await expectFailure(await get(path), 409, 'artifact_unavailable')
+    artifact.uri = uri
+    artifact.size_bytes = MAX_EXECUTION_ARCHIVE_VIEW_BYTES + 1
+    await expectFailure(await get(path), 413, 'artifact_too_large')
+    expect(getObject).not.toHaveBeenCalled()
+  }
+)
+
+test.for([download, preview])(
+  'reports length and same-size content mismatches at %s',
+  async (path, t) => {
+    const { get, getObject, bytes } = await runArtifacts(t)
+    const wrongSize = Readable.from([bytes])
+    getObject
+      .mockResolvedValueOnce({ body: wrongSize, contentLength: bytes.length + 1 })
+      .mockResolvedValueOnce({
+        body: Readable.from([Buffer.alloc(bytes.length)]),
+        contentLength: bytes.length
+      })
+    await expectFailure(await get(path), 502, 'artifact_identity_mismatch')
+    expect(wrongSize.destroyed).toBe(true)
+    await expectFailure(await get(path), 502, 'artifact_identity_mismatch')
+  }
+)
+
+test('a valid object for another manifest can be downloaded but fails preview', async (t) => {
+  const { get, artifact, getObject } = await runArtifacts(t)
+  const bytes = await tarZstd(executionEntries('other-run'))
+  artifact.digest = `sha256:${crypto.createHash('sha256').update(bytes).digest('hex')}`
+  artifact.size_bytes = bytes.length
+  getObject.mockImplementation(async () => ({ body: Readable.from([bytes]) }))
+  expect(Buffer.from(await (await get(download)).arrayBuffer())).toStrictEqual(bytes)
+  await expectFailure(await get(preview), 502, 'invalid_execution_archive')
 })
 
-test('BFF rejects same-size artifact content that does not match the stored digest', async () => {
-  const runId = 'run-1'
-  const upstream = createServer((_request, response) => {
-    response.writeHead(200, { 'content-type': 'application/json' })
-    response.end(
-      JSON.stringify({
-        run: {
-          run_id: runId,
-          artifact_storage: {
-            status: 'available',
-            artifact: {
-              kind: 'execution_archive',
-              uri: `s3://sec-review/runs/${runId}/artifacts/execution-archive.v1.tar.zst`,
-              media_type: 'application/tar+zstd',
-              digest: `sha256:${crypto.createHash('sha256').update('expected').digest('hex')}`,
-              size_bytes: 8
-            }
-          }
-        }
-      })
-    )
-  })
-  await new Promise<void>((resolve) => upstream.listen(0, '127.0.0.1', resolve))
-  const upstreamAddress = upstream.address()
-  expect.assert(upstreamAddress && typeof upstreamAddress === 'object')
-  const ui = createControlPlaneUiBffServer({
-    reviewRunsUrl: `http://127.0.0.1:${upstreamAddress.port}`,
-    reviewRunsToken: 'read-secret',
-    accessToken: 'login-secret',
-    artifactStore: {
-      async getObject(): Promise<{ body: Readable; contentLength: number }> {
-        return { body: Readable.from(['replaced']), contentLength: 8 }
-      }
-    }
-  })
-  await new Promise<void>((resolve) => ui.listen(0, '127.0.0.1', resolve))
-  const address = ui.address()
-  expect.assert(address && typeof address === 'object')
-  try {
-    const base = `http://127.0.0.1:${address.port}`
-    const login = await fetch(`${base}/api/session`, {
-      method: 'POST',
-      headers: { origin: base },
-      body: JSON.stringify({ token: 'login-secret' })
-    })
-    const cookie = login.headers.get('set-cookie')
-    expect.assert(cookie)
-    const download = await fetch(`${base}/api/runs/${runId}/artifact`, {
-      headers: { cookie }
-    })
-    expect(download.status).toBe(502)
-    expect(await download.json()).toStrictEqual({
-      error: 'artifact_identity_mismatch'
-    })
-  } finally {
-    await Promise.all([
-      new Promise<void>((resolve) => ui.close(() => resolve())),
-      new Promise<void>((resolve) => upstream.close(() => resolve()))
-    ])
-  }
+test('download distinguishes a missing object from an unavailable store', async (t) => {
+  const { get, getObject } = await runArtifacts(t)
+  getObject
+    .mockRejectedValueOnce({ $metadata: { httpStatusCode: 404 } })
+    .mockRejectedValueOnce(new Error('store unavailable'))
+  await expectFailure(await get(download), 404, 'artifact_not_found')
+  await expectFailure(await get(download), 502, 'artifact_download_failed')
 })
 
-test('BFF times out a stalled artifact download', async () => {
-  const runId = 'run-1'
-  const upstream = createServer((_request, response) => {
-    response.writeHead(200, { 'content-type': 'application/json' })
-    response.end(
-      JSON.stringify({
-        run: {
-          run_id: runId,
-          artifact_storage: {
-            status: 'available',
-            artifact: {
-              kind: 'execution_archive',
-              uri: `s3://sec-review/runs/${runId}/artifacts/execution-archive.v1.tar.zst`,
-              media_type: 'application/tar+zstd',
-              digest: `sha256:${'a'.repeat(64)}`,
-              size_bytes: 8
-            }
-          }
-        }
-      })
-    )
-  })
-  await new Promise<void>((resolve) => upstream.listen(0, '127.0.0.1', resolve))
-  const upstreamAddress = upstream.address()
-  expect.assert(upstreamAddress && typeof upstreamAddress === 'object')
-  const ui = createControlPlaneUiBffServer({
-    reviewRunsUrl: `http://127.0.0.1:${upstreamAddress.port}`,
-    reviewRunsToken: 'read-secret',
-    accessToken: 'login-secret',
-    artifactDownloadIdleTimeoutMs: 20,
-    artifactStore: {
-      async getObject(_key, signal): Promise<{ body: Readable }> {
-        return await new Promise((_, reject) => {
-          signal.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError')))
-        })
-      }
-    }
-  })
-  await new Promise<void>((resolve) => ui.listen(0, '127.0.0.1', resolve))
-  const address = ui.address()
-  expect.assert(address && typeof address === 'object')
-  try {
-    const base = `http://127.0.0.1:${address.port}`
-    const login = await fetch(`${base}/api/session`, {
-      method: 'POST',
-      headers: { origin: base },
-      body: JSON.stringify({ token: 'login-secret' })
-    })
-    const cookie = login.headers.get('set-cookie')
-    expect.assert(cookie)
-    const download = await fetch(`${base}/api/runs/${runId}/artifact`, {
-      headers: { cookie }
-    })
-    expect(download.status).toBe(504)
-    expect(await download.json()).toStrictEqual({
-      error: 'artifact_download_timeout'
-    })
-  } finally {
-    await Promise.all([
-      new Promise<void>((resolve) => ui.close(() => resolve())),
-      new Promise<void>((resolve) => upstream.close(() => resolve()))
-    ])
-  }
+test('preview rejects over-budget Review Runs metadata before reading the object', async (t) => {
+  const { get, getObject } = await runArtifacts(t, { upstreamJsonMaxBytes: 32 })
+  await expectFailure(await get(preview), 502, 'upstream_response_too_large')
+  expect(getObject).not.toHaveBeenCalled()
 })
 
-test('BFF reports a Review Runs metadata timeout separately', async () => {
-  const upstream = createServer((_request, response) => {
-    response.writeHead(200, { 'content-type': 'application/json' })
+test('stalled metadata reports a Review Runs timeout before reading storage', async (t) => {
+  const { get, metadata, getObject } = await runArtifacts(t, {
+    reviewRunsRequestTimeoutMs: 100
+  })
+  metadata.mockImplementationOnce((_request, response) => {
     response.write('{"run":')
   })
-  await new Promise<void>((resolve) => upstream.listen(0, '127.0.0.1', resolve))
-  const upstreamAddress = upstream.address()
-  expect.assert(upstreamAddress && typeof upstreamAddress === 'object')
-  const ui = createControlPlaneUiBffServer({
-    reviewRunsUrl: `http://127.0.0.1:${upstreamAddress.port}`,
-    reviewRunsToken: 'read-secret',
-    accessToken: 'login-secret',
-    reviewRunsRequestTimeoutMs: 20,
-    artifactStore: {
-      async getObject(): Promise<{ body: Readable }> {
-        throw new Error('must not be called')
-      }
-    }
-  })
-  await new Promise<void>((resolve) => ui.listen(0, '127.0.0.1', resolve))
-  const address = ui.address()
-  expect.assert(address && typeof address === 'object')
-  try {
-    const base = `http://127.0.0.1:${address.port}`
-    const login = await fetch(`${base}/api/session`, {
-      method: 'POST',
-      headers: { origin: base },
-      body: JSON.stringify({ token: 'login-secret' })
-    })
-    const cookie = login.headers.get('set-cookie')
-    expect.assert(cookie)
-    const download = await fetch(`${base}/api/runs/run-1/artifact`, {
-      headers: { cookie }
-    })
-    expect(download.status).toBe(504)
-    expect(await download.json()).toStrictEqual({
-      error: 'review_runs_timeout'
-    })
-  } finally {
-    upstream.closeAllConnections()
-    await Promise.all([
-      new Promise<void>((resolve) => ui.close(() => resolve())),
-      new Promise<void>((resolve) => upstream.close(() => resolve()))
-    ])
-  }
+  await expectFailure(await get(download), 504, 'review_runs_timeout')
+  expect(getObject).not.toHaveBeenCalled()
 })
 
-test('BFF lets a progressing artifact preview outlive the metadata timeout', async () => {
-  const runId = 'run-1'
-  const bundle = await executionArchive(runId)
-  const digest = `sha256:${crypto.createHash('sha256').update(bundle).digest('hex')}`
-  const upstream = createServer((_request, response) => {
-    response.writeHead(200, { 'content-type': 'application/json' })
-    response.end(
-      JSON.stringify({
-        run: {
-          run_id: runId,
-          artifact_storage: {
-            status: 'available',
-            artifact: {
-              kind: 'execution_archive',
-              uri: `s3://sec-review/runs/${runId}/artifacts/execution-archive.v1.tar.zst`,
-              media_type: 'application/tar+zstd',
-              digest,
-              size_bytes: bundle.length
-            }
-          }
-        }
+test('idle storage aborts both downloads and previews', async (t) => {
+  const { get, getObject } = await runArtifacts(t, { artifactDownloadIdleTimeoutMs: 30 })
+  getObject.mockImplementation(
+    (_key, signal) =>
+      new Promise((_, reject) => {
+        signal.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError')), {
+          once: true
+        })
       })
-    )
-  })
-  await new Promise<void>((resolve) => upstream.listen(0, '127.0.0.1', resolve))
-  const upstreamAddress = upstream.address()
-  expect.assert(upstreamAddress && typeof upstreamAddress === 'object')
-
-  let started = false
-  const body = new Readable({
-    read(): void {
-      if (started) {
-        return
-      }
-      started = true
-      this.push(bundle.subarray(0, 1))
-      setTimeout(() => {
-        this.push(bundle.subarray(1))
-        this.push(null)
-      }, 1000)
-    }
-  })
-  const ui = createControlPlaneUiBffServer({
-    reviewRunsUrl: `http://127.0.0.1:${upstreamAddress.port}`,
-    reviewRunsToken: 'read-secret',
-    accessToken: 'login-secret',
-    reviewRunsRequestTimeoutMs: 500,
-    artifactDownloadIdleTimeoutMs: 3000,
-    artifactStore: {
-      async getObject(): Promise<{ body: Readable; contentLength: number }> {
-        return { body, contentLength: bundle.length }
-      }
-    }
-  })
-  await new Promise<void>((resolve) => ui.listen(0, '127.0.0.1', resolve))
-  const address = ui.address()
-  expect.assert(address && typeof address === 'object')
-  const base = `http://127.0.0.1:${address.port}`
-  try {
-    const cookie = await loginCookie(base)
-    const response = await fetch(`${base}/api/runs/${runId}/artifact/content`, {
-      headers: { cookie }
-    })
-    expect(response.status).toBe(200)
-    const view = (await response.json()) as {
-      files: Record<string, string>
-    }
-    expect(view.files['manifest.json']?.includes('unit-1')).toBe(true)
-  } finally {
-    upstream.closeAllConnections()
-    await Promise.all([
-      new Promise<void>((resolve) => ui.close(() => resolve())),
-      new Promise<void>((resolve) => upstream.close(() => resolve()))
-    ])
-  }
+  )
+  await expectFailure(await get(download), 504, 'artifact_download_timeout')
+  await expectFailure(await get(preview), 504, 'artifact_view_timeout')
+  expect(getObject.mock.calls.map(([, signal]) => signal.aborted)).toStrictEqual([true, true])
 })

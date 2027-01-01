@@ -1,586 +1,181 @@
 import crypto from 'node:crypto'
-import { createServer } from 'node:http'
+import { createServer, type RequestListener } from 'node:http'
 import { Readable } from 'node:stream'
 import { zstdCompressSync } from 'node:zlib'
 
-import { expect, test, type TestContext } from 'vitest'
+import { expect, test, vi, type TestContext } from 'vitest'
 
-import { createControlPlaneUiBffServer } from '../../server/create-bff.ts'
-import { buildMemoryTreeArtifact } from '../../server/memory/memory-tree-artifact.ts'
-import { loginCookie } from './support.ts'
+import { createControlPlaneUiBffServer, type ArtifactStore } from '../../server/create-bff.ts'
+import {
+  buildMemoryTreeArtifact,
+  MAX_MEMORY_TREE_ARTIFACT_BYTES
+} from '../../server/memory/memory-tree-artifact.ts'
+import { MAX_TRAJECTORY_ARTIFACT_BYTES } from '../../server/memory/trajectory-artifact.ts'
+import { expectFailure, listen, loginCookie } from './support.ts'
 
-test('BFF verifies and strictly parses memory trajectories for the viewer', async () => {
-  const trajectory = zstdCompressSync(
-    Buffer.from(
-      [
-        JSON.stringify({
-          seq: 1,
-          event: 'message',
-          message: {
-            id: 'fixture-1',
-            role: 'system',
-            content: 'Maintain memory.'
-          }
-        }),
-        JSON.stringify({
-          seq: 2,
-          event: 'message',
-          message: {
-            id: 'fixture-2',
-            role: 'assistant',
-            content: 'Done.',
-            tool_calls: []
-          }
-        })
-      ].join('\n') + '\n'
-    )
+const version = '/versions/2'
+const treeDownload = `${version}/artifact`
+const extraction = '/extractions/extract-1'
+const maintenanceEvents = [
+  {
+    seq: 1,
+    event: 'message',
+    message: { id: 'fixture-1', role: 'system', content: 'Maintain memory.' }
+  },
+  {
+    seq: 2,
+    event: 'message',
+    message: { id: 'fixture-2', role: 'assistant', content: 'Done.', tool_calls: [] }
+  }
+]
+const extractionEvents = [
+  {
+    seq: 1,
+    event: 'message',
+    message: {
+      id: 'fixture-5',
+      role: 'assistant',
+      content: 'Extraction trajectory',
+      tool_calls: []
+    }
+  }
+]
+
+function trajectory(writer: string, events: unknown[]) {
+  const bytes = zstdCompressSync(
+    Buffer.from(events.map((event) => JSON.stringify(event) + '\n').join(''))
   )
-  const digest = `sha256:${crypto.createHash('sha256').update(trajectory).digest('hex')}`
-  const catalog = createServer((_request, response) => {
-    response.writeHead(200, { 'content-type': 'application/json' })
-    response.end(
-      JSON.stringify({
-        version: 2,
-        source: {
-          kind: 'learning',
-          trajectory_reference: {
-            uri: 's3://sec-review/memory/trajectories/memory-maintainer/example/trajectory.v1.jsonl.zst',
-            digest,
-            media_type: 'application/zstd',
-            size_bytes: trajectory.length
-          }
-        }
-      })
-    )
-  })
-  await new Promise<void>((resolve) => catalog.listen(0, '127.0.0.1', resolve))
-  const catalogAddress = catalog.address()
-  expect.assert(catalogAddress && typeof catalogAddress === 'object')
-  const ui = createControlPlaneUiBffServer({
-    reviewRunsUrl: 'http://127.0.0.1:1',
-    reviewRunsToken: 'read-secret',
-    accessToken: 'login-secret',
-    memoryCatalogUrl: `http://127.0.0.1:${catalogAddress.port}`,
-    memoryCatalogOperatorToken: 'catalog-secret',
-    artifactStore: {
-      getObject: async () => ({ body: Readable.from([trajectory]) })
-    }
-  })
-  await new Promise<void>((resolve) => ui.listen(0, '127.0.0.1', resolve))
-  const address = ui.address()
-  expect.assert(address && typeof address === 'object')
-  const base = `http://127.0.0.1:${address.port}`
-  try {
-    const cookie = await loginCookie(base)
-    const response = await fetch(`${base}/api/memory/versions/2/trajectory/content`, {
-      headers: { cookie }
-    })
-    expect(response.status).toBe(200)
-    expect(await response.json()).toStrictEqual({
-      events: [
-        {
-          seq: 1,
-          event: 'message',
-          message: {
-            id: 'fixture-1',
-            role: 'system',
-            content: 'Maintain memory.'
-          }
-        },
-        {
-          seq: 2,
-          event: 'message',
-          message: {
-            id: 'fixture-2',
-            role: 'assistant',
-            content: 'Done.',
-            tool_calls: []
-          }
-        }
-      ]
-    })
-  } finally {
-    await Promise.all([
-      new Promise<void>((resolve) => ui.close(() => resolve())),
-      new Promise<void>((resolve) => catalog.close(() => resolve()))
-    ])
-  }
-})
-
-test('BFF rejects a memory tree reference whose object key is not derived from its digest', async () => {
-  const digest = `sha256:${'a'.repeat(64)}`
-  const catalog = createServer((_request, response) => {
-    response.writeHead(200, { 'content-type': 'application/json' })
-    response.end(
-      JSON.stringify({
-        version: 2,
-        memory_tree_reference: {
-          uri: `s3://sec-review/memory/trees/${'b'.repeat(64)}/memory-tree.v1.tar.zst`,
-          digest,
-          media_type: 'application/tar+zstd',
-          size_bytes: 1
-        },
-        source: {
-          kind: 'manual',
-          operation_id: 'edit-1'
-        }
-      })
-    )
-  })
-  await new Promise<void>((resolve) => catalog.listen(0, '127.0.0.1', resolve))
-  const catalogAddress = catalog.address()
-  expect.assert(catalogAddress && typeof catalogAddress === 'object')
-  let objectReads = 0
-  const ui = createControlPlaneUiBffServer({
-    reviewRunsUrl: 'http://127.0.0.1:1',
-    reviewRunsToken: 'read-secret',
-    accessToken: 'login-secret',
-    memoryCatalogUrl: `http://127.0.0.1:${catalogAddress.port}`,
-    memoryCatalogOperatorToken: 'catalog-secret',
-    artifactStore: {
-      getObject: async () => {
-        objectReads += 1
-        return { body: Readable.from(['x']) }
-      }
-    }
-  })
-  await new Promise<void>((resolve) => ui.listen(0, '127.0.0.1', resolve))
-  const address = ui.address()
-  expect.assert(address && typeof address === 'object')
-  const base = `http://127.0.0.1:${address.port}`
-  try {
-    const cookie = await loginCookie(base)
-    const response = await fetch(`${base}/api/memory/versions/2/artifact`, {
-      headers: { cookie }
-    })
-    expect(response.status).toBe(409)
-    expect(await response.json()).toStrictEqual({
-      error: 'memory_artifact_unavailable'
-    })
-    expect(objectReads).toBe(0)
-  } finally {
-    await Promise.all([
-      new Promise<void>((resolve) => ui.close(() => resolve())),
-      new Promise<void>((resolve) => catalog.close(() => resolve()))
-    ])
-  }
-})
-
-/**
- * The published size budget is a refusal about the object, not about the catalog: reporting
- * it as "unavailable" told the reader the wrong thing about a record that was perfectly
- * well formed, and hid which limit was crossed.
- */
-test('BFF rejects oversized memory artifacts before reading object storage', async () => {
-  const digest = `sha256:${'a'.repeat(64)}`
-  const catalog = createServer((_request, response) => {
-    response.writeHead(200, { 'content-type': 'application/json' })
-    response.end(
-      JSON.stringify({
-        version: 2,
-        memory_tree_reference: {
-          uri: `s3://sec-review/memory/trees/${'a'.repeat(64)}/memory-tree.v1.tar.zst`,
-          digest,
-          media_type: 'application/tar+zstd',
-          size_bytes: 64 * 1024 * 1024 + 1
-        },
-        source: {
-          kind: 'manual',
-          operation_id: 'edit-1'
-        }
-      })
-    )
-  })
-  await new Promise<void>((resolve) => catalog.listen(0, '127.0.0.1', resolve))
-  const catalogAddress = catalog.address()
-  expect.assert(catalogAddress && typeof catalogAddress === 'object')
-  let objectReads = 0
-  const ui = createControlPlaneUiBffServer({
-    reviewRunsUrl: 'http://127.0.0.1:1',
-    reviewRunsToken: 'read-secret',
-    accessToken: 'login-secret',
-    memoryCatalogUrl: `http://127.0.0.1:${catalogAddress.port}`,
-    memoryCatalogOperatorToken: 'catalog-secret',
-    artifactStore: {
-      getObject: async () => {
-        objectReads += 1
-        return { body: Readable.from([]) }
-      }
-    }
-  })
-  await new Promise<void>((resolve) => ui.listen(0, '127.0.0.1', resolve))
-  const address = ui.address()
-  expect.assert(address && typeof address === 'object')
-  const base = `http://127.0.0.1:${address.port}`
-  try {
-    const cookie = await loginCookie(base)
-    const response = await fetch(`${base}/api/memory/versions/2/artifact`, {
-      headers: { cookie }
-    })
-    expect(response.status).toBe(413)
-    expect(await response.json()).toStrictEqual({
-      error: 'artifact_too_large'
-    })
-    expect(objectReads).toBe(0)
-  } finally {
-    await Promise.all([
-      new Promise<void>((resolve) => ui.close(() => resolve())),
-      new Promise<void>((resolve) => catalog.close(() => resolve()))
-    ])
-  }
-})
-
-test('BFF rejects oversized memory objects before buffering their body', async () => {
-  const digest = `sha256:${'a'.repeat(64)}`
-  const catalog = createServer((_request, response) => {
-    response.writeHead(200, { 'content-type': 'application/json' })
-    response.end(
-      JSON.stringify({
-        version: 2,
-        memory_tree_reference: {
-          uri: `s3://sec-review/memory/trees/${'a'.repeat(64)}/memory-tree.v1.tar.zst`,
-          digest,
-          media_type: 'application/tar+zstd',
-          size_bytes: 1
-        },
-        source: {
-          kind: 'manual',
-          operation_id: 'edit-1'
-        }
-      })
-    )
-  })
-  await new Promise<void>((resolve) => catalog.listen(0, '127.0.0.1', resolve))
-  const catalogAddress = catalog.address()
-  expect.assert(catalogAddress && typeof catalogAddress === 'object')
-  let bodyRead = false
-  const body = new Readable({
-    read(): void {
-      bodyRead = true
-      this.push(null)
-    }
-  })
-  const ui = createControlPlaneUiBffServer({
-    reviewRunsUrl: 'http://127.0.0.1:1',
-    reviewRunsToken: 'read-secret',
-    accessToken: 'login-secret',
-    memoryCatalogUrl: `http://127.0.0.1:${catalogAddress.port}`,
-    memoryCatalogOperatorToken: 'catalog-secret',
-    artifactStore: {
-      getObject: async () => ({
-        body,
-        contentLength: 64 * 1024 * 1024 + 1
-      })
-    }
-  })
-  await new Promise<void>((resolve) => ui.listen(0, '127.0.0.1', resolve))
-  const address = ui.address()
-  expect.assert(address && typeof address === 'object')
-  const base = `http://127.0.0.1:${address.port}`
-  try {
-    const cookie = await loginCookie(base)
-    const response = await fetch(`${base}/api/memory/versions/2/artifact`, {
-      headers: { cookie }
-    })
-    expect(response.status).toBe(502)
-    expect(await response.json()).toStrictEqual({
-      error: 'artifact_identity_mismatch'
-    })
-    expect(bodyRead).toBe(false)
-  } finally {
-    await Promise.all([
-      new Promise<void>((resolve) => ui.close(() => resolve())),
-      new Promise<void>((resolve) => catalog.close(() => resolve()))
-    ])
-  }
-})
-
-test('BFF times out and closes a stalled memory artifact body', async () => {
-  const digest = `sha256:${'a'.repeat(64)}`
-  const catalog = createServer((_request, response) => {
-    response.writeHead(200, { 'content-type': 'application/json' })
-    response.end(
-      JSON.stringify({
-        version: 2,
-        memory_tree_reference: {
-          uri: `s3://sec-review/memory/trees/${'a'.repeat(64)}/memory-tree.v1.tar.zst`,
-          digest,
-          media_type: 'application/tar+zstd',
-          size_bytes: 2
-        },
-        source: {
-          kind: 'manual',
-          operation_id: 'edit-1'
-        }
-      })
-    )
-  })
-  await new Promise<void>((resolve) => catalog.listen(0, '127.0.0.1', resolve))
-  const catalogAddress = catalog.address()
-  expect.assert(catalogAddress && typeof catalogAddress === 'object')
-  let sentChunk = false
-  let bodyClosed = false
-  const body = new Readable({
-    read(): void {
-      if (sentChunk) {
-        return
-      }
-      sentChunk = true
-      this.push('x')
-    }
-  })
-  body.once('close', () => {
-    bodyClosed = true
-  })
-  const ui = createControlPlaneUiBffServer({
-    reviewRunsUrl: 'http://127.0.0.1:1',
-    reviewRunsToken: 'read-secret',
-    accessToken: 'login-secret',
-    memoryCatalogUrl: `http://127.0.0.1:${catalogAddress.port}`,
-    memoryCatalogOperatorToken: 'catalog-secret',
-    artifactDownloadIdleTimeoutMs: 20,
-    artifactStore: {
-      getObject: async () => ({ body })
-    }
-  })
-  await new Promise<void>((resolve) => ui.listen(0, '127.0.0.1', resolve))
-  const address = ui.address()
-  expect.assert(address && typeof address === 'object')
-  const base = `http://127.0.0.1:${address.port}`
-  try {
-    const cookie = await loginCookie(base)
-    const response = await Promise.race([
-      fetch(`${base}/api/memory/versions/2/artifact`, {
-        headers: { cookie }
-      }),
-      new Promise<never>((_, reject) =>
-        setTimeout(() => reject(new Error('memory artifact did not time out')), 500)
-      )
-    ])
-    expect(response.status).toBe(504)
-    expect(await response.json()).toStrictEqual({
-      error: 'memory_artifact_download_timeout'
-    })
-    expect(bodyClosed).toBe(true)
-  } finally {
-    body.destroy()
-    await Promise.all([
-      new Promise<void>((resolve) => ui.close(() => resolve())),
-      new Promise<void>((resolve) => catalog.close(() => resolve()))
-    ])
-  }
-})
-
-test('BFF rejects same-size memory content that does not match the stored digest', async () => {
-  const digest = `sha256:${'a'.repeat(64)}`
-  const catalog = createServer((_request, response) => {
-    response.writeHead(200, { 'content-type': 'application/json' })
-    response.end(
-      JSON.stringify({
-        version: 2,
-        memory_tree_reference: {
-          uri: `s3://sec-review/memory/trees/${'a'.repeat(64)}/memory-tree.v1.tar.zst`,
-          digest,
-          media_type: 'application/tar+zstd',
-          size_bytes: 8
-        },
-        source: {
-          kind: 'manual',
-          operation_id: 'edit-1'
-        }
-      })
-    )
-  })
-  await new Promise<void>((resolve) => catalog.listen(0, '127.0.0.1', resolve))
-  const catalogAddress = catalog.address()
-  expect.assert(catalogAddress && typeof catalogAddress === 'object')
-  const ui = createControlPlaneUiBffServer({
-    reviewRunsUrl: 'http://127.0.0.1:1',
-    reviewRunsToken: 'read-secret',
-    accessToken: 'login-secret',
-    memoryCatalogUrl: `http://127.0.0.1:${catalogAddress.port}`,
-    memoryCatalogOperatorToken: 'catalog-secret',
-    artifactStore: {
-      async getObject(): Promise<{ body: Readable; contentLength: number }> {
-        return { body: Readable.from(['replaced']), contentLength: 8 }
-      }
-    }
-  })
-  await new Promise<void>((resolve) => ui.listen(0, '127.0.0.1', resolve))
-  const address = ui.address()
-  expect.assert(address && typeof address === 'object')
-  const base = `http://127.0.0.1:${address.port}`
-  try {
-    const cookie = await loginCookie(base)
-    const response = await fetch(`${base}/api/memory/versions/2/artifact`, {
-      headers: { cookie }
-    })
-    expect(response.status).toBe(502)
-    expect(await response.json()).toStrictEqual({
-      error: 'artifact_identity_mismatch'
-    })
-  } finally {
-    await Promise.all([
-      new Promise<void>((resolve) => ui.close(() => resolve())),
-      new Promise<void>((resolve) => catalog.close(() => resolve()))
-    ])
-  }
-})
-
-/** Distinct stored objects make incorrect reference selection observable through HTTP. */
-async function memoryArtifactFixture(t: TestContext): Promise<{
-  get(path: string): Promise<Response>
-  catalogReply: { status: number; body: string }
-  catalogReads: string[]
-  objectReads: string[]
-  tree: Buffer
-  maintenance: Buffer
-  extraction: Buffer
-}> {
-  const tree = await buildMemoryTreeArtifact(new Map([['MEMORY.md', '# Memory\n']]))
-  const trajectory = (content: string): Buffer =>
-    zstdCompressSync(
-      Buffer.from(
-        JSON.stringify({
-          seq: 1,
-          event: 'message',
-          message: {
-            id: 'fixture-5',
-            role: 'assistant',
-            content,
-            tool_calls: []
-          }
-        }) + '\n'
-      )
-    )
-  const maintenance = trajectory('Maintenance trajectory')
-  const extraction = trajectory('Extraction trajectory')
-  const maintenanceKey = 'memory/trajectories/maintenance/trajectory.v1.jsonl.zst'
-  const extractionKey = 'memory/trajectories/extraction/trajectory.v1.jsonl.zst'
-  const trajectoryReference = (key: string, bytes: Buffer): object => ({
-    uri: `s3://sec-review/${key}`,
-    digest: `sha256:${crypto.createHash('sha256').update(bytes).digest('hex')}`,
-    size_bytes: bytes.length,
-    media_type: 'application/zstd'
-  })
-  const catalogReply = {
-    status: 200,
-    body: JSON.stringify({
-      memory_tree_reference: {
-        uri: `s3://sec-review/${tree.objectKey}`,
-        digest: tree.digest,
-        size_bytes: tree.sizeBytes,
-        media_type: tree.mediaType
-      },
-      trajectory_reference: trajectoryReference(extractionKey, extraction),
-      source: {
-        kind: 'learning',
-        trajectory_reference: trajectoryReference(maintenanceKey, maintenance)
-      }
-    })
-  }
-  const catalogReads: string[] = []
-  const objectReads: string[] = []
-  const objects = new Map([
-    [tree.objectKey, tree.bytes],
-    [maintenanceKey, maintenance],
-    [extractionKey, extraction]
-  ])
-  const catalog = createServer((request, response) => {
-    catalogReads.push(request.url ?? '')
-    response.writeHead(catalogReply.status, {
-      'content-type': 'application/json'
-    })
-    response.end(catalogReply.body)
-  })
-  await new Promise<void>((resolve) => catalog.listen(0, '127.0.0.1', resolve))
-  t.onTestFinished(() => new Promise<void>((resolve) => catalog.close(() => resolve())))
-  const catalogAddress = catalog.address()
-  expect.assert(catalogAddress && typeof catalogAddress === 'object')
-  const ui = createControlPlaneUiBffServer({
-    reviewRunsUrl: 'http://127.0.0.1:1',
-    reviewRunsToken: 'read-secret',
-    accessToken: 'login-secret',
-    memoryCatalogUrl: `http://127.0.0.1:${catalogAddress.port}`,
-    memoryCatalogOperatorToken: 'catalog-secret',
-    artifactStore: {
-      getObject: async (key) => {
-        objectReads.push(key)
-        const bytes = objects.get(key)
-        expect.assert(bytes, `unexpected object ${key}`)
-        return { body: Readable.from([bytes]), contentLength: bytes.length }
-      }
-    }
-  })
-  await new Promise<void>((resolve) => ui.listen(0, '127.0.0.1', resolve))
-  t.onTestFinished(() => new Promise<void>((resolve) => ui.close(() => resolve())))
-  const address = ui.address()
-  expect.assert(address && typeof address === 'object')
-  const base = `http://127.0.0.1:${address.port}`
-  const cookie = await loginCookie(base)
+  const key = `memory/trajectories/${writer}/trajectory.v1.jsonl.zst`
   return {
-    get: (path) => fetch(`${base}/api/memory${path}`, { headers: { cookie } }),
-    catalogReply,
-    catalogReads,
-    objectReads,
-    tree: tree.bytes,
-    maintenance,
-    extraction
+    key,
+    bytes,
+    reference: {
+      uri: `s3://sec-review/${key}`,
+      digest: `sha256:${crypto.createHash('sha256').update(bytes).digest('hex')}`,
+      size_bytes: bytes.length,
+      media_type: 'application/zstd'
+    }
   }
 }
 
-test('memory artifact routes select the declared source for downloads and content previews', async (t) => {
-  const fixture = await memoryArtifactFixture(t)
+async function memoryArtifacts(
+  t: TestContext,
+  options: Pick<
+    Parameters<typeof createControlPlaneUiBffServer>[0],
+    | 'artifactStore'
+    | 'memoryCatalogRequestTimeoutMs'
+    | 'artifactDownloadIdleTimeoutMs'
+    | 'upstreamJsonMaxBytes'
+  > = {}
+) {
+  const tree = await buildMemoryTreeArtifact(new Map([['MEMORY.md', '# Memory\n']]))
+  const maintenance = trajectory('maintenance', maintenanceEvents)
+  const extracted = trajectory('extraction', extractionEvents)
+  // Distinct references on the same record reveal which source each route selected.
+  const record = {
+    memory_tree_reference: {
+      uri: `s3://sec-review/${tree.objectKey}`,
+      digest: tree.digest,
+      size_bytes: tree.sizeBytes,
+      media_type: tree.mediaType
+    },
+    trajectory_reference: extracted.reference,
+    source: { kind: 'learning', trajectory_reference: maintenance.reference }
+  }
+  const catalog = vi.fn<RequestListener>((_request, response) => {
+    response.writeHead(200, { 'content-type': 'application/json' })
+    response.end(JSON.stringify(record))
+  })
+  const memoryCatalogUrl = await listen(t, createServer(catalog))
+  const objects = new Map([
+    [tree.objectKey, tree.bytes],
+    [maintenance.key, maintenance.bytes],
+    [extracted.key, extracted.bytes]
+  ])
+  const getObject = vi.fn<ArtifactStore['getObject']>(async (key) => {
+    const bytes = objects.get(key)
+    if (!bytes) {
+      throw new Error(`Unexpected object ${key}`)
+    }
+    return { body: Readable.from([bytes]), contentLength: bytes.length }
+  })
+  const base = await listen(
+    t,
+    createControlPlaneUiBffServer({
+      reviewRunsUrl: 'http://127.0.0.1:1',
+      reviewRunsToken: 'read-secret',
+      accessToken: 'login-secret',
+      memoryCatalogUrl,
+      memoryCatalogOperatorToken: 'catalog-secret',
+      artifactStore: { getObject },
+      ...options
+    })
+  )
+  const cookie = await loginCookie(base)
+  const get = (path: string) => fetch(`${base}/api/memory${path}`, { headers: { cookie } })
+  return { get, catalog, getObject, record, tree, maintenance, extracted }
+}
+
+test('tree and trajectory downloads use the exact object from each Catalog record', async (t) => {
+  const { get, tree, maintenance, extracted, catalog, getObject } = await memoryArtifacts(t)
   for (const [path, bytes, filename] of [
-    ['/versions/2/artifact', fixture.tree, 'memory-tree.v1.tar.zst'],
-    ['/versions/2/trajectory', fixture.maintenance, 'memory-trajectory.v1.jsonl.zst'],
-    ['/extractions/extract-1/trajectory', fixture.extraction, 'memory-trajectory.v1.jsonl.zst']
+    [treeDownload, tree.bytes, 'memory-tree.v1.tar.zst'],
+    [`${version}/trajectory`, maintenance.bytes, 'memory-trajectory.v1.jsonl.zst'],
+    [`${extraction}/trajectory`, extracted.bytes, 'memory-trajectory.v1.jsonl.zst']
   ] as const) {
-    const response = await fixture.get(path)
+    const response = await get(path)
     expect(response.status, path).toBe(200)
     expect(response.headers.get('content-disposition')).toBe(`attachment; filename="${filename}"`)
+    expect(response.headers.get('content-type')).toBe('application/octet-stream')
+    expect(response.headers.get('content-length')).toBe(String(bytes.length))
     expect(response.headers.get('cache-control')).toBe('no-store')
     expect(Buffer.from(await response.arrayBuffer())).toStrictEqual(bytes)
   }
-  const tree = await fixture.get('/versions/2/content')
-  expect(tree.status).toBe(200)
-  expect(await tree.json()).toStrictEqual({
-    files: { 'MEMORY.md': '# Memory\n' }
-  })
-  for (const [path, content] of [
-    ['/versions/2/trajectory/content', 'Maintenance trajectory'],
-    ['/extractions/extract-1/trajectory/content', 'Extraction trajectory']
+  expect(catalog.mock.calls.map(([req]) => req.url)).toStrictEqual([
+    '/v1/memory-tree/versions/2',
+    '/v1/memory-tree/versions/2',
+    '/v1/extractions/extract-1'
+  ])
+  expect(getObject.mock.calls.map(([key]) => key)).toStrictEqual([
+    tree.objectKey,
+    maintenance.key,
+    extracted.key
+  ])
+})
+
+test('previews expose tree files and ordered events from the selected trajectory', async (t) => {
+  const { get, catalog } = await memoryArtifacts(t)
+  for (const [path, value] of [
+    [`${version}/content`, { files: { 'MEMORY.md': '# Memory\n' } }],
+    [`${version}/trajectory/content`, { events: maintenanceEvents }],
+    [`${extraction}/trajectory/content`, { events: extractionEvents }]
   ] as const) {
-    const response = await fixture.get(path)
-    expect(response.status).toBe(200)
-    expect(await response.json()).toStrictEqual({
-      events: [
-        {
-          seq: 1,
-          event: 'message',
-          message: {
-            id: 'fixture-5',
-            role: 'assistant',
-            content,
-            tool_calls: []
-          }
-        }
-      ]
-    })
+    const response = await get(path)
+    expect(response.status, path).toBe(200)
+    expect(response.headers.get('cache-control')).toBe('no-store')
+    expect(response.headers.get('content-type')).toBe('application/json; charset=utf-8')
+    expect(await response.json()).toStrictEqual(value)
   }
-  expect(fixture.objectReads).toHaveLength(6)
-  expect(fixture.catalogReads).toStrictEqual([
-    '/v1/memory-tree/versions/2',
-    '/v1/memory-tree/versions/2',
-    '/v1/extractions/extract-1',
+  expect(catalog.mock.calls.map(([req]) => req.url)).toStrictEqual([
     '/v1/memory-tree/versions/2',
     '/v1/memory-tree/versions/2',
     '/v1/extractions/extract-1'
   ])
 })
 
-test('invalid artifact identities and extraction tree requests never reach Catalog or storage', async (t) => {
-  const fixture = await memoryArtifactFixture(t)
+test('reorganization uses the maintainer trajectory for both representations', async (t) => {
+  const { get, record, maintenance } = await memoryArtifacts(t)
+  record.source.kind = 'reorganization'
+  const download = await get(`${version}/trajectory`)
+  expect(download.status).toBe(200)
+  expect(Buffer.from(await download.arrayBuffer())).toStrictEqual(maintenance.bytes)
+  const preview = await get(`${version}/trajectory/content`)
+  expect(preview.status).toBe(200)
+  expect(await preview.json()).toStrictEqual({ events: maintenanceEvents })
+})
+
+test('invalid identities and extraction tree requests never read Catalog or storage', async (t) => {
+  const { get, catalog, getObject } = await memoryArtifacts(t)
   for (const path of [
     '/extractions/extract-1/artifact',
     '/extractions/extract-1/content',
@@ -588,34 +183,54 @@ test('invalid artifact identities and extraction tree requests never reach Catal
     '/versions/01/content',
     '/versions/abc/trajectory',
     '/extractions/invalid%2Fid/trajectory'
-  ] as const) {
-    const response = await fixture.get(path)
-    expect(response.status, path).toBe(404)
-    expect(await response.json()).toStrictEqual({
-      error: 'memory_artifact_not_found'
-    })
+  ]) {
+    await expectFailure(await get(path), 404, 'memory_artifact_not_found')
   }
-  expect(fixture.catalogReads).toStrictEqual([])
-  expect(fixture.objectReads).toStrictEqual([])
+  expect(catalog).not.toHaveBeenCalled()
+  expect(getObject).not.toHaveBeenCalled()
 })
 
-test('malformed Catalog records fail as upstream errors before reading object storage', async (t) => {
-  const fixture = await memoryArtifactFixture(t)
+test('an unavailable store is reported before Catalog lookup', async (t) => {
+  const { get, catalog } = await memoryArtifacts(t, { artifactStore: undefined })
+  await expectFailure(await get(treeDownload), 503, 'memory_artifact_unavailable')
+  expect(catalog).not.toHaveBeenCalled()
+})
+
+test('missing and malformed Catalog records have different public errors', async (t) => {
+  const { get, catalog, getObject } = await memoryArtifacts(t)
+  catalog
+    .mockImplementationOnce((_req, res) => {
+      res.writeHead(404).end()
+    })
+    .mockImplementationOnce((_req, res) => {
+      res.writeHead(500).end()
+    })
+  await expectFailure(await get(treeDownload), 404, 'memory_artifact_not_found')
+  await expectFailure(await get(treeDownload), 502, 'memory_catalog_unavailable')
   for (const body of ['null', '[]', '"record"', '42', '{']) {
-    fixture.catalogReply.body = body
-    const response = await fixture.get('/versions/2/artifact')
-    expect(response.status, body).toBe(502)
-    expect(await response.json()).toStrictEqual({
-      error: 'memory_artifact_download_failed'
+    catalog.mockImplementationOnce((_req, res) => {
+      res.end(body)
     })
+    await expectFailure(await get(treeDownload), 502, 'memory_artifact_download_failed')
   }
-  expect(fixture.objectReads).toStrictEqual([])
+  expect(getObject).not.toHaveBeenCalled()
 })
 
-test('version trajectories reject non-maintainer sources while unavailable references remain 409', async (t) => {
-  const fixture = await memoryArtifactFixture(t)
-  const record: unknown = JSON.parse(fixture.catalogReply.body)
-  expect.assert(record && typeof record === 'object' && 'trajectory_reference' in record)
+test('over-budget and stalled Catalog responses stop before object storage', async (t) => {
+  const { get, catalog, getObject } = await memoryArtifacts(t, {
+    upstreamJsonMaxBytes: 64,
+    memoryCatalogRequestTimeoutMs: 150
+  })
+  await expectFailure(await get(treeDownload), 502, 'upstream_response_too_large')
+  catalog.mockImplementationOnce((_req, res) => {
+    res.write('{')
+  })
+  await expectFailure(await get(treeDownload), 504, 'memory_artifact_download_timeout')
+  expect(getObject).not.toHaveBeenCalled()
+})
+
+test('version trajectories ignore unrelated extraction references', async (t) => {
+  const { get, catalog, getObject, record } = await memoryArtifacts(t)
   for (const source of [
     undefined,
     null,
@@ -623,33 +238,57 @@ test('version trajectories reject non-maintainer sources while unavailable refer
     'maintenance',
     { kind: 'manual', trajectory_reference: record.trajectory_reference }
   ]) {
-    fixture.catalogReply.body = JSON.stringify({
-      source,
-      trajectory_reference: record.trajectory_reference
+    catalog.mockImplementationOnce((_req, res) => {
+      res.end(JSON.stringify({ ...record, source }))
     })
-    const response = await fixture.get('/versions/2/trajectory')
-    expect(response.status).toBe(409)
-    expect(await response.json()).toStrictEqual({
-      error: 'memory_artifact_unavailable'
-    })
+    await expectFailure(await get(`${version}/trajectory`), 409, 'memory_artifact_unavailable')
   }
-  expect(fixture.objectReads).toStrictEqual([])
+  expect(getObject).not.toHaveBeenCalled()
 })
 
-test('reorganization trajectories support verified download and content preview', async (t) => {
-  const fixture = await memoryArtifactFixture(t)
-  const record = JSON.parse(fixture.catalogReply.body) as {
-    source: { kind: string }
-  }
-  record.source.kind = 'reorganization'
-  fixture.catalogReply.body = JSON.stringify(record)
-  const download = await fixture.get('/versions/2/trajectory')
-  expect(download.status).toBe(200)
-  expect(Buffer.from(await download.arrayBuffer())).toStrictEqual(fixture.maintenance)
-  const preview = await fixture.get('/versions/2/trajectory/content')
-  expect(preview.status).toBe(200)
-  const content = (await preview.json()) as {
-    events: { message: { content: string } }[]
-  }
-  expect(content.events[0]?.message.content).toBe('Maintenance trajectory')
+test('tree keys bind to the digest and each artifact type has its own size budget', async (t) => {
+  const { get, record, getObject } = await memoryArtifacts(t)
+  const tree = record.memory_tree_reference
+  const { uri } = tree
+  tree.uri = `s3://sec-review/memory/trees/${'b'.repeat(64)}/memory-tree.v1.tar.zst`
+  await expectFailure(await get(treeDownload), 409, 'memory_artifact_unavailable')
+  tree.uri = uri
+  tree.size_bytes = MAX_MEMORY_TREE_ARTIFACT_BYTES + 1
+  record.trajectory_reference.size_bytes = MAX_TRAJECTORY_ARTIFACT_BYTES + 1
+  await expectFailure(await get(treeDownload), 413, 'artifact_too_large')
+  await expectFailure(await get(`${extraction}/trajectory`), 413, 'artifact_too_large')
+  expect(getObject).not.toHaveBeenCalled()
+})
+
+test('a wrong Content-Length closes the body before buffering any bytes', async (t) => {
+  const { get, getObject } = await memoryArtifacts(t)
+  const read = vi.fn()
+  const body = new Readable({
+    read() {
+      read()
+      this.push(null)
+    }
+  })
+  getObject.mockResolvedValueOnce({ body, contentLength: MAX_MEMORY_TREE_ARTIFACT_BYTES + 1 })
+  await expectFailure(await get(treeDownload), 502, 'artifact_identity_mismatch')
+  expect(read).not.toHaveBeenCalled()
+  expect(body.destroyed).toBe(true)
+})
+
+test('same-size substitutions fail verification even without Content-Length', async (t) => {
+  const { get, getObject, tree } = await memoryArtifacts(t)
+  getObject.mockResolvedValueOnce({ body: Readable.from([Buffer.alloc(tree.sizeBytes)]) })
+  await expectFailure(await get(treeDownload), 502, 'artifact_identity_mismatch')
+})
+
+test('a stalled memory object is closed even after delivering its first chunk', async (t) => {
+  const { get, getObject } = await memoryArtifacts(t, { artifactDownloadIdleTimeoutMs: 30 })
+  const body = new Readable({ read() {} })
+  body.push('x')
+  t.onTestFinished(() => {
+    body.destroy()
+  })
+  getObject.mockResolvedValueOnce({ body })
+  await expectFailure(await get(treeDownload), 504, 'memory_artifact_download_timeout')
+  expect(body.closed).toBe(true)
 })

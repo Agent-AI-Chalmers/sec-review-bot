@@ -1,46 +1,20 @@
-import { zstdCompressSync } from 'node:zlib'
+import { once } from 'node:events'
+import type { Server } from 'node:http'
 
-import tar from 'tar-stream'
-import { expect } from 'vitest'
+import { expect, type TestContext } from 'vitest'
 
-export async function executionArchive(runId: string): Promise<Buffer> {
-  const pack = tar.pack()
-  const chunks: Buffer[] = []
-  const collecting = (async (): Promise<void> => {
-    for await (const chunk of pack) {
-      expect.assert(chunk instanceof Uint8Array)
-      chunks.push(Buffer.from(chunk))
-    }
-  })()
-  const entries = [
-    [
-      'manifest.json',
-      JSON.stringify({
-        version: 1,
-        run_id: runId,
-        result: 'result.json',
-        review_units: [
-          {
-            id: 'unit-1',
-            trajectories: ['artifact-tree/unit-1/review.jsonl']
-          }
-        ]
-      })
-    ],
-    ['result.json', '{"status":"completed"}'],
-    ['artifact-tree/unit-1/review.jsonl', '{"event":"message"}\n']
-  ] as const
-  for (const [name, value] of entries) {
-    const body = Buffer.from(value)
-    await new Promise<void>((resolve, reject) => {
-      pack.entry({ name, type: 'file', size: body.length, mtime: new Date(0) }, body, (error) =>
-        error ? reject(error) : resolve()
-      )
-    })
-  }
-  pack.finalize()
-  await collecting
-  return zstdCompressSync(Buffer.concat(chunks))
+export async function listen(t: TestContext, server: Server): Promise<string> {
+  server.listen(0, '127.0.0.1')
+  await once(server, 'listening')
+  t.onTestFinished(async () => {
+    const closed = server[Symbol.asyncDispose]()
+    // Several upstream fixtures deliberately leave a response unfinished.
+    server.closeAllConnections()
+    await closed
+  })
+  const address = server.address()
+  expect.assert(address && typeof address === 'object')
+  return `http://127.0.0.1:${address.port}`
 }
 
 export async function loginCookie(base: string): Promise<string> {
@@ -49,7 +23,13 @@ export async function loginCookie(base: string): Promise<string> {
     headers: { 'content-type': 'application/json', origin: base },
     body: '{"token":"login-secret"}'
   })
+  expect(login.status).toBe(204)
   const cookie = login.headers.get('set-cookie')
   expect.assert(cookie !== null)
   return cookie
+}
+
+export async function expectFailure(response: Response, status: number, error: string) {
+  expect(response.status).toBe(status)
+  expect(await response.json()).toStrictEqual({ error })
 }

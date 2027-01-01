@@ -1,12 +1,16 @@
+import { createHash } from 'node:crypto'
 import fs from 'node:fs'
 import fsPromises from 'node:fs/promises'
 import { syncBuiltinESMExports } from 'node:module'
 import path from 'node:path'
-import { Readable } from 'node:stream'
+import { PassThrough, Readable } from 'node:stream'
 
 import { expect, test, vi } from 'vitest'
 
-import { withVerifiedArtifactFile } from '../../server/artifacts/verified-artifact.ts'
+import {
+  readVerifiedArtifactBuffer,
+  withVerifiedArtifactFile
+} from '../../server/artifacts/verified-artifact.ts'
 
 for (const failure of ['metadata', 'storage'] as const) {
   test(`artifact ${failure} rejection closes a pending file before removing its directory`, async () => {
@@ -103,3 +107,109 @@ for (const failure of ['metadata', 'storage'] as const) {
     }
   })
 }
+
+const artifact = {
+  key: 'artifact',
+  sizeBytes: 7,
+  maximumSize: 7,
+  digest: `sha256:${createHash('sha256').update('archive').digest('hex')}`
+}
+
+test('a progressing body can cross multiple idle deadlines and finish exactly at the limit', async (t) => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  t.onTestFinished(() => {
+    vi.useRealTimers()
+  })
+  const body = new PassThrough()
+  const reading = readVerifiedArtifactBuffer({ getObject: async () => ({ body }) }, artifact, {
+    idleTimeoutMs: 100
+  })
+  const observed = reading.catch((error: unknown) => error)
+  for (const chunk of ['ar', 'chi', 've']) {
+    await vi.advanceTimersByTimeAsync(75)
+    body.write(chunk)
+  }
+  body.end()
+  expect(await observed).toStrictEqual(Buffer.from('archive'))
+  expect(vi.getTimerCount()).toBe(0)
+})
+
+test('the actual byte count, digest and byte limit must independently agree', async () => {
+  for (const change of [
+    { sizeBytes: 8, maximumSize: 8 },
+    { digest: `sha256:${'a'.repeat(64)}` },
+    { maximumSize: 6 }
+  ]) {
+    await expect(
+      readVerifiedArtifactBuffer(
+        { getObject: async () => ({ body: Readable.from(['arc', 'hive']) }) },
+        { ...artifact, ...change },
+        { idleTimeoutMs: 1000 }
+      )
+    ).rejects.toThrow('artifact_identity_mismatch')
+  }
+})
+
+test('oversized metadata is rejected before reading, even if the expected length agrees', async () => {
+  const body = Readable.from(['archive'])
+  await expect(
+    readVerifiedArtifactBuffer(
+      { getObject: async () => ({ body, contentLength: 7 }) },
+      { ...artifact, maximumSize: 6 },
+      { idleTimeoutMs: 1000 }
+    )
+  ).rejects.toThrow('artifact_identity_mismatch')
+  expect(body.readableDidRead).toBe(false)
+  expect(body.destroyed).toBe(true)
+})
+
+test.for(['before', 'during'])(
+  'caller cancellation %s storage lookup reaches the object request',
+  async (when) => {
+    const caller = new AbortController()
+    if (when === 'before') {
+      caller.abort()
+    }
+    const getObject = vi.fn(async (_key: string, signal: AbortSignal) => {
+      if (when === 'during') {
+        caller.abort()
+      }
+      signal.throwIfAborted()
+      return { body: Readable.from(['archive']) }
+    })
+    await expect(
+      readVerifiedArtifactBuffer({ getObject }, artifact, {
+        idleTimeoutMs: 1000,
+        signal: caller.signal
+      })
+    ).rejects.toMatchObject({ name: 'AbortError' })
+    expect(getObject.mock.calls[0]?.[1].aborted).toBe(true)
+  }
+)
+
+test('a verified file stays readable through the async consumer and is removed on failure', async (t) => {
+  const cleanup = vi.spyOn(fsPromises, 'rm')
+  syncBuiltinESMExports()
+  t.onTestFinished(() => {
+    cleanup.mockRestore()
+    syncBuiltinESMExports()
+  })
+  const error = new Error('response closed')
+  let filename = ''
+  await expect(
+    withVerifiedArtifactFile(
+      { getObject: async () => ({ body: Readable.from(['arc', 'hive']) }) },
+      artifact,
+      { idleTimeoutMs: 1000, filename: 'download.bin' },
+      async (file) => {
+        filename = file.path
+        expect(file.sizeBytes).toBe(7)
+        expect(await fsPromises.readFile(filename, 'utf8')).toBe('archive')
+        expect(cleanup).not.toHaveBeenCalled()
+        throw error
+      }
+    )
+  ).rejects.toBe(error)
+  expect(path.basename(filename)).toBe('download.bin')
+  expect(fs.existsSync(path.dirname(filename))).toBe(false)
+})
