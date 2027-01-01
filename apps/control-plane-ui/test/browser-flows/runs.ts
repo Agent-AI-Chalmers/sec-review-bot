@@ -30,10 +30,10 @@ export async function runRunsFlow({
     fullPage: true
   })
 
-  const body = await page.locator('body').boundingBox()
-  if (body === null || body.width > viewport.width + 1) {
-    throw new Error(`${name} layout overflows horizontally.`)
-  }
+  assert.ok(
+    (await page.evaluate(() => document.documentElement.scrollWidth)) <= viewport.width + 1,
+    `${name} layout overflows horizontally.`
+  )
 
   const rowCount = await page.locator('tbody tr').count()
   if (rowCount === 0) {

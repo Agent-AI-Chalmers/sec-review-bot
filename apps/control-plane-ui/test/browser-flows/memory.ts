@@ -509,9 +509,8 @@ export async function runMemoryVersionFlow({
     path: screenshotPath,
     fullPage: true
   })
-  const memoryBody = await page.locator('body').boundingBox()
   assert.ok(
-    memoryBody !== null && memoryBody.width <= viewport.width + 1,
+    (await page.evaluate(() => document.documentElement.scrollWidth)) <= viewport.width + 1,
     `${name} memory layout overflows horizontally`
   )
   if (viewport.width <= 600) {
