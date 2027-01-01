@@ -1,43 +1,27 @@
 import crypto from 'node:crypto'
-import { readFile } from 'node:fs/promises'
-import path from 'node:path'
 
-import { expect, test } from 'vitest'
+import { expect, test, vi } from 'vitest'
 
-import type { IssueReviewInput } from '../../src/execution-api-types.generated.ts'
 import { ExecutionRunConflictError, type ExecutionWorkflowInput } from '../../src/execution.ts'
 import { TemporalExecutionClient } from '../../src/temporal-execution-client.ts'
-import { REPOSITORY_ROOT as repositoryDirectory } from '../project-paths.ts'
+import { issueInput } from '../execution-fixtures.ts'
 
 const temporalAddress = process.env.TEST_TEMPORAL_ADDRESS
 if (temporalAddress === undefined) {
   throw new Error('TEST_TEMPORAL_ADDRESS is required for integration tests.')
 }
 
-async function issueReviewInput(): Promise<IssueReviewInput> {
-  return JSON.parse(
-    await readFile(
-      path.join(
-        repositoryDirectory,
-        'contracts',
-        'execution-api',
-        'v1',
-        'fixtures',
-        'issue-review-input.json'
-      ),
-      'utf8'
-    )
-  ) as IssueReviewInput
-}
-
-test('Temporal client submits and identifies execution requests', async () => {
-  process.env.TEMPORAL_ADDRESS = temporalAddress
+test('Temporal client submits and identifies execution requests', async (t) => {
+  vi.stubEnv('TEMPORAL_ADDRESS', temporalAddress)
+  t.onTestFinished(() => {
+    vi.unstubAllEnvs()
+  })
   const client = await TemporalExecutionClient.connect()
   const runId = `gateway-integration-${crypto.randomUUID()}`
   const request: ExecutionWorkflowInput = {
     workflow: 'issue-review',
     run_id: runId,
-    input: await issueReviewInput(),
+    input: issueInput,
     timeout_seconds: 60
   }
 
