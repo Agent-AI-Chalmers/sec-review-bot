@@ -19,7 +19,8 @@ export default defineConfig({
   },
   test: {
     attachmentsDir: 'test-results/components',
-    // Isolate concurrent package runs (vitest-dev/vitest#11748).
+    // TODO(vitest-dev/vitest#11748): Drop after upgrading to a stable Vitest with per-lockfile
+    // caches. Concurrent package runs can clear shared cache files on 5.1.2.
     fsModuleCachePath: `${import.meta.dirname}/node_modules/.vitest-cache`,
     // Bound concurrent Node workers and browser component files on shared CI runners.
     maxWorkers: 3,
@@ -40,7 +41,6 @@ export default defineConfig({
         extends: true,
         test: {
           name: 'logic',
-          environment: 'node',
           include: [
             'test/logic/**/*.test.ts',
             'test/server/**/*.test.ts',
