@@ -744,23 +744,24 @@ export async function exportWorkspaceWindow({
   return {
     commit_shas,
     files: entries.map((entry) => {
-      const file_patch = patch_by_path.get(entry.path)
+      const file_patch = patch_by_path.get(entry.path) ?? null
+      // A type change can include both a binary marker and a usable text hunk.
+      // The marker starts its own line, unlike filenames and prefixed hunk text.
+      const binaryOnly = file_patch?.includes('\nBinary files ') && !file_patch.includes('\n@@ ')
       return {
         filename: entry.path,
         status: entry.status,
         previous_path: entry.previous_path,
         additions: entry.additions,
         deletions: entry.deletions,
-        // A binary file's hunk is the "Binary files ... differ" placeholder, which carries no
-        // anchorable lines; report it as absent rather than as a patch that cannot be mapped.
-        patch: file_patch === undefined || file_patch.includes('Binary files') ? null : file_patch
+        patch: binaryOnly ? null : file_patch
       }
     })
   }
 }
 
 /**
- * Split a unified diff at each `diff --git` line, keeping the line with its section.
+ * Group the unified diff into one section per path in Git's name-only output.
  *
  * A diff with no changes is the empty string, which must produce no sections: `''.split('\n')`
  * yields one empty line, and counting that as a section would report a change where there is
@@ -773,7 +774,11 @@ function splitDiffIntoSections(diff: string): string[] {
   const sections: string[] = []
   let current: string[] = []
   for (const line of diff.split('\n')) {
-    if (line.startsWith('diff --git ')) {
+    // Git emits a type change as a deletion and a creation with identical
+    // headers. Keep both halves together without decoding quoted paths.
+    const samePathAfterDeletion =
+      line === current[0] && current[1]?.startsWith('deleted file mode ')
+    if (line.startsWith('diff --git ') && !samePathAfterDeletion) {
       if (current.length > 0) {
         sections.push(current.join('\n'))
       }

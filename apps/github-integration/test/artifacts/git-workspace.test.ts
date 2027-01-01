@@ -4,11 +4,13 @@ import os from 'node:os'
 import path from 'node:path'
 import { promisify } from 'node:util'
 
-import { expect, test } from 'vitest'
+import { afterEach, expect, test, type TestContext, vi } from 'vitest'
 
 import {
   configuredGitTimeoutMs,
   exportWorkspaceWindow,
+  exportWorkspaceCommits,
+  exportWorkspaceChangedFiles,
   createWorkspaceSnapshotTar,
   exportWorkspaceDiff,
   materializeWorkspaceWithCommitHistory,
@@ -45,19 +47,14 @@ test('retryGitFetch retries with exponential delays and then succeeds', async ()
 
 test('retryGitFetch preserves the final fetch error', async () => {
   const failure = new Error('permanent fetch failure')
-  let attempts = 0
+  const fetch = vi
+    .fn<() => Promise<void>>()
+    .mockRejectedValueOnce(new Error('temporary'))
+    .mockRejectedValueOnce(new Error('still temporary'))
+    .mockRejectedValue(failure)
 
-  await expect(
-    retryGitFetch(
-      async () => {
-        attempts += 1
-        throw failure
-      },
-      async () => {}
-    )
-  ).rejects.toSatisfy((error) => error === failure)
-
-  expect(attempts).toBe(3)
+  await expect(retryGitFetch(fetch, async () => {})).rejects.toBe(failure)
+  expect(fetch).toHaveBeenCalledTimes(3)
 })
 
 test('withConfiguredGitFetchProxy leaves fetch options unchanged without a proxy', () => {
@@ -86,738 +83,393 @@ test('withConfiguredGitFetchProxy adds a fetch-only Git proxy', () => {
   })
 })
 
-test('materializeWorkspaceWithCommitHistory keeps git diffs but removes fetch metadata', async () => {
-  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'sec-review-git-workspace-test-'))
-  try {
-    const source = path.join(root, 'source')
-    const workspace = path.join(root, 'workspace')
-    await fs.mkdir(source, { recursive: true })
-    await git(source, ['init'])
-    await git(source, ['config', 'user.name', 'Test User'])
-    await git(source, ['config', 'user.email', 'test@example.com'])
-    await fs.writeFile(path.join(source, 'README.md'), 'before\n', 'utf8')
-    await git(source, ['add', 'README.md'])
-    await git(source, ['commit', '-m', 'before'])
-    const base_sha = await git(source, ['rev-parse', 'HEAD'])
-    await fs.writeFile(path.join(source, 'README.md'), 'after\n', 'utf8')
-    await git(source, ['commit', '-am', 'after'])
-    const head_sha = await git(source, ['rev-parse', 'HEAD'])
+afterEach(() => vi.unstubAllEnvs())
 
-    await materializeWorkspaceWithCommitHistory({
-      workspace_path: workspace,
-      git_remote_url: source,
-      refs: [base_sha, head_sha],
-      window_base_sha: base_sha
-    })
+async function repository(t: TestContext) {
+  const temp = await fs.mkdtempDisposable(path.join(os.tmpdir(), 'git-workspace-'))
+  t.onTestFinished(() => temp.remove())
+  const source = path.join(temp.path, 'source')
+  const workspace = path.join(temp.path, 'workspace')
+  await git(temp.path, ['init', '-b', 'main', source])
+  await git(source, ['config', 'user.name', 'Test User'])
+  await git(source, ['config', 'user.email', 'test@example.com'])
 
-    expect(await git(workspace, ['rev-parse', 'HEAD'])).toBe(head_sha)
-    expect(await git(workspace, ['diff', '--name-only', `${base_sha}..${head_sha}`])).toBe(
-      'README.md'
-    )
-    // The pinned refs are the only thing keeping base reachable after sanitize, so
-    // they must name their role: a caller (or an agent reading the workspace) has to
-    // be able to tell which commit is the window start without knowing the array order.
-    expect(await git(workspace, ['rev-parse', 'refs/sec-review/base'])).toBe(base_sha)
-    expect(await git(workspace, ['rev-parse', 'refs/sec-review/head'])).toBe(head_sha)
-    expect(await git(workspace, ['remote'])).toBe('')
-    await expect(fs.stat(path.join(workspace, '.git', 'FETCH_HEAD'))).rejects.toSatisfy(() => true)
-    await expect(fs.stat(path.join(workspace, '.git', 'logs'))).rejects.toSatisfy(() => true)
-  } finally {
-    await fs.rm(root, { recursive: true, force: true })
+  async function commit(message: string) {
+    await git(source, ['add', '-A'])
+    await git(source, ['commit', '-m', message])
+    return await git(source, ['rev-parse', 'HEAD'])
   }
+  return { source, workspace, commit }
+}
+
+test('materializeWorkspaceWithCommitHistory pins the actual window and removes stale fetch data', async (t) => {
+  const { source, workspace, commit } = await repository(t)
+  const file = path.join(source, 'README.md')
+  await fs.writeFile(file, 'base\n')
+  const base = await commit('pr base')
+  await fs.writeFile(file, 'previous\n')
+  const previous = await commit('previous head')
+  await fs.writeFile(file, 'current\n')
+  const head = await commit('current head')
+
+  await fs.mkdir(workspace)
+  await fs.writeFile(path.join(workspace, 'old.txt'), 'stale')
+  await materializeWorkspaceWithCommitHistory({
+    workspace_path: workspace,
+    git_remote_url: source,
+    refs: [base, previous, head],
+    window_base_sha: previous
+  })
+  expect(await git(workspace, ['rev-parse', 'HEAD'])).toBe(head)
+  expect(await git(workspace, ['rev-parse', 'refs/sec-review/head'])).toBe(head)
+  expect(await git(workspace, ['rev-parse', 'refs/sec-review/base'])).toBe(previous)
+  expect(await git(workspace, ['rev-parse', 'refs/sec-review/pinned-0'])).toBe(base)
+  expect(await git(workspace, ['diff', '--name-only', base + '..' + head])).toBe('README.md')
+  expect(await git(workspace, ['remote'])).toBe('')
+  expect(await fs.readdir(workspace)).not.toContain('old.txt')
+  const metadata = await fs.readdir(path.join(workspace, '.git'))
+  expect(metadata).not.toContain('FETCH_HEAD')
+  expect(metadata).not.toContain('logs')
 })
 
-test('materializeWorkspaceWithCommitHistory names the window base, not the first ref', async () => {
-  // Pull request materialization passes [pr.base_sha, window.base_sha, ...], and on
-  // `synchronize` the window base is the previous head, not the pull request's base. Naming
-  // the first ref `base` would make refs/sec-review/base point at the target branch tip, and a
-  // diff against it would review the wrong range while claiming to be the review window.
-  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'sec-review-git-window-base-test-'))
-  try {
-    const source = path.join(root, 'source')
-    const workspace = path.join(root, 'workspace')
-    await fs.mkdir(source, { recursive: true })
-    await git(source, ['init'])
-    await git(source, ['config', 'user.name', 'Test User'])
-    await git(source, ['config', 'user.email', 'test@example.com'])
-    const commit = async (content: string): Promise<string> => {
-      await fs.writeFile(path.join(source, 'README.md'), content, 'utf8')
-      await git(source, ['add', 'README.md'])
-      await git(source, ['commit', '-m', content])
-      return git(source, ['rev-parse', 'HEAD'])
-    }
-    const pr_base_sha = await commit('pr base\n')
-    const window_base_sha = await commit('previous head\n')
-    const head_sha = await commit('current head\n')
+test('materializeWorkspaceWithCommitHistory uses a shallow checkout for a single distinct ref', async (t) => {
+  const { source, workspace, commit } = await repository(t)
+  const file = path.join(source, 'app')
+  await fs.writeFile(file, 'base')
+  const base = await commit('base')
+  await fs.writeFile(file, 'head')
+  const head = await commit('head')
 
-    await materializeWorkspaceWithCommitHistory({
-      workspace_path: workspace,
-      git_remote_url: source,
-      refs: [pr_base_sha, window_base_sha, head_sha],
-      window_base_sha
-    })
-
-    expect(await git(workspace, ['rev-parse', 'refs/sec-review/base'])).toBe(window_base_sha)
-    expect(await git(workspace, ['rev-parse', 'refs/sec-review/head'])).toBe(head_sha)
-    // The pull request's own base is still pinned, so its commit survives sanitize; it just
-    // does not claim to be the window base.
-    expect(await git(workspace, ['rev-parse', 'refs/sec-review/pinned-0'])).toBe(pr_base_sha)
-  } finally {
-    await fs.rm(root, { recursive: true, force: true })
-  }
+  await materializeWorkspaceWithCommitHistory({
+    workspace_path: workspace,
+    git_remote_url: source,
+    refs: ['', ' ' + head + ' ', head]
+  })
+  expect(await git(workspace, ['rev-parse', 'HEAD'])).toBe(head)
+  expect(await git(workspace, ['rev-list', '--count', 'HEAD'])).toBe('1')
+  expect(await git(workspace, ['rev-parse', '--is-shallow-repository'])).toBe('true')
+  await expect(git(workspace, ['cat-file', '-e', base + '^{commit}'])).rejects.toMatchObject({
+    code: 128
+  })
 })
 
-test('materializeWorkspaceWithCommitHistory rejects a window base outside refs', async () => {
-  // A window base that is not among the refs is never fetched, so it cannot be pinned. Failing
-  // here keeps refs/sec-review/base from silently going missing while callers assume it exists.
-  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'sec-review-git-window-base-reject-test-'))
-  try {
+test.for([
+  { refs: [' '], hint: /at least one ref/ },
+  { refs: ['--help'], hint: /refs must not start/ },
+  {
+    refs: ['a'.repeat(40)],
+    window_base_sha: 'b'.repeat(40),
+    hint: /window_base_sha must be one of refs/
+  }
+])(
+  'materializeWorkspaceWithCommitHistory refuses invalid inputs before fetch ($hint)',
+  async (invalid, t) => {
+    const { source, workspace } = await repository(t)
     await expect(
       materializeWorkspaceWithCommitHistory({
-        workspace_path: path.join(root, 'workspace'),
-        git_remote_url: path.join(root, 'source'),
-        refs: ['a'.repeat(40)],
-        window_base_sha: 'b'.repeat(40)
+        ...invalid,
+        workspace_path: workspace,
+        git_remote_url: source
       })
-    ).rejects.toThrow(/window_base_sha must be one of refs/)
-  } finally {
-    await fs.rm(root, { recursive: true, force: true })
+    ).rejects.toThrow(invalid.hint)
   }
+)
+
+test('createWorkspaceSnapshotTar restores compacted objects and the original commit relationship', async (t) => {
+  const { source, workspace, commit } = await repository(t)
+  const file = path.join(source, 'README.md')
+  await fs.writeFile(file, 'before\n')
+  const base = await commit('base')
+  await fs.writeFile(file, 'after\n')
+  const head = await commit('head')
+  expect(await git(source, ['count-objects', '-v'])).toMatch(/^count: [1-9]/)
+
+  const archive = path.join(workspace, 'snapshot.tar')
+  await createWorkspaceSnapshotTar({ workspace_path: source, tar_path: archive })
+  expect(await git(source, ['count-objects', '-v'])).toMatch(/^count: 0$/m)
+  await execFileAsync('tar', ['-xf', archive, '-C', workspace])
+  const restored = path.join(workspace, 'source')
+  await git(restored, ['fsck', '--strict'])
+  expect(await git(restored, ['rev-parse', 'HEAD'])).toBe(head)
+  expect(await git(restored, ['diff', '--name-only', base + '..' + head])).toBe('README.md')
+  expect(await git(restored, ['count-objects', '-v'])).toMatch(/^count: 0$/m)
 })
 
-test('materializeWorkspaceWithCommitHistory uses a shallow workspace for single-ref materialization', async () => {
-  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'sec-review-git-shallow-test-'))
-  try {
-    const source = path.join(root, 'source')
-    const workspace = path.join(root, 'workspace')
-    await fs.mkdir(source, { recursive: true })
-    await git(source, ['init'])
-    await git(source, ['config', 'user.name', 'Test User'])
-    await git(source, ['config', 'user.email', 'test@example.com'])
-    await fs.writeFile(path.join(source, 'README.md'), 'before\n', 'utf8')
-    await git(source, ['add', 'README.md'])
-    await git(source, ['commit', '-m', 'before'])
-    const base_sha = await git(source, ['rev-parse', 'HEAD'])
-    await fs.writeFile(path.join(source, 'README.md'), 'after\n', 'utf8')
-    await git(source, ['commit', '-am', 'after'])
-    const head_sha = await git(source, ['rev-parse', 'HEAD'])
+const timeoutKey = 'GITHUB_INTEGRATION_GIT_TIMEOUT_MS'
 
-    await materializeWorkspaceWithCommitHistory({
-      workspace_path: workspace,
-      git_remote_url: source,
-      refs: [head_sha]
-    })
-
-    expect(await git(workspace, ['rev-parse', 'HEAD'])).toBe(head_sha)
-    expect(await git(workspace, ['rev-list', '--count', 'HEAD'])).toBe('1')
-    expect(await git(workspace, ['rev-parse', '--is-shallow-repository'])).toBe('true')
-    await expect(git(workspace, ['cat-file', '-e', `${base_sha}^{commit}`])).rejects.toSatisfy(
-      () => true
-    )
-  } finally {
-    await fs.rm(root, { recursive: true, force: true })
-  }
-})
-
-test('materializeWorkspaceWithCommitHistory rejects refs that look like git options', async () => {
-  await expect(
-    materializeWorkspaceWithCommitHistory({
-      workspace_path: path.join(os.tmpdir(), 'sec-review-unused-workspace'),
-      git_remote_url: '/tmp/sec-review-unused-source',
-      refs: ['--upload-pack=sh']
-    })
-  ).rejects.toThrow(/refs must not start/)
-})
-
-test('createWorkspaceSnapshotTar compacts git objects before archiving', async () => {
-  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'sec-review-git-snapshot-test-'))
-  try {
-    const workspace = path.join(root, 'workspace')
-    const tar_path = path.join(root, 'workspace.snapshot.tar')
-    await fs.mkdir(workspace, { recursive: true })
-    await git(workspace, ['init'])
-    await git(workspace, ['config', 'user.name', 'Test User'])
-    await git(workspace, ['config', 'user.email', 'test@example.com'])
-    await fs.writeFile(path.join(workspace, 'README.md'), 'hello\n', 'utf8')
-    await git(workspace, ['add', 'README.md'])
-    await git(workspace, ['commit', '-m', 'init'])
-
-    const before = await git(workspace, ['count-objects', '-v'])
-    expect(before).toMatch(/count: [1-9]/)
-
-    await createWorkspaceSnapshotTar({
-      workspace_path: workspace,
-      tar_path
-    })
-
-    const after = await git(workspace, ['count-objects', '-v'])
-    expect(after).toMatch(/count: 0/)
-    await fs.stat(tar_path)
-  } finally {
-    await fs.rm(root, { recursive: true, force: true })
-  }
-})
-
-test('createWorkspaceSnapshotTar restores a self-consistent git workspace from the tarball', async () => {
-  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'sec-review-git-restore-test-'))
-  try {
-    const workspace = path.join(root, 'workspace')
-    const restoredParent = path.join(root, 'restored')
-    const restoredWorkspace = path.join(restoredParent, 'workspace')
-    const tar_path = path.join(root, 'workspace.snapshot.tar')
-    await fs.mkdir(workspace, { recursive: true })
-    await git(workspace, ['init'])
-    await git(workspace, ['config', 'user.name', 'Test User'])
-    await git(workspace, ['config', 'user.email', 'test@example.com'])
-    await fs.writeFile(path.join(workspace, 'README.md'), 'before\n', 'utf8')
-    await git(workspace, ['add', 'README.md'])
-    await git(workspace, ['commit', '-m', 'before'])
-    const base_sha = await git(workspace, ['rev-parse', 'HEAD'])
-    await fs.writeFile(path.join(workspace, 'README.md'), 'after\n', 'utf8')
-    await git(workspace, ['commit', '-am', 'after'])
-    const head_sha = await git(workspace, ['rev-parse', 'HEAD'])
-
-    await createWorkspaceSnapshotTar({
-      workspace_path: workspace,
-      tar_path
-    })
-
-    await fs.mkdir(restoredParent, { recursive: true })
-    await execFileAsync('tar', ['-xf', tar_path, '-C', restoredParent])
-
-    await git(restoredWorkspace, ['fsck', '--strict'])
-    expect(await git(restoredWorkspace, ['rev-parse', 'HEAD'])).toBe(head_sha)
-    expect(await git(restoredWorkspace, ['diff', '--name-only', `${base_sha}..${head_sha}`])).toBe(
-      'README.md'
-    )
-  } finally {
-    await fs.rm(root, { recursive: true, force: true })
-  }
-})
-test('configuredGitTimeoutMs defaults and reads a validated override', (t) => {
-  const previous = process.env.GITHUB_INTEGRATION_GIT_TIMEOUT_MS
-  t.onTestFinished(() => {
-    if (previous === undefined) {
-      delete process.env.GITHUB_INTEGRATION_GIT_TIMEOUT_MS
-    } else {
-      process.env.GITHUB_INTEGRATION_GIT_TIMEOUT_MS = previous
-    }
-  })
-  delete process.env.GITHUB_INTEGRATION_GIT_TIMEOUT_MS
+test('configuredGitTimeoutMs defaults and accepts a positive millisecond override', () => {
+  vi.stubEnv(timeoutKey, undefined)
   expect(configuredGitTimeoutMs()).toBe(600_000)
-  process.env.GITHUB_INTEGRATION_GIT_TIMEOUT_MS = '1500'
+  vi.stubEnv(timeoutKey, '1500')
   expect(configuredGitTimeoutMs()).toBe(1500)
 })
 
-test('configuredGitTimeoutMs rejects a non-positive or malformed override', (t) => {
-  const previous = process.env.GITHUB_INTEGRATION_GIT_TIMEOUT_MS
-  t.onTestFinished(() => {
-    if (previous === undefined) {
-      delete process.env.GITHUB_INTEGRATION_GIT_TIMEOUT_MS
-    } else {
-      process.env.GITHUB_INTEGRATION_GIT_TIMEOUT_MS = previous
-    }
-  })
-  for (const value of ['', '0', '-1', 'abc', '1.5', '10s']) {
-    process.env.GITHUB_INTEGRATION_GIT_TIMEOUT_MS = value
-    expect(() => configuredGitTimeoutMs()).toThrow(/GITHUB_INTEGRATION_GIT_TIMEOUT_MS/)
+test.each(['', '0', '-1', 'abc', '1.5', '10s'])('configuredGitTimeoutMs rejects %j', (value) => {
+  vi.stubEnv(timeoutKey, value)
+  expect(() => configuredGitTimeoutMs()).toThrow(/GITHUB_INTEGRATION_GIT_TIMEOUT_MS/)
+})
+
+test.each(['checkout', 'diff'])(
+  'a timed out Git %s kills the local subprocess',
+  async (operation) => {
+    await using temp = await fs.mkdtempDisposable(path.join(os.tmpdir(), 'slow-git-'))
+    await fs.writeFile(path.join(temp.path, 'git'), '#!/bin/sh\nexec sleep 2\n', { mode: 0o700 })
+    vi.stubEnv('PATH', temp.path + path.delimiter + process.env.PATH)
+    vi.stubEnv(timeoutKey, '75')
+    const command =
+      operation === 'checkout'
+        ? materializeWorkspaceWithCommitHistory({
+            workspace_path: path.join(temp.path, 'workspace'),
+            git_remote_url: temp.path,
+            refs: ['main']
+          })
+        : exportWorkspaceDiff({ workspace_path: temp.path, base_sha: 'before', head_sha: 'after' })
+    await expect(command).rejects.toMatchObject({ killed: true, signal: 'SIGTERM' })
+  }
+)
+
+test('exportWorkspaceDiff retains a pure rename and every rewritten line past the default buffer', async (t) => {
+  const { source, commit } = await repository(t)
+  const file = path.join(source, 'big.html')
+  await fs.writeFile(path.join(source, 'old-name.md'), 'stable\n')
+  await fs.writeFile(file, 'line\n'.repeat(20_000))
+  const base_sha = await commit('before')
+  await git(source, ['mv', 'old-name.md', 'new-name.md'])
+  const replacement = 'changed line ' + 'x'.repeat(48)
+  await fs.writeFile(file, (replacement + '\n').repeat(20_000))
+  const head_sha = await commit('after')
+  const diff = await exportWorkspaceDiff({ workspace_path: source, base_sha, head_sha })
+  expect(diff).toContain('rename from old-name.md\nrename to new-name.md')
+  expect(diff).toContain('b/big.html')
+  expect(Buffer.byteLength(diff)).toBeGreaterThan(1024 * 1024)
+  expect(diff.split('\n').filter((line) => line === '+' + replacement)).toHaveLength(20_000)
+})
+
+test.each([
+  exportWorkspaceDiff,
+  exportWorkspaceChangedFiles,
+  exportWorkspaceWindow,
+  exportWorkspaceCommits
+])('%s rejects invalid comparison endpoints before invoking Git', async (compare) => {
+  for (const bad of ['   ', ' --help']) {
+    const refs = { workspace_path: os.tmpdir(), base_sha: 'before', head_sha: 'after' }
+    await expect(compare({ ...refs, base_sha: bad })).rejects.toThrow(/valid base_sha/)
+    await expect(compare({ ...refs, head_sha: bad })).rejects.toThrow(/valid head_sha/)
   }
 })
 
-test('a git command that exceeds the timeout is killed, not left running', async () => {
-  // Any real git invocation takes more than 1ms, so a 1ms budget must kill it.
-  // The point is that the timeout is enforced: the command rejects instead of
-  // hanging on a remote that never answers.
-  const previous = process.env['GITHUB_INTEGRATION_GIT_TIMEOUT_MS']
-  process.env['GITHUB_INTEGRATION_GIT_TIMEOUT_MS'] = '1'
-  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'git-timeout-test-'))
-  try {
-    await expect(
-      materializeWorkspaceWithCommitHistory({
-        workspace_path: path.join(root, 'workspace'),
-        refs: ['main'],
-        // An unroutable address: without the timeout this would hang.
-        git_remote_url: 'http://10.255.255.1:9/octo/demo.git'
-      })
-    ).rejects.toSatisfy(() => true)
-  } finally {
-    if (previous === undefined) {
-      delete process.env['GITHUB_INTEGRATION_GIT_TIMEOUT_MS']
-    } else {
-      process.env['GITHUB_INTEGRATION_GIT_TIMEOUT_MS'] = previous
+test.for(['external', 'textconv'])(
+  'exportWorkspaceDiff ignores %s output for binary files',
+  async (driver, t) => {
+    const { source, workspace, commit } = await repository(t)
+    if (driver === 'textconv') {
+      await fs.writeFile(path.join(source, '.gitattributes'), '*.bin diff=preview\n')
     }
-    await fs.rm(root, { recursive: true, force: true })
-  }
-})
-
-test('exportWorkspaceDiff returns changes the files API omits its patch for', async () => {
-  // The motivating regression: GitHub returns a large pull request's file list
-  // but leaves `patch` null for some entries, so a patch assembled from the API
-  // silently drops them from the review. The workspace has real commits, so the
-  // exported diff must still contain every change -- here a renamed file with no
-  // content change and a large rewritten file, both of which lose their patch.
-  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'sec-review-git-workspace-test-'))
-  try {
-    const source = path.join(root, 'source')
-    const workspace = path.join(root, 'workspace')
-    await fs.mkdir(source, { recursive: true })
-    await git(source, ['init'])
-    await git(source, ['config', 'user.name', 'Test User'])
-    await git(source, ['config', 'user.email', 'test@example.com'])
-    await fs.writeFile(path.join(source, 'old-name.md'), 'stable\n', 'utf8')
-    await fs.writeFile(path.join(source, 'big.html'), 'line\n'.repeat(20_000), 'utf8')
-    await git(source, ['add', '.'])
-    await git(source, ['commit', '-m', 'before'])
-    const base_sha = await git(source, ['rev-parse', 'HEAD'])
-
-    await git(source, ['mv', 'old-name.md', 'new-name.md'])
-    await fs.writeFile(path.join(source, 'big.html'), 'changed line\n'.repeat(20_000), 'utf8')
-    await git(source, ['add', '.'])
-    await git(source, ['commit', '-m', 'after'])
-    const head_sha = await git(source, ['rev-parse', 'HEAD'])
-
+    const blob = path.join(source, 'blob.bin')
+    await fs.writeFile(blob, Buffer.from([0, 1, 65, 0]))
+    const base_sha = await commit('before')
+    await fs.writeFile(blob, Buffer.from([0, 1, 90, 0]))
+    const head_sha = await commit('after')
     await materializeWorkspaceWithCommitHistory({
       workspace_path: workspace,
       git_remote_url: source,
       refs: [base_sha, head_sha]
     })
-
-    const diff = await exportWorkspaceDiff({
-      workspace_path: workspace,
-      base_sha,
-      head_sha
-    })
-
-    // Both changes survive, and the large file's content is neither truncated
-    // nor cut short by an execFile output-buffer limit: every rewritten line of
-    // big.html must appear.
-    expect(diff).toMatch(/rename from old-name\.md/)
-    expect(diff).toMatch(/rename to new-name\.md/)
-    expect(diff).toMatch(/b\/big\.html/)
-    const changed_lines = diff.match(/^\+changed line$/gm) ?? []
-    expect(changed_lines).toHaveLength(20_000)
-    expect(diff).toMatch(/changed line\n\+changed line\n/)
-  } finally {
-    await fs.rm(root, { recursive: true, force: true })
-  }
-})
-
-test('exportWorkspaceDiff rejects refs that are empty or look like options', async () => {
-  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'git-diff-ref-test-'))
-  try {
-    await git(root, ['init'])
-    for (const [base_sha, head_sha] of [
-      ['', 'HEAD'],
-      ['HEAD', ''],
-      ['--output=/tmp/x', 'HEAD']
-    ] as const) {
-      await expect(
-        exportWorkspaceDiff({ workspace_path: root, base_sha, head_sha })
-      ).rejects.toSatisfy(() => true)
+    if (driver === 'external') {
+      vi.stubEnv('GIT_CONFIG_COUNT', '1')
+      vi.stubEnv('GIT_CONFIG_KEY_0', 'diff.external')
+      vi.stubEnv('GIT_CONFIG_VALUE_0', '/bin/echo CUSTOM-DIFF')
+    } else {
+      const preview = path.join(path.dirname(workspace), 'preview.sh')
+      await fs.writeFile(preview, '#!/bin/sh\necho CUSTOM-DIFF\nod -An -c "$1"\n', { mode: 0o700 })
+      await git(workspace, ['config', 'diff.preview.textconv', preview])
     }
-  } finally {
-    await fs.rm(root, { recursive: true, force: true })
+    expect(await git(workspace, ['diff', base_sha, head_sha])).toContain('CUSTOM-DIFF')
+    const refs = { workspace_path: workspace, base_sha, head_sha }
+    const diff = await exportWorkspaceDiff(refs)
+    expect(diff).not.toContain('CUSTOM-DIFF')
+    expect(diff).toContain('Binary files a/blob.bin and b/blob.bin differ')
+    expect((await exportWorkspaceWindow(refs)).files).toEqual([
+      {
+        filename: 'blob.bin',
+        status: 'modified',
+        previous_path: null,
+        additions: 0,
+        deletions: 0,
+        patch: null
+      }
+    ])
+  }
+)
+
+test('exportWorkspaceWindow excludes base-only work from the patch, files and commits', async (t) => {
+  const { source, workspace, commit } = await repository(t)
+  const file = path.join(source, 'app.txt')
+  await fs.writeFile(file, 'base line\n')
+  await commit('branch point')
+  await git(source, ['branch', 'feature'])
+  await fs.appendFile(file, 'base-only line\n')
+  await fs.writeFile(path.join(source, 'only-main'), 'main\n')
+  const base_sha = await commit('base branch work')
+  await git(source, ['checkout', 'feature'])
+  await fs.appendFile(file, 'pr-only line\n')
+  const head_sha = await commit('PR work')
+  await materializeWorkspaceWithCommitHistory({
+    workspace_path: workspace,
+    git_remote_url: source,
+    refs: [base_sha, head_sha],
+    window_base_sha: base_sha
+  })
+  expect(await git(workspace, ['rev-parse', 'refs/sec-review/base'])).toBe(base_sha)
+  const refs = { workspace_path: workspace, base_sha, head_sha }
+  const diff = await exportWorkspaceDiff(refs)
+  expect(diff).toContain('+pr-only line')
+  expect(diff).not.toContain('base-only line')
+  const result = await exportWorkspaceWindow(refs)
+  expect(result.commit_shas).toEqual([head_sha])
+  expect(result.files.map((file) => file.filename)).toEqual(['app.txt'])
+  expect(result.files[0]?.patch).toBe(diff)
+})
+
+test('exportWorkspaceWindow matches quoted paths to their own patches and line counts', async (t) => {
+  const { source, commit } = await repository(t)
+  const tab = 'file\tname.txt'
+  await fs.writeFile(path.join(source, tab), 'a\n')
+  const base_sha = await commit('before')
+  await fs.appendFile(path.join(source, tab), 'b\nc\n')
+  const names = ['quote"name.txt', '中文名.txt', 'line\nbreak.txt', 'two words.txt']
+  for (const [index, name] of names.entries()) {
+    await fs.writeFile(path.join(source, name), 'content-' + index + '\n')
+  }
+  const head_sha = await commit('after')
+  const { files } = await exportWorkspaceWindow({ workspace_path: source, base_sha, head_sha })
+  expect(files.map((file) => file.filename).sort()).toEqual([...names, tab].sort())
+  const byName = new Map(files.map((file) => [file.filename, file]))
+  expect(byName.get(tab)).toMatchObject({ status: 'modified', additions: 2, deletions: 0 })
+  expect(byName.get(tab)?.patch).toContain('+b\n+c')
+  for (const [index, name] of names.entries()) {
+    const file = byName.get(name)
+    expect(file).toMatchObject({ status: 'added', previous_path: null, additions: 1, deletions: 0 })
+    expect(file?.patch).toMatch(/^diff --git /)
+    expect(file?.patch).toContain('+content-' + index)
   }
 })
 
-async function makeBinaryDiffWorkspace(root: string): Promise<{
-  workspace: string
-  base_sha: string
-  head_sha: string
-}> {
-  const source = path.join(root, 'source')
-  const workspace = path.join(root, 'workspace')
-  await fs.mkdir(source, { recursive: true })
-  await git(source, ['init'])
-  await git(source, ['config', 'user.name', 'Test User'])
-  await git(source, ['config', 'user.email', 'test@example.com'])
-  // A NUL byte in the first 8 KiB is what makes git treat the file as binary.
-  await fs.writeFile(
-    path.join(source, 'blob.bin'),
-    Buffer.from([0x00, 0x01, 0x02, 0x03, 0x41, 0x00, 0x0a])
+test('exportWorkspaceWindow distinguishes pure and edited renames from deletions', async (t) => {
+  const { source, commit } = await repository(t)
+  await fs.writeFile(path.join(source, 'old'), 'one\ntwo\nthree\nfour\n')
+  await fs.writeFile(path.join(source, 'moved'), 'unchanged\n')
+  await fs.writeFile(path.join(source, 'gone'), 'g1\ng2\ng3\n')
+  const base_sha = await commit('before')
+  await git(source, ['mv', 'old', 'new'])
+  await fs.appendFile(path.join(source, 'new'), 'five\n')
+  await git(source, ['mv', 'moved', 'renamed'])
+  await fs.unlink(path.join(source, 'gone'))
+  const head_sha = await commit('after')
+  const { files } = await exportWorkspaceWindow({ workspace_path: source, base_sha, head_sha })
+  expect(files).toMatchObject([
+    { filename: 'gone', status: 'deleted', previous_path: null, additions: 0, deletions: 3 },
+    { filename: 'new', status: 'renamed', previous_path: 'old', additions: 1, deletions: 0 },
+    { filename: 'renamed', status: 'renamed', previous_path: 'moved', additions: 0, deletions: 0 }
+  ])
+  expect(files[0]?.patch).toContain('-g3')
+  expect(files[1]?.patch).toContain('+five')
+  expect(files[2]?.patch).toContain('rename from moved\nrename to renamed')
+})
+
+test('exportWorkspaceWindow reports empty and long histories in application order', async (t) => {
+  const { source, workspace, commit } = await repository(t)
+  await fs.writeFile(path.join(source, 'f.txt'), 'start\n')
+  const base_sha = await commit('start')
+  expect(
+    await exportWorkspaceWindow({ workspace_path: source, base_sha, head_sha: base_sha })
+  ).toEqual({ files: [], commit_shas: [] })
+
+  // Exceed a 250-commit API page and record the expected order as commits are made.
+  const { stdout } = await execFileAsync(
+    'bash',
+    [
+      '-ec',
+      'for i in {1..260}; do echo "line$i" >> f.txt; git commit -qam "c$i"; git rev-parse HEAD; done'
+    ],
+    { cwd: source }
   )
-  await git(source, ['add', '.'])
-  await git(source, ['commit', '-m', 'before'])
-  const base_sha = await git(source, ['rev-parse', 'HEAD'])
-  await fs.writeFile(
-    path.join(source, 'blob.bin'),
-    Buffer.from([0x00, 0x01, 0x02, 0x03, 0x5a, 0x00, 0x0a])
-  )
-  await git(source, ['commit', '-am', 'after'])
-  const head_sha = await git(source, ['rev-parse', 'HEAD'])
+  const expected = stdout.trim().split('\n')
+  expect(expected).toHaveLength(260)
+  const head_sha = expected.at(-1)!
   await materializeWorkspaceWithCommitHistory({
     workspace_path: workspace,
     git_remote_url: source,
     refs: [base_sha, head_sha]
   })
-  return { workspace, base_sha, head_sha }
-}
+  const result = await exportWorkspaceWindow({ workspace_path: workspace, base_sha, head_sha })
+  expect(result.commit_shas).toEqual(expected)
+})
 
-test('exportWorkspaceDiff ignores an external diff command injected through the environment', async () => {
-  // GIT_CONFIG_* environment variables outrank the -c options this module passes.
-  // Setting diff.external there replaces the diff entirely with the output of an
-  // arbitrary command, which bypassed --no-textconv when measured. The export must
-  // ignore that injection, so the binary placeholder still has to appear.
-  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'git-binary-env-'))
-  try {
-    const { workspace, base_sha, head_sha } = await makeBinaryDiffWorkspace(root)
+test('exportWorkspaceWindow preserves text that mentions the Git binary marker', async (t) => {
+  const { source, commit } = await repository(t)
+  const manual = path.join(source, 'manual.txt')
+  await fs.writeFile(manual, 'Examples\n')
+  const base_sha = await commit('before')
+  await fs.appendFile(manual, 'Binary files a/x and b/x differ\n')
+  await fs.writeFile(path.join(source, 'Binary files.md'), 'Notes\n')
+  await fs.writeFile(path.join(source, 'data.bin'), Buffer.from([0, 1, 2]))
+  const head_sha = await commit('after')
 
-    const previous = new Map<string, string | undefined>()
-    for (const name of ['GIT_CONFIG_COUNT', 'GIT_CONFIG_KEY_0', 'GIT_CONFIG_VALUE_0']) {
-      previous.set(name, process.env[name])
-    }
-    process.env['GIT_CONFIG_COUNT'] = '1'
-    process.env['GIT_CONFIG_KEY_0'] = 'diff.external'
-    process.env['GIT_CONFIG_VALUE_0'] = '/bin/echo INJECTED-EXTERNAL-DIFF'
-    try {
-      // Guard the guard: the injection is real, so removing the sanitizer turns
-      // this test red rather than leaving it vacuously green.
-      const injected = await execFileAsync(
-        'git',
-        ['diff', '--no-color', `${base_sha}..${head_sha}`],
-        {
-          cwd: workspace
-        }
-      )
-      expect(injected.stdout).toMatch(/INJECTED-EXTERNAL-DIFF/)
+  const { files } = await exportWorkspaceWindow({ workspace_path: source, base_sha, head_sha })
+  const patches = new Map(files.map((file) => [file.filename, file.patch]))
+  expect(patches.get('data.bin')).toBeNull()
+  expect(patches.get('manual.txt')).toContain('+Binary files a/x and b/x differ')
+  expect(patches.get('Binary files.md')).toContain('+Notes')
+})
 
-      const diff = await exportWorkspaceDiff({
-        workspace_path: workspace,
-        base_sha,
-        head_sha
-      })
-      expect(diff).not.toMatch(/INJECTED-EXTERNAL-DIFF/)
-      expect(diff).toMatch(/Binary files .* differ/)
-    } finally {
-      for (const [name, value] of previous) {
-        if (value === undefined) {
-          delete process.env[name]
-        } else {
-          process.env[name] = value
-        }
+test.for(['to-link', 'to-file'])(
+  'exportWorkspaceWindow keeps a %s type change on one path between two edits',
+  async (direction, t) => {
+    const { source, commit } = await repository(t)
+    const entry = path.join(source, 'middle\tentry')
+    const writeTarget = async (link: boolean) => {
+      if (link) {
+        await fs.symlink('a.txt', entry)
+      } else {
+        await fs.writeFile(entry, 'regular file\n')
       }
     }
-  } finally {
-    await fs.rm(root, { recursive: true, force: true })
+    await fs.writeFile(path.join(source, 'a.txt'), 'start\n')
+    await fs.writeFile(path.join(source, 'z.txt'), 'end\n')
+    await writeTarget(direction === 'to-file')
+    const base_sha = await commit('before')
+    await fs.appendFile(path.join(source, 'a.txt'), 'first\n')
+    await fs.appendFile(path.join(source, 'z.txt'), 'last\n')
+    await fs.unlink(entry)
+    await writeTarget(direction === 'to-link')
+    const head_sha = await commit('after')
+
+    const { files } = await exportWorkspaceWindow({ workspace_path: source, base_sha, head_sha })
+    expect(files.map((file) => file.filename)).toEqual(['a.txt', 'middle\tentry', 'z.txt'])
+    expect(files[0]?.patch).toContain('+first')
+    expect(files[1]).toMatchObject({
+      status: 'type_changed',
+      previous_path: null,
+      additions: 1,
+      deletions: 1
+    })
+    expect(files[1]?.patch).toContain(direction === 'to-link' ? '-regular file' : '-a.txt')
+    expect(files[1]?.patch).toContain(direction === 'to-link' ? '+a.txt' : '+regular file')
+    expect(files[2]?.patch).toContain('+last')
   }
-})
+)
 
-test('exportWorkspaceDiff ignores a repository diff driver that expands binary files', async () => {
-  // A checked-in .gitattributes can map a path to a diff driver whose textconv
-  // command is configured in the repository's own git config, so no injected
-  // configuration is needed. The textconv below echoes each side's payload,
-  // which makes the sides differ and forces git to print binary content as text
-  // lines when the driver runs. This is the textconv path; --no-ext-diff does
-  // not cover it, so the assertion here is what pins --no-textconv in place.
-  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'git-binary-attr-'))
-  try {
-    const source = path.join(root, 'source')
-    const workspace = path.join(root, 'workspace')
-    const textconv_path = path.join(root, 'textconv.sh')
-    await fs.mkdir(source, { recursive: true })
-    await git(source, ['init'])
-    await git(source, ['config', 'user.name', 'Test User'])
-    await git(source, ['config', 'user.email', 'test@example.com'])
-    await fs.writeFile(path.join(source, '.gitattributes'), '* diff=evil\n')
-    await git(source, ['add', '.'])
-    await git(source, ['commit', '-m', 'attributes'])
-    await fs.writeFile(path.join(source, 'blob.bin'), Buffer.from([0x00, 0x01, 0x41, 0x00, 0x0a]))
-    await git(source, ['add', '.'])
-    await git(source, ['commit', '-m', 'before'])
-    const base_sha = await git(source, ['rev-parse', 'HEAD'])
-    await fs.writeFile(path.join(source, 'blob.bin'), Buffer.from([0x00, 0x01, 0x5a, 0x00, 0x0a]))
-    await git(source, ['commit', '-am', 'after'])
-    const head_sha = await git(source, ['rev-parse', 'HEAD'])
+test('exportWorkspaceWindow keeps the text hunk when replacing a binary with a link', async (t) => {
+  const { source, commit } = await repository(t)
+  const entry = path.join(source, 'entry')
+  await fs.writeFile(path.join(source, 'target'), 'content\n')
+  await fs.writeFile(entry, Buffer.from([0, 1, 2]))
+  const base_sha = await commit('binary')
+  await fs.unlink(entry)
+  await fs.symlink('target', entry)
+  const head_sha = await commit('link')
 
-    await fs.writeFile(
-      textconv_path,
-      '#!/bin/sh\necho "TEXTCONV-EXPANDED payload=$(od -An -c "$1" | tr -d " \\n")"\n',
-      { encoding: 'utf8', mode: 0o700 }
-    )
-
-    await materializeWorkspaceWithCommitHistory({
-      workspace_path: workspace,
-      git_remote_url: source,
-      refs: [base_sha, head_sha]
-    })
-    await git(workspace, ['config', 'diff.evil.textconv', textconv_path])
-
-    // Guard the guard: the fixture must be able to produce the attack, so
-    // dropping --no-textconv turns this test red instead of leaving it green.
-    const expanded = await git(workspace, ['diff', '--no-color', `${base_sha}..${head_sha}`])
-    expect(expanded).toMatch(/TEXTCONV-EXPANDED/)
-
-    const diff = await exportWorkspaceDiff({
-      workspace_path: workspace,
-      base_sha,
-      head_sha
-    })
-    expect(diff).not.toMatch(/TEXTCONV-EXPANDED/)
-    expect(diff).toMatch(/Binary files .* differ/)
-  } finally {
-    await fs.rm(root, { recursive: true, force: true })
-  }
-})
-
-test('exportWorkspaceDiff excludes changes that only landed on the base branch', async () => {
-  // GitHub reports `pull_request.base.sha` as the base branch tip, not the point
-  // where the PR branched off. When the base branch advances after the branch
-  // point, a two-dot diff compares the two trees and renders the base branch's
-  // own new work as if the PR deleted it, so the agent would review and report
-  // changes that are not part of the pull request. The diff must be computed from
-  // the merge base instead.
-  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'git-diverge-test-'))
-  try {
-    const source = path.join(root, 'source')
-    const workspace = path.join(root, 'workspace')
-    await fs.mkdir(source, { recursive: true })
-    await git(source, ['init', '-b', 'main'])
-    await git(source, ['config', 'user.name', 'Test User'])
-    await git(source, ['config', 'user.email', 'test@example.com'])
-    await fs.writeFile(path.join(source, 'app.txt'), 'base line\n', 'utf8')
-    await git(source, ['add', '.'])
-    await git(source, ['commit', '-m', 'branch point'])
-    await git(source, ['branch', 'feature'])
-
-    // The base branch moves on after the PR branched off.
-    await fs.writeFile(path.join(source, 'app.txt'), 'base line\nbase-branch-only line\n', 'utf8')
-    await git(source, ['add', '.'])
-    await git(source, ['commit', '-m', 'base branch work'])
-    const base_sha = await git(source, ['rev-parse', 'HEAD'])
-
-    // The PR adds its own line on top of the branch point.
-    await git(source, ['checkout', 'feature'])
-    await fs.writeFile(path.join(source, 'app.txt'), 'base line\npr-only line\n', 'utf8')
-    await git(source, ['add', '.'])
-    await git(source, ['commit', '-m', 'pr work'])
-    const head_sha = await git(source, ['rev-parse', 'HEAD'])
-
-    await materializeWorkspaceWithCommitHistory({
-      workspace_path: workspace,
-      git_remote_url: source,
-      refs: [base_sha, head_sha]
-    })
-
-    // The fixture must really be the reported failure mode rather than a
-    // fast-forward: the base branch tip is not an ancestor of the PR head, so a
-    // two-dot comparison of the two trees would show the base branch's own line
-    // as a PR deletion. The assertion below therefore fails if the export ever
-    // reverts to two dots.
-    const diff = await exportWorkspaceDiff({
-      workspace_path: workspace,
-      base_sha,
-      head_sha
-    })
-    expect(diff).toMatch(/\+pr-only line/)
-    expect(diff).not.toMatch(/base-branch-only line/)
-  } finally {
-    await fs.rm(root, { recursive: true, force: true })
-  }
-})
-
-test('exportWorkspaceWindow keeps patches for paths git would quote', async () => {
-  // Git's human-readable output quotes and octal-escapes paths containing a tab, quote,
-  // newline, or non-ASCII byte. Parsing that form would leave the path as a quoted literal,
-  // so it would never match the diff section and the patch would be dropped without a word --
-  // exactly the failure this export exists to prevent. Reading paths with `-z` avoids the
-  // quoting entirely.
-  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'git-workspace-quoted-paths-'))
-  try {
-    const source = path.join(root, 'source')
-    const workspace = path.join(root, 'workspace')
-    await fs.mkdir(source, { recursive: true })
-    await git(source, ['init'])
-    await git(source, ['config', 'user.name', 'Test User'])
-    await git(source, ['config', 'user.email', 'test@example.com'])
-    await fs.writeFile(path.join(source, 'plain.txt'), 'base\n', 'utf8')
-    await git(source, ['add', '.'])
-    await git(source, ['commit', '-m', 'before'])
-    const base_sha = await git(source, ['rev-parse', 'HEAD'])
-
-    const awkward = ['file\tname.txt', 'quote"name.txt', '中文名.txt']
-    for (const name of awkward) {
-      await fs.writeFile(path.join(source, name), 'content\n', 'utf8')
-    }
-    await git(source, ['add', '.'])
-    await git(source, ['commit', '-m', 'after'])
-    const head_sha = await git(source, ['rev-parse', 'HEAD'])
-
-    await materializeWorkspaceWithCommitHistory({
-      workspace_path: workspace,
-      git_remote_url: source,
-      refs: [base_sha, head_sha]
-    })
-
-    const exported = await exportWorkspaceWindow({
-      workspace_path: workspace,
-      base_sha,
-      head_sha
-    })
-
-    expect(exported.files.map((file) => file.filename).sort()).toStrictEqual([...awkward].sort())
-    for (const file of exported.files) {
-      expect.assert(file.patch !== null, `${file.filename} lost its patch; git quoted the path`)
-      expect(file.patch).toMatch(/\+content/)
-      expect(file.patch).toMatch(/^diff --git /)
-    }
-  } finally {
-    await fs.rm(root, { recursive: true, force: true })
-  }
-})
-
-test('exportWorkspaceWindow reports line counts for ordinary, renamed, and deleted files', async () => {
-  // `--numstat -z` puts an ordinary file's path in the third tab field on the same line, while a
-  // rename leaves that field empty and puts both paths in their own NUL fields. Reading only the
-  // NUL form made every ordinary file's counts miss, so the agent-facing list reported 0/0 for
-  // changes it had just described as modifications.
-  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'git-workspace-numstat-'))
-  try {
-    const source = path.join(root, 'source')
-    const workspace = path.join(root, 'workspace')
-    await fs.mkdir(source, { recursive: true })
-    await git(source, ['init'])
-    await git(source, ['config', 'user.name', 'Test User'])
-    await git(source, ['config', 'user.email', 'test@example.com'])
-    await fs.writeFile(path.join(source, 'plain.txt'), 'a\nb\nc\n', 'utf8')
-    await fs.writeFile(path.join(source, 'moved.txt'), 'x\ny\n', 'utf8')
-    await fs.writeFile(path.join(source, 'gone.txt'), 'g1\ng2\ng3\n', 'utf8')
-    await git(source, ['add', '.'])
-    await git(source, ['commit', '-m', 'before'])
-    const base_sha = await git(source, ['rev-parse', 'HEAD'])
-
-    await fs.writeFile(path.join(source, 'plain.txt'), 'a\nb\nc\nd\ne\n', 'utf8')
-    await git(source, ['mv', 'moved.txt', 'renamed.txt'])
-    await git(source, ['rm', '-q', 'gone.txt'])
-    await git(source, ['add', '-A'])
-    await git(source, ['commit', '-m', 'after'])
-    const head_sha = await git(source, ['rev-parse', 'HEAD'])
-
-    await materializeWorkspaceWithCommitHistory({
-      workspace_path: workspace,
-      git_remote_url: source,
-      refs: [base_sha, head_sha]
-    })
-
-    const exported = await exportWorkspaceWindow({
-      workspace_path: workspace,
-      base_sha,
-      head_sha
-    })
-    const by_name = new Map(exported.files.map((file) => [file.filename, file]))
-
-    expect({
-      additions: by_name.get('plain.txt')?.additions,
-      deletions: by_name.get('plain.txt')?.deletions
-    }).toStrictEqual({ additions: 2, deletions: 0 })
-    expect({
-      additions: by_name.get('gone.txt')?.additions,
-      deletions: by_name.get('gone.txt')?.deletions
-    }).toStrictEqual({ additions: 0, deletions: 3 })
-    // A pure rename changes no lines, and it must still be listed.
-    expect({
-      status: by_name.get('renamed.txt')?.status,
-      additions: by_name.get('renamed.txt')?.additions,
-      deletions: by_name.get('renamed.txt')?.deletions
-    }).toStrictEqual({ status: 'renamed', additions: 0, deletions: 0 })
-  } finally {
-    await fs.rm(root, { recursive: true, force: true })
-  }
-})
-
-test('exportWorkspaceWindow keeps line counts for a path containing a tab', async () => {
-  // `-z` disables git's quoting, which also stops it escaping a tab inside the path:
-  //   `<added>\t<deleted>\tfile\tname.txt\0`
-  // Splitting the record on every tab truncates the path to `file`, so its counts never match
-  // the name-status entry and fall back to 0/0 for a file the patch clearly modifies. Only the
-  // first two tabs delimit the counts.
-  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'git-workspace-tab-path-'))
-  try {
-    const source = path.join(root, 'source')
-    const workspace = path.join(root, 'workspace')
-    await fs.mkdir(source, { recursive: true })
-    await git(source, ['init'])
-    await git(source, ['config', 'user.name', 'Test User'])
-    await git(source, ['config', 'user.email', 'test@example.com'])
-    const tabbed = 'file\tname.txt'
-    await fs.writeFile(path.join(source, tabbed), 'a\n', 'utf8')
-    await git(source, ['add', '-A'])
-    await git(source, ['commit', '-m', 'before'])
-    const base_sha = await git(source, ['rev-parse', 'HEAD'])
-
-    await fs.writeFile(path.join(source, tabbed), 'a\nb\nc\n', 'utf8')
-    await git(source, ['add', '-A'])
-    await git(source, ['commit', '-m', 'after'])
-    const head_sha = await git(source, ['rev-parse', 'HEAD'])
-
-    await materializeWorkspaceWithCommitHistory({
-      workspace_path: workspace,
-      git_remote_url: source,
-      refs: [base_sha, head_sha]
-    })
-
-    const exported = await exportWorkspaceWindow({
-      workspace_path: workspace,
-      base_sha,
-      head_sha
-    })
-    const entry = exported.files.find((file) => file.filename === tabbed)
-    expect.assert(entry !== undefined, 'the tab path is missing from the file list')
-    expect({
-      additions: entry.additions,
-      deletions: entry.deletions
-    }).toStrictEqual({ additions: 2, deletions: 0 })
-    expect(entry.patch ?? '').toMatch(/\+b/)
-  } finally {
-    await fs.rm(root, { recursive: true, force: true })
-  }
-})
-
-test('exportWorkspaceWindow lists every commit in the range, past the compare page size', async () => {
-  // The compare API returns at most 250 commits per page, so a long window cannot be described
-  // by a single call. The workspace holds the history, and `git rev-list` has no page size: the
-  // list must match the range exactly however many commits it contains.
-  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'git-workspace-many-commits-'))
-  try {
-    const source = path.join(root, 'source')
-    const workspace = path.join(root, 'workspace')
-    await fs.mkdir(source, { recursive: true })
-    await git(source, ['init'])
-    await git(source, ['config', 'user.name', 'Test User'])
-    await git(source, ['config', 'user.email', 'test@example.com'])
-    await fs.writeFile(path.join(source, 'f.txt'), 'start\n', 'utf8')
-    await git(source, ['add', '.'])
-    await git(source, ['commit', '-m', 'base'])
-    const base_sha = await git(source, ['rev-parse', 'HEAD'])
-
-    // 260 commits clears the compare endpoint's 250-commit page.
-    await execFileAsync(
-      'bash',
-      [
-        '-c',
-        'for i in $(seq 1 260); do echo "line$i" >> f.txt; ' +
-          'git -c user.name=t -c user.email=t@t commit -qam "c$i"; done'
-      ],
-      { cwd: source }
-    )
-    const head_sha = await git(source, ['rev-parse', 'HEAD'])
-    const expected = Number(await git(source, ['rev-list', '--count', `${base_sha}..${head_sha}`]))
-    expect.assert(expected > 250, `fixture only produced ${expected} commits`)
-
-    await materializeWorkspaceWithCommitHistory({
-      workspace_path: workspace,
-      git_remote_url: source,
-      refs: [base_sha, head_sha]
-    })
-
-    const exported = await exportWorkspaceWindow({
-      workspace_path: workspace,
-      base_sha,
-      head_sha
-    })
-    expect(exported.commit_shas).toHaveLength(expected)
-    // `--reverse` keeps the list in application order, ending at the head commit.
-    expect(exported.commit_shas.at(-1)).toBe(head_sha)
-  } finally {
-    await fs.rm(root, { recursive: true, force: true })
-  }
+  const { files } = await exportWorkspaceWindow({ workspace_path: source, base_sha, head_sha })
+  expect(files[0]?.patch).toContain('+target')
 })
