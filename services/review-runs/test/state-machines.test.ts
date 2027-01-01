@@ -85,7 +85,7 @@ test('each state-machine axis matches the enum of the field it describes', () =>
   }
 })
 
-test('every state declares a label and hover description in both languages', () => {
+test('every state declares an English label and hover description', () => {
   for (const [name, machine] of ALL_MACHINES) {
     for (const state of machine.states) {
       const detail = machine.details[state]
