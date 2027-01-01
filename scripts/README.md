@@ -38,7 +38,7 @@ Use relative paths for local links and images so they work in a fresh checkout. 
 
 Markdown style is checked by rumdl, configured in the root `.rumdl.toml`. Run `pnpm run lint:md` from the repository root.
 
-Repository-level files outside workspace packages are formatted by the root `.oxfmtrc.json`. Run `pnpm run format:root:check` from the repository root.
+Repository scripts and workspace packages share the root `.oxfmtrc.json`. Run `pnpm run format:root:check` from the repository root.
 
 Chinese documentation spacing and punctuation are checked by AutoCorrect, configured in the root `.autocorrectrc`. Run `pnpm run lint:zh` from the repository root.
 

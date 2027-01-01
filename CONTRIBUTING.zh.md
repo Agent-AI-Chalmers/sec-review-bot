@@ -58,7 +58,7 @@
 
 <!-- doc-default: oxfmt-print-width; source=.oxfmtrc.json -->
 
-使用 Oxfmt 格式化，目标行宽为 100 列，保留 fixtures 排除规则。生成产物应直接通过格式检查，无须再次改写；重复生成应保持相同字节。修改生成器时，参阅[契约工具指南](contracts/codegen/README.zh.md)。
+所有包共用根目录的 `.oxfmtrc.json`，目标行宽为 100 列。Oxfmt 保留 Markdown 段落原有的换行和嵌入代码示例的格式。请保留 fixtures 排除规则。生成产物应直接通过格式检查，无须再次改写；重复生成应保持相同字节。修改生成器时，参阅[契约工具指南](contracts/codegen/README.zh.md)。
 
 所有 TypeScript 包使用共享的 Oxlint 正确性规则和类型感知检查。import 应位于可执行语句之前，控制流程语句体应使用大括号，并明确处理 Promise 失败。
 

@@ -6,7 +6,8 @@
 import { existsSync, readFileSync } from 'node:fs'
 import path from 'node:path'
 
-import { expect, test } from 'vitest'
+import * as codegen from '@sec-review-bot/contract-codegen'
+import { expect, test, vi } from 'vitest'
 import { parse } from 'yaml'
 
 import { staleGeneratedArtifacts } from '../src/check.ts'
@@ -39,6 +40,19 @@ test('every committed artifact matches a fresh render', async () => {
     stale,
     `these are stale:\n${stale.map((s) => `  ${s.output} -> ${s.command}`).join('\n')}`
   ).toStrictEqual([])
+})
+
+test('schemas and state machines pass their declared file paths to the formatter', async () => {
+  // A shared style can hide a schema URL or a different consumer's path in a byte comparison.
+  const formatter = vi.spyOn(codegen, 'formatGenerated')
+  try {
+    for (const artifact of [...schemas(), ...stateMachines()]) {
+      await artifact.render()
+      expect(formatter).toHaveBeenLastCalledWith(artifact.output, expect.any(String))
+    }
+  } finally {
+    formatter.mockRestore()
+  }
 })
 
 test('the manifest lists exactly the artifacts the generators write', () => {

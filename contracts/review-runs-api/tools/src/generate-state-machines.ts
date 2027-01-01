@@ -355,7 +355,7 @@ ${sources(languages)
 
 /** The rendered module body. Both consumers read the same module: the console shows the text
  * in each language, and Review Runs reads the structure, which is identical across languages. */
-async function renderStateMachinesModule(): Promise<string> {
+function renderStateMachinesModule(): string {
   const machines = `/** The three axis machines, in lifecycle order, with their text in each console language. The
  * structure is identical across languages; only title, label, summary, and description differ. A
  * machine's steps, when it has them, are its \`step\` member. */
@@ -394,7 +394,7 @@ export function machineForEvent(
   return event.step_key === null ? machine : machine.step
 }
 `
-  const rendered = `${moduleHeader(LANGUAGES)}
+  return `${moduleHeader(LANGUAGES)}
 export type Language = ${LANGUAGES.map((language) => `'${language}'`).join(' | ')}
 
 export type CoordinationAxis = ${AXES.map((axis) => `'${axis}'`).join(' | ')}
@@ -429,18 +429,6 @@ export interface StateMachine extends MachineBody {
 }
 
 ${machines}`
-  return formatGenerated(
-    path.resolve(
-      REPO_ROOT,
-      'apps',
-      'control-plane-ui',
-      'browser',
-      'features',
-      'runs',
-      'state-machines.generated.ts'
-    ),
-    rendered
-  )
 }
 
 /** Escape text for a Markdown table cell. */
@@ -549,7 +537,7 @@ ${transitions}
 /** The human-readable view of the same block, in one language: per machine a diagram, what each
  * state means, and every allowed transition. Generated so the only place a reader learns what a
  * status means is the contract and its overlay. */
-async function renderStateMachinesMarkdown(language: Language): Promise<string> {
+function renderStateMachinesMarkdown(language: Language): string {
   const text = PAGE_TEXT[language]
   const machines = readStateMachines(language)
   const sections = machines.flatMap((machine) => {
@@ -566,7 +554,7 @@ async function renderStateMachinesMarkdown(language: Language): Promise<string> 
           )
         ]
   })
-  const rendered = `<!-- Generated from ${sources([language]).join(' and ')} (x-state-machines). Do not edit. Regenerate with \`pnpm --dir contracts/review-runs-api/tools run generate\`. -->
+  return `<!-- Generated from ${sources([language]).join(' and ')} (x-state-machines). Do not edit. Regenerate with \`pnpm --dir contracts/review-runs-api/tools run generate\`. -->
 
 # ${text.title}
 
@@ -577,49 +565,20 @@ ${text.intro(machines.map((machine) => `\`${machine.axis}\``).join(text.listSepa
 ${text.loops}
 
 ${sections.join('\n')}`
-  return formatGenerated(
-    path.resolve(
-      REPO_ROOT,
-      'contracts',
-      'review-runs-api',
-      'v1',
-      `STATE_MACHINES.${language === 'zh' ? 'zh.md' : 'md'}`
-    ),
-    rendered
-  )
 }
 
 export function generatedArtifacts(): GeneratedArtifact[] {
-  return [
-    {
-      output: path.resolve(REPO_ROOT, 'contracts', 'review-runs-api', 'v1', 'STATE_MACHINES.md'),
-      render: () => renderStateMachinesMarkdown('en')
-    },
-    {
-      output: path.resolve(REPO_ROOT, 'contracts', 'review-runs-api', 'v1', 'STATE_MACHINES.zh.md'),
-      render: () => renderStateMachinesMarkdown('zh')
-    },
-    {
-      output: path.resolve(
-        REPO_ROOT,
-        'apps',
-        'control-plane-ui',
-        'browser',
-        'features',
-        'runs',
-        'state-machines.generated.ts'
-      ),
-      render: () => renderStateMachinesModule()
-    },
-    {
-      output: path.resolve(
-        REPO_ROOT,
-        'services',
-        'review-runs',
-        'src',
-        'state-machines.generated.ts'
-      ),
-      render: () => renderStateMachinesModule()
-    }
-  ]
+  const pages = LANGUAGES.map((language) => {
+    const filename = language === 'zh' ? 'STATE_MACHINES.zh.md' : 'STATE_MACHINES.md'
+    const output = path.join(path.dirname(SPEC_PATH), filename)
+    return { output, render: () => formatGenerated(output, renderStateMachinesMarkdown(language)) }
+  })
+  const modules = [
+    'apps/control-plane-ui/browser/features/runs/state-machines.generated.ts',
+    'services/review-runs/src/state-machines.generated.ts'
+  ].map((filename) => {
+    const output = path.resolve(REPO_ROOT, filename)
+    return { output, render: () => formatGenerated(output, renderStateMachinesModule()) }
+  })
+  return [...pages, ...modules]
 }

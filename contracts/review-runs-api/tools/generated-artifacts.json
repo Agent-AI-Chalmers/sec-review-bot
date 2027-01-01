@@ -18,9 +18,7 @@
         "contracts/codegen/src/index.ts",
         "contracts/codegen/package.json",
         "contracts/codegen/src/format-generated.ts",
-        "services/review-runs/.oxfmtrc.json",
-        "apps/github-integration/.oxfmtrc.json",
-        "apps/control-plane-ui/.oxfmtrc.json"
+        ".oxfmtrc.json"
       ]
     },
     {
@@ -55,9 +53,7 @@
       "code_inputs": [
         "contracts/codegen/src/format-generated.ts",
         "contracts/codegen/package.json",
-        ".oxfmtrc.json",
-        "apps/control-plane-ui/.oxfmtrc.json",
-        "services/review-runs/.oxfmtrc.json"
+        ".oxfmtrc.json"
       ]
     }
   ]
