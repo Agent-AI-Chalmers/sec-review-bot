@@ -9,8 +9,7 @@ export async function runRunsFlow({
   page,
   server,
   waitUntil,
-  expectedHeaders,
-  screenshotPath
+  expectedHeaders
 }: {
   name: string
   viewport: { width: number; height: number } | null
@@ -22,13 +21,8 @@ export async function runRunsFlow({
     options?: { timeoutMs?: number; intervalMs?: number }
   ) => Promise<void>
   expectedHeaders: string[]
-  screenshotPath: string
 }) {
   assert.ok(viewport, 'Browser flow requires a viewport')
-  await page.screenshot({
-    path: screenshotPath,
-    fullPage: true
-  })
 
   assert.ok(
     (await page.evaluate(() => document.documentElement.scrollWidth)) <= viewport.width + 1,
