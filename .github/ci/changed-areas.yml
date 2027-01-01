@@ -30,6 +30,7 @@ automation-config:
   - '.sec-review/**'
 
 ops:
+  - '.oxfmtrc.json'
   # Deployment scripts, Compose topology, and deployment smoke tooling.
   - '.oxlintrc.json'
   - 'package.json'
@@ -48,10 +49,7 @@ ops:
   - '.github/workflows/ci.yml'
 
 contract-tools:
-  # Generated projections use the destination package's formatter configuration.
   - '.oxfmtrc.json'
-  - 'apps/*/.oxfmtrc.json'
-  - 'services/*/.oxfmtrc.json'
   - '.oxlintrc.json'
   - 'package.json'
   - 'pnpm-workspace.yaml'
@@ -83,6 +81,7 @@ contract-tools:
   - '.github/workflows/ci.yml'
 
 review-runs:
+  - '.oxfmtrc.json'
   - '.oxlintrc.json'
   - 'package.json'
   - 'pnpm-workspace.yaml'
@@ -97,6 +96,7 @@ review-runs:
   - '.github/workflows/ci.yml'
 
 execution-gateway:
+  - '.oxfmtrc.json'
   - '.oxlintrc.json'
   - 'package.json'
   - 'pnpm-workspace.yaml'
@@ -110,6 +110,7 @@ execution-gateway:
   - '.github/workflows/ci.yml'
 
 memory-catalog:
+  - '.oxfmtrc.json'
   - '.oxlintrc.json'
   - 'package.json'
   - 'pnpm-workspace.yaml'
@@ -123,6 +124,7 @@ memory-catalog:
   - '.github/workflows/ci.yml'
 
 github-integration:
+  - '.oxfmtrc.json'
   - '.oxlintrc.json'
   - 'package.json'
   - 'pnpm-workspace.yaml'
@@ -138,6 +140,7 @@ github-integration:
   - '.github/workflows/ci.yml'
 
 control-plane-ui:
+  - '.oxfmtrc.json'
   - '.oxlintrc.json'
   - 'package.json'
   - 'pnpm-workspace.yaml'
@@ -187,7 +190,7 @@ documentation:
   - 'agents/.python-version'
   - 'agents/pyproject.toml'
   - 'agents/uv.lock'
-  # Root formatting inputs outside workspace packages, plus checkers and setup.
+  # Repository formatting inputs, checkers and setup.
   - '.github/**'
   - '.sec-review/**'
   - 'ops/**'

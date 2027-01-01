@@ -15,8 +15,7 @@
         "contracts/codegen/src/index.ts",
         "contracts/codegen/package.json",
         "contracts/codegen/src/format-generated.ts",
-        "services/memory-catalog/.oxfmtrc.json",
-        "apps/control-plane-ui/.oxfmtrc.json"
+        ".oxfmtrc.json"
       ]
     }
   ]

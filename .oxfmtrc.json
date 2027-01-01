@@ -7,24 +7,18 @@
     {
       "files": ["*.md"],
       "options": {
-        "embeddedLanguageFormatting": "off"
+        "embeddedLanguageFormatting": "off",
+        "proseWrap": "preserve"
       }
     }
   ],
   "sortImports": true,
   "sortPackageJson": true,
   "ignorePatterns": [
-    "apps/*/",
-    "services/*/",
-    "smoke-tests/",
-    "contracts/codegen/",
-    "contracts/**/tools/",
     "agents/src/sec_review_agents/resources/",
     "agents/tests/**/fixtures/",
     "agents/tests/**/cases/",
     "pnpm-lock.yaml",
-    "contracts/**/*.json",
-    "contracts/**/*.yaml",
-    "contracts/**/*.yml"
+    "contracts/**/v[0-9]*/**/*.{json,yaml,yml}"
   ]
 }

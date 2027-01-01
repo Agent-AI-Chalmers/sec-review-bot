@@ -180,7 +180,7 @@ For any Markdown change, run rumdl from the repository root. `pnpm run lint:md:f
 pnpm run lint:md
 ```
 
-Repository-level files outside workspace packages (Markdown, YAML, JSON, and root scripts) are formatted by the root Oxfmt config (`.oxfmtrc.json`). Run `pnpm run format:root` to apply it and `pnpm run format:root:check` to verify.
+Workspace packages and repository-level files share the root Oxfmt config (`.oxfmtrc.json`). Preserve Markdown paragraph wrapping and embedded examples. Run `pnpm run format:root` to apply it and `pnpm run format:root:check` to verify.
 
 For `*.zh.md` changes, run `pnpm run lint:zh` to check spacing between Chinese and Latin text and Chinese punctuation. `pnpm run lint:zh:fix` applies the fixes.
 

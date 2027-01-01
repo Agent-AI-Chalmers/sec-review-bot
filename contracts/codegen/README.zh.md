@@ -12,7 +12,7 @@
 
 `renderOpenApiTypes()` 原样输出 Kubb 的声明，并在其后追加两个以 `operationId` 为键的操作映射。使用方只通过这两个映射获取操作级类型。`OperationOptionsById` 给出每个操作的请求参数（path、query、headers、body）。`OperationResponseById` 给出成功响应体：各 2xx 状态码的响应体，没有响应体的 2xx 状态码记为 `void`。错误响应体永远不算成功；Kubb 自带的 `…ResponseBody` 聚合类型在没有带响应体的成功状态码时会回退到错误响应体，其生成说明也不以此为准。以下情况生成会直接失败，不会产出有误导性的响应体类型：操作没有任何 2xx 状态码；2xx 的 content 没有声明 schema；某个 2xx 状态码有多种内容类型；使用 `2XX` 这类状态码范围；响应引用指向 `components.responses` 以外的位置；整个 path item 使用 `$ref` 引用。Kubb 的 resolver 将各操作的聚合类型命名为 `…ResponseBodyByStatus` 和 `…ResponseBody`，避免与 `HealthResponse` 等契约 schema 名称冲突。测试通过编译器检查最终类型的含义，不要求特定的声明写法。
 
-`formatGenerated()` 每次渲染都会读取产物目标目录最近的 `.oxfmtrc.json`。生成 Markdown 保留语义段落和嵌入示例；ignore patterns 只控制 CLI 文件选择，不阻止渲染已声明的投影。不支持的配置覆盖会明确报错，不会静默改变产物。在所属产物清单的 `code_inputs` 中登记此函数及每个目标配置。
+`formatGenerated()` 每次渲染都读取仓库根目录的 `.oxfmtrc.json`。请传入产物的实际输出路径，供 Oxfmt 选择解析器。CLI 的忽略规则不影响已声明的产物。渲染器按共享的 `*.md` 规则保留段落换行和嵌入代码示例的格式，遇到不支持的覆盖规则会报错。请在产物清单的 `code_inputs` 中登记 `contracts/codegen/src/format-generated.ts` 和 `.oxfmtrc.json`。
 
 在本目录运行检查：
 
