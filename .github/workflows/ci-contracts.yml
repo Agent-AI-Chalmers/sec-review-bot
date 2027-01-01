@@ -41,7 +41,7 @@ jobs:
       - name: Set up Node package
         uses: ./.github/actions/setup-node
         with:
-          directory: .
+          directory: ${{ matrix.tools_directory }}
 
       - name: Check generated artifacts are fresh
         # Re-renders this family's projections and compares them to the committed files. It
