@@ -12,28 +12,9 @@ import { parse as parseYaml } from 'yaml'
 import type { GeneratedArtifact } from './generated-artifact.ts'
 import { REPO_ROOT } from './repo-root.ts'
 
-export { REPO_ROOT }
-export const SPEC_PATH = path.resolve(
-  REPO_ROOT,
-  'contracts',
-  'review-runs-api',
-  'v1',
-  'openapi.yaml'
-)
-export const SCHEMA_DIR = path.resolve(REPO_ROOT, 'contracts', 'review-runs-api', 'v1')
-
+const SCHEMA_DIR = path.resolve(REPO_ROOT, 'contracts', 'review-runs-api', 'v1')
+const SPEC_PATH = path.join(SCHEMA_DIR, 'openapi.yaml')
 const META_SCHEMA = 'https://json-schema.org/draft/2020-12/schema'
-
-function componentSchema(name: string): unknown {
-  const spec = parseYaml(readFileSync(SPEC_PATH, 'utf8')) as {
-    components?: { schemas?: Record<string, unknown> }
-  }
-  const schema = spec.components?.schemas?.[name]
-  if (schema === undefined) {
-    throw new Error(`openapi.yaml has no component schema ${name}`)
-  }
-  return schema
-}
 
 /** Inline any local `#/components/schemas/…` references so the committed v1 file is a
  * self-contained JSON Schema (ajv validates it against its own `$id`, where those refs would
@@ -79,52 +60,29 @@ function inlineLocalRefs(node: unknown, schemas: Record<string, unknown>): unkno
  * silently. Not used by the render functions, which call it through the local binding. */
 export const inlineLocalRefsForTest = inlineLocalRefs
 
-/** Serialize and format one schema as the committed artifact. */
-async function renderSchema(id: string, schema: unknown): Promise<string> {
-  const raw = `${JSON.stringify({ $schema: META_SCHEMA, $id: id, ...(schema as object) }, null, 2)}\n`
-  return formatGenerated(path.resolve(REPO_ROOT, 'contracts', 'review-runs-api', 'v1', id), raw)
-}
-
-export async function renderObservedRunSchema(): Promise<string> {
-  const spec = parseYaml(readFileSync(SPEC_PATH, 'utf8')) as {
-    components?: { schemas?: Record<string, unknown> }
-  }
-  const inlined = inlineLocalRefs(componentSchema('ObservedRun'), spec.components?.schemas ?? {})
-  return await renderSchema(
-    'https://sec-review-bot.local/contracts/review-runs-api/v1/observed-run.schema.json',
-    inlined
-  )
-}
-
-export async function renderReviewRunRecordSchema(): Promise<string> {
-  const spec = parseYaml(readFileSync(SPEC_PATH, 'utf8')) as {
-    components?: { schemas?: Record<string, unknown> }
-  }
-  const inlined = inlineLocalRefs(
-    componentSchema('ReviewRunRecord'),
-    spec.components?.schemas ?? {}
-  )
-  return await renderSchema(
-    'https://sec-review-bot.local/contracts/review-runs-api/v1/review-run-record.schema.json',
-    inlined
-  )
-}
-
-/** The schemas this generator writes, each with the renderer that produces it. This one table
- * is both what the CLI writes and what the generated-artifacts manifest is checked against, so
- * the two cannot disagree. */
 const GENERATED_SCHEMAS = [
-  ['observed-run.schema.json', renderObservedRunSchema],
-  ['review-run-record.schema.json', renderReviewRunRecordSchema]
-] as const satisfies ReadonlyArray<readonly [string, () => string | Promise<string>]>
+  ['observed-run.schema.json', 'ObservedRun'],
+  ['review-run-record.schema.json', 'ReviewRunRecord']
+] as const
 
-/** The schema file names under {@link SCHEMA_DIR}, for the manifest check. */
-export const SCHEMA_FILENAMES = GENERATED_SCHEMAS.map(([filename]) => filename)
-
-/** This generator's outputs as the shared descriptor the checker walks. */
 export function generatedArtifacts(): GeneratedArtifact[] {
-  return GENERATED_SCHEMAS.map(([filename, render]) => ({
-    output: path.join(SCHEMA_DIR, filename),
-    render
-  }))
+  return GENERATED_SCHEMAS.map(([filename, name]) => {
+    const output = path.join(SCHEMA_DIR, filename)
+    return {
+      output,
+      render() {
+        const spec = parseYaml(readFileSync(SPEC_PATH, 'utf8')) as {
+          components?: { schemas?: Record<string, unknown> }
+        }
+        const schemas = spec.components?.schemas ?? {}
+        if (schemas[name] === undefined) {
+          throw new Error(`openapi.yaml has no component schema ${name}`)
+        }
+        const schema = inlineLocalRefs(schemas[name], schemas) as object
+        const $id = `https://sec-review-bot.local/contracts/review-runs-api/v1/${filename}`
+        const raw = JSON.stringify({ $schema: META_SCHEMA, $id, ...schema }, null, 2)
+        return formatGenerated(output, raw)
+      }
+    }
+  })
 }
