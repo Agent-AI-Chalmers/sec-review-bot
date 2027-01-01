@@ -13,10 +13,8 @@ from scripts.execution_statistics.langfuse_run import (
 )
 from sec_review_agents.contract_versions import TOKEN_USAGE_VERSION
 
-WINDOW = {
-    "started_at": datetime(2026, 1, 1, 0, 5, tzinfo=UTC),
-    "finished_at": datetime(2026, 1, 1, 0, 15, tzinfo=UTC),
-}
+WINDOW_START = datetime(2026, 1, 1, 0, 5, tzinfo=UTC)
+WINDOW_END = datetime(2026, 1, 1, 0, 15, tzinfo=UTC)
 
 
 def read_pages(*pages):
@@ -29,7 +27,9 @@ def read_pages(*pages):
     with httpx2.Client(
         base_url="https://example.org", transport=httpx2.MockTransport(handler)
     ) as client:
-        return read_run_observations(client, run_id="run", **WINDOW)
+        return read_run_observations(
+            client, run_id="run", started_at=WINDOW_START, finished_at=WINDOW_END
+        )
 
 
 def test_run_probe_stops_before_revisiting_a_langfuse_page():
@@ -96,7 +96,13 @@ def test_probe_preserves_wire_types_across_observation_pages():
     with httpx2.Client(
         base_url="https://example.org/prefix", transport=httpx2.MockTransport(respond)
     ) as client:
-        read = read_run_observations(client, run_id="run", page_size=20, **WINDOW)
+        read = read_run_observations(
+            client,
+            run_id="run",
+            page_size=20,
+            started_at=WINDOW_START,
+            finished_at=WINDOW_END,
+        )
     result = snapshot(read.generations)
     assert result["observed_call_count"] == 2
     assert result["usage_reported_call_count"] == 1
