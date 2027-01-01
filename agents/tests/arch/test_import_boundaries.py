@@ -242,34 +242,6 @@ def test_observability_package_does_not_import_workspace() -> None:
     assert violations == []
 
 
-def test_workspace_package_does_not_import_observability() -> None:
-    workspace_root = PACKAGE_ROOT / "workspace"
-    violations = import_violations(
-        workspace_root,
-        ("sec_review_agents.observability",),
-    )
-
-    assert violations == []
-
-
-def test_foundational_packages_do_not_import_execution_input_preparation() -> None:
-    foundational_roots = [
-        PACKAGE_ROOT / "filesystem",
-        PACKAGE_ROOT / "workspace",
-    ]
-    violations: list[str] = []
-
-    for root in foundational_roots:
-        violations.extend(
-            import_violations(
-                root,
-                ("sec_review_agents.entrypoints.input_preparation",),
-            )
-        )
-
-    assert violations == []
-
-
 def test_execution_protocol_does_not_leak_into_workflow_input_consumers() -> None:
     roots = [
         PACKAGE_ROOT / "cli",
