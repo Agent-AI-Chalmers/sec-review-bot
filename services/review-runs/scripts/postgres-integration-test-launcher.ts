@@ -98,7 +98,6 @@ async function waitForPostgres(containerName: string): Promise<void> {
 }
 
 async function runTests(databaseUrl: string): Promise<void> {
-  await run('pnpm', ['run', 'build'])
   await run(
     'pnpm',
     ['exec', 'vitest', 'run', '--project', 'integration', ...process.argv.slice(2)],

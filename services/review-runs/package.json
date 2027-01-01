@@ -10,7 +10,7 @@
     "copy:spec": "cp ../../contracts/review-runs-api/v1/openapi.yaml dist/openapi.yaml",
     "build": "pnpm run clean && tsc -p tsconfig.build.json && pnpm run copy:sql && pnpm run copy:spec",
     "server": "pnpm run build && node dist/server.js",
-    "test": "pnpm run build && vitest run --project unit",
+    "test": "vitest run --project unit",
     "test:integration": "node --import tsx scripts/postgres-integration-test-launcher.ts",
     "typecheck": "tsc --noEmit -p tsconfig.json && pnpm run test:types",
     "lint": "oxlint . --deny-warnings",

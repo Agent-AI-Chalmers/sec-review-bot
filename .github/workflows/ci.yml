@@ -195,6 +195,9 @@ jobs:
           TEST_DATABASE_URL: postgresql://sec_review_bot:ci-test-password@127.0.0.1:5432/sec_review_bot_test
         run: pnpm run test:integration
 
+      - name: Build Review Runs
+        run: pnpm run build
+
   memory-catalog:
     name: Memory Catalog
     needs: changes

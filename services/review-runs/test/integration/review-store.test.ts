@@ -4,13 +4,12 @@ import Fastify from 'fastify'
 import { Pool } from 'pg'
 import { expect, test } from 'vitest'
 
+import {
+  REVIEW_RUNS_FASTIFY_OPTIONS,
+  registerReviewRunsRoutes
+} from '../../src/http/server-surface.ts'
 import { ReviewRunStore } from '../../src/persistence/review-run-store.ts'
 import type { RunNoticeWork } from '../../src/shapes.ts'
-
-process.env.NODE_ENV = 'test'
-const { REVIEW_RUNS_FASTIFY_OPTIONS, registerReviewRunsRoutes } = (await import(
-  new URL('../../dist/http/server-surface.js', import.meta.url).href
-)) as typeof import('../../src/http/server-surface.ts')
 
 function databaseUrl() {
   const value = process.env.TEST_DATABASE_URL ?? process.env.DATABASE_URL

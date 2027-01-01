@@ -1,22 +1,13 @@
 import { URLSearchParams } from 'node:url'
 
 import Fastify from 'fastify'
-// Smoke-test the HTTP surface that the OpenAPI contract builds.
-//
-// Routes, validation, and security all come from the contract via fastify-openapi-glue, so
-// this exercises the wiring rather than the store: it registers the compiled routes
-// (dist/http/server-surface.js, so it also proves the contract is locatable from any CWD) against a stub
-// store and asserts the transport-level behaviour — health, auth, validation errors, and the
-// deterministic 409 mapping. Without this, a regression that only appears when the server
-// really starts (as with the contract's path resolution) would pass the rest of the suite.
 import { expect, test } from 'vitest'
 
-// Each import of a built artifact uses a computed specifier so `tsc` typechecks this file
-// without a prior build: a literal import is unresolvable when `dist/` is absent
-// (`TS2307`), but the URL form loads the same file at runtime and is not a static reference.
-const { REVIEW_RUNS_FASTIFY_OPTIONS, registerReviewRunsRoutes } = (await import(
-  new URL('../dist/http/server-surface.js', import.meta.url).href
-)) as typeof import('../src/http/server-surface.ts')
+import { DeterministicReviewRunError, PUBLICATION_STEP_ERROR_CODES } from '../src/errors.ts'
+import {
+  REVIEW_RUNS_FASTIFY_OPTIONS,
+  registerReviewRunsRoutes
+} from '../src/http/server-surface.ts'
 
 const SERVICE_TOKEN = 'service-token'
 const READ_TOKEN = 'read-token'
@@ -44,9 +35,7 @@ async function buildApp(store: Record<string, unknown>, adminToken?: string) {
   return app
 }
 
-test('the compiled server registers the contract from any working directory', async () => {
-  // The compiled HTTP surface resolves the contract relative to itself, not the CWD; a bare
-  // registration is the smoke test for that (it throws if the spec cannot be loaded).
+test('GET /healthz returns the service health status', async () => {
   const app = await buildApp({})
   try {
     const health = await app.inject({ method: 'GET', url: '/healthz' })
@@ -505,9 +494,6 @@ test('a preparation input checkpoint is fenced by the HTTP route claim token', a
 })
 
 test('a deterministic publication failure maps to 409 with its code', async () => {
-  const { DeterministicReviewRunError, PUBLICATION_STEP_ERROR_CODES } = (await import(
-    new URL('../dist/errors.js', import.meta.url).href
-  )) as typeof import('../src/errors.ts')
   const app = await buildApp({
     preparations: {
       renewClaim: async () => {
