@@ -79,14 +79,21 @@ test('resolveTrustedDefaultBranch throws when the branch API call fails', async 
   ).rejects.toSatisfy((e: { status?: number }) => e.status === 404)
 })
 
-test('resolveTrustedDefaultBranch rejects an empty default branch', async () => {
-  const { octokit } = makeOctokit({ default_branch: '' })
+const repoPath = '/repos/octo/example'
+
+test.each([
+  { response: { default_branch: '' }, paths: [repoPath] },
+  { response: { default_branch: '   ' }, paths: [repoPath] },
+  { response: { head_sha: '   ' }, paths: [repoPath, `${repoPath}/branches/main`] }
+])('resolveTrustedDefaultBranch rejects blank values in $response', async ({ response, paths }) => {
+  const { octokit, requests } = makeOctokit(response)
   await expect(
     resolveTrustedDefaultBranch(octokit, {
       owner_login: 'octo',
       repo_name: 'example'
     })
-  ).rejects.toThrow(/empty default branch/)
+  ).rejects.toThrow()
+  expect(requests.map(({ url }) => new URL(url).pathname)).toStrictEqual(paths)
 })
 
 test('resolveTrustedRepositoryIdentity falls back to repo_full_name when base is missing', () => {
