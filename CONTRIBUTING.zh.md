@@ -62,6 +62,10 @@
 
 所有 TypeScript 包使用共享的 Oxlint 正确性规则和类型感知检查。import 应位于可执行语句之前，控制流程语句体应使用大括号，并明确处理 Promise 失败。
 
+<!-- doc-default: typescript-relative-imports; source=.oxlintrc.json -->
+
+在 TypeScript 中使用相对路径导入、重新导出或模拟测试依赖时，写出源文件的实际扩展名，例如 `./parser.ts` 或 `./Button.tsx`。编译器生成 JavaScript 时会重写这些路径。包名和指向编译产物的路径（如 `dist/server.js`）保持不变。
+
 简单内部函数和回调优先推断返回类型。定义稳定接口的导出函数应显式标注；已有上下文类型或通过 `satisfies` 检查的契约无需重复标注。
 
 声明前后留空行以便阅读，相邻类型别名和函数重载可保持分组。

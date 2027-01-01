@@ -145,7 +145,12 @@
         "typescript/restrict-plus-operands": "error",
         "typescript/restrict-template-expressions": "error",
         "typescript/unbound-method": "error",
-        "import/first": "error"
+        "import/first": "error",
+        "import/extensions": [
+          "error",
+          "always",
+          { "ignorePackages": true, "checkTypeImports": true }
+        ]
       }
     },
     {

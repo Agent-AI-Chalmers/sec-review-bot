@@ -60,6 +60,10 @@ Use Oxfmt for formatting with a 100-column target. Preserve fixture exclusions. 
 
 All TypeScript packages use the shared Oxlint correctness rules and type-aware checks. Keep imports before executable statements and use braces for control-flow bodies. Handle Promise failures explicitly.
 
+<!-- doc-default: typescript-relative-imports; source=.oxlintrc.json -->
+
+Use the actual source extension in relative TypeScript imports, re-exports and test mocks, such as `./parser.ts` or `./Button.tsx`. The compiler rewrites these paths when emitting JavaScript. Keep package specifiers and paths to compiled files such as `dist/server.js` unchanged.
+
 Prefer inferred return types for simple internal functions and callbacks. Explicitly annotate exported functions that define a stable interface, unless their contract is already supplied by a contextual type or checked with `satisfies`.
 
 Keep blank lines around declarations for readability; adjacent type aliases and function overloads may remain grouped.
