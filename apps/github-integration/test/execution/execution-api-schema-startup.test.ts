@@ -13,8 +13,6 @@ test('an explicit contract root is authoritative', () => {
     const result = spawnSync(
       process.execPath,
       [
-        '--import',
-        'tsx',
         '--eval',
         "import('./src/execution/execution-api-schema.ts').then(({ verifyContractSchemasLoadable }) => verifyContractSchemasLoadable())"
       ],

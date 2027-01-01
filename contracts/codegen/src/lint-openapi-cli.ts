@@ -1,4 +1,4 @@
-#!/usr/bin/env -S node --import tsx
+#!/usr/bin/env node
 import spectralCore from '@stoplight/spectral-core'
 
 import { lintOpenApi } from './lint-openapi.ts'

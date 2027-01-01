@@ -8,7 +8,7 @@
     "clean": "rm -rf dist",
     "build": "pnpm run clean && tsc -p tsconfig.build.json",
     "server": "pnpm run build && node dist/app.js",
-    "dev": "tsx watch --clear-screen=false src/app.ts",
+    "dev": "node --watch --watch-preserve-output src/app.ts",
     "test": "rm -rf dist && node scripts/test-runner.mjs unit",
     "test:integration": "node scripts/test-runner.mjs integration",
     "typecheck": "tsc --noEmit -p tsconfig.json && pnpm run test:types",
@@ -33,7 +33,6 @@
     "oxfmt": "catalog:",
     "oxlint": "catalog:",
     "oxlint-tsgolint": "catalog:",
-    "tsx": "catalog:",
     "typescript": "catalog:",
     "vitest": "catalog:"
   },

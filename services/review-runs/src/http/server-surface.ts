@@ -156,7 +156,7 @@ interface ReviewRunsRouteDeps {
  * soon as the server runs from a different directory (notably the container, where only
  * `dist/` is present). The build copies the contract next to the compiled output (`copy:spec`)
  * so the compiled server can load it without the repository tree. Running from source
- * (tsx) falls back to the repository's contracts tree. */
+ * falls back to the repository's contracts tree. */
 function resolveSpecPath(): string {
   const built = path.resolve(import.meta.dirname, '../openapi.yaml')
   if (existsSync(built)) {

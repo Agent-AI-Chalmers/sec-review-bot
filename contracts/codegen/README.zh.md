@@ -6,7 +6,7 @@
 
 本包仅用于开发，为 Execution API、Review Runs API 和 Memory Catalog API 的工具提供共用的 OpenAPI lint 策略和 TypeScript 代码生成规则。各类契约仍分别维护规范、生成命令、输出清单、格式和生成结果一致性检查。
 
-使用本工具的包通过 `workspace:*` 声明依赖。在仓库根目录运行 `pnpm install --frozen-lockfile`，按统一锁文件安装即可。本包导出 TypeScript 源码；调用方与契约工具一样，通过 `node --import tsx` 运行，无需单独构建。
+使用本工具的包通过 `workspace:*` 声明依赖。在仓库根目录运行 `pnpm install --frozen-lockfile`，按统一锁文件安装即可。Node.js 可直接运行本包导出的 TypeScript 源码，无需单独构建。
 
 `lint-openapi <openapi.yaml>` 使用 Spectral 官方 OpenAPI 规则，以及项目要求的操作级安全声明和 500/413 响应规则检查单个契约。各 API 契约的 `lint:contract` 脚本调用此命令。可执行规则集位于 `src/lint-openapi.ts`，直接导入规则函数，无需规则集打包器或 YAML 规则加载器。诊断包含源文件位置和规则代码；错误导致命令失败，警告不影响退出状态。
 

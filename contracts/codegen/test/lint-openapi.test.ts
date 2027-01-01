@@ -150,7 +150,7 @@ test('reports unresolved references and malformed YAML', async () => {
 function cli(args: string[]) {
   return spawnSync(
     process.execPath,
-    ['--import', 'tsx', join(import.meta.dirname, '../src/lint-openapi-cli.ts'), ...args],
+    [join(import.meta.dirname, '../src/lint-openapi-cli.ts'), ...args],
     { encoding: 'utf8' }
   )
 }

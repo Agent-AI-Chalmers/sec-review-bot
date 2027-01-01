@@ -50,11 +50,11 @@ function writeJson(
 }
 
 class DispatchBodyReadError extends Error {
-  constructor(
-    message: string,
-    readonly status_code: number
-  ) {
+  readonly status_code: number
+
+  constructor(message: string, status_code: number) {
     super(message)
+    this.status_code = status_code
     this.name = 'DispatchBodyReadError'
   }
 }

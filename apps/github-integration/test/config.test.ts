@@ -15,7 +15,7 @@ function readConfiguredPort(value?: string) {
     env.PORT = value
   }
 
-  return spawnSync(process.execPath, ['--import', 'tsx', '--eval', READ_PORT_SCRIPT], {
+  return spawnSync(process.execPath, ['--eval', READ_PORT_SCRIPT], {
     cwd: process.cwd(),
     encoding: 'utf8',
     env
@@ -30,7 +30,7 @@ function readConfiguredAddressingStyle(value?: string) {
     env.SEC_REVIEW_ARTIFACT_S3_ADDRESSING_STYLE = value
   }
 
-  return spawnSync(process.execPath, ['--import', 'tsx', '--eval', READ_ADDRESSING_STYLE_SCRIPT], {
+  return spawnSync(process.execPath, ['--eval', READ_ADDRESSING_STYLE_SCRIPT], {
     cwd: process.cwd(),
     encoding: 'utf8',
     env

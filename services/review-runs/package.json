@@ -11,7 +11,7 @@
     "build": "pnpm run clean && tsc -p tsconfig.build.json && pnpm run copy:sql && pnpm run copy:spec",
     "server": "pnpm run build && node dist/server.js",
     "test": "vitest run --project unit",
-    "test:integration": "node --import tsx scripts/postgres-integration-test-launcher.ts",
+    "test:integration": "node scripts/postgres-integration-test-launcher.ts",
     "typecheck": "tsc --noEmit -p tsconfig.json && pnpm run test:types",
     "lint": "oxlint . --deny-warnings",
     "lint:fix": "oxlint . --fix --deny-warnings",
@@ -33,7 +33,6 @@
     "oxfmt": "catalog:",
     "oxlint": "catalog:",
     "oxlint-tsgolint": "catalog:",
-    "tsx": "catalog:",
     "typescript": "catalog:",
     "vitest": "catalog:",
     "yaml": "^2.9.1"
