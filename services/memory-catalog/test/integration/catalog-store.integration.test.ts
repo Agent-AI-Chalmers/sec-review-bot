@@ -1,7 +1,5 @@
-import crypto from 'node:crypto'
-
-import { Client, Pool } from 'pg'
-import { expect, test as base } from 'vitest'
+import { Client, type Pool } from 'pg'
+import { expect } from 'vitest'
 
 import { PostgresMemoryCatalogQueries } from '../../src/catalog-queries.ts'
 import {
@@ -15,11 +13,7 @@ import type {
   ExtractionRegistration
 } from '../../src/contract-types.generated.ts'
 import { learningReport, reorganizationReport } from '../maintenance-report.ts'
-
-const databaseUrl = process.env.TEST_DATABASE_URL
-if (databaseUrl === undefined) {
-  throw new Error('TEST_DATABASE_URL is required for integration tests.')
-}
+import { databaseUrl, test } from './catalog-fixture.ts'
 
 function artifact(name: string, digestCharacter: string): ArtifactReference {
   return {
@@ -64,31 +58,6 @@ const reorganizationInput = {
     maintenance_report: reorganizationReport
   }
 }
-
-const test = base.extend<{
-  catalog: { store: PostgresMemoryCatalogStore; pool: Pool }
-}>({
-  // Vitest requires destructuring even when the fixture has no dependencies.
-  // oxlint-disable-next-line no-empty-pattern
-  catalog: async ({}, use) => {
-    const schema = `memory_catalog_${crypto.randomUUID().replaceAll('-', '_')}`
-    await using resources = new AsyncDisposableStack()
-    const administrator = new Pool({ connectionString: databaseUrl })
-    resources.defer(() => administrator.end())
-    await administrator.query(`create schema ${schema}`)
-    resources.defer(async () => {
-      await administrator.query(`drop schema if exists ${schema} cascade`)
-    })
-    const pool = new Pool({
-      connectionString: databaseUrl,
-      options: `-c search_path=${schema},public`
-    })
-    const store = new PostgresMemoryCatalogStore('unused', pool)
-    resources.defer(() => store.close())
-    await store.initialize()
-    await use({ store, pool })
-  }
-})
 
 // Run real reads on one connection, committing a write on a second connection just
 // after the first result. Queue later reads behind the write even if issued concurrently.
@@ -245,6 +214,12 @@ test('extractions are idempotent and learning consumes observations atomically',
     consumedVersion: 1
   })
   expect(consumed.observations[0]?.consumed_version).toBe(1)
+  expect(await store.queries.listObservations(undefined, 10, { consumedVersion: 2 })).toStrictEqual(
+    {
+      observations: [],
+      next_cursor: null
+    }
+  )
   expect(
     (
       await store.queries.listObservations(undefined, 10, {
@@ -476,7 +451,13 @@ test('version operation identities cannot cross source kinds and reorganization 
   })
   const queries = new PostgresMemoryCatalogQueries(pool)
   const version = await queries.getMemoryTreeVersion(2)
-  expect(version?.source).toStrictEqual(reorganizationInput.source)
+  expect(version).toStrictEqual({
+    version: 2,
+    predecessor_version: 1,
+    memory_tree_reference: reorganizationInput.memory_tree_reference,
+    source: reorganizationInput.source,
+    created_at: expect.any(String) as unknown
+  })
   const reorganizationHistory = await queries.listMemoryTreeVersions(undefined, 10)
   expect(reorganizationHistory.versions[0]).toStrictEqual(version)
 })
@@ -523,6 +504,12 @@ test('version retries detect changed provenance even with an identical publicati
 test('an automation change records the same timestamp and actor in the control row and audit log', async ({
   catalog: { store, pool }
 }) => {
+  expect(await store.queries.getMemoryTreeAutomation()).toStrictEqual({
+    state: 'enabled',
+    version: 0,
+    changed_by: { kind: 'service', id: 'memory-catalog' },
+    changed_at: expect.any(String) as unknown
+  })
   const input = {
     operation_id: 'pause',
     expected_version: 0,
@@ -650,9 +637,12 @@ test('pausing blocks new automatic commits but permits replays, manual edits and
     ).active_version
   ).toBe(1)
   expect((await store.queries.getMemoryTree()).version).toBe(1)
-  expect(
-    (await store.queries.listMemoryTreeVersions(undefined, 10)).versions.map((item) => item.version)
-  ).toStrictEqual([3, 2, 1])
+  const first = await store.queries.listMemoryTreeVersions(undefined, 2)
+  expect(first.versions.map((item) => item.version)).toStrictEqual([3, 2])
+  expect(first.next_before_version).toBe(2)
+  const last = await store.queries.listMemoryTreeVersions(first.next_before_version!, 2)
+  expect(last.versions.map((item) => item.version)).toStrictEqual([1])
+  expect(last.next_before_version).toBeNull()
   const resumed = await store.changeMemoryTreeAutomation('enabled', {
     operation_id: 'resume-automation',
     expected_version: 1,
@@ -664,6 +654,40 @@ test('pausing blocks new automatic commits but permits replays, manual edits and
     created: false
   })
   expect(await store.queries.getMemoryTreeAutomation()).toStrictEqual(resumed.automation)
+})
+
+test('extraction filters apply before paging through equal timestamps', async ({
+  catalog: { store, pool }
+}) => {
+  const empty = { ...extraction, observations: [] }
+  for (const registration of [
+    { ...empty, extraction_id: 'a' },
+    { ...empty, extraction_id: 'b' },
+    { ...empty, extraction_id: 'c', source_workflow: 'repository-review' },
+    { ...empty, extraction_id: 'd', source_run_id: 'other' },
+    { ...extraction, extraction_id: 'e' }
+  ]) {
+    const intent = { registration, summary: 'Completed.' }
+    await store.reserveExtractionPublication(intent)
+    await store.confirmExtractionPublication(intent)
+    await store.registerExtraction(registration)
+  }
+  await pool.query("UPDATE extractions SET created_at = '2026-01-01T00:00:00Z'")
+
+  const filters = { sourceWorkflow: 'issue-review', sourceRunId: 'run-1', hasObservation: false }
+  const first = await store.queries.listExtractions(undefined, 1, filters)
+  expect(first.extractions.map((row) => row.extraction_id)).toStrictEqual(['b'])
+  expect.assert(first.next_cursor)
+  expect(first.next_cursor).toMatch(/^[A-Za-z0-9_-]+$/)
+  const last = await store.queries.listExtractions(first.next_cursor, 1, filters)
+  expect(last.extractions.map((row) => row.extraction_id)).toStrictEqual(['a'])
+  expect(last.next_cursor).toBeNull()
+  const nonempty = await store.queries.listExtractions(undefined, 1, {
+    ...filters,
+    hasObservation: true
+  })
+  expect(nonempty.extractions.map((row) => row.extraction_id)).toStrictEqual(['e'])
+  expect(nonempty.next_cursor).toBeNull()
 })
 
 test('one extraction publishes multiple observations that paginate and consume independently', async ({
@@ -714,10 +738,15 @@ test('one extraction publishes multiple observations that paginate and consume i
   const first = await store.queries.listObservations(undefined, 1, {})
   expect.assert(first.next_cursor)
   const second = await store.queries.listObservations(first.next_cursor, 1, {})
-  expect([
-    first.observations[0]?.observation_id,
-    second.observations[0]?.observation_id
-  ]).toStrictEqual(['lesson-b', 'lesson-a'])
+  const source = {
+    extraction_id: 'one-run',
+    source_run_id: 'run',
+    source_unit_id: 'review',
+    consumed_version: null,
+    created_at: '2026-01-01T00:00:00.000Z'
+  }
+  expect(first.observations).toStrictEqual([{ ...source, ...extraction.observations[1] }])
+  expect(second.observations).toStrictEqual([{ ...source, ...extraction.observations[0] }])
   expect(second.next_cursor).toBe(null)
   const input = await store.getLearningInput(1)
   expect(input?.observations.map((item) => item.observation_id)).toStrictEqual(['lesson-a'])
