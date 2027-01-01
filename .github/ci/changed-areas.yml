@@ -155,6 +155,7 @@ control-plane-ui:
   - '.github/workflows/ci.yml'
 
 agents:
+  - 'ruff.toml'
   - '.github/actions/setup-python/**'
   - 'agents/**'
   # The wheel packages the canonical contract schemas.
@@ -166,6 +167,7 @@ agents:
   - '.github/workflows/ci.yml'
 
 scripts:
+  - 'ruff.toml'
   - '.github/actions/setup-python/**'
   - '.github/ci/validate-pr-description.py'
   - 'scripts/**'
@@ -185,6 +187,7 @@ scripts:
   - '.github/workflows/ci.yml'
 
 documentation:
+  - 'ruff.toml'
   - '**/*.md'
   # The docs dependency group uses the agents Python version and lockfile.
   - 'agents/.python-version'

@@ -57,7 +57,7 @@ uv --project agents run python -m scripts.ops.memory_ops --help
 uv --project agents run python -m pytest scripts/tests
 ```
 
-`--project` 指定 agents 环境，工作目录保持不变。pytest 从 `scripts/pytest.toml` 读取脚本测试配置。Ruff 从 `scripts/ruff.toml` 读取代码检查和格式化规则。
+`--project` 指定 agents 环境，工作目录保持不变。pytest 从 `scripts/pytest.toml` 读取脚本测试配置。脚本和 agents 共享仓库根目录 `ruff.toml` 中的代码检查和格式化规则。
 
 ## 运维探针
 

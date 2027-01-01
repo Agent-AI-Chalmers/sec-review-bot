@@ -3,6 +3,7 @@ from pathlib import Path
 from unittest.mock import AsyncMock
 
 import pytest
+
 from scripts.experiments import memory_extract_observations as script
 from sec_review_agents.memory.extractor import MemoryObservationPreviewResult
 

@@ -6,6 +6,7 @@ from unittest.mock import Mock
 
 import httpx2
 import pytest
+
 from scripts.execution_statistics.langfuse_run import (
     aggregate_run,
     read_run_observations,
