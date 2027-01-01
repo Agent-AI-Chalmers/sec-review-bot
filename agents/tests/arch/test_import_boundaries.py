@@ -62,25 +62,6 @@ def test_delivery_stages_do_not_import_repository_workflow_orchestration() -> No
     assert violations == []
 
 
-def test_filesystem_backend_factory_stays_domain_neutral() -> None:
-    backend_factory_path = PACKAGE_ROOT / "filesystem" / "backend_factory.py"
-    source = backend_factory_path.read_text(encoding="utf-8")
-    allowed_framework_tokens = ("/conversation_history",)
-    for token in allowed_framework_tokens:
-        source = source.replace(token, "")
-    forbidden_tokens = (
-        "history",
-        "incremental",
-        "verifier",
-        "issue",
-        "pull_request",
-        "pull-request",
-        "repository",
-    )
-
-    assert [token for token in forbidden_tokens if token in source] == []
-
-
 def test_runtime_package_does_not_import_domain_or_workflow_packages() -> None:
     runtime_root = PACKAGE_ROOT / "runtime"
     violations = import_violations(

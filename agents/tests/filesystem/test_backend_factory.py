@@ -382,9 +382,13 @@ def test_backend_config_uses_factory_defaults(monkeypatch, explicit_none: bool) 
     assert not backend._is_allowed_path("/workspace/app.py")
 
 
-def test_backend_config_can_override_working_directory(tmp_path: Path) -> None:
+@pytest.mark.parametrize("prefix", ["directory-probe", "pr-analyzer"])
+def test_backend_config_can_override_working_directory(
+    tmp_path: Path, prefix: str
+) -> None:
+    """The PR analyzer's container prefix must not override its chosen working directory."""
     config = BackendConfig(
-        container_name_prefix="directory-probe",
+        container_name_prefix=prefix,
         path_views=[read_only_path_view(agent_path="/source", host_path=tmp_path)],
         working_directory="/source",
         backend_kind="docker",
