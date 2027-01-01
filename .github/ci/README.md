@@ -39,7 +39,7 @@ The main workflow runs deployment smoke on changes selected by the `smoke` area,
 
 ## Shared Node Setup
 
-[The Node setup action](../actions/setup-node/action.yml) owns pnpm setup, package-specific Node selection, dependency caching, and frozen-lockfile installation. Call it after checkout with a repository-relative package directory to select the Node version. The action uses the root lockfile for caching and installs the repository workspace once from the root, making dependencies available to all workspace packages.
+[The Node setup action](../actions/setup-node/action.yml) owns pnpm setup, package-specific Node selection, dependency caching, and frozen-lockfile installation. Pass the repository-relative package directory after checkout. The action uses the root lockfile for caching. pnpm installs the root tools, the selected package, and its transitive dependencies, including local workspace packages. Use `.` for jobs that need only the root tools.
 
 Package checks and service containers live in the workflows; change conditions stay in [the main CI workflow](../workflows/ci.yml). Changes to the shared action trigger its consuming areas through `changed-areas.yml`.
 

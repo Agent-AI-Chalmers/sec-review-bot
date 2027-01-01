@@ -1,8 +1,9 @@
 import warnings
+from collections import defaultdict
 from collections.abc import Iterable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
-from typing import Any
+from typing import Any, NamedTuple
 
 import httpx2
 
@@ -330,6 +331,24 @@ def _positive_index(value: Any) -> int | None:
 _PHASE_ORDER = {"initial": 0, "draft": 1, "refinement": 2, "feedback": 3}
 
 
+class _GroupKey(NamedTuple):
+    case_id: str | None
+    delivery_id: str | None
+    agent_phase: str | None
+    feedback_retry_index: int | None
+    batch_index: int | None
+    chunk_id: str | None
+    agent_name: str
+    provider: str
+    model: str | None
+
+
+@dataclass
+class _GroupUsage:
+    totals: TokenUsageTotals = field(default_factory=TokenUsageTotals)
+    usage_reported_call_count: int = 0
+
+
 def aggregate_run(
     *,
     run_id: str,
@@ -341,7 +360,7 @@ def aggregate_run(
     totals = TokenUsageTotals()
     usage_reported_call_count = 0
     source_total_mismatch_count = 0
-    groups: dict[tuple[str | int | None, ...], dict[str, Any]] = {}
+    groups: defaultdict[_GroupKey, _GroupUsage] = defaultdict(_GroupUsage)
 
     for call in generations:
         metadata = _metadata(call)
@@ -359,51 +378,26 @@ def aggregate_run(
                 source_total_mismatch_count += 1
         totals.add(usage)
 
-        case_id = _string_value(metadata.get("sec_review_case_id"))
-        delivery_id = _string_value(metadata.get("sec_review_delivery_id"))
         phase = _string_value(metadata.get("sec_review_agent_phase"))
-        retry = (
-            _positive_index(metadata.get("sec_review_feedback_retry_index"))
-            if phase == "feedback"
-            else None
+        key = _GroupKey(
+            case_id=_string_value(metadata.get("sec_review_case_id")),
+            delivery_id=_string_value(metadata.get("sec_review_delivery_id")),
+            agent_phase=phase,
+            feedback_retry_index=(
+                _positive_index(metadata.get("sec_review_feedback_retry_index"))
+                if phase == "feedback"
+                else None
+            ),
+            batch_index=_positive_index(metadata.get("sec_review_batch_index")),
+            chunk_id=_string_value(metadata.get("sec_review_chunk_id")),
+            agent_name=agent_name,
+            provider=provider,
+            model=model,
         )
-        batch = _positive_index(metadata.get("sec_review_batch_index"))
-        chunk = _string_value(metadata.get("sec_review_chunk_id"))
-        key = (
-            case_id,
-            delivery_id,
-            phase,
-            retry,
-            batch,
-            chunk,
-            agent_name,
-            provider,
-            model,
-        )
-        group = groups.get(key)
-        if group is None:
-            group = {
-                "case_id": case_id,
-                "delivery_id": delivery_id,
-                "agent_phase": phase,
-                "feedback_retry_index": retry,
-                "batch_index": batch,
-                "chunk_id": chunk,
-                "agent_name": agent_name,
-                "provider": provider,
-                "model": model,
-                "usage_reported_call_count": 0,
-                "totals": TokenUsageTotals(),
-            }
-            groups[key] = group
-        group["totals"].add(usage)
+        group = groups[key]
+        group.totals.add(usage)
         if parsed is not None:
-            group["usage_reported_call_count"] += 1
-
-    for group in groups.values():
-        group_totals = group.pop("totals")
-        group["model_call_count"] = group_totals.call_count
-        group["token_usage"] = group_totals.token_usage
+            group.usage_reported_call_count += 1
 
     if source_total_mismatch_count:
         # A source total that disagrees with its own components means the upstream
@@ -415,19 +409,19 @@ def aggregate_run(
             stacklevel=2,
         )
 
-    sorted_groups = sorted(
-        groups.values(),
-        key=lambda item: (
-            item["case_id"] or "",
-            item["delivery_id"] or "",
-            _PHASE_ORDER.get(item["agent_phase"], 4),
-            item["agent_phase"] or "",
-            item["feedback_retry_index"] or 0,
-            item["batch_index"] or 0,
-            item["chunk_id"] or "",
-            item["agent_name"],
-            item["provider"],
-            item["model"] or "",
+    sorted_keys = sorted(
+        groups,
+        key=lambda key: (
+            key.case_id or "",
+            key.delivery_id or "",
+            _PHASE_ORDER.get(key.agent_phase or "", 4),
+            key.agent_phase or "",
+            key.feedback_retry_index or 0,
+            key.batch_index or 0,
+            key.chunk_id or "",
+            key.agent_name,
+            key.provider,
+            key.model or "",
         ),
     )
     return {
@@ -440,5 +434,13 @@ def aggregate_run(
         "complete_token_call_count": totals.complete_token_call_count,
         "partial_tokens": totals.partial_tokens,
         "token_usage": totals.token_usage,
-        "groups": sorted_groups,
+        "groups": [
+            {
+                **key._asdict(),
+                "usage_reported_call_count": groups[key].usage_reported_call_count,
+                "model_call_count": groups[key].totals.call_count,
+                "token_usage": groups[key].totals.token_usage,
+            }
+            for key in sorted_keys
+        ],
     }

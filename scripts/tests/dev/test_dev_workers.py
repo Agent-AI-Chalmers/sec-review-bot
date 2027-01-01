@@ -7,7 +7,7 @@ import time
 from argparse import Namespace
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import Mock
+from unittest.mock import Mock, create_autospec
 
 import pytest
 
@@ -186,7 +186,9 @@ def test_shutdown_gives_all_worker_groups_ten_seconds_before_kill(monkeypatch) -
         SimpleNamespace(monotonic=lambda: clock.now, sleep=advance),
     )
     monkeypatch.setattr(dev_workers.os, "killpg", killpg)
-    processes = [Mock(pid=101), Mock(pid=102)]
+    processes = [
+        create_autospec(subprocess.Popen, instance=True, pid=pid) for pid in (101, 102)
+    ]
 
     dev_workers._stop_worker_processes(processes)
 
