@@ -2,7 +2,7 @@
 
 import pytest
 from jsonschema import Draft202012Validator
-from langchain_core.messages import AIMessage
+from langchain_core.messages import AIMessage, HumanMessage
 
 from sec_review_agents.runtime.token_usage import (
     MAX_TOKEN_COUNT,
@@ -278,6 +278,10 @@ def test_zero_is_reported_and_source_total_alone_is_not_an_allocation():
     assert usage is not None
     assert usage["input_tokens"] == usage["cache_read_input_tokens"] == 0
     assert usage["output_tokens"] is None
+
+
+def test_human_message_has_no_reported_token_usage():
+    assert message_token_usage(HumanMessage(content="Review the endpoint.")) is None
 
 
 def test_writer_owns_usage_conversion_and_preserves_raw_response_evidence(tmp_path):
