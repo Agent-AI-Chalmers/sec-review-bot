@@ -3,7 +3,7 @@ import path from 'node:path'
 
 import { formatGenerated, renderOpenApiTypes } from '@sec-review-bot/contract-codegen'
 
-import { REPOSITORY_ROOT as repositoryRoot, SPEC_PATH as contractPath } from './paths.js'
+import { REPOSITORY_ROOT as repositoryRoot, SPEC_PATH as contractPath } from './paths.ts'
 
 const outputPaths = [
   path.resolve(repositoryRoot, 'services', 'memory-catalog', 'src', 'contract-types.generated.ts'),

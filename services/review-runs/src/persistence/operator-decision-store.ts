@@ -1,14 +1,14 @@
 import type { Pool, PoolClient } from 'pg'
 
-import type { Database } from '../database/database.js'
-import { transaction } from '../database/transaction.js'
-import type { ReviewRunRecord } from '../shapes.js'
-import { ExecutionStore } from './execution-store.js'
-import { abandonInFlightPublication } from './publication-abandon.js'
-import { PublicationStore } from './publication-store.js'
-import { appendEvent, type CoordinationAxis } from './review-run-events.js'
-import { queueRunNotice, supersedeRunAttentionNotices } from './run-notices.js'
-import { findRunRecord } from './run-record-projection.js'
+import type { Database } from '../database/database.ts'
+import { transaction } from '../database/transaction.ts'
+import type { ReviewRunRecord } from '../shapes.ts'
+import { ExecutionStore } from './execution-store.ts'
+import { abandonInFlightPublication } from './publication-abandon.ts'
+import { PublicationStore } from './publication-store.ts'
+import { appendEvent, type CoordinationAxis } from './review-run-events.ts'
+import { queueRunNotice, supersedeRunAttentionNotices } from './run-notices.ts'
+import { findRunRecord } from './run-record-projection.ts'
 
 export class OperatorDecisionStore {
   /** The pool, guarded by the database's readiness check. */

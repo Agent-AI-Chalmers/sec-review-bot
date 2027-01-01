@@ -3,7 +3,7 @@ import { expect, test } from 'vitest'
 import {
   RunNoticeClaimLostError,
   startRunNoticeClaimHeartbeat
-} from '../../src/review-runs/run-notice-claim.js'
+} from '../../src/review-runs/run-notice-claim.ts'
 
 test('run notice heartbeat renews the claim while delivery remains active', async ({
   onTestFinished

@@ -10,7 +10,7 @@ import {
   validateContractPublishableRepoRelativePath,
   validateRepoRelativePath,
   validateRepoRelativePathShape
-} from '../../src/reviews/repo-path.js'
+} from '../../src/reviews/repo-path.ts'
 
 test('accepts ordinary repository-relative paths unchanged', () => {
   for (const path of [

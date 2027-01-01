@@ -1,7 +1,7 @@
 import { expect, test } from 'vitest'
 
-import { observeExecutionRun } from '../src/runtime/terminal-coordination.js'
-import type { ReviewRunRecord } from '../src/shapes.js'
+import { observeExecutionRun } from '../src/runtime/terminal-coordination.ts'
+import type { ReviewRunRecord } from '../src/shapes.ts'
 
 const run: ReviewRunRecord = {
   run_id: 'run-1',

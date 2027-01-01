@@ -7,7 +7,7 @@ import { execFileSync } from 'node:child_process'
 
 import { expect, test } from 'vitest'
 
-import { sanitizeBranchSegment } from '../../../src/reviews/shared/branch-name.js'
+import { sanitizeBranchSegment } from '../../../src/reviews/shared/branch-name.ts'
 
 /** Whether git accepts the assembled ref. Uses the real predicate the server will apply. */
 function gitAcceptsRef(segment: string): boolean {

@@ -4,8 +4,8 @@ import os from 'os'
 import path from 'path'
 import { promisify } from 'util'
 
-import { integerEnv } from '../utils/env.js'
-import { logWarn } from '../utils/logger.js'
+import { integerEnv } from '../utils/env.ts'
+import { logWarn } from '../utils/logger.ts'
 
 const execFileAsync = promisify(execFile)
 export const WORKSPACE_SNAPSHOT_TAR_NAME = 'workspace.snapshot.tar'

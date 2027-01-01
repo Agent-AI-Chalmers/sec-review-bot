@@ -2,9 +2,9 @@
 import { readFileSync } from 'node:fs'
 import path from 'node:path'
 
-import { generatedArtifacts as payloadTypes } from './generate-api-types.js'
-import { generatedArtifacts as apiTypes } from './generate-types.js'
-import { REPO_ROOT } from './repo-root.js'
+import { generatedArtifacts as payloadTypes } from './generate-api-types.ts'
+import { generatedArtifacts as apiTypes } from './generate-types.ts'
+import { REPO_ROOT } from './repo-root.ts'
 
 const REGENERATE_COMMAND = 'pnpm --dir contracts/execution-api/tools run generate'
 

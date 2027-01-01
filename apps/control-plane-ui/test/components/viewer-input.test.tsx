@@ -3,9 +3,9 @@ import React from 'react'
 import { expect, test, vi } from 'vitest'
 import { userEvent } from 'vitest/browser'
 
-import { Viewer } from '../../browser/features/viewer/Viewer.js'
-import { messages } from '../../browser/shared/i18n.js'
-import { renderComponent } from './render.js'
+import { Viewer } from '../../browser/features/viewer/Viewer.tsx'
+import { messages } from '../../browser/shared/i18n.tsx'
+import { renderComponent } from './render.tsx'
 
 test('rendering a new trajectory resets filters and section choices even when message IDs match', () => {
   renderComponent(<Viewer />)

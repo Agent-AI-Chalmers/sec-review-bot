@@ -1,5 +1,7 @@
 {
   "compilerOptions": {
+    "rewriteRelativeImportExtensions": true,
+    "erasableSyntaxOnly": true,
     "target": "ES2026",
     "module": "NodeNext",
     "lib": ["ES2026"],

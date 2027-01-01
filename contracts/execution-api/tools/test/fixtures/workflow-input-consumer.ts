@@ -8,7 +8,7 @@ import type {
   PullRequestReviewInput,
   RepositoryReviewInput,
   WorkflowInputByName
-} from './generated.js'
+} from './generated.ts'
 
 export function consumeWorkflowInputs(
   issue: IssueReviewInput,

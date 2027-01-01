@@ -9,9 +9,9 @@
 // before creating any git object, or a lost response turns into a second PR on the same branch.
 import type { Octokit } from 'octokit'
 
-import { DeterministicExecutionPublishError } from '../../execution/publish-error.js'
-import type { FileMode } from '../file-change.js'
-import { isBranchAlreadyExists } from './branch-already-exists.js'
+import { DeterministicExecutionPublishError } from '../../execution/publish-error.ts'
+import type { FileMode } from '../file-change.ts'
+import { isBranchAlreadyExists } from './branch-already-exists.ts'
 
 /** One blob a caller wants in the tree. The content already lives in the object store. */
 export interface DraftTreeElement {

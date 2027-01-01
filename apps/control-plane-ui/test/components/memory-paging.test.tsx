@@ -4,8 +4,8 @@ import { afterEach, expect, test, vi } from 'vitest'
 import {
   usePagedResource,
   type PagedResource
-} from '../../browser/features/memory/usePagedResource.js'
-import { ConsoleQueries } from '../../browser/shared/queries.js'
+} from '../../browser/features/memory/usePagedResource.ts'
+import { ConsoleQueries } from '../../browser/shared/queries.tsx'
 
 afterEach(() => {
   vi.unstubAllGlobals()

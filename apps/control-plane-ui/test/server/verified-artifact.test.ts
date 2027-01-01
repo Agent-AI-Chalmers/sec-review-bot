@@ -6,7 +6,7 @@ import { Readable } from 'node:stream'
 
 import { expect, test, vi } from 'vitest'
 
-import { withVerifiedArtifactFile } from '../../server/artifacts/verified-artifact.js'
+import { withVerifiedArtifactFile } from '../../server/artifacts/verified-artifact.ts'
 
 for (const failure of ['metadata', 'storage'] as const) {
   test(`artifact ${failure} rejection closes a pending file before removing its directory`, async () => {

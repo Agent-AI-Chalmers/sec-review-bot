@@ -1,4 +1,4 @@
-import { request } from '../shared/api-client.js'
+import { request } from '../shared/api-client.ts'
 
 export async function login(token: string): Promise<void> {
   await request('/session', { method: 'POST', body: { token } })

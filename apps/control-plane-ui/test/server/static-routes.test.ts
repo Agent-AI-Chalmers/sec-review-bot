@@ -4,7 +4,7 @@ import path from 'node:path'
 
 import { expect, test } from 'vitest'
 
-import { createControlPlaneUiBffServer } from '../../server/create-bff.js'
+import { createControlPlaneUiBffServer } from '../../server/create-bff.ts'
 
 test('BFF serves built assets and falls back to index.html for unknown paths', async () => {
   const assets = await mkdtemp(path.join(tmpdir(), 'control-plane-ui-assets-'))

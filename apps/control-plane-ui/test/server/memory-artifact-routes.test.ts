@@ -5,9 +5,9 @@ import { zstdCompressSync } from 'node:zlib'
 
 import { expect, test, type TestContext } from 'vitest'
 
-import { createControlPlaneUiBffServer } from '../../server/create-bff.js'
-import { buildMemoryTreeArtifact } from '../../server/memory/memory-tree-artifact.js'
-import { loginCookie } from './support.js'
+import { createControlPlaneUiBffServer } from '../../server/create-bff.ts'
+import { buildMemoryTreeArtifact } from '../../server/memory/memory-tree-artifact.ts'
+import { loginCookie } from './support.ts'
 
 test('BFF verifies and strictly parses memory trajectories for the viewer', async () => {
   const trajectory = zstdCompressSync(

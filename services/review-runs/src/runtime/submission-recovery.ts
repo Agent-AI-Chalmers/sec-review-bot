@@ -1,4 +1,4 @@
-import type { ReviewRunRecord } from '../persistence/review-run-store.js'
+import type { ReviewRunRecord } from '../persistence/review-run-store.ts'
 
 type SubmissionError = { code?: string | null; message: string }
 

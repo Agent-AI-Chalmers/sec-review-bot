@@ -12,9 +12,9 @@ import { parse as parseYaml } from 'yaml'
 import {
   ERROR_RESPONSE_CODES_FROM_CONTRACT,
   PUBLICATION_STEP_ERROR_CODES_FROM_CONTRACT
-} from '../src/error-codes.generated.js'
-import { PUBLICATION_STEP_ERROR_CODES } from '../src/errors.js'
-import { REVIEW_RUNS_API_SPEC_PATH as SPEC_PATH } from './generated-paths.js'
+} from '../src/error-codes.generated.ts'
+import { PUBLICATION_STEP_ERROR_CODES } from '../src/errors.ts'
+import { REVIEW_RUNS_API_SPEC_PATH as SPEC_PATH } from './generated-paths.ts'
 
 test('the keyed error-code map covers exactly the contract enum', () => {
   const fromKeys = Object.values(PUBLICATION_STEP_ERROR_CODES).sort()

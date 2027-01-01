@@ -3,8 +3,8 @@ import { expect, test } from 'vitest'
 import {
   extractCommentCommand,
   unmatchedMentions
-} from '../../src/github/comment-command-service.js'
-import { setGitHubAppMetadata } from '../../src/github/github-app-metadata-service.js'
+} from '../../src/github/comment-command-service.ts'
+import { setGitHubAppMetadata } from '../../src/github/github-app-metadata-service.ts'
 
 setGitHubAppMetadata({
   id: 1,

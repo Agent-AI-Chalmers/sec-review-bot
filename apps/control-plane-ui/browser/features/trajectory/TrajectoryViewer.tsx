@@ -2,9 +2,9 @@ import { ActionIcon, Group, Modal, Text, Tooltip } from '@mantine/core'
 import { IconDownload, IconExternalLink, IconRoute } from '@tabler/icons-react'
 import React from 'react'
 
-import { ICON_SIZE } from '../../shared/design.js'
-import { useMessages } from '../../shared/i18n.js'
-import { TrajectoryContent } from './TrajectoryContent.js'
+import { ICON_SIZE } from '../../shared/design.ts'
+import { useMessages } from '../../shared/i18n.tsx'
+import { TrajectoryContent } from './TrajectoryContent.tsx'
 
 export interface TrajectoryTarget {
   title: string

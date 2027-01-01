@@ -2,7 +2,7 @@ import { TextDecoder } from 'node:util'
 
 import tar from 'tar-stream'
 
-import { decompressRestrictedPaxArchive } from '../artifacts/tar-zstd.js'
+import { decompressRestrictedPaxArchive } from '../artifacts/tar-zstd.ts'
 
 export const MAX_EXECUTION_ARCHIVE_VIEW_BYTES = 128 * 1024 * 1024
 const MAX_ENTRIES = 100_000

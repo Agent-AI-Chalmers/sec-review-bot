@@ -1,6 +1,6 @@
 import { Badge, Button, Card, createTheme, Paper, Select, Table, Timeline } from '@mantine/core'
 
-import { BRAND_COLORS } from './colors.js'
+import { BRAND_COLORS } from './colors.ts'
 
 /**
  * Console-wide design tokens.

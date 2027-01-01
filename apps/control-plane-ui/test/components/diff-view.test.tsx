@@ -3,8 +3,8 @@ import React from 'react'
 import { expect, test } from 'vitest'
 import { userEvent } from 'vitest/browser'
 
-import { DiffView } from '../../browser/features/trajectory/DiffView.js'
-import { renderComponent } from './render.js'
+import { DiffView } from '../../browser/features/trajectory/DiffView.tsx'
+import { renderComponent } from './render.tsx'
 
 const textDiff = '--- a/file.txt\n+++ b/file.txt\n@@ -1 +1 @@\n-old\n+new'
 

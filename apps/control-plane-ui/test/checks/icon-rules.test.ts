@@ -2,12 +2,12 @@ import { readFile, readdir } from 'node:fs/promises'
 
 import { expect, test } from 'vitest'
 
-import { validateIconContract } from './icon-rules.js'
+import { validateIconContract } from './icon-rules.ts'
 
 test('icon imports and rendered sizes follow the shared contract', () => {
   const issues = validateIconContract({
     'example.tsx': `
-      import { IconAlertTriangle } from './local-icons.js'
+      import { IconAlertTriangle } from './local-icons.ts'
       const good = <IconCheck size={ICON_SIZE.sm} />
       const bad = <IconAlertTriangle size={17} />
     `
@@ -25,7 +25,7 @@ test('multiline aliased imports and paired JSX retain source locations', () => {
       '// 中文 🧭',
       'import {',
       '  IconAlertTriangle as IconWarning',
-      "} from './local-icons.js'",
+      "} from './local-icons.ts'",
       'const valid = <IconCheck size={ICON_SIZE.sm}></IconCheck>',
       'const invalid = <IconWarning size={12}></IconWarning>',
       ''

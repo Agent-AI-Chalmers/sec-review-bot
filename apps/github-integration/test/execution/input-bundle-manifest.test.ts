@@ -4,7 +4,7 @@ import path from 'node:path'
 
 import { expect, test } from 'vitest'
 
-import { writeInputBundleManifest } from '../../src/execution/input-bundle-manifest.js'
+import { writeInputBundleManifest } from '../../src/execution/input-bundle-manifest.ts'
 
 async function readManifest(root: string): Promise<Record<string, unknown>> {
   return JSON.parse(await fs.readFile(path.join(root, 'manifest.json'), 'utf8')) as Record<

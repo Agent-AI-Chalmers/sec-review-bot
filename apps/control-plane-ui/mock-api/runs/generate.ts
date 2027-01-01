@@ -3,10 +3,10 @@ import type {
   PublicationStep,
   Run,
   RunEvent
-} from '../../browser/features/runs/api.js'
-import { LIST_RUN_QUERY_PARAMS } from '../../shared/list-run-query-params.js'
+} from '../../browser/features/runs/api.ts'
+import { LIST_RUN_QUERY_PARAMS } from '../../shared/list-run-query-params.ts'
 import scenarioData from '../data/run-scenarios.json' with { type: 'json' }
-import { validateRun } from './validate.js'
+import { validateRun } from './validate.ts'
 
 type Workflow = Run['workflow']
 type ExecutionStatus = Run['execution']['status']

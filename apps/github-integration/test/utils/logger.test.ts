@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest'
 
-import { logError } from '../../src/utils/logger.js'
+import { logError } from '../../src/utils/logger.ts'
 
 function captureError(fields: Record<string, unknown>): string {
   const lines: string[] = []

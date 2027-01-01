@@ -1,8 +1,8 @@
 import { useVirtualizer, useWindowVirtualizer } from '@tanstack/react-virtual'
 import React from 'react'
 
-import type { TrajectoryMessageView } from './trajectory-model.js'
-import { messageKey, scrollParent } from './trajectory-navigation.js'
+import type { TrajectoryMessageView } from './trajectory-model.ts'
+import { messageKey, scrollParent } from './trajectory-navigation.ts'
 
 export function useTimelineWindow(
   timeline: React.RefObject<HTMLDivElement | null>,

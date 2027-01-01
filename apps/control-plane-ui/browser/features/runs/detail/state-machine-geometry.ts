@@ -3,8 +3,8 @@
 // Kept apart from the React component so the drawing rules that matter to a reader (no edge runs
 // through a node it does not touch, one line per state pair, a return edge never hides under its
 // forward twin) can be tested on the produced paths instead of on screenshots.
-import type { StateMachine } from '../state-machines.generated.js'
-import { STATE_LAYOUT, isReturnEdge, selfLoopSide } from './state-machine-layout.js'
+import type { StateMachine } from '../state-machines.generated.ts'
+import { STATE_LAYOUT, isReturnEdge, selfLoopSide } from './state-machine-layout.ts'
 
 export const NODE_W = 118
 export const NODE_H = 32

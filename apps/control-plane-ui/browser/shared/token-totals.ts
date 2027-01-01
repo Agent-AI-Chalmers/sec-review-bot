@@ -1,4 +1,4 @@
-import { TOKEN_FIELDS, type TokenUsage } from '../../shared/token-usage.js'
+import { TOKEN_FIELDS, type TokenUsage } from '../../shared/token-usage.ts'
 
 /** Strict field totals apply to both individual measurements and pre-aggregated groups. */
 export function sumTokenUsage(records: (TokenUsage | null)[]): TokenUsage {

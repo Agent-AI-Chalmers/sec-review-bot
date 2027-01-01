@@ -23,11 +23,11 @@ export interface AuthorizedRepositoryReviewOidcClaims extends GitHubActionsOidcC
 export type GitHubActionsOidcVerifier = (token: string) => Promise<GitHubActionsOidcClaims>
 
 export class RepositoryReviewOidcError extends Error {
-  constructor(
-    message: string,
-    readonly status_code: 401 | 403 = 403
-  ) {
+  readonly status_code: 401 | 403
+
+  constructor(message: string, status_code: 401 | 403 = 403) {
     super(message)
+    this.status_code = status_code
     this.name = 'RepositoryReviewOidcError'
   }
 }

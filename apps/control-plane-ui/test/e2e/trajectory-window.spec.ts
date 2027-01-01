@@ -2,7 +2,7 @@ import { Buffer } from 'node:buffer'
 
 import type { Page } from '@playwright/test'
 
-import { expect, test } from './fixtures.js'
+import { expect, test } from './fixtures.ts'
 
 const events = Array.from({ length: 161 }, (_, index) => {
   const id = String(index)

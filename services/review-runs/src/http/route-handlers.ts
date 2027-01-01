@@ -1,6 +1,6 @@
 import type { FastifyReply, FastifyRequest } from 'fastify'
 
-import type { OperationOptionsById, OperationResponseById } from '../contract-types.generated.js'
+import type { OperationOptionsById, OperationResponseById } from '../contract-types.generated.ts'
 
 export type OperationId = keyof OperationOptionsById
 

@@ -2,8 +2,8 @@ import { screen } from '@testing-library/react'
 import React from 'react'
 import { expect, test } from 'vitest'
 
-import { MemoryTrend } from '../../browser/features/memory/MemoryTrend.js'
-import { renderComponent } from './render.js'
+import { MemoryTrend } from '../../browser/features/memory/MemoryTrend.tsx'
+import { renderComponent } from './render.tsx'
 
 test('a catalog with one month of history shows both trend values', () => {
   renderComponent(

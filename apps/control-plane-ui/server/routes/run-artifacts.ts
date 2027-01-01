@@ -2,18 +2,18 @@ import { createReadStream } from 'node:fs'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { pipeline } from 'node:stream/promises'
 
-import type { RunArtifactContentResponse } from '../../shared/artifact-content.js'
-import { ARTIFACT_BUCKET, type ArtifactStore, artifactStorageStatus } from '../artifacts/store.js'
+import type { RunArtifactContentResponse } from '../../shared/artifact-content.ts'
+import { ARTIFACT_BUCKET, type ArtifactStore, artifactStorageStatus } from '../artifacts/store.ts'
 import {
   ArtifactDownloadTimeoutError,
   readVerifiedArtifactBuffer,
   withVerifiedArtifactFile
-} from '../artifacts/verified-artifact.js'
-import { PROXIED_CONTENT_TYPE, sendJson } from '../http.js'
-import { publishedExecutionArchive, type PublishedRunArtifact } from '../run/artifact-reference.js'
-import { readExecutionArchive } from '../run/execution-archive.js'
-import { UpstreamRequestError } from '../upstream/request.js'
-import type { ReviewRunsClient } from '../upstream/review-runs-client.js'
+} from '../artifacts/verified-artifact.ts'
+import { PROXIED_CONTENT_TYPE, sendJson } from '../http.ts'
+import { publishedExecutionArchive, type PublishedRunArtifact } from '../run/artifact-reference.ts'
+import { readExecutionArchive } from '../run/execution-archive.ts'
+import { UpstreamRequestError } from '../upstream/request.ts'
+import type { ReviewRunsClient } from '../upstream/review-runs-client.ts'
 
 function decodeRunId(raw: string | undefined): string | null {
   let runId: string

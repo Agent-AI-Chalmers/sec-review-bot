@@ -7,7 +7,7 @@
 // gets one that is safe to use or a refusal.
 import { Pool } from 'pg'
 
-import { applySchemaVersions, KNOWN_SCHEMA_VERSIONS } from './schema-version-runner.js'
+import { applySchemaVersions, KNOWN_SCHEMA_VERSIONS } from './schema-version-runner.ts'
 
 export class Database {
   readonly #pool: Pool

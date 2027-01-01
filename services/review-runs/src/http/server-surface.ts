@@ -7,13 +7,13 @@ import path from 'node:path'
 import openapiGlue from '@platformatic/fastify-openapi-glue'
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify'
 
-import { ERROR_RESPONSE_CODES_FROM_CONTRACT } from '../error-codes.generated.js'
-import { DeterministicReviewRunError } from '../errors.js'
-import { ReviewRunStore } from '../persistence/review-run-store.js'
-import { buildAdminRouteHandlers } from './admin-route-handlers.js'
-import { buildCoordinationRouteHandlers } from './coordination-route-handlers.js'
-import { buildReadRouteHandlers } from './read-route-handlers.js'
-import type { OperationHandlers, OperationId } from './route-handlers.js'
+import { ERROR_RESPONSE_CODES_FROM_CONTRACT } from '../error-codes.generated.ts'
+import { DeterministicReviewRunError } from '../errors.ts'
+import { ReviewRunStore } from '../persistence/review-run-store.ts'
+import { buildAdminRouteHandlers } from './admin-route-handlers.ts'
+import { buildCoordinationRouteHandlers } from './coordination-route-handlers.ts'
+import { buildReadRouteHandlers } from './read-route-handlers.ts'
+import type { OperationHandlers, OperationId } from './route-handlers.ts'
 
 const MAX_BODY_BYTES = 1024 * 1024
 
@@ -156,7 +156,7 @@ interface ReviewRunsRouteDeps {
  * soon as the server runs from a different directory (notably the container, where only
  * `dist/` is present). The build copies the contract next to the compiled output (`copy:spec`)
  * so the compiled server can load it without the repository tree. Running from source
- * (tsx) falls back to the repository's contracts tree. */
+ * falls back to the repository's contracts tree. */
 function resolveSpecPath(): string {
   const built = path.resolve(import.meta.dirname, '../openapi.yaml')
   if (existsSync(built)) {

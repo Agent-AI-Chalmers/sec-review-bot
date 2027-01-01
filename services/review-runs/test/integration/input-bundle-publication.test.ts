@@ -1,9 +1,14 @@
 import { randomUUID } from 'node:crypto'
 
+import Fastify from 'fastify'
 import { Pool } from 'pg'
 import { expect, test } from 'vitest'
 
-import { ReviewRunStore } from '../../src/persistence/review-run-store.js'
+import {
+  REVIEW_RUNS_FASTIFY_OPTIONS,
+  registerReviewRunsRoutes
+} from '../../src/http/server-surface.ts'
+import { ReviewRunStore } from '../../src/persistence/review-run-store.ts'
 
 async function fixture() {
   const connectionString = process.env.TEST_DATABASE_URL
@@ -240,10 +245,6 @@ test('takeover wins against a reservation waiting for its preparation lock', asy
 
 test('publication operations cross the authenticated HTTP contract with real PostgreSQL', async () => {
   const f = await fixture()
-  const { default: Fastify } = await import('fastify')
-  const { registerReviewRunsRoutes, REVIEW_RUNS_FASTIFY_OPTIONS } = (await import(
-    new URL('../../dist/http/server-surface.js', import.meta.url).href
-  )) as typeof import('../../src/http/server-surface.js')
   const app = Fastify(REVIEW_RUNS_FASTIFY_OPTIONS)
   try {
     await registerReviewRunsRoutes(app, {

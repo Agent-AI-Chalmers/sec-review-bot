@@ -8,23 +8,23 @@ import { pathToFileURL } from 'node:url'
 // preparation-claim, and execution-submission boundaries.
 import { expect, afterAll, test } from 'vitest'
 
-import { EXECUTION_API_VERSION } from '../../src/execution/execution-api-version.js'
-import type { IssueReviewInput, PullRequestReviewInput } from '../../src/execution/input.js'
-import { extractIssueContext } from '../../src/github/issue-service.js'
-import type { IssueContext } from '../../src/github/issue-service.js'
-import type { PullRequestContext } from '../../src/github/pull-request-service.js'
-import { SetupDeclarationError } from '../../src/github/setup-declaration.js'
-import { ReviewRunsSubmissionError } from '../../src/review-runs/client.js'
-import type { ReviewRunAdmission, ReviewRunRecord } from '../../src/review-runs/client.js'
+import { EXECUTION_API_VERSION } from '../../src/execution/execution-api-version.ts'
+import type { IssueReviewInput, PullRequestReviewInput } from '../../src/execution/input.ts'
+import { extractIssueContext } from '../../src/github/issue-service.ts'
+import type { IssueContext } from '../../src/github/issue-service.ts'
+import type { PullRequestContext } from '../../src/github/pull-request-service.ts'
+import { SetupDeclarationError } from '../../src/github/setup-declaration.ts'
+import { ReviewRunsSubmissionError } from '../../src/review-runs/client.ts'
+import type { ReviewRunAdmission, ReviewRunRecord } from '../../src/review-runs/client.ts'
 import {
   parseIssuePreparationInput,
   parsePullRequestPreparationInput
-} from '../../src/review-runs/preparation-input.js'
-import type { PreparedPullRequestReviewRun } from '../../src/reviews/pull-requests/prepare-review.js'
-import { startIssueReviewCommand } from '../../src/triggers/issue-review.js'
-import { startPullRequestReviewCommand } from '../../src/triggers/pull-request-review.js'
-import { unusedGitHub } from '../github-client.js'
-import { inputBundlePublicationStore } from '../input-bundle-publication-store.js'
+} from '../../src/review-runs/preparation-input.ts'
+import type { PreparedPullRequestReviewRun } from '../../src/reviews/pull-requests/prepare-review.ts'
+import { startIssueReviewCommand } from '../../src/triggers/issue-review.ts'
+import { startPullRequestReviewCommand } from '../../src/triggers/pull-request-review.ts'
+import { unusedGitHub } from '../github-client.ts'
+import { inputBundlePublicationStore } from '../input-bundle-publication-store.ts'
 
 const bundleRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'trigger-input-'))
 const bundlePath = path.join(bundleRoot, 'bundle.tar.zst')

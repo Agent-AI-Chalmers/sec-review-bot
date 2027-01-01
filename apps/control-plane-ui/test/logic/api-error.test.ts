@@ -5,7 +5,7 @@ import {
   ApiError,
   isUnauthorizedApiError,
   throwIfUnauthorized
-} from '../../browser/shared/api-client.js'
+} from '../../browser/shared/api-client.ts'
 
 test('only a 401 ApiError is classified as a UI session failure', () => {
   const unauthorized = new ApiError(401, 'unauthorized')

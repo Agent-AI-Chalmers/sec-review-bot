@@ -3,8 +3,8 @@ import React from 'react'
 import { expect, test, vi } from 'vitest'
 import { userEvent } from 'vitest/browser'
 
-import { RunFilters } from '../../browser/features/runs/overview/RunFilters.js'
-import { renderComponent } from './render.js'
+import { RunFilters } from '../../browser/features/runs/overview/RunFilters.tsx'
+import { renderComponent } from './render.tsx'
 
 test('coordination recovery options report the selected axis and value', async () => {
   const changed = vi.fn()

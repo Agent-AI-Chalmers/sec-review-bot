@@ -1,5 +1,5 @@
-import { fileChangePaths } from '../file-change.js'
-import type { RepositoryDelivery } from './result.js'
+import { fileChangePaths } from '../file-change.ts'
+import type { RepositoryDelivery } from './result.ts'
 
 function isDocumentationPath(value: string): boolean {
   const lower = value.toLowerCase()

@@ -14,8 +14,8 @@ import path from 'node:path'
 import { formatGenerated, renderOpenApiTypes } from '@sec-review-bot/contract-codegen'
 import { parse as parseYaml } from 'yaml'
 
-import type { GeneratedArtifact } from './generated-artifact.js'
-import { REPO_ROOT } from './repo-root.js'
+import type { GeneratedArtifact } from './generated-artifact.ts'
+import { REPO_ROOT } from './repo-root.ts'
 
 export { REPO_ROOT }
 export const REVIEW_RUNS_ROOT = path.join(REPO_ROOT, 'services', 'review-runs')

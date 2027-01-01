@@ -1,4 +1,4 @@
-import type { AvailableArtifact } from './verified-artifact.js'
+import type { AvailableArtifact } from './verified-artifact.ts'
 
 const DIGEST = /^sha256:[0-9a-f]{64}$/
 

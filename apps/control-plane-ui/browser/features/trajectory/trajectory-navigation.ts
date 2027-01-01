@@ -1,4 +1,4 @@
-import type { TrajectoryMessageView } from './trajectory-model.js'
+import type { TrajectoryMessageView } from './trajectory-model.ts'
 
 // Message IDs only identify a record within one trajectory. A hidden Viewer
 // and the Memory dialog can have the same recording mounted simultaneously.

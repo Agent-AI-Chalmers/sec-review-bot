@@ -1,13 +1,13 @@
 import { Tooltip } from '@mantine/core'
 import React from 'react'
 
-import type { Run, RunEvent } from '../api.js'
+import type { Run, RunEvent } from '../api.ts'
 import type {
   CoordinationAxis,
   StateMachine as StateMachineDefinition
-} from '../state-machines.generated.js'
-import { NODE_H, NODE_W, diagramGeometry } from './state-machine-geometry.js'
-import { edgeLabel, stateSummary, stateLabel } from './transitions.js'
+} from '../state-machines.generated.ts'
+import { NODE_H, NODE_W, diagramGeometry } from './state-machine-geometry.ts'
+import { edgeLabel, stateSummary, stateLabel } from './transitions.ts'
 
 /** The current state of one drawn axis, read from the run. */
 function currentState(run: Run, axis: CoordinationAxis): string {

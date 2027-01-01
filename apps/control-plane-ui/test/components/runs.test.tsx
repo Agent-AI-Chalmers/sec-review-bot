@@ -4,13 +4,13 @@ import { MemoryRouter } from 'react-router-dom'
 import { expect, test, vi } from 'vitest'
 import { page } from 'vitest/browser'
 
-import { Runs } from '../../browser/features/runs/overview/Runs.js'
-import { RunsTable } from '../../browser/features/runs/overview/RunsTable.js'
-import { useRunsData } from '../../browser/features/runs/overview/useRunsData.js'
-import { ConsoleQueries } from '../../browser/shared/queries.js'
-import { useNow } from '../../browser/shared/useNow.js'
-import { createRunFixtures } from '../../mock-api/runs/generate.js'
-import { renderComponent } from './render.js'
+import { Runs } from '../../browser/features/runs/overview/Runs.tsx'
+import { RunsTable } from '../../browser/features/runs/overview/RunsTable.tsx'
+import { useRunsData } from '../../browser/features/runs/overview/useRunsData.ts'
+import { ConsoleQueries } from '../../browser/shared/queries.tsx'
+import { useNow } from '../../browser/shared/useNow.ts'
+import { createRunFixtures } from '../../mock-api/runs/generate.ts'
+import { renderComponent } from './render.tsx'
 
 test('a clock refreshes immediately on resume without a second tick on mount', () => {
   vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] })

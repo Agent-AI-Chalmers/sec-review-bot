@@ -1,9 +1,9 @@
 import { Badge, Code, Group, SimpleGrid, Stack, Text } from '@mantine/core'
 import React from 'react'
 
-import { DiffView } from './DiffView.js'
-import { JsonValueView } from './JsonValueView.js'
-import { HighlightText, HighlightedMarkdown } from './TrajectoryText.js'
+import { DiffView } from './DiffView.tsx'
+import { JsonValueView } from './JsonValueView.tsx'
+import { HighlightText, HighlightedMarkdown } from './TrajectoryText.tsx'
 
 // Only these argument keys are prose. Everything else is data: rendering an
 // arbitrary string as markdown rewrites its whitespace, which is wrong for

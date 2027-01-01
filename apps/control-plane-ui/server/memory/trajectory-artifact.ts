@@ -1,7 +1,7 @@
 import { zstdDecompressSync } from 'node:zlib'
 
-import { readTrajectoryJsonl, type TrajectoryEvent } from '../../shared/trajectory-events.js'
-export type { TrajectoryEvent } from '../../shared/trajectory-events.js'
+import { readTrajectoryJsonl, type TrajectoryEvent } from '../../shared/trajectory-events.ts'
+export type { TrajectoryEvent } from '../../shared/trajectory-events.ts'
 
 export const MAX_TRAJECTORY_ARTIFACT_BYTES = 16 * 1024 * 1024
 const MAX_TRAJECTORY_CONTENT_BYTES = 8 * 1024 * 1024

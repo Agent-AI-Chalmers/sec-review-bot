@@ -1,4 +1,4 @@
-import { expect, test } from './fixtures.js'
+import { expect, test } from './fixtures.ts'
 
 test('viewer investigation survives navigation but clear and reload remove it', async ({
   page

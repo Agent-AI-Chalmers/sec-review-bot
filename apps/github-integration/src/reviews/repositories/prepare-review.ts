@@ -4,11 +4,11 @@ import type {
   TestChangesPolicy,
   RepositoryScanTarget,
   RepositoryReviewInput
-} from '../../execution/input.js'
-import { fetchTrustedRepositoryTriggerConfig } from '../../github/repo-config-service.js'
-import { splitRepoFullName } from '../../github/repository-service.js'
-import { logInfo } from '../../utils/logger.js'
-import { prepareRepositoryReviewInput } from './prepare-input.js'
+} from '../../execution/input.ts'
+import { fetchTrustedRepositoryTriggerConfig } from '../../github/repo-config-service.ts'
+import { splitRepoFullName } from '../../github/repository-service.ts'
+import { logInfo } from '../../utils/logger.ts'
+import { prepareRepositoryReviewInput } from './prepare-input.ts'
 
 export interface RepositoryContext {
   owner_login: string

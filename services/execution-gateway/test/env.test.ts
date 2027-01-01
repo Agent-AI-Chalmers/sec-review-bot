@@ -1,6 +1,6 @@
 import { afterEach, expect, test, vi } from 'vitest'
 
-import { integerEnv } from '../src/env.js'
+import { integerEnv } from '../src/env.ts'
 
 afterEach(() => vi.unstubAllEnvs())
 

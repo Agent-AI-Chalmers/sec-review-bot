@@ -5,9 +5,9 @@ import { createServer } from 'node:http'
 import type { FastifyInstance } from 'fastify'
 import { expect, vi, test, type TestContext } from 'vitest'
 
-import { TemporalExecutionClient } from '../src/temporal-execution-client.js'
+import { TemporalExecutionClient } from '../src/temporal-execution-client.ts'
 process.env.NODE_ENV = 'test'
-const { startExecutionGateway } = await import('../src/server.js')
+const { startExecutionGateway } = await import('../src/server.ts')
 
 async function setup(t: TestContext) {
   const occupied = createServer()

@@ -1,8 +1,8 @@
 import type { IncomingMessage, ServerResponse } from 'node:http'
 
-import { createMemoryHandler, type MemorySourceRuns } from './memory/routes.js'
-import { createRunFixtures } from './runs/generate.js'
-import { createRunsHandler } from './runs/routes.js'
+import { createMemoryHandler, type MemorySourceRuns } from './memory/routes.ts'
+import { createRunFixtures } from './runs/generate.ts'
+import { createRunsHandler } from './runs/routes.ts'
 
 export function createMockApiRouter(
   now: () => number

@@ -3,7 +3,7 @@ import { screen } from '@testing-library/react'
 import React from 'react'
 import { expect, test } from 'vitest'
 
-import { renderComponent } from './render.js'
+import { renderComponent } from './render.tsx'
 
 test('application shell sizing and border override vendor defaults', () => {
   renderComponent(

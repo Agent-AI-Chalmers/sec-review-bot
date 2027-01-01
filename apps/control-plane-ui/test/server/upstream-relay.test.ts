@@ -6,8 +6,8 @@ import {
   sendUpstreamFailure,
   upstreamFailure,
   writeUpstreamResult
-} from '../../server/upstream/relay.js'
-import { UpstreamRequestError } from '../../server/upstream/request.js'
+} from '../../server/upstream/relay.ts'
+import { UpstreamRequestError } from '../../server/upstream/request.ts'
 
 /**
  * The console branches on these codes, so one failure kind must not translate into two

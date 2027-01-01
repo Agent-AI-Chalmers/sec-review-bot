@@ -1,6 +1,6 @@
 import type { IncomingMessage, ServerResponse } from 'node:http'
 
-import { sendJson } from './http.js'
+import { sendJson } from './http.ts'
 
 export function applySecurityHeaders(response: ServerResponse): void {
   response.setHeader(

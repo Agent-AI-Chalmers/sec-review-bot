@@ -1,9 +1,9 @@
-import { logInfo } from '../utils/logger.js'
+import { logInfo } from '../utils/logger.ts'
 import {
   currentAppBotLogin,
   getGitHubAppMetadata,
   normalizeLogin
-} from './github-app-metadata-service.js'
+} from './github-app-metadata-service.ts'
 
 function asRecord(value: unknown): Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)

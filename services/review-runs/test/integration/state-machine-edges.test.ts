@@ -15,14 +15,14 @@ import { randomUUID } from 'node:crypto'
 import { Pool } from 'pg'
 import { expect, test } from 'vitest'
 
-import { ReviewRunStore } from '../../src/persistence/review-run-store.js'
-import { MAX_UNRESOLVED_SUBMISSION_RECOVERIES } from '../../src/runtime/submission-recovery.js'
+import { ReviewRunStore } from '../../src/persistence/review-run-store.ts'
+import { MAX_UNRESOLVED_SUBMISSION_RECOVERIES } from '../../src/runtime/submission-recovery.ts'
 import {
   STATE_MACHINES,
   type CoordinationAxis,
   type MachineBody
-} from '../../src/state-machines.generated.js'
-import { assertPublicationAxesFollowSteps } from './publication-invariants.js'
+} from '../../src/state-machines.generated.ts'
+import { assertPublicationAxesFollowSteps } from './publication-invariants.ts'
 
 const connectionString = process.env.TEST_DATABASE_URL ?? process.env.DATABASE_URL
 

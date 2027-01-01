@@ -239,10 +239,11 @@ pnpm run lint
 pnpm run typecheck
 pnpm test
 pnpm run test:integration
+pnpm run build
 ```
 
 `pnpm run typecheck` checks source code and type contracts for handler requests, results, and registry completeness. Run `pnpm run test:types` to check the type contracts separately.
 
-`pnpm test` builds the service and runs isolated tests. To run one file during development, use `pnpm test test/env.test.ts`. Run integration tests separately through `pnpm run test:integration`, which also accepts a test path or runner options.
+`pnpm test` runs unit tests and `pnpm run test:integration` runs PostgreSQL integration tests. Both use TypeScript source directly and accept a test path, for example `pnpm test test/env.test.ts`. Run `pnpm run build` separately to compile the service and copy the SQL files and OpenAPI contract into `dist/`.
 
 The contract itself is linted (Spectral) and its projections are freshness-checked by the family tools under [`contracts/review-runs-api/tools`](../../contracts/review-runs-api/tools/README.md).

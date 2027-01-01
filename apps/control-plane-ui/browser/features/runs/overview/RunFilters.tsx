@@ -2,9 +2,9 @@ import { Box, Button, Group, Select, Text } from '@mantine/core'
 import { IconAdjustmentsHorizontal, IconChevronDown } from '@tabler/icons-react'
 import React from 'react'
 
-import { ICON_SIZE } from '../../../shared/design.js'
-import { useLanguage, useMessages } from '../../../shared/i18n.js'
-import { workflowLabel } from '../format.js'
+import { ICON_SIZE } from '../../../shared/design.ts'
+import { useLanguage, useMessages } from '../../../shared/i18n.tsx'
+import { workflowLabel } from '../format.ts'
 import {
   EXECUTION_STATUSES,
   PREPARATION_STATUSES,
@@ -12,7 +12,7 @@ import {
   executionStatusLabel,
   preparationStateLabel,
   runPublicationStatusLabel
-} from '../status.js'
+} from '../status.tsx'
 
 export function RunFilters({
   search,

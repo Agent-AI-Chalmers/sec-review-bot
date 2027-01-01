@@ -2,7 +2,7 @@ import { ReadableStream } from 'node:stream/web'
 
 import { expect, test } from 'vitest'
 
-import { ResponseTooLargeError, readBoundedResponseBody } from '../src/bounded-response.js'
+import { ResponseTooLargeError, readBoundedResponseBody } from '../src/bounded-response.ts'
 
 /**
  * The budget is the only protection against an upstream answering with a page far larger than

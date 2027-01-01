@@ -6,7 +6,7 @@ import { expect, test, vi } from 'vitest'
 import {
   runsRequestQuery,
   useRunsLocation
-} from '../../browser/features/runs/overview/useRunsLocation.js'
+} from '../../browser/features/runs/overview/useRunsLocation.ts'
 
 function renderNavigation(entry = '/runs') {
   return renderHook(() => ({ ...useRunsLocation(), navigate: useNavigate() }), {

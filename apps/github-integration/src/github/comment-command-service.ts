@@ -1,5 +1,5 @@
-import type { TestChangesPolicy } from '../execution/input.js'
-import { currentAppBotLogin, getGitHubAppMetadata } from './github-app-metadata-service.js'
+import type { TestChangesPolicy } from '../execution/input.ts'
+import { currentAppBotLogin, getGitHubAppMetadata } from './github-app-metadata-service.ts'
 
 /** The forms a user may type to address this app in a command comment.
  *

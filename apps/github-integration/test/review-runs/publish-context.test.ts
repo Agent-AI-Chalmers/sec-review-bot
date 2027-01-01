@@ -1,11 +1,11 @@
 import { expect, test } from 'vitest'
 
-import { EXECUTION_PUBLISH_ERROR_CODES } from '../../src/execution/publish-error-code.js'
+import { EXECUTION_PUBLISH_ERROR_CODES } from '../../src/execution/publish-error-code.ts'
 import {
   parseIssueReviewPublishContext,
   parsePublishContextForWorkflow
-} from '../../src/review-runs/publish-context.js'
-import { publishContextForWorkflow } from '../publish-context-fixtures.js'
+} from '../../src/review-runs/publish-context.ts'
+import { publishContextForWorkflow } from '../publish-context-fixtures.ts'
 
 function assertInvalidPublishContext(operation: () => unknown): void {
   expect(operation).toThrow(

@@ -13,19 +13,19 @@ import { API, formatDiagnostics } from 'typescript/sync'
 import { expect, test } from 'vitest'
 import { parse } from 'yaml'
 
-import { staleGeneratedArtifacts } from '../src/check.js'
+import { staleGeneratedArtifacts } from '../src/check.ts'
 import {
   generatedArtifacts as payloadTypes,
   renderExecutionApiDeclarations,
   renderWorkflowInputDeclarations,
   EXECUTION_API_VERSION
-} from '../src/generate-api-types.js'
+} from '../src/generate-api-types.ts'
 import {
   REVIEW_RUNS_OUTPUT_PATH,
   generatedArtifacts as types,
   renderExecutionApiTypes
-} from '../src/generate-types.js'
-import { REPO_ROOT } from '../src/repo-root.js'
+} from '../src/generate-types.ts'
+import { REPO_ROOT } from '../src/repo-root.ts'
 
 const MANIFEST_PATH = path.join(
   REPO_ROOT,

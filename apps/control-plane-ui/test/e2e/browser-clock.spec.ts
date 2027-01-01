@@ -1,4 +1,4 @@
-import { expect, test } from './fixtures.js'
+import { expect, test } from './fixtures.ts'
 
 test('local wall-clock freezing preserves real animation frames', async ({
   page,

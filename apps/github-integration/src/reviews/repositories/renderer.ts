@@ -1,5 +1,5 @@
-import { fileChangePaths } from '../file-change.js'
-import type { ReviewRecord } from '../review-record.js'
+import { fileChangePaths } from '../file-change.ts'
+import type { ReviewRecord } from '../review-record.ts'
 import {
   displayText,
   cvssSeverityRank,
@@ -9,13 +9,13 @@ import {
   renderChangedFilesLines,
   renderReviewStatusLines,
   renderVerificationSummaryLines
-} from '../view-utils.js'
+} from '../view-utils.ts'
 import type {
   RepositoryCaseResult,
   RepositoryDelivery,
   RepositoryScanSummary,
   RepositoryWorkflowResult
-} from './result.js'
+} from './result.ts'
 
 export const REPOSITORY_SECURITY_SUMMARY_ISSUE_TITLE =
   '[sec-review-bot] Repository Security Review Summary'

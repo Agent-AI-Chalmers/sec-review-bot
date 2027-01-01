@@ -1,15 +1,15 @@
 import type { Octokit } from 'octokit'
 
-import type { PullRequestReviewInput, TestChangesPolicy } from '../../execution/input.js'
-import type { TrustedDefaultBranch } from '../../github/default-branch-service.js'
+import type { PullRequestReviewInput, TestChangesPolicy } from '../../execution/input.ts'
+import type { TrustedDefaultBranch } from '../../github/default-branch-service.ts'
 import {
   type PullRequestContext,
   compareCommitsBetween,
   listPullRequestFiles
-} from '../../github/pull-request-service.js'
-import { logInfo } from '../../utils/logger.js'
-import { preparePullRequestReviewInput } from './prepare-input.js'
-import { resolveReviewWindowFiles, type ReviewWindow } from './review-window.js'
+} from '../../github/pull-request-service.ts'
+import { logInfo } from '../../utils/logger.ts'
+import { preparePullRequestReviewInput } from './prepare-input.ts'
+import { resolveReviewWindowFiles, type ReviewWindow } from './review-window.ts'
 
 export interface PreparedPullRequestReviewRun {
   pr: PullRequestContext

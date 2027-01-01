@@ -1,47 +1,47 @@
 import type { Octokit } from 'octokit'
 
-import { EXECUTION_PUBLISH_ERROR_CODES } from '../../execution/publish-error-code.js'
-import { DeterministicExecutionPublishError } from '../../execution/publish-error.js'
+import { EXECUTION_PUBLISH_ERROR_CODES } from '../../execution/publish-error-code.ts'
+import { DeterministicExecutionPublishError } from '../../execution/publish-error.ts'
 import {
   createIssueCommentUnlessMarkerExists,
   findIssueCommentByMarker
-} from '../../github/comment-service.js'
-import { findRepositorySecuritySummaryIssue } from '../../github/repository-service.js'
-import type { PublicationStepStore } from '../../review-runs/client.js'
+} from '../../github/comment-service.ts'
+import { findRepositorySecuritySummaryIssue } from '../../github/repository-service.ts'
+import type { PublicationStepStore } from '../../review-runs/client.ts'
 import {
   isPublicationClaimLostError,
   PublicationClaimLostError
-} from '../../review-runs/publication-claim.js'
-import { classifyPublicationFailure } from '../../review-runs/publication-failure.js'
-import { parseRepositoryReviewPublishContext } from '../../review-runs/publish-context.js'
-import type { PersistedRepositoryScanTarget } from '../../review-runs/publish-context.js'
-import { asErrorMessage } from '../../utils/error-utils.js'
-import { logError, logInfo } from '../../utils/logger.js'
-import { runPublicationStep } from '../shared/publication-step.js'
+} from '../../review-runs/publication-claim.ts'
+import { classifyPublicationFailure } from '../../review-runs/publication-failure.ts'
+import { parseRepositoryReviewPublishContext } from '../../review-runs/publish-context.ts'
+import type { PersistedRepositoryScanTarget } from '../../review-runs/publish-context.ts'
+import { asErrorMessage } from '../../utils/error-utils.ts'
+import { logError, logInfo } from '../../utils/logger.ts'
+import { runPublicationStep } from '../shared/publication-step.ts'
 import {
   findOpenPullRequestByHeadBranch,
   isPublicationStepExhausted,
   settleExhaustedStep,
   type ReconciliationLookupFailure
-} from '../shared/settle-exhausted-step.js'
+} from '../shared/settle-exhausted-step.ts'
 import {
   buildRepositoryDeliveryBranchName,
   createRepositoryDeliveryDraftPr
-} from './delivery-draft-pr.js'
-import { buildDeliveryDraftPrTitle } from './delivery-title.js'
-import type { RepositoryContext } from './prepare-review.js'
+} from './delivery-draft-pr.ts'
+import { buildDeliveryDraftPrTitle } from './delivery-title.ts'
+import type { RepositoryContext } from './prepare-review.ts'
 import {
   buildRepositorySummaryWorkflowView,
   buildRepoReviewSummaryBody,
   renderRepositorySecuritySummaryComment,
   REPOSITORY_SECURITY_SUMMARY_ISSUE_TITLE
-} from './renderer.js'
+} from './renderer.ts'
 import {
   parseRepositoryWorkflowResult,
   type RepositoryCaseResult,
   type RepositoryDelivery,
   type RepositoryWorkflowResult
-} from './result.js'
+} from './result.ts'
 
 interface PublishedDeliveryEntry {
   // Publish-time view for the summary renderer. It is not an agent result:

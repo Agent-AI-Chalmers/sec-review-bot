@@ -5,7 +5,7 @@ import { pluginTs, resolverTs } from '@kubb/plugin-ts'
 import { createKubb } from 'kubb'
 import { parse } from 'yaml'
 
-export { formatGenerated } from './format-generated.js'
+export { formatGenerated } from './format-generated.ts'
 
 // Kubb's default aggregate names (`HealthResponse`, `HealthResponses`) collide with
 // contract schema names, so operation aggregates get distinct suffixes.

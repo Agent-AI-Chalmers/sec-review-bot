@@ -1,20 +1,20 @@
 import { expect, test } from 'vitest'
 
-import { EXECUTION_API_VERSION } from '../../src/execution/execution-api-version.js'
-import { EXECUTION_PUBLISH_ERROR_CODES } from '../../src/execution/publish-error-code.js'
+import { EXECUTION_API_VERSION } from '../../src/execution/execution-api-version.ts'
+import { EXECUTION_PUBLISH_ERROR_CODES } from '../../src/execution/publish-error-code.ts'
 import type {
   PublicationCoordinatorStore,
   PublicationHeartbeatStore,
   PublicationWork
-} from '../../src/review-runs/client.js'
-import { PublicationClaimLostError } from '../../src/review-runs/publication-claim.js'
+} from '../../src/review-runs/client.ts'
+import { PublicationClaimLostError } from '../../src/review-runs/publication-claim.ts'
 import {
   publishReviewRunsOnce,
   withPublicationHeartbeat
-} from '../../src/review-runs/publication-coordinator.js'
-import { settleExhaustedStep } from '../../src/reviews/shared/settle-exhausted-step.js'
-import { fakeApp } from '../github-app-stubs.js'
-import { fakeGitHub, githubJson } from '../github-client.js'
+} from '../../src/review-runs/publication-coordinator.ts'
+import { settleExhaustedStep } from '../../src/reviews/shared/settle-exhausted-step.ts'
+import { fakeApp } from '../github-app-stubs.ts'
+import { fakeGitHub, githubJson } from '../github-client.ts'
 
 const RUN_ID = '6f1c2f9e-0000-4000-8000-000000000001'
 

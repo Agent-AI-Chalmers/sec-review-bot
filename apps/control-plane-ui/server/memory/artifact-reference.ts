@@ -1,12 +1,12 @@
-import type { PublishedArtifact } from '../artifacts/published-artifact.js'
-import { publishedArtifact } from '../artifacts/published-artifact.js'
-import { ARTIFACT_BUCKET } from '../artifacts/store.js'
+import type { PublishedArtifact } from '../artifacts/published-artifact.ts'
+import { publishedArtifact } from '../artifacts/published-artifact.ts'
+import { ARTIFACT_BUCKET } from '../artifacts/store.ts'
 import {
   MAX_MEMORY_TREE_ARTIFACT_BYTES,
   MEMORY_TREE_MEDIA_TYPE,
   memoryTreeObjectKey
-} from './memory-tree-artifact.js'
-import { MAX_TRAJECTORY_ARTIFACT_BYTES } from './trajectory-artifact.js'
+} from './memory-tree-artifact.ts'
+import { MAX_TRAJECTORY_ARTIFACT_BYTES } from './trajectory-artifact.ts'
 
 const TRAJECTORY_MEDIA_TYPE = 'application/zstd'
 const TRAJECTORY_KEY_PREFIX = 'memory/trajectories/'

@@ -7,7 +7,7 @@ import { createFileSystemWithLib } from 'typescript/fs'
 import { API, formatDiagnostics } from 'typescript/sync'
 import { expect, test } from 'vitest'
 
-import { renderOpenApiTypes } from '../src/index.js'
+import { renderOpenApiTypes } from '../src/index.ts'
 
 const response = (schema: string) => ({
   description: schema,

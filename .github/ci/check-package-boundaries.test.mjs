@@ -16,14 +16,47 @@ function check(source, dependency = {}) {
       devDependencies: { '@test/codegen': 'workspace:*' }
     }),
     'apps/ui/src/main.ts': source,
+    'apps/ui/dist/local.js': 'export const view = 1',
+    'apps/ui/src/local.tsx': 'export const view = 1',
     'contracts/api/tools/main.ts': "export { generate } from '@test/codegen'"
   }
   return checkBoundaries(Object.keys(files), (file) => files[file])
 }
 
 test('allows package-local imports and contract tools using codegen', () => {
-  assert.deepEqual(check("import './local.js'"), [])
+  assert.deepEqual(check("import './local.tsx'"), [])
   assert.deepEqual(check("import '../../../services/api-v2'"), [])
+})
+
+for (const reference of [
+  "import '$path'",
+  "import type { View } from '$path'",
+  "export { view } from '$path'",
+  "export * from '$path'",
+  "type View = typeof import('$path')",
+  "import('$path')",
+  'import(`$path`)',
+  "vi.mock('$path')",
+  'vi.mock(`$path`)',
+  "vi.doMock('$path')",
+  'vi.doMock(`$path`)'
+]) {
+  test(`checks relative source extensions in ${reference}`, () => {
+    const probe = (file) => check(reference.replace('$path', file))
+    assert.deepEqual(probe('./local.tsx'), [])
+    assert.deepEqual(probe('../dist/local.js'), [])
+    assert.deepEqual(probe('some-package/local.js'), [])
+    for (const specifier of ['./local.js', './local.js?raw', './local.ts', './local']) {
+      const errors = probe(specifier)
+      assert.equal(errors.length, 1, specifier)
+      assert.match(errors[0], /local\.tsx/)
+    }
+  })
+}
+
+test('leaves URLs and interpolated paths alone', () => {
+  assert.deepEqual(check("new URL('../dist/local.js', import.meta.url)"), [])
+  assert.deepEqual(check('import(`./local.js${suffix}`)'), [])
 })
 
 test('smoke tests and services cannot import or depend on one another', () => {

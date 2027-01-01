@@ -8,13 +8,13 @@ import crypto from 'node:crypto'
 import { Pool } from 'pg'
 import { expect, test } from 'vitest'
 
-import { PostgresMemoryCatalogStore } from '../../src/catalog-store.js'
+import { PostgresMemoryCatalogStore } from '../../src/catalog-store.ts'
 import type {
   Actor,
   ArtifactReference,
   ExtractionRegistration
-} from '../../src/contract-types.generated.js'
-import { learningReport } from '../maintenance-report.js'
+} from '../../src/contract-types.generated.ts'
+import { learningReport } from '../maintenance-report.ts'
 
 const databaseUrl = process.env.TEST_DATABASE_URL
 if (databaseUrl === undefined) {

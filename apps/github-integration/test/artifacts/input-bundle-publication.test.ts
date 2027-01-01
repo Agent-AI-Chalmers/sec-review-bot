@@ -13,14 +13,14 @@ import {
 import { mockClient } from 'aws-sdk-client-mock'
 import { expect, test } from 'vitest'
 
-import type { InputBundlePublicationStore } from '../../src/artifacts/input-bundle-publication.js'
-import type { PublishContext } from '../../src/review-runs/publish-context.js'
-import type { InputBundleCandidate } from '../../src/review-runs/review-runs-api.generated.js'
+import type { InputBundlePublicationStore } from '../../src/artifacts/input-bundle-publication.ts'
+import type { PublishContext } from '../../src/review-runs/publish-context.ts'
+import type { InputBundleCandidate } from '../../src/review-runs/review-runs-api.generated.ts'
 
 process.env.SEC_REVIEW_ARTIFACT_STORE = 's3'
 process.env.SEC_REVIEW_ARTIFACT_S3_BUCKET = 'sec-review'
 const { publishAndSubmitInputBundle, recoverInputBundlePublication } =
-  await import('../../src/artifacts/input-bundle-publication.js')
+  await import('../../src/artifacts/input-bundle-publication.ts')
 const s3 = mockClient(S3Client)
 const context: PublishContext = {
   issue: {

@@ -1,13 +1,13 @@
 import { clearImmediate, clearInterval } from 'node:timers'
 
-import type { ExecutionRunStatusBatch } from '../execution-client.js'
-import type { ActiveRun } from '../persistence/review-run-queries.js'
+import type { ExecutionRunStatusBatch } from '../execution-client.ts'
+import type { ActiveRun } from '../persistence/review-run-queries.ts'
 import type {
   DroppedRunRow,
   PreparationExpiryBlocked,
   ReviewRunRecord,
   ReviewRunStore
-} from '../persistence/review-run-store.js'
+} from '../persistence/review-run-store.ts'
 
 export type CoordinationStore = {
   preparations: Pick<ReviewRunStore['preparations'], 'expireStale'>

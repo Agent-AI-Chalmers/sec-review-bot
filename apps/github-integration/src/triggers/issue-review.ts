@@ -2,25 +2,25 @@
 // the Execution submission boundary has been crossed.
 import type { Octokit } from 'octokit'
 
-import type { TestChangesPolicy } from '../execution/input.js'
-import type { TrustedDefaultBranch } from '../github/default-branch-service.js'
-import type { IssueContext } from '../github/issue-service.js'
-import { reviewRunsClient } from '../review-runs/client.js'
+import type { TestChangesPolicy } from '../execution/input.ts'
+import type { TrustedDefaultBranch } from '../github/default-branch-service.ts'
+import type { IssueContext } from '../github/issue-service.ts'
+import { reviewRunsClient } from '../review-runs/client.ts'
 import type {
   IssueReviewEventType,
   IssuePreparationInput
-} from '../review-runs/preparation-input.js'
-import { issueReviewPublishContext } from '../review-runs/publish-context.js'
+} from '../review-runs/preparation-input.ts'
+import { issueReviewPublishContext } from '../review-runs/publish-context.ts'
 import {
   prepareIssueReview,
   type PreparedIssueReviewRun
-} from '../reviews/issues/prepare-review.js'
+} from '../reviews/issues/prepare-review.ts'
 import {
   runPreparationCommand,
   type ClaimedPreparation,
   type PreparationAdmission,
   type PreparationCommandStore
-} from './preparation-command.js'
+} from './preparation-command.ts'
 
 interface StartIssueReviewCommandDeps {
   prepare_review: typeof prepareIssueReview

@@ -3,10 +3,10 @@ import { expect, beforeEach, test } from 'vitest'
 import {
   createIssueCommentUnlessMarkerExists,
   createPullRequestReviewUnlessMarkerExists
-} from '../../src/github/comment-service.js'
-import { setGitHubAppMetadata } from '../../src/github/github-app-metadata-service.js'
-import { PublicationClaimLostError } from '../../src/review-runs/publication-claim.js'
-import { fakeGitHub, githubJson } from '../github-client.js'
+} from '../../src/github/comment-service.ts'
+import { setGitHubAppMetadata } from '../../src/github/github-app-metadata-service.ts'
+import { PublicationClaimLostError } from '../../src/review-runs/publication-claim.ts'
+import { fakeGitHub, githubJson } from '../github-client.ts'
 
 /** Records how many times a comment- or review-creating request reached the API. */
 function countingGitHub(respond: Parameters<typeof fakeGitHub>[0]) {

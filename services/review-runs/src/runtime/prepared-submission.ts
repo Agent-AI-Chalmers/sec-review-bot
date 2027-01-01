@@ -1,9 +1,9 @@
 // Owns the narrow uncertainty boundary around Execution submission: persist the
 // replayable request before sending it, then commit the durable queued state.
-import type { ReviewRunWorkflow } from '../contracts.js'
-import { SUBMISSION_STATE_UNCERTAIN } from '../errors.js'
-import { ExecutionSubmissionUncertainError } from '../execution-client.js'
-import type { ReviewRunStore } from '../persistence/review-run-store.js'
+import type { ReviewRunWorkflow } from '../contracts.ts'
+import { SUBMISSION_STATE_UNCERTAIN } from '../errors.ts'
+import { ExecutionSubmissionUncertainError } from '../execution-client.ts'
+import type { ReviewRunStore } from '../persistence/review-run-store.ts'
 
 type Store = {
   queries: Pick<ReviewRunStore['queries'], 'getRun'>

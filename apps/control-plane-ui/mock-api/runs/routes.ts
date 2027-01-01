@@ -3,9 +3,9 @@ import type { IncomingMessage, ServerResponse } from 'node:http'
 import type {
   OperationResponseById,
   RunEvent
-} from '../../browser/features/runs/api-types.generated.js'
-import type { ParkedRun } from '../../browser/features/runs/api.js'
-import type { RunArtifactContentResponse } from '../../shared/artifact-content.js'
+} from '../../browser/features/runs/api-types.generated.ts'
+import type { ParkedRun } from '../../browser/features/runs/api.ts'
+import type { RunArtifactContentResponse } from '../../shared/artifact-content.ts'
 import artifactContent from '../data/artifact-content.json' with { type: 'json' }
 import {
   DECLARED_QUERY_PARAMS,
@@ -13,7 +13,7 @@ import {
   eventsFor,
   type FixtureRun,
   type createRunFixtures
-} from './generate.js'
+} from './generate.ts'
 
 const ARTIFACT_LOAD_ERROR_RUN_ID = 'fixture-artifact-load-error'
 

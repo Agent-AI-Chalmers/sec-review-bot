@@ -4,8 +4,8 @@ import { zstdDecompressSync } from 'node:zlib'
 
 import { expect, test } from 'vitest'
 
-import { validateRestrictedPaxTar } from '../../server/artifacts/tar-zstd.js'
-import { TAR_ZSTD_CORPUS_ROOT as corpus } from '../support/contract-fixtures.js'
+import { validateRestrictedPaxTar } from '../../server/artifacts/tar-zstd.ts'
+import { TAR_ZSTD_CORPUS_ROOT as corpus } from '../support/contract-fixtures.ts'
 
 test('restricted PAX reader matches the shared corpus', () => {
   const manifest = JSON.parse(fs.readFileSync(path.join(corpus, 'manifest.json'), 'utf8')) as {

@@ -7,7 +7,7 @@ import {
   contractFixtureManifest,
   contractSchema,
   contractSchemaFiles
-} from '../contract-fixtures.js'
+} from '../contract-fixtures.ts'
 
 interface FixtureManifest {
   schema_fixtures: Record<string, string>

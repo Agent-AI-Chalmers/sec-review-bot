@@ -5,16 +5,16 @@ import { randomUUID } from 'node:crypto'
 import { Pool } from 'pg'
 import { expect, afterEach, test } from 'vitest'
 
-import type { ExecutionArtifactStorage } from '../../src/contracts.js'
-import { ExecutionSubmissionUncertainError } from '../../src/execution-client.js'
-import { ReviewRunStore } from '../../src/persistence/review-run-store.js'
-import { coordinateReviewRunsOnce } from '../../src/runtime/coordinator.js'
-import { submitPreparedRun } from '../../src/runtime/prepared-submission.js'
+import type { ExecutionArtifactStorage } from '../../src/contracts.ts'
+import { ExecutionSubmissionUncertainError } from '../../src/execution-client.ts'
+import { ReviewRunStore } from '../../src/persistence/review-run-store.ts'
+import { coordinateReviewRunsOnce } from '../../src/runtime/coordinator.ts'
+import { submitPreparedRun } from '../../src/runtime/prepared-submission.ts'
 import {
   MAX_UNRESOLVED_SUBMISSION_RECOVERIES,
   recoverReviewRunSubmission
-} from '../../src/runtime/submission-recovery.js'
-import { assertPublicationAxesFollowSteps } from './publication-invariants.js'
+} from '../../src/runtime/submission-recovery.ts'
+import { assertPublicationAxesFollowSteps } from './publication-invariants.ts'
 
 const connectionString = process.env.TEST_DATABASE_URL ?? process.env.DATABASE_URL
 

@@ -1,4 +1,4 @@
-import { expect, test } from './fixtures.js'
+import { expect, test } from './fixtures.ts'
 
 test('a failed range change retries the visible range and allows a new selection', async ({
   page,

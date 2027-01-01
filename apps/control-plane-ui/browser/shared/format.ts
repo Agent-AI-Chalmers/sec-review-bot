@@ -1,5 +1,5 @@
-import { ApiError } from './api-client.js'
-import type { Language, Translator } from './i18n.js'
+import { ApiError } from './api-client.ts'
+import type { Language, Translator } from './i18n.tsx'
 
 export function workflowLabel(workflow: string, t: Translator): string {
   if (workflow === 'issue-review') {

@@ -8,7 +8,7 @@ import {
 } from '@tabler/icons-react'
 import React from 'react'
 
-import { ICON_SIZE } from '../../shared/design.js'
+import { ICON_SIZE } from '../../shared/design.ts'
 
 interface FileTreeNode {
   name: string

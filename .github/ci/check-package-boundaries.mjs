@@ -14,6 +14,13 @@ const resolver = new ResolverFactory({
 })
 const codegen = 'contracts/codegen'
 
+function staticString(node) {
+  if (node?.type === 'Literal' && typeof node.value === 'string') return node.value
+  if (node?.type === 'TemplateLiteral' && node.expressions.length === 0) {
+    return node.quasis[0].value.cooked ?? node.quasis[0].value.raw
+  }
+}
+
 export function checkBoundaries(
   files,
   read = (file) => readFileSync(path.join(root, file), 'utf8')
@@ -32,6 +39,7 @@ export function checkBoundaries(
   const owner = (file) =>
     packages.find(({ directory }) => file === directory || file.startsWith(`${directory}/`))
   const errors = []
+  const paths = new Set(files)
   const allowed = (from, to) =>
     from === to || (from.startsWith('contracts/') && from.endsWith('/tools') && to === codegen)
   for (const { directory, manifest } of packages) {
@@ -91,17 +99,41 @@ export function checkBoundaries(
         errors.push(`${file}:${line + 1}: forbidden reference to ${value} (${to.directory})`)
       }
     }
-    new Visitor({
-      Literal(node) {
-        if (typeof node.value === 'string') {
-          checkReference(node.value, node.start)
-        }
-      },
-      TemplateLiteral(node) {
-        if (node.expressions.length === 0) {
-          checkReference(node.quasis[0].value.cooked ?? node.quasis[0].value.raw, node.start)
+    const checkSourcePath = (node) => {
+      const specifier = staticString(node)
+      if (!specifier || !/^\.{1,2}\//.test(specifier)) return
+      const target = path.posix.join(path.posix.dirname(file), specifier.split(/[?#]/, 1)[0])
+      if (paths.has(target)) return
+      const base = target.replace(/\.[cm]?[jt]sx?$/, '')
+      for (const suffix of ['.ts', '.tsx', '.mts', '.cts', '/index.ts', '/index.tsx']) {
+        if (paths.has(base + suffix)) {
+          const line = text.slice(0, node.start).split('\n').length
+          errors.push(`${file}:${line}: use the source path for ${specifier} (${base + suffix})`)
+          return
         }
       }
+    }
+    const checkLiteral = (node) => {
+      const value = staticString(node)
+      if (value !== undefined) checkReference(value, node.start)
+    }
+    new Visitor({
+      ImportDeclaration: (node) => checkSourcePath(node.source),
+      ExportNamedDeclaration: (node) => checkSourcePath(node.source),
+      ExportAllDeclaration: (node) => checkSourcePath(node.source),
+      TSImportType: (node) => checkSourcePath(node.source),
+      ImportExpression: (node) => checkSourcePath(node.source),
+      CallExpression({ callee, arguments: args }) {
+        if (
+          callee.type === 'MemberExpression' &&
+          callee.object.name === 'vi' &&
+          (callee.property.name === 'mock' || callee.property.name === 'doMock')
+        ) {
+          checkSourcePath(args[0])
+        }
+      },
+      Literal: checkLiteral,
+      TemplateLiteral: checkLiteral
     }).visit(program)
   }
   return errors

@@ -3,20 +3,20 @@ import path from 'path'
 
 import type { Octokit } from 'octokit'
 
-import { materializeWorkspaceWithCommitHistory } from '../../artifacts/git-workspace.js'
-import { EXECUTION_API_VERSION } from '../../execution/execution-api-version.js'
+import { materializeWorkspaceWithCommitHistory } from '../../artifacts/git-workspace.ts'
+import { EXECUTION_API_VERSION } from '../../execution/execution-api-version.ts'
 import type {
   InputBundleArtifactRef,
   TestChangesPolicy,
   RepositoryReviewInput
-} from '../../execution/input.js'
+} from '../../execution/input.ts'
 import {
   MAX_SCAN_SCOPE_INCREMENTAL_CHANGED_FILES,
   MAX_SCAN_TARGET_COMMIT_SHAS
-} from '../../execution/input.js'
-import type { TrustedDefaultBranch } from '../../github/default-branch-service.js'
-import { getInstallationAccessToken } from '../../github/installation-auth.js'
-import { getRepositoryRefSha, splitRepoFullName } from '../../github/repository-service.js'
+} from '../../execution/input.ts'
+import type { TrustedDefaultBranch } from '../../github/default-branch-service.ts'
+import { getInstallationAccessToken } from '../../github/installation-auth.ts'
+import { getRepositoryRefSha, splitRepoFullName } from '../../github/repository-service.ts'
 import {
   archiveInputBundleAndBuildInput,
   buildGitRemoteUrl,
@@ -24,12 +24,12 @@ import {
   ensureCleanDirectory,
   finalizeInputBundleWorkspace,
   readSetupDeclaration
-} from '../shared/input-bundle.js'
+} from '../shared/input-bundle.ts'
 import {
   isAncestorCommit,
   readIncrementalWindow,
   type ChangedFileRecord
-} from './incremental-window.js'
+} from './incremental-window.ts'
 
 interface RepositoryContext {
   owner_login: string

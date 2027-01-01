@@ -7,15 +7,15 @@ import {
 } from '@tabler/icons-react'
 import React from 'react'
 
-import { ICON_SIZE } from '../../shared/design.js'
-import { useLanguage, useMessages, type Language } from '../../shared/i18n.js'
-import { type ArtifactStorage, type PublicationStep, type Run, type RunEvent } from './api.js'
+import { ICON_SIZE } from '../../shared/design.ts'
+import { useLanguage, useMessages, type Language } from '../../shared/i18n.tsx'
+import { type ArtifactStorage, type PublicationStep, type Run, type RunEvent } from './api.ts'
 import {
   STATE_MACHINES,
   stateMachine,
   type CoordinationAxis,
   type Language as StateMachineLanguage
-} from './state-machines.generated.js'
+} from './state-machines.generated.ts'
 
 export type PublicationStepStatus = PublicationStep['status']
 

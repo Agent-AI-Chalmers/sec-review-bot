@@ -6,8 +6,8 @@ import type { Octokit } from 'octokit'
 // turns each into a single, explicit error.
 import { expect, test } from 'vitest'
 
-import { getInstallationAccessToken } from '../../src/github/installation-auth.js'
-import { fakeGitHub, githubJson } from '../github-client.js'
+import { getInstallationAccessToken } from '../../src/github/installation-auth.ts'
+import { fakeGitHub, githubJson } from '../github-client.ts'
 
 /** A real client whose `auth()` answers `result`; only the auth hook is replaced, so the type
  * stays the SDK's and no hand-made object is cast into it. */

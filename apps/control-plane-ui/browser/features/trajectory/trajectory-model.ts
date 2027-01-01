@@ -1,10 +1,10 @@
-import type { TokenUsage } from '../../../shared/token-usage.js'
-import type { TrajectoryEvent, TrajectoryMessageEvent } from '../../../shared/trajectory-events.js'
-import { summarizeTokenCalls } from '../../shared/token-totals.js'
+import type { TokenUsage } from '../../../shared/token-usage.ts'
+import type { TrajectoryEvent, TrajectoryMessageEvent } from '../../../shared/trajectory-events.ts'
+import { summarizeTokenCalls } from '../../shared/token-totals.ts'
 
 export type TrajectoryRole = 'system' | 'human' | 'assistant' | 'tool' | 'unknown'
 
-export type { TrajectoryEvent } from '../../../shared/trajectory-events.js'
+export type { TrajectoryEvent } from '../../../shared/trajectory-events.ts'
 
 export interface ToolCallView {
   anchorId: string

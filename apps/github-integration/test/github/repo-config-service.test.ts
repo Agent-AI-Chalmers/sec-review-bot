@@ -6,8 +6,8 @@ import {
   isAutomaticTriggerModeEnabled,
   isRepositoryTriggerConfigError,
   RepositoryTriggerConfigError
-} from '../../src/github/repo-config-service.js'
-import { fakeGitHub, githubFile, githubJson, type RecordedRequest } from '../github-client.js'
+} from '../../src/github/repo-config-service.ts'
+import { fakeGitHub, githubFile, githubJson, type RecordedRequest } from '../github-client.ts'
 
 type Content_by_path = Record<string, string | Error>
 

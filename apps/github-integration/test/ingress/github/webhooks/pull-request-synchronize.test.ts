@@ -1,7 +1,7 @@
 import { expect, test } from 'vitest'
 
-import { handlePullRequestSynchronizeWithDeps } from '../../../../src/ingress/github/webhooks/pull-request-synchronize.js'
-import { unusedGitHub } from '../../../github-client.js'
+import { handlePullRequestSynchronizeWithDeps } from '../../../../src/ingress/github/webhooks/pull-request-synchronize.ts'
+import { unusedGitHub } from '../../../github-client.ts'
 
 function createPayload({ fromFork = false, draft = false } = {}) {
   return {

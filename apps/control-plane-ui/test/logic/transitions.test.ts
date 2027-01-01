@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest'
 
-import type { Run, RunEvent } from '../../browser/features/runs/api.js'
+import type { Run, RunEvent } from '../../browser/features/runs/api.ts'
 import {
   TRANSITIONS_PAGE_SIZE,
   actualTransitions,
@@ -8,7 +8,7 @@ import {
   transitionDuration,
   transitionExplanation,
   edgeLabel
-} from '../../browser/features/runs/detail/transitions.js'
+} from '../../browser/features/runs/detail/transitions.ts'
 
 function event(overrides: Partial<RunEvent>): RunEvent {
   return {
@@ -172,7 +172,7 @@ test('transitions use a twelve-row page', () => {
 })
 
 test('operator conclusions retain their reason while absent and unknown reasons stay generic', async () => {
-  const { stateMachine } = await import('../../browser/features/runs/state-machines.generated.js')
+  const { stateMachine } = await import('../../browser/features/runs/state-machines.generated.ts')
   for (const language of ['en', 'zh'] as const) {
     const base = event({
       axis: 'preparation',

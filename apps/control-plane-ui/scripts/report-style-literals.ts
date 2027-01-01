@@ -1,7 +1,7 @@
 import { readFile, readdir } from 'node:fs/promises'
 import path from 'node:path'
 
-import { findStyleLiterals, type StyleLiteralKind } from './style-literals.js'
+import { findStyleLiterals, type StyleLiteralKind } from './style-literals.ts'
 
 const packageRoot = path.resolve(import.meta.dirname, '..')
 const stylesDirectory = path.join(packageRoot, 'browser/styles')

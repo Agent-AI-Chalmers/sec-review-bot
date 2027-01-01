@@ -2,9 +2,9 @@ import { Anchor, Badge, Group, Paper, Text, Timeline, Title } from '@mantine/cor
 import { IconArrowUpRight, IconClock } from '@tabler/icons-react'
 import type React from 'react'
 
-import { ICON_SIZE } from '../../../shared/design.js'
-import { formatDate, useLanguage, useMessages } from '../../../shared/i18n.js'
-import type { PublicationStep, Run, RunEvent } from '../api.js'
+import { ICON_SIZE } from '../../../shared/design.ts'
+import { formatDate, useLanguage, useMessages } from '../../../shared/i18n.tsx'
+import type { PublicationStep, Run, RunEvent } from '../api.ts'
 import {
   failureCodeLabel,
   formatDuration,
@@ -12,7 +12,7 @@ import {
   observationAgeMs,
   isObservationStale,
   safeExternalUrl
-} from '../format.js'
+} from '../format.ts'
 import {
   executionStatusLabel,
   executionTone,
@@ -23,12 +23,12 @@ import {
   publicationTone,
   statusBullet,
   statusToneColor
-} from '../status.js'
-import { ExecutionStatistics } from './ExecutionStatistics.js'
-import { ExplainedCode } from './ExplainedCode.js'
-import { RunArtifact } from './RunArtifact.js'
-import { RunNotice } from './RunNotice.js'
-import { RunTransitions } from './RunTransitions.js'
+} from '../status.tsx'
+import { ExecutionStatistics } from './ExecutionStatistics.tsx'
+import { ExplainedCode } from './ExplainedCode.tsx'
+import { RunArtifact } from './RunArtifact.tsx'
+import { RunNotice } from './RunNotice.tsx'
+import { RunTransitions } from './RunTransitions.tsx'
 
 export function RunProgress({
   run,

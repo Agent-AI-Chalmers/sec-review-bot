@@ -1,8 +1,8 @@
 import type { Octokit } from 'octokit'
 
-import { exportWorkspaceWindow } from '../../artifacts/git-workspace.js'
-import type { RepositoryScanScope } from '../../execution/input.js'
-import type { RepositoryContext } from './prepare-review.js'
+import { exportWorkspaceWindow } from '../../artifacts/git-workspace.ts'
+import type { RepositoryScanScope } from '../../execution/input.ts'
+import type { RepositoryContext } from './prepare-review.ts'
 
 /**
  * One changed file of the window, typed by the contract's scan scope so `status` cannot drift to a

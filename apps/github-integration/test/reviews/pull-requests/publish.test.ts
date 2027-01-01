@@ -3,11 +3,11 @@ import { expect, test } from 'vitest'
 // recognize its own bot so the shared check can answer. The one test that needs missing metadata
 // (`an unattributable PR author is never approved`) clears it itself.
 
-import { EXECUTION_API_VERSION } from '../../../src/execution/execution-api-version.js'
-import { setGitHubAppMetadata } from '../../../src/github/github-app-metadata-service.js'
-import type { PublicationStepStore } from '../../../src/review-runs/client.js'
-import { handlePullRequestReviewRun } from '../../../src/reviews/pull-requests/publish.js'
-import { fakeGitHub, githubJson } from '../../github-client.js'
+import { EXECUTION_API_VERSION } from '../../../src/execution/execution-api-version.ts'
+import { setGitHubAppMetadata } from '../../../src/github/github-app-metadata-service.ts'
+import type { PublicationStepStore } from '../../../src/review-runs/client.ts'
+import { handlePullRequestReviewRun } from '../../../src/reviews/pull-requests/publish.ts'
+import { fakeGitHub, githubJson } from '../../github-client.ts'
 
 // Publish paths now share the fail-closed attribution check, so the app must know its own bot
 // login or publishing a PR review refuses to run. The suite's default metadata is the app the

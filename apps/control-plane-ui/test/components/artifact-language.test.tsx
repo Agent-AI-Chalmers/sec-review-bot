@@ -2,12 +2,12 @@ import { fireEvent, screen, within } from '@testing-library/react'
 import React from 'react'
 import { afterEach, expect, test, vi } from 'vitest'
 
-import { PreferenceControls } from '../../browser/app/preferences.js'
-import { MemoryVersionDiffContent } from '../../browser/features/memory/MemoryVersionDiff.js'
-import { TrajectoryContent } from '../../browser/features/trajectory/TrajectoryContent.js'
-import { Viewer } from '../../browser/features/viewer/Viewer.js'
-import { messages } from '../../browser/shared/i18n.js'
-import { renderComponent } from './render.js'
+import { PreferenceControls } from '../../browser/app/preferences.tsx'
+import { MemoryVersionDiffContent } from '../../browser/features/memory/MemoryVersionDiff.tsx'
+import { TrajectoryContent } from '../../browser/features/trajectory/TrajectoryContent.tsx'
+import { Viewer } from '../../browser/features/viewer/Viewer.tsx'
+import { messages } from '../../browser/shared/i18n.tsx'
+import { renderComponent } from './render.tsx'
 
 afterEach(() => vi.unstubAllGlobals())
 

@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest'
 
-import { abbreviate } from '../../browser/shared/format.js'
+import { abbreviate } from '../../browser/shared/format.ts'
 
 test.each([
   ['run-42', 'run-42'],

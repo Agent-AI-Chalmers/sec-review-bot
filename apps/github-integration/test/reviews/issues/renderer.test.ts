@@ -1,7 +1,7 @@
 import { expect, test } from 'vitest'
 
-import { renderIssueReviewCommentFromReviewRecord } from '../../../src/reviews/issues/renderer.js'
-import type { ReviewRecord } from '../../../src/reviews/review-record.js'
+import { renderIssueReviewCommentFromReviewRecord } from '../../../src/reviews/issues/renderer.ts'
+import type { ReviewRecord } from '../../../src/reviews/review-record.ts'
 
 function reviewRecord(): ReviewRecord {
   return {

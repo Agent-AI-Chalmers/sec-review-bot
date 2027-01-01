@@ -1,7 +1,7 @@
 import { expect, test } from 'vitest'
 
-import { parseRepositoryWorkflowResult } from '../../src/reviews/repositories/result.js'
-import { contractFixture } from '../contract-fixtures.js'
+import { parseRepositoryWorkflowResult } from '../../src/reviews/repositories/result.ts'
+import { contractFixture } from '../contract-fixtures.ts'
 
 interface RepositoryDeliveryFixture {
   delivery_id: string

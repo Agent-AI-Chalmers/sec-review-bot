@@ -1,4 +1,4 @@
-import { fileChangePaths } from './file-change.js'
+import { fileChangePaths } from './file-change.ts'
 
 type AnyRecord = Record<string, unknown>
 

@@ -3,11 +3,11 @@ import React from 'react'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { expect, test, vi } from 'vitest'
 
-import { Detail } from '../../browser/features/runs/detail/Detail.js'
-import { useRunDetail } from '../../browser/features/runs/detail/useRunDetail.js'
-import { ConsoleQueries } from '../../browser/shared/queries.js'
-import { createRunFixtures } from '../../mock-api/runs/generate.js'
-import { renderComponent } from './render.js'
+import { Detail } from '../../browser/features/runs/detail/Detail.tsx'
+import { useRunDetail } from '../../browser/features/runs/detail/useRunDetail.ts'
+import { ConsoleQueries } from '../../browser/shared/queries.tsx'
+import { createRunFixtures } from '../../mock-api/runs/generate.ts'
+import { renderComponent } from './render.tsx'
 
 test('run detail updates elapsed time until the run finishes and then stops polling', async () => {
   vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] })

@@ -6,13 +6,13 @@
 // silently mistranslated, so they fail the build instead.
 import { expect, test } from 'vitest'
 
-import { inlineLocalRefsForTest } from '../src/generate-schemas.js'
-import { applyTextOverlay } from '../src/generate-state-machines.js'
+import { inlineLocalRefsForTest } from '../src/generate-schemas.ts'
+import { applyTextOverlay } from '../src/generate-state-machines.ts'
 import {
   errorResponseCodes,
   listRunQueryParameters,
   type OpenApiDocument
-} from '../src/generate-types.js'
+} from '../src/generate-types.ts'
 
 test('a non-string ErrorResponse.code member fails rather than disappearing', () => {
   // The generated array is advertised as every code the contract allows, and the server

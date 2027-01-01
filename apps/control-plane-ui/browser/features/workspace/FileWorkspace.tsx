@@ -12,20 +12,20 @@ import {
 import { IconPencil, IconPlus, IconTrash } from '@tabler/icons-react'
 import React from 'react'
 
-import { ICON_SIZE } from '../../shared/design.js'
-import { formatBytes } from '../../shared/format.js'
-import { useMessages } from '../../shared/i18n.js'
-import { useWorkspaceSidebar } from './useWorkspaceSidebar.js'
-import { WorkspaceFileTree } from './WorkspaceFileTree.js'
+import { ICON_SIZE } from '../../shared/design.ts'
+import { formatBytes } from '../../shared/format.ts'
+import { useMessages } from '../../shared/i18n.tsx'
+import { useWorkspaceSidebar } from './useWorkspaceSidebar.ts'
+import { WorkspaceFileTree } from './WorkspaceFileTree.tsx'
 
 const CodeEditor = React.lazy(async () => ({
-  default: (await import('./CodeEditor.js')).CodeEditor
+  default: (await import('./CodeEditor.tsx')).CodeEditor
 }))
 const JsonFilePreview = React.lazy(async () => ({
-  default: (await import('./JsonFilePreview.js')).JsonFilePreview
+  default: (await import('./JsonFilePreview.tsx')).JsonFilePreview
 }))
 const MarkdownPreview = React.lazy(async () => ({
-  default: (await import('./MarkdownPreview.js')).MarkdownPreview
+  default: (await import('./MarkdownPreview.tsx')).MarkdownPreview
 }))
 
 function validFilePath(path: string): boolean {

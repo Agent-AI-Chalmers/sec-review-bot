@@ -7,23 +7,23 @@ import {
   publishAndSubmitInputBundle,
   recoverInputBundlePublication,
   type InputBundlePublicationStore
-} from '../artifacts/input-bundle-publication.js'
-import type { TestChangesPolicy } from '../execution/input.js'
-import { installationOctokitForRepo } from '../github/installation-client.js'
-import { getRepositoryRefSha, splitRepoFullName } from '../github/repository-service.js'
-import { isSetupDeclarationError } from '../github/setup-declaration.js'
-import { admitReviewRun } from '../review-runs/admission.js'
-import { reviewRunsClient } from '../review-runs/client.js'
-import { ReviewRunsSubmissionError } from '../review-runs/client.js'
+} from '../artifacts/input-bundle-publication.ts'
+import type { TestChangesPolicy } from '../execution/input.ts'
+import { installationOctokitForRepo } from '../github/installation-client.ts'
+import { getRepositoryRefSha, splitRepoFullName } from '../github/repository-service.ts'
+import { isSetupDeclarationError } from '../github/setup-declaration.ts'
+import { admitReviewRun } from '../review-runs/admission.ts'
+import { reviewRunsClient } from '../review-runs/client.ts'
+import { ReviewRunsSubmissionError } from '../review-runs/client.ts'
 import {
   PreparationClaimLostError,
   startPreparationClaimHeartbeat
-} from '../review-runs/preparation-claim.js'
-import { classifyPreparationFailure } from '../review-runs/preparation-failure.js'
-import { repositoryReviewPublishContext } from '../review-runs/publish-context.js'
-import { prepareRepositoryReview } from '../reviews/repositories/prepare-review.js'
-import { asErrorMessage } from '../utils/error-utils.js'
-import { logInfo } from '../utils/logger.js'
+} from '../review-runs/preparation-claim.ts'
+import { classifyPreparationFailure } from '../review-runs/preparation-failure.ts'
+import { repositoryReviewPublishContext } from '../review-runs/publish-context.ts'
+import { prepareRepositoryReview } from '../reviews/repositories/prepare-review.ts'
+import { asErrorMessage } from '../utils/error-utils.ts'
+import { logInfo } from '../utils/logger.ts'
 
 export interface RepositoryReviewDispatchPayload {
   repo_full_name?: unknown

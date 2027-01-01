@@ -1,9 +1,9 @@
 import { randomUUID } from 'node:crypto'
 
-import { submitExecutionRun } from '../execution-client.js'
-import type { ReviewRunStore } from '../persistence/review-run-store.js'
-import { submitPreparedRun } from '../runtime/prepared-submission.js'
-import type { OperationHandlers } from './route-handlers.js'
+import { submitExecutionRun } from '../execution-client.ts'
+import type { ReviewRunStore } from '../persistence/review-run-store.ts'
+import { submitPreparedRun } from '../runtime/prepared-submission.ts'
+import type { OperationHandlers } from './route-handlers.ts'
 
 export function buildCoordinationRouteHandlers(store: ReviewRunStore) {
   return {

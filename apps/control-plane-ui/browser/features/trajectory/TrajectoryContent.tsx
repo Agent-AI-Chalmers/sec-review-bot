@@ -2,13 +2,13 @@ import { Button } from '@mantine/core'
 import { useQuery } from '@tanstack/react-query'
 import type React from 'react'
 
-import type { TrajectoryContentResponse } from '../../../shared/artifact-content.js'
-import { api, throwIfUnauthorized } from '../../shared/api-client.js'
-import { useMessages } from '../../shared/i18n.js'
-import { ResourceLoadError } from '../../shared/ResourceLoadError.js'
-import { LoadingState } from '../../shared/StateMessage.js'
-import type { MinimapPlacement } from './TrajectoryMinimap.js'
-import { TrajectoryTimeline } from './TrajectoryTimeline.js'
+import type { TrajectoryContentResponse } from '../../../shared/artifact-content.ts'
+import { api, throwIfUnauthorized } from '../../shared/api-client.ts'
+import { useMessages } from '../../shared/i18n.tsx'
+import { ResourceLoadError } from '../../shared/ResourceLoadError.tsx'
+import { LoadingState } from '../../shared/StateMessage.tsx'
+import type { MinimapPlacement } from './TrajectoryMinimap.tsx'
+import { TrajectoryTimeline } from './TrajectoryTimeline.tsx'
 
 interface TrajectoryContentProps {
   contentHref: string

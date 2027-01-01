@@ -3,19 +3,19 @@ import type { IncomingMessage, ServerResponse } from 'node:http'
 import type {
   MemoryTreeContentResponse,
   TrajectoryContentResponse
-} from '../../shared/artifact-content.js'
-import type { PublishedArtifact } from '../artifacts/published-artifact.js'
-import type { ArtifactStore } from '../artifacts/store.js'
+} from '../../shared/artifact-content.ts'
+import type { PublishedArtifact } from '../artifacts/published-artifact.ts'
+import type { ArtifactStore } from '../artifacts/store.ts'
 import {
   ArtifactDownloadTimeoutError,
   readVerifiedArtifactBuffer
-} from '../artifacts/verified-artifact.js'
-import { PROXIED_CONTENT_TYPE, sendJson } from '../http.js'
-import { catalogArtifactReference } from '../memory/artifact-reference.js'
-import { readMemoryTreeArtifact } from '../memory/memory-tree-artifact.js'
-import { readTrajectoryArtifact } from '../memory/trajectory-artifact.js'
-import type { MemoryCatalogClient } from '../upstream/memory-catalog-client.js'
-import { UpstreamRequestError } from '../upstream/request.js'
+} from '../artifacts/verified-artifact.ts'
+import { PROXIED_CONTENT_TYPE, sendJson } from '../http.ts'
+import { catalogArtifactReference } from '../memory/artifact-reference.ts'
+import { readMemoryTreeArtifact } from '../memory/memory-tree-artifact.ts'
+import { readTrajectoryArtifact } from '../memory/trajectory-artifact.ts'
+import type { MemoryCatalogClient } from '../upstream/memory-catalog-client.ts'
+import { UpstreamRequestError } from '../upstream/request.ts'
 
 type MemoryArtifactRequest = {
   identity: string

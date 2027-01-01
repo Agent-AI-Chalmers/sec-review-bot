@@ -1,6 +1,6 @@
 import type { Connect, Plugin } from 'vite'
 
-import { createMockApiRouter } from './router.js'
+import { createMockApiRouter } from './router.ts'
 
 /** Serve representative application states without Review Runs, Memory Catalog, or the BFF. */
 export function mockApi(): Plugin {

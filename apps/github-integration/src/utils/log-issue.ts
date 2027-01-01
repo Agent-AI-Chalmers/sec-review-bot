@@ -1,4 +1,4 @@
-import { logInfo } from './logger.js'
+import { logInfo } from './logger.ts'
 
 function asRecord(value: unknown): Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)

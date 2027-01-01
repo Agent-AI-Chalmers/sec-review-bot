@@ -1,8 +1,8 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import React from 'react'
 
-import { api } from '../../shared/api-client.js'
-import { usePolling, lastChecked } from '../../shared/refresh.js'
+import { api } from '../../shared/api-client.ts'
+import { usePolling, lastChecked } from '../../shared/refresh.tsx'
 import type {
   MemoryTreeAutomation,
   MemoryTree,
@@ -10,8 +10,8 @@ import type {
   ObservationList,
   CatalogOverview,
   GetCatalogOverviewQuery
-} from './api-types.generated.js'
-import { usePagedResource } from './usePagedResource.js'
+} from './api-types.generated.ts'
+import { usePagedResource } from './usePagedResource.ts'
 
 type OverviewRange = NonNullable<GetCatalogOverviewQuery['range']>
 const DEFAULT_OVERVIEW_RANGE: OverviewRange = '30d'

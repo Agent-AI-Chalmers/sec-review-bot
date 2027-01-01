@@ -1,27 +1,27 @@
 import type { EmitterWebhookEvent } from '@octokit/webhooks'
 import type { Octokit } from 'octokit'
 
-import type { TrustedDefaultBranch } from '../../../github/default-branch-service.js'
+import type { TrustedDefaultBranch } from '../../../github/default-branch-service.ts'
 import {
   extractPullRequestContext,
   resolveTrustedRepositoryIdentity,
   type PullRequestContext
-} from '../../../github/pull-request-service.js'
+} from '../../../github/pull-request-service.ts'
 import {
   fetchTrustedRepositoryTriggerConfig,
   isAutomaticTriggerModeEnabled,
   isRepositoryTriggerConfigError
-} from '../../../github/repo-config-service.js'
+} from '../../../github/repo-config-service.ts'
 import {
   isSelfOriginatedWebhookEvent,
   logSkippedSelfOriginatedEvent
-} from '../../../github/webhook-origin-guard.js'
-import { backgroundPreparations } from '../../../reviews/background-preparations.js'
-import { startPullRequestReviewCommand } from '../../../triggers/pull-request-review.js'
-import { asErrorWithResponse } from '../../../utils/error-utils.js'
-import { logPullRequestPayload } from '../../../utils/log-pull-request.js'
-import { logError, logInfo } from '../../../utils/logger.js'
-import { type TriggerConfigHandlerDeps, type WebhookHandlerArgs } from './handler-deps.js'
+} from '../../../github/webhook-origin-guard.ts'
+import { backgroundPreparations } from '../../../reviews/background-preparations.ts'
+import { startPullRequestReviewCommand } from '../../../triggers/pull-request-review.ts'
+import { asErrorWithResponse } from '../../../utils/error-utils.ts'
+import { logPullRequestPayload } from '../../../utils/log-pull-request.ts'
+import { logError, logInfo } from '../../../utils/logger.ts'
+import { type TriggerConfigHandlerDeps, type WebhookHandlerArgs } from './handler-deps.ts'
 
 type PullRequestReadyForReviewWebhookEvent = Pick<
   EmitterWebhookEvent<'pull_request.ready_for_review'>,

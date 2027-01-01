@@ -5,12 +5,12 @@ import { createServer } from 'node:http'
 import type { FastifyInstance } from 'fastify'
 import { expect, vi, test, type TestContext } from 'vitest'
 
-import { PreparationStore } from '../src/persistence/preparation-store.js'
-import { ReviewRunQueries } from '../src/persistence/review-run-queries.js'
-import { ReviewRunStore } from '../src/persistence/review-run-store.js'
-import { ExecutionStatisticsStore } from '../src/statistics/execution-statistics-store.js'
+import { PreparationStore } from '../src/persistence/preparation-store.ts'
+import { ReviewRunQueries } from '../src/persistence/review-run-queries.ts'
+import { ReviewRunStore } from '../src/persistence/review-run-store.ts'
+import { ExecutionStatisticsStore } from '../src/statistics/execution-statistics-store.ts'
 process.env.NODE_ENV = 'test'
-const { startReviewRunsServer } = await import('../src/runtime/server-runtime.js')
+const { startReviewRunsServer } = await import('../src/runtime/server-runtime.ts')
 
 async function setup(t: TestContext) {
   const occupied = createServer()

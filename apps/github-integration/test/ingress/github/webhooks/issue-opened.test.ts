@@ -1,9 +1,9 @@
 import { expect, test } from 'vitest'
 
-import { setGitHubAppMetadata } from '../../../../src/github/github-app-metadata-service.js'
-import { RepositoryTriggerConfigError } from '../../../../src/github/repo-config-service.js'
-import { handleIssueOpenedWithDeps } from '../../../../src/ingress/github/webhooks/issue-opened.js'
-import { unusedGitHub } from '../../../github-client.js'
+import { setGitHubAppMetadata } from '../../../../src/github/github-app-metadata-service.ts'
+import { RepositoryTriggerConfigError } from '../../../../src/github/repo-config-service.ts'
+import { handleIssueOpenedWithDeps } from '../../../../src/ingress/github/webhooks/issue-opened.ts'
+import { unusedGitHub } from '../../../github-client.ts'
 
 function automaticConfig() {
   return {

@@ -3,9 +3,9 @@ import React from 'react'
 import { expect, test, vi } from 'vitest'
 import { userEvent } from 'vitest/browser'
 
-import { TrajectorySection } from '../../browser/features/trajectory/TrajectorySection.js'
-import { CopyAction } from '../../browser/shared/CopyAction.js'
-import { renderComponent } from './render.js'
+import { TrajectorySection } from '../../browser/features/trajectory/TrajectorySection.tsx'
+import { CopyAction } from '../../browser/shared/CopyAction.tsx'
+import { renderComponent } from './render.tsx'
 
 const cases = [
   {

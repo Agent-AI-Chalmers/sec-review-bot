@@ -10,7 +10,7 @@ import type {
   Other,
   Shared,
   WithSuccessResponseBodyByStatus
-} from './generated.js'
+} from './generated.ts'
 
 // Keep the equality predicate, but carry both operands into a failed constraint diagnostic.
 type Equal<Actual, Expected> =

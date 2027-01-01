@@ -1,5 +1,5 @@
-import { fileChangePaths } from '../file-change.js'
-import type { ReviewRecord } from '../review-record.js'
+import { fileChangePaths } from '../file-change.ts'
+import type { ReviewRecord } from '../review-record.ts'
 import {
   displayText,
   inlineCode,
@@ -7,7 +7,7 @@ import {
   renderChangedFilesLines,
   renderReviewStatusLines,
   renderVerificationSummaryLines
-} from '../view-utils.js'
+} from '../view-utils.ts'
 
 function asNonEmptyString(value: unknown): string | null {
   return typeof value === 'string' && value.trim() !== '' ? value : null

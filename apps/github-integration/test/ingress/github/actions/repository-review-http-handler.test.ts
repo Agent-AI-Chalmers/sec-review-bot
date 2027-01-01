@@ -4,9 +4,9 @@ import { Readable } from 'node:stream'
 import type { App } from 'octokit'
 import { expect, test } from 'vitest'
 
-import { RepositoryReviewDispatchValidationError } from '../../../../src/triggers/repository-review.js'
-import { fakeApp as fakeGitHubApp } from '../../../github-app-stubs.js'
-import { githubJson } from '../../../github-client.js'
+import { RepositoryReviewDispatchValidationError } from '../../../../src/triggers/repository-review.ts'
+import { fakeApp as fakeGitHubApp } from '../../../github-app-stubs.ts'
+import { githubJson } from '../../../github-client.ts'
 
 process.env.APP_ID = process.env.APP_ID || '123456'
 process.env.PRIVATE_KEY_PATH = process.env.PRIVATE_KEY_PATH || '/dev/null'
@@ -70,7 +70,7 @@ function fakeApp(): App {
 
 test('repository dispatch forwards test_changes to repository review submission', async () => {
   const { handleRepositoryReviewDispatch } =
-    await import('../../../../src/ingress/github/actions/repository-review-http-handler.js')
+    await import('../../../../src/ingress/github/actions/repository-review-http-handler.ts')
   const calls: Array<{ test_changes: string | null }> = []
   const response = captureResponse()
 
@@ -103,7 +103,7 @@ test('repository dispatch forwards test_changes to repository review submission'
 
 test('repository dispatch returns preparing as soon as durable admission completes', async () => {
   const { handleRepositoryReviewDispatch } =
-    await import('../../../../src/ingress/github/actions/repository-review-http-handler.js')
+    await import('../../../../src/ingress/github/actions/repository-review-http-handler.ts')
   const response = captureResponse()
   let finishPreparation: (() => void) | undefined
 
@@ -144,7 +144,7 @@ test('repository dispatch returns preparing as soon as durable admission complet
 
 test('repository dispatch requires a correlation id before starting a review', async () => {
   const { handleRepositoryReviewDispatch } =
-    await import('../../../../src/ingress/github/actions/repository-review-http-handler.js')
+    await import('../../../../src/ingress/github/actions/repository-review-http-handler.ts')
   const response = captureResponse()
 
   await handleRepositoryReviewDispatch({
@@ -164,7 +164,7 @@ test('repository dispatch requires a correlation id before starting a review', a
 
 test('repository dispatch rejects manual incremental without base_sha as a bad request', async () => {
   const { handleRepositoryReviewDispatch } =
-    await import('../../../../src/ingress/github/actions/repository-review-http-handler.js')
+    await import('../../../../src/ingress/github/actions/repository-review-http-handler.ts')
   const response = captureResponse()
 
   await handleRepositoryReviewDispatch({
@@ -191,7 +191,7 @@ test('repository dispatch rejects manual incremental without base_sha as a bad r
 
 test('repository dispatch does not echo internal submission errors', async () => {
   const { handleRepositoryReviewDispatch } =
-    await import('../../../../src/ingress/github/actions/repository-review-http-handler.js')
+    await import('../../../../src/ingress/github/actions/repository-review-http-handler.ts')
   const response = captureResponse()
 
   await handleRepositoryReviewDispatch({
@@ -217,7 +217,7 @@ test('repository dispatch does not echo internal submission errors', async () =>
 
 test('repository dispatch rejects oversized request bodies before authentication', async () => {
   const { handleRepositoryReviewDispatch } =
-    await import('../../../../src/ingress/github/actions/repository-review-http-handler.js')
+    await import('../../../../src/ingress/github/actions/repository-review-http-handler.ts')
   const body = Buffer.alloc(1_048_577, 'x')
   const request = Readable.from([body]) as IncomingMessage
   request.method = 'POST'
@@ -242,7 +242,7 @@ test('repository dispatch rejects oversized request bodies before authentication
 
 test('repository dispatch rejects missing OIDC token', async () => {
   const { handleRepositoryReviewDispatch } =
-    await import('../../../../src/ingress/github/actions/repository-review-http-handler.js')
+    await import('../../../../src/ingress/github/actions/repository-review-http-handler.ts')
   const request = oidcRequest({
     repo_full_name: 'octo/example',
     target_branch: 'main',
@@ -269,7 +269,7 @@ test('repository dispatch rejects missing OIDC token', async () => {
 
 test('repository dispatch rejects OIDC repository mismatch', async () => {
   const { handleRepositoryReviewDispatch } =
-    await import('../../../../src/ingress/github/actions/repository-review-http-handler.js')
+    await import('../../../../src/ingress/github/actions/repository-review-http-handler.ts')
   const response = captureResponse()
 
   await handleRepositoryReviewDispatch({
@@ -296,7 +296,7 @@ test('repository dispatch rejects OIDC repository mismatch', async () => {
 
 test('repository dispatch passes the canonical OIDC repository to admission', async () => {
   const { handleRepositoryReviewDispatch } =
-    await import('../../../../src/ingress/github/actions/repository-review-http-handler.js')
+    await import('../../../../src/ingress/github/actions/repository-review-http-handler.ts')
   const response = captureResponse()
   let verifiedRepository: string | undefined
 
@@ -324,7 +324,7 @@ test('repository dispatch passes the canonical OIDC repository to admission', as
 
 test('repository dispatch rejects disallowed OIDC event', async () => {
   const { handleRepositoryReviewDispatch } =
-    await import('../../../../src/ingress/github/actions/repository-review-http-handler.js')
+    await import('../../../../src/ingress/github/actions/repository-review-http-handler.ts')
   const response = captureResponse()
 
   await handleRepositoryReviewDispatch({
@@ -351,7 +351,7 @@ test('repository dispatch rejects disallowed OIDC event', async () => {
 
 test('repository dispatch rejects OIDC ref mismatch', async () => {
   const { handleRepositoryReviewDispatch } =
-    await import('../../../../src/ingress/github/actions/repository-review-http-handler.js')
+    await import('../../../../src/ingress/github/actions/repository-review-http-handler.ts')
   const response = captureResponse()
 
   await handleRepositoryReviewDispatch({
@@ -378,7 +378,7 @@ test('repository dispatch rejects OIDC ref mismatch', async () => {
 
 test('repository dispatch rejects disallowed OIDC workflow', async () => {
   const { handleRepositoryReviewDispatch } =
-    await import('../../../../src/ingress/github/actions/repository-review-http-handler.js')
+    await import('../../../../src/ingress/github/actions/repository-review-http-handler.ts')
   const response = captureResponse()
 
   await handleRepositoryReviewDispatch({
@@ -405,7 +405,7 @@ test('repository dispatch rejects disallowed OIDC workflow', async () => {
 
 test('repository dispatch does not accept job_workflow_ref as the dispatch workflow', async () => {
   const { handleRepositoryReviewDispatch } =
-    await import('../../../../src/ingress/github/actions/repository-review-http-handler.js')
+    await import('../../../../src/ingress/github/actions/repository-review-http-handler.ts')
   const response = captureResponse()
 
   await handleRepositoryReviewDispatch({
@@ -433,7 +433,7 @@ test('repository dispatch does not accept job_workflow_ref as the dispatch workf
 
 test('repository dispatch rejects OIDC workflow from a different branch', async () => {
   const { handleRepositoryReviewDispatch } =
-    await import('../../../../src/ingress/github/actions/repository-review-http-handler.js')
+    await import('../../../../src/ingress/github/actions/repository-review-http-handler.ts')
   const response = captureResponse()
 
   await handleRepositoryReviewDispatch({

@@ -1,4 +1,4 @@
-import { expect, startFixturePreview, test } from './fixtures.js'
+import { expect, startFixturePreview, test } from './fixtures.ts'
 
 test('preview fixtures keep sessions isolated while sharing the build @desktop-only', async ({
   request,

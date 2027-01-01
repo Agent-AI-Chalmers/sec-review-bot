@@ -40,7 +40,7 @@ Run checks from every affected package, not only from the package where the firs
 | ------------------------------------------------------------ | --------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
 | Execution, Memory Extraction, and Memory Maintenance Workers | [`agents/README.md`](agents/README.md)                                                              | Ruff lint and format, ty, pytest                                                                                                        |
 | GitHub Integration                                           | [`apps/github-integration/README.md`](apps/github-integration/README.md)                            | format, lint, typecheck, unit tests; integration tests when the database boundary changes                                               |
-| Review Runs                                                  | [`services/review-runs/README.md`](services/review-runs/README.md)                                  | format, lint, typecheck, tests, PostgreSQL integration tests                                                                            |
+| Review Runs                                                  | [`services/review-runs/README.md`](services/review-runs/README.md)                                  | format, lint, typecheck, tests, PostgreSQL integration tests, build                                                                     |
 | Control Plane UI                                             | [`apps/control-plane-ui/README.md`](apps/control-plane-ui/README.md)                                | format, lint, typecheck, tests, build, browser smoke test for user-visible flows                                                        |
 | Execution Gateway                                            | [`services/execution-gateway/README.md`](services/execution-gateway/README.md)                      | format, lint, typecheck, tests, Temporal integration tests                                                                              |
 | Memory Catalog Server                                        | [`services/memory-catalog/README.md`](services/memory-catalog/README.md)                            | format, lint, typecheck, tests, PostgreSQL integration tests                                                                            |
@@ -59,6 +59,10 @@ List the commands you ran to check the change and report the results. Also note 
 Use Oxfmt for formatting with a 100-column target. Preserve fixture exclusions. Generated artifacts must pass formatting without another rewrite, and repeated generation must leave the same bytes. See the [contract tooling guide](contracts/codegen/README.md) when changing generators.
 
 All TypeScript packages use the shared Oxlint correctness rules and type-aware checks. Keep imports before executable statements and use braces for control-flow bodies. Handle Promise failures explicitly.
+
+<!-- doc-default: typescript-relative-imports; source=.oxlintrc.json -->
+
+Use the actual source extension in relative TypeScript imports, re-exports and test mocks, such as `./parser.ts` or `./Button.tsx`. The compiler rewrites these paths when emitting JavaScript. Keep package specifiers and paths to compiled files such as `dist/server.js` unchanged.
 
 Prefer inferred return types for simple internal functions and callbacks. Explicitly annotate exported functions that define a stable interface, unless their contract is already supplied by a contextual type or checked with `satisfies`.
 

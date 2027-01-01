@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 
 import type { Page } from '@playwright/test'
 
-import { openPublishedRepositoryRun } from './runs-fixture-support.js'
+import { openPublishedRepositoryRun } from './runs-fixture-support.ts'
 
 export async function runFixtureRunDeliveryFlow({
   name,

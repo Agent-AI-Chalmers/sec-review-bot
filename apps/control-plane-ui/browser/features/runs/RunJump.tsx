@@ -3,8 +3,8 @@ import { IconArrowRight } from '@tabler/icons-react'
 import React from 'react'
 import { useNavigate } from 'react-router-dom'
 
-import { ICON_SIZE } from '../../shared/design.js'
-import { useMessages } from '../../shared/i18n.js'
+import { ICON_SIZE } from '../../shared/design.ts'
+import { useMessages } from '../../shared/i18n.tsx'
 
 /** A compact run-id lookup; the header stays run-agnostic so Memory has no jump control. */
 export function RunJump(): React.JSX.Element {

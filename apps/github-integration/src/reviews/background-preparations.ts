@@ -1,4 +1,4 @@
-import { logError } from '../utils/logger.js'
+import { logError } from '../utils/logger.ts'
 
 type FailureLogger = (event: string, fields: Record<string, unknown>) => void
 
@@ -6,7 +6,11 @@ type FailureLogger = (event: string, fields: Record<string, unknown>) => void
 export class BackgroundPreparations {
   private readonly active = new Set<Promise<unknown>>()
 
-  constructor(private readonly log_failure: FailureLogger = logError) {}
+  private readonly log_failure: FailureLogger
+
+  constructor(log_failure: FailureLogger = logError) {
+    this.log_failure = log_failure
+  }
 
   start(preparation: Promise<unknown>, context: Record<string, unknown> = {}): void {
     this.active.add(preparation)

@@ -7,9 +7,9 @@ import { promisify } from 'node:util'
 import type { Octokit } from 'octokit'
 import { expect, test } from 'vitest'
 
-import type { IssueContext } from '../../src/github/issue-service.js'
-import type { PullRequestContext } from '../../src/github/pull-request-service.js'
-import { fakeGitHub, githubFile, githubJson } from '../github-client.js'
+import type { IssueContext } from '../../src/github/issue-service.ts'
+import type { PullRequestContext } from '../../src/github/pull-request-service.ts'
+import { fakeGitHub, githubFile, githubJson } from '../github-client.ts'
 
 // The setup declaration is read for private repositories too. The read goes
 // through the same installation-authenticated octokit the preparer already
@@ -204,7 +204,7 @@ test(
       const { head_sha } = await createGitFixture(root)
       process.env['GITHUB_SERVER_URL'] = `file://${root}`
       const { octokit, contentRequests } = octokitWithSetupDeclaration(head_sha)
-      const { prepareIssueReviewInput } = await import('../../src/reviews/issues/prepare-input.js')
+      const { prepareIssueReviewInput } = await import('../../src/reviews/issues/prepare-input.ts')
       const prepared = await prepareIssueReviewInput({
         run_id: 'run-issue-auth',
         octokit,
@@ -250,7 +250,7 @@ test(
       process.env['GITHUB_SERVER_URL'] = `file://${root}`
       const { octokit, contentRequests } = octokitWithSetupDeclaration(head_sha)
       const { prepareRepositoryReviewInput } =
-        await import('../../src/reviews/repositories/prepare-input.js')
+        await import('../../src/reviews/repositories/prepare-input.ts')
       const prepared = await prepareRepositoryReviewInput({
         run_id: 'run-repo-auth',
         octokit,
@@ -335,8 +335,8 @@ test(
         from_fork: false
       }
       const { preparePullRequestReviewInput } =
-        await import('../../src/reviews/pull-requests/prepare-input.js')
-      const { fullReviewWindow } = await import('../../src/reviews/pull-requests/review-window.js')
+        await import('../../src/reviews/pull-requests/prepare-input.ts')
+      const { fullReviewWindow } = await import('../../src/reviews/pull-requests/review-window.ts')
       const prepared = await preparePullRequestReviewInput({
         run_id: 'run-pr-auth',
         octokit,

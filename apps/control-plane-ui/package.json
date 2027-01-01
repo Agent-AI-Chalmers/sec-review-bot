@@ -14,7 +14,7 @@
     "test:component": "vitest run --project components",
     "test:e2e": "playwright test",
     "test:e2e:update-visuals": "playwright test test/e2e/visual.spec.ts --update-snapshots",
-    "styles:report": "tsx scripts/report-style-literals.ts",
+    "styles:report": "node scripts/report-style-literals.ts",
     "lint": "oxlint . --deny-warnings",
     "lint:fix": "oxlint . --fix --deny-warnings",
     "format": "oxfmt --write .",
@@ -60,7 +60,6 @@
     "oxlint": "catalog:",
     "oxlint-tsgolint": "catalog:",
     "postcss": "^8.5.35",
-    "tsx": "catalog:",
     "typescript": "catalog:",
     "vite": "8.4.6",
     "vitest": "catalog:"

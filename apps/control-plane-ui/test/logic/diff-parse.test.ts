@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs'
 
 import { expect, test } from 'vitest'
 
-import { parsePatch, parseUnifiedDiff } from '../../browser/features/trajectory/diff-parse.js'
+import { parsePatch, parseUnifiedDiff } from '../../browser/features/trajectory/diff-parse.ts'
 
 function fixture(name: string): string {
   return readFileSync(new URL('../fixtures/diffs/' + name, import.meta.url), 'utf8')

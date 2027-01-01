@@ -2,12 +2,12 @@ import { readFile } from 'node:fs/promises'
 
 import { expect, test } from 'vitest'
 
-import { BRAND_COLORS } from '../../browser/app/colors.js'
+import { BRAND_COLORS } from '../../browser/app/colors.ts'
 import {
   parseThemeColors,
   validateColorContract,
   validateThemeTransitionCoverage
-} from './color-rules.js'
+} from './color-rules.ts'
 
 const validThemes = {
   light: {

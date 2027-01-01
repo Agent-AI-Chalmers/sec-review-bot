@@ -8,7 +8,7 @@ import crypto from 'node:crypto'
 // never hands production code a hand-made object, and never casts one into the App type.
 import { App, Octokit } from 'octokit'
 
-import { githubJson, type RecordedRequest } from './github-client.js'
+import { githubJson, type RecordedRequest } from './github-client.ts'
 
 /** A throwaway key, generated once per process: the App constructor requires one, but these
  * tests only exercise the unauthenticated `apps.getRepoInstallation` lookup, which never signs. */

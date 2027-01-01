@@ -8,14 +8,14 @@ import type {
   ObservationList,
   CatalogOverview,
   MemoryTreeVersionList
-} from '../../browser/features/memory/api-types.generated.js'
+} from '../../browser/features/memory/api-types.generated.ts'
 import type {
   OperationResponseById,
   PublicationStep,
   Run,
   RunEvent
-} from '../../browser/features/runs/api-types.generated.js'
-import { mockApi } from '../../mock-api/index.js'
+} from '../../browser/features/runs/api-types.generated.ts'
+import { mockApi } from '../../mock-api/index.ts'
 
 /**
  * The fixture plugin registers one connect-style middleware. Capturing it lets a real
@@ -77,11 +77,11 @@ test('mock API only describes reachable run states', async () => {
   // whose publication is still `pending`). Generating the records is the assertion:
   // this test exists so an unreachable fixture fails CI instead of silently
   // showing operators a state that cannot happen.
-  ;(await import('../../mock-api/runs/generate.js')).createRunFixtures(Date.now())
+  ;(await import('../../mock-api/runs/generate.ts')).createRunFixtures(Date.now())
 })
 
 test('mock API distinguishes a statistics snapshot from no snapshot', async () => {
-  const { runs, stepsByRun } = (await import('../../mock-api/runs/generate.js')).createRunFixtures(
+  const { runs, stepsByRun } = (await import('../../mock-api/runs/generate.ts')).createRunFixtures(
     Date.now()
   )
   const completed = runs.filter((run) => run.execution.status === 'succeeded')
@@ -624,7 +624,7 @@ test('memory fixtures form one coherent provenance graph', async () => {
 })
 
 test('fixture event responses preserve the contract reason for a failed transition', async () => {
-  const { runs } = (await import('../../mock-api/runs/generate.js')).createRunFixtures(Date.now())
+  const { runs } = (await import('../../mock-api/runs/generate.ts')).createRunFixtures(Date.now())
   const run = runs.find(
     (value) => value.preparation.status === 'failed' && value.preparation.failure_code !== null
   )!
@@ -648,7 +648,7 @@ test('fixture events show a step that failed and was retried inside a publicatio
   // Step events are what tell a publication's own history apart from its steps': without one
   // run whose step failed and recovered, every step event in the fixtures would be a clean
   // success and the console would never show the difference locally.
-  const { runs, stepsByRun } = (await import('../../mock-api/runs/generate.js')).createRunFixtures(
+  const { runs, stepsByRun } = (await import('../../mock-api/runs/generate.ts')).createRunFixtures(
     Date.now()
   )
   const run = runs.find((value) =>
@@ -822,7 +822,7 @@ test('unconfigured mock servers follow the current clock and regenerate independ
 
 // Statistics reconciliation starts only after a terminal execution has been observed.
 test('unconfirmed submission fixtures do not carry settled execution statistics', async () => {
-  const { runs } = (await import('../../mock-api/runs/generate.js')).createRunFixtures(Date.now())
+  const { runs } = (await import('../../mock-api/runs/generate.ts')).createRunFixtures(Date.now())
   const unconfirmed = runs.filter((run) =>
     ['pending', 'uncertain', 'disconnected', 'queued', 'running', 'skipped'].includes(
       run.execution.status
@@ -886,7 +886,7 @@ test.each(['execution', 'publication'] as const)(
       const afterSteps = (await (
         await fetch(`${fixture.base}/api/runs/${runId}/publication-steps`)
       ).json()) as { publication_steps: PublicationStep[] }
-      const { validateRun } = await import('../../mock-api/runs/validate.js')
+      const { validateRun } = await import('../../mock-api/runs/validate.ts')
       validateRun(after, afterSteps.publication_steps)
       expect(afterSteps.publication_steps).toStrictEqual(
         beforeSteps.publication_steps.map((step) =>
@@ -945,8 +945,8 @@ test('resume rejects a preparation contradiction after execution has advanced', 
 })
 
 test('scenario validation rejects statistics before execution reaches a terminal state', async () => {
-  const { createRunFixtures } = await import('../../mock-api/runs/generate.js')
-  const { validateRun } = await import('../../mock-api/runs/validate.js')
+  const { createRunFixtures } = await import('../../mock-api/runs/generate.ts')
+  const { validateRun } = await import('../../mock-api/runs/validate.ts')
   const { runs, stepsByRun } = createRunFixtures(Date.now())
   const active = structuredClone(runs.find((run) => run.execution.status === 'running')!)
   active.execution_statistics = runs.find(
@@ -956,8 +956,8 @@ test('scenario validation rejects statistics before execution reaches a terminal
 })
 
 test('pending publication cannot have started while submission is uncertain', async () => {
-  const { createRunFixtures } = await import('../../mock-api/runs/generate.js')
-  const { validateRun } = await import('../../mock-api/runs/validate.js')
+  const { createRunFixtures } = await import('../../mock-api/runs/generate.ts')
+  const { validateRun } = await import('../../mock-api/runs/validate.ts')
   const { runs, stepsByRun } = createRunFixtures(Date.now())
   const run = runs.find((item) => item.execution.status === 'uncertain')
   const publishing = runs.find((item) => item.publication.status === 'publishing')
@@ -970,8 +970,8 @@ test('pending publication cannot have started while submission is uncertain', as
 })
 
 test('accepted submission replay keeps the preparation error only in its history', async () => {
-  const { createRunFixtures, eventsFor } = await import('../../mock-api/runs/generate.js')
-  const { validateRun } = await import('../../mock-api/runs/validate.js')
+  const { createRunFixtures, eventsFor } = await import('../../mock-api/runs/generate.ts')
+  const { validateRun } = await import('../../mock-api/runs/validate.ts')
   const { runs, stepsByRun } = createRunFixtures(Date.now())
   const uncertain = runs.find((run) => run.execution.status === 'uncertain')
   expect.assert(uncertain)
@@ -1008,8 +1008,8 @@ test('accepted submission replay keeps the preparation error only in its history
 })
 
 test('a preparation retry can retain the submission code without execution recovery', async () => {
-  const { createRunFixtures } = await import('../../mock-api/runs/generate.js')
-  const { validateRun } = await import('../../mock-api/runs/validate.js')
+  const { createRunFixtures } = await import('../../mock-api/runs/generate.ts')
+  const { validateRun } = await import('../../mock-api/runs/validate.ts')
   const { runs } = createRunFixtures(Date.now())
   for (const status of ['pending', 'skipped'] as const) {
     const run = runs.find(
@@ -1045,7 +1045,7 @@ test.each([
 ] as const)(
   '%s %s records the decision and moves a %s reminder to %s',
   async (axis, action, initial, expected, reason) => {
-    const { validateRun } = await import('../../mock-api/runs/validate.js')
+    const { validateRun } = await import('../../mock-api/runs/validate.ts')
     const fixture = await startFixtureServer()
     try {
       const { runs } = (await (

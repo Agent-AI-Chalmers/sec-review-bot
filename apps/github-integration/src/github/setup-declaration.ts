@@ -1,8 +1,8 @@
 import { isMap, isScalar, isSeq, parseDocument } from 'yaml'
 import type { Node } from 'yaml'
 
-import { MAX_SETUP_DECLARATION_TEXT } from '../execution/input.js'
-import { isRecord } from '../utils/error-utils.js'
+import { MAX_SETUP_DECLARATION_TEXT } from '../execution/input.ts'
+import { isRecord } from '../utils/error-utils.ts'
 
 /**
  * Parse and validate the setup declaration (`.sec-review/setup.yml`).

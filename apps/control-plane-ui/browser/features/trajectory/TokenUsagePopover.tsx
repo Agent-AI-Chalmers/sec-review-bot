@@ -2,10 +2,10 @@ import { Button, Popover, Text } from '@mantine/core'
 import { IconCpu } from '@tabler/icons-react'
 import React from 'react'
 
-import type { TokenUsage } from '../../../shared/token-usage.js'
-import { ICON_SIZE } from '../../shared/design.js'
-import { formatCount, formatMetric } from '../../shared/format.js'
-import { useLanguage, useMessages, type Language } from '../../shared/i18n.js'
+import type { TokenUsage } from '../../../shared/token-usage.ts'
+import { ICON_SIZE } from '../../shared/design.ts'
+import { formatCount, formatMetric } from '../../shared/format.ts'
+import { useLanguage, useMessages, type Language } from '../../shared/i18n.tsx'
 
 function formatCompactTokens(value: number, language: Language) {
   return new Intl.NumberFormat(language, {

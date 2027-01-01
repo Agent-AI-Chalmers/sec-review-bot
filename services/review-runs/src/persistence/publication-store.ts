@@ -4,12 +4,12 @@ import { readFileSync } from 'node:fs'
 
 import { Pool, type PoolClient } from 'pg'
 
-import type { Database } from '../database/database.js'
-import { transaction } from '../database/transaction.js'
-import { DeterministicReviewRunError, PUBLICATION_STEP_ERROR_CODES } from '../errors.js'
-import type { PublicationStatus, PublicationStepRecord } from '../shapes.js'
-import { appendEvent, type AppendEventFields } from './review-run-events.js'
-import { queueRunNotice, supersedeRunAttentionNotices } from './run-notices.js'
+import type { Database } from '../database/database.ts'
+import { transaction } from '../database/transaction.ts'
+import { DeterministicReviewRunError, PUBLICATION_STEP_ERROR_CODES } from '../errors.ts'
+import type { PublicationStatus, PublicationStepRecord } from '../shapes.ts'
+import { appendEvent, type AppendEventFields } from './review-run-events.ts'
+import { queueRunNotice, supersedeRunAttentionNotices } from './run-notices.ts'
 
 const SYNC_PUBLICATION_STATUS = readFileSync(
   new URL('../sql/queries/sync-publication-status.sql', import.meta.url),

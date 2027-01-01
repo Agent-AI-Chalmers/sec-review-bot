@@ -15,8 +15,8 @@ import path from 'node:path'
 import { formatGenerated } from '@sec-review-bot/contract-codegen'
 import { compile } from 'json-schema-to-typescript'
 
-import type { GeneratedArtifact } from './generated-artifact.js'
-import { REPO_ROOT } from './repo-root.js'
+import type { GeneratedArtifact } from './generated-artifact.ts'
+import { REPO_ROOT } from './repo-root.ts'
 
 type JsonSchema = Record<string, unknown>
 

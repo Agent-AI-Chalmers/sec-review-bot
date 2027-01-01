@@ -3,20 +3,20 @@ import { useMediaQuery } from '@mantine/hooks'
 import { IconSearch } from '@tabler/icons-react'
 import React from 'react'
 
-import { BREAKPOINTS, ICON_SIZE } from '../../shared/design.js'
-import { formatPartialTokenUsage } from '../../shared/format.js'
-import { useLanguage, useMessages } from '../../shared/i18n.js'
-import { TokenUsagePopover } from './TokenUsagePopover.js'
+import { BREAKPOINTS, ICON_SIZE } from '../../shared/design.ts'
+import { formatPartialTokenUsage } from '../../shared/format.ts'
+import { useLanguage, useMessages } from '../../shared/i18n.tsx'
+import { TokenUsagePopover } from './TokenUsagePopover.tsx'
 import {
   buildTrajectoryDocument,
   type TrajectoryEvent,
   type TrajectoryRole
-} from './trajectory-model.js'
-import { messageKey, timelineAnchors } from './trajectory-navigation.js'
-import { rolePresentation, TRAJECTORY_ROLES } from './trajectory-roles.js'
-import { TrajectoryMessage } from './TrajectoryMessage.js'
-import { TrajectoryMinimap, type MinimapPlacement } from './TrajectoryMinimap.js'
-import { useTimelineWindow } from './useTimelineWindow.js'
+} from './trajectory-model.ts'
+import { messageKey, timelineAnchors } from './trajectory-navigation.ts'
+import { rolePresentation, TRAJECTORY_ROLES } from './trajectory-roles.tsx'
+import { TrajectoryMessage } from './TrajectoryMessage.tsx'
+import { TrajectoryMinimap, type MinimapPlacement } from './TrajectoryMinimap.tsx'
+import { useTimelineWindow } from './useTimelineWindow.ts'
 
 export function TrajectoryTimeline({
   events,

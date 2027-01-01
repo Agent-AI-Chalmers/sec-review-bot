@@ -5,7 +5,7 @@ import path from 'node:path'
 
 import { expect, test } from 'vitest'
 
-import { verifyContractSchemasLoadable } from '../../src/execution/execution-api-schema.js'
+import { verifyContractSchemasLoadable } from '../../src/execution/execution-api-schema.ts'
 
 test('an explicit contract root is authoritative', () => {
   const emptyRoot = mkdtempSync(path.join(tmpdir(), 'github-contract-root-'))
@@ -13,8 +13,6 @@ test('an explicit contract root is authoritative', () => {
     const result = spawnSync(
       process.execPath,
       [
-        '--import',
-        'tsx',
         '--eval',
         "import('./src/execution/execution-api-schema.ts').then(({ verifyContractSchemasLoadable }) => verifyContractSchemasLoadable())"
       ],

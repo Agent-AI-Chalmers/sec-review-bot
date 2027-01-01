@@ -3,12 +3,12 @@ import { IconAlertTriangle, IconChevronRight } from '@tabler/icons-react'
 import React from 'react'
 import { Link } from 'react-router-dom'
 
-import { ICON_SIZE } from '../../../shared/design.js'
-import { useMessages } from '../../../shared/i18n.js'
-import { useNow } from '../../../shared/useNow.js'
-import type { ParkedRun } from '../api.js'
-import { formatDuration } from '../format.js'
-import { axisLabel } from '../status.js'
+import { ICON_SIZE } from '../../../shared/design.ts'
+import { useMessages } from '../../../shared/i18n.tsx'
+import { useNow } from '../../../shared/useNow.ts'
+import type { ParkedRun } from '../api.ts'
+import { formatDuration } from '../format.ts'
+import { axisLabel } from '../status.tsx'
 
 /** The operator queue for runs whose coordination stopped without concluding. */
 export function ParkedRuns({ blocked }: { blocked: ParkedRun[] }): React.JSX.Element | null {

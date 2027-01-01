@@ -3,11 +3,11 @@ import React from 'react'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { expect, test, vi } from 'vitest'
 
-import { App } from '../../browser/app/App.js'
-import { MemoryVersionDiffContent } from '../../browser/features/memory/MemoryVersionDiff.js'
-import { MemoryVersionDiffPage } from '../../browser/features/memory/MemoryViewerPage.js'
-import { messages } from '../../browser/shared/i18n.js'
-import { renderComponent } from './render.js'
+import { App } from '../../browser/app/App.tsx'
+import { MemoryVersionDiffContent } from '../../browser/features/memory/MemoryVersionDiff.tsx'
+import { MemoryVersionDiffPage } from '../../browser/features/memory/MemoryViewerPage.tsx'
+import { messages } from '../../browser/shared/i18n.tsx'
+import { renderComponent } from './render.tsx'
 
 test('a late 401 during version comparison replaces an earlier failure with sign-in', async () => {
   const current = Promise.withResolvers<Response>()

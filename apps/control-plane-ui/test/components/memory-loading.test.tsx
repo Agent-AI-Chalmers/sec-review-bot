@@ -2,14 +2,14 @@ import { renderHook, screen, waitFor, within } from '@testing-library/react'
 import React from 'react'
 import { afterEach, expect, test, vi } from 'vitest'
 
-import { Memory } from '../../browser/features/memory/Memory.js'
-import { useMemoryResources } from '../../browser/features/memory/useMemoryResources.js'
-import { api } from '../../browser/shared/api-client.js'
-import { ConsoleQueries } from '../../browser/shared/queries.js'
-import { renderComponent } from './render.js'
+import { Memory } from '../../browser/features/memory/Memory.tsx'
+import { useMemoryResources } from '../../browser/features/memory/useMemoryResources.ts'
+import { api } from '../../browser/shared/api-client.ts'
+import { ConsoleQueries } from '../../browser/shared/queries.tsx'
+import { renderComponent } from './render.tsx'
 
-vi.mock('../../browser/shared/api-client.js', async (original) => ({
-  ...(await original<typeof import('../../browser/shared/api-client.js')>()),
+vi.mock('../../browser/shared/api-client.ts', async (original) => ({
+  ...(await original<typeof import('../../browser/shared/api-client.ts')>()),
   api: vi.fn()
 }))
 afterEach(() => vi.resetAllMocks())

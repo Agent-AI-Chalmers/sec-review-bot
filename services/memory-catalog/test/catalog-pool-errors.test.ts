@@ -1,7 +1,7 @@
 import { Pool } from 'pg'
 import { expect, test, vi } from 'vitest'
 
-import { PostgresMemoryCatalogStore } from '../src/catalog-store.js'
+import { PostgresMemoryCatalogStore } from '../src/catalog-store.ts'
 
 test('idle pool failures are reported without terminating the catalog', async () => {
   const pool = new Pool({ connectionString: 'postgresql://unused@127.0.0.1:1/unused' })

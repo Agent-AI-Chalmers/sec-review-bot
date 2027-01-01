@@ -1,14 +1,14 @@
-import type { InputBundleArtifactRef } from '../execution/input.js'
+import type { InputBundleArtifactRef } from '../execution/input.ts'
 // The preparation owner registers the complete publication intent before crossing the object-store
 // boundary. Recovery inspects that intent before any GitHub state is rebuilt.
-import type { ReviewRunsClient } from '../review-runs/client.js'
-import type { PublishContext } from '../review-runs/publish-context.js'
-import { assertWorkflowInputFits } from '../reviews/shared/input-bundle.js'
+import type { ReviewRunsClient } from '../review-runs/client.ts'
+import type { PublishContext } from '../review-runs/publish-context.ts'
+import { assertWorkflowInputFits } from '../reviews/shared/input-bundle.ts'
 import {
   inputBundleExists,
   publishedInputBundleReference,
   publishInputBundle
-} from './input-storage.js'
+} from './input-storage.ts'
 
 export type InputBundlePublicationStore = Pick<
   ReviewRunsClient,

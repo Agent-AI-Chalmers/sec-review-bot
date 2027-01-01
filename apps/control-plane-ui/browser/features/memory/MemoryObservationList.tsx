@@ -5,12 +5,12 @@ import ReactMarkdown from 'react-markdown'
 import { Link } from 'react-router-dom'
 import remarkGfm from 'remark-gfm'
 
-import { CursorPagination } from '../../shared/CursorPagination.js'
-import { ICON_SIZE } from '../../shared/design.js'
-import { abbreviate } from '../../shared/format.js'
-import { formatDate, useLanguage, useMessages } from '../../shared/i18n.js'
-import { EmptyState, LoadingState } from '../../shared/StateMessage.js'
-import type { ObservationRecord } from './api-types.generated.js'
+import { CursorPagination } from '../../shared/CursorPagination.tsx'
+import { ICON_SIZE } from '../../shared/design.ts'
+import { abbreviate } from '../../shared/format.ts'
+import { formatDate, useLanguage, useMessages } from '../../shared/i18n.tsx'
+import { EmptyState, LoadingState } from '../../shared/StateMessage.tsx'
+import type { ObservationRecord } from './api-types.generated.ts'
 
 type Observation = ObservationRecord
 

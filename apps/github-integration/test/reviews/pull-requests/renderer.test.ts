@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest'
 
-import { renderAnalysisSummaryCommentFromReviewRecord } from '../../../src/reviews/pull-requests/renderer.js'
+import { renderAnalysisSummaryCommentFromReviewRecord } from '../../../src/reviews/pull-requests/renderer.ts'
 
 test('pull request renderer preserves inline code in review prose', () => {
   const body = renderAnalysisSummaryCommentFromReviewRecord({

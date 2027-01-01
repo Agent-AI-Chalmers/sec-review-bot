@@ -2,13 +2,13 @@ import { Group, Paper, Table, Text, Tooltip } from '@mantine/core'
 import type React from 'react'
 import { Link } from 'react-router-dom'
 
-import { CopyAction } from '../../../shared/CopyAction.js'
-import { formatDate, useLanguage, useMessages } from '../../../shared/i18n.js'
-import { useNow } from '../../../shared/useNow.js'
-import type { Run } from '../api.js'
-import { abbreviate, formatDuration, lastActivity, workflowLabel } from '../format.js'
-import { PlatformMark } from '../PlatformMark.js'
-import { ExecutionStatus, PreparationStatus, PublicationStatus } from '../status.js'
+import { CopyAction } from '../../../shared/CopyAction.tsx'
+import { formatDate, useLanguage, useMessages } from '../../../shared/i18n.tsx'
+import { useNow } from '../../../shared/useNow.ts'
+import type { Run } from '../api.ts'
+import { abbreviate, formatDuration, lastActivity, workflowLabel } from '../format.ts'
+import { PlatformMark } from '../PlatformMark.tsx'
+import { ExecutionStatus, PreparationStatus, PublicationStatus } from '../status.tsx'
 
 export function RunsTable({
   runs,

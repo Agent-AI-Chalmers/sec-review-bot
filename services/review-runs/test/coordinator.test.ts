@@ -1,12 +1,12 @@
 import { expect, test, vi } from 'vitest'
 
-import type { RunRowsProjection } from '../src/persistence/review-run-store.js'
+import type { RunRowsProjection } from '../src/persistence/review-run-store.ts'
 import {
   coordinateReviewRunsOnce,
   startReviewRunCoordinatorLoop,
   type CoordinationStore
-} from '../src/runtime/coordinator.js'
-import type { ReviewRunRecord } from '../src/shapes.js'
+} from '../src/runtime/coordinator.ts'
+import type { ReviewRunRecord } from '../src/shapes.ts'
 
 /** The coordinator reads through the queries axis; this keeps the doubles flat and readable. */
 function coordinationStore(store: {

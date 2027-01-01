@@ -4,8 +4,8 @@ import {
   createPullRequestReviewUnlessMarkerExists,
   type PullRequestReviewEvent,
   type ReviewCommentSide
-} from '../../github/comment-service.js'
-import type { PersistedPullRequest } from '../../review-runs/publish-context.js'
+} from '../../github/comment-service.ts'
+import type { PersistedPullRequest } from '../../review-runs/publish-context.ts'
 
 interface SuggestionCandidate {
   path: string

@@ -4,13 +4,13 @@ import React from 'react'
 import { afterEach, expect, test, vi } from 'vitest'
 import { userEvent } from 'vitest/browser'
 
-import { adminRunAction } from '../../browser/features/runs/api.js'
-import { AdminRunActionDialog } from '../../browser/features/runs/detail/AdminRunActionDialog.js'
-import { ApiError } from '../../browser/shared/api-client.js'
-import { renderComponent } from './render.js'
+import { adminRunAction } from '../../browser/features/runs/api.ts'
+import { AdminRunActionDialog } from '../../browser/features/runs/detail/AdminRunActionDialog.tsx'
+import { ApiError } from '../../browser/shared/api-client.ts'
+import { renderComponent } from './render.tsx'
 
-vi.mock('../../browser/features/runs/api.js', async (original) => ({
-  ...(await original<typeof import('../../browser/features/runs/api.js')>()),
+vi.mock('../../browser/features/runs/api.ts', async (original) => ({
+  ...(await original<typeof import('../../browser/features/runs/api.ts')>()),
   adminRunAction: vi.fn()
 }))
 

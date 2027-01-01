@@ -19,8 +19,8 @@ import {
   artifact_s3_region,
   artifact_store,
   input_bundle_staging_root
-} from '../config.js'
-import type { InputBundleArtifactRef } from '../execution/input.js'
+} from '../config.ts'
+import type { InputBundleArtifactRef } from '../execution/input.ts'
 
 function inputObjectKey(runId: string, digest: string) {
   return `runs/${runId}/input/${digest.replace(/^sha256:/, '')}/input-bundle.v1.tar.zst`

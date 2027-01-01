@@ -2,19 +2,19 @@ import { clearInterval } from 'node:timers'
 
 import type { App } from 'octokit'
 
-import { installationOctokitForRepo } from '../github/installation-client.js'
-import { repositoryFullName } from '../github/repository-service.js'
-import { integerEnv } from '../utils/env.js'
-import { isRecord } from '../utils/error-utils.js'
-import { logError, logInfo } from '../utils/logger.js'
-import { reviewRunsClient, type RunNoticeCoordinatorStore } from './client.js'
-import { classifyPreparationFailure } from './preparation-failure.js'
+import { installationOctokitForRepo } from '../github/installation-client.ts'
+import { repositoryFullName } from '../github/repository-service.ts'
+import { integerEnv } from '../utils/env.ts'
+import { isRecord } from '../utils/error-utils.ts'
+import { logError, logInfo } from '../utils/logger.ts'
+import { reviewRunsClient, type RunNoticeCoordinatorStore } from './client.ts'
+import { classifyPreparationFailure } from './preparation-failure.ts'
 import {
   RunNoticeClaimLostError,
   startRunNoticeClaimHeartbeat,
   type RunNoticeClaimHeartbeat
-} from './run-notice-claim.js'
-import { sendRunNoticeReply } from './run-notice-reply.js'
+} from './run-notice-claim.ts'
+import { sendRunNoticeReply } from './run-notice-reply.ts'
 
 export interface RunNoticeCoordinator {
   stop: () => Promise<void>

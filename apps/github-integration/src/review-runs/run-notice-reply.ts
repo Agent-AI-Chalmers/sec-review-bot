@@ -1,9 +1,9 @@
 import type { Octokit } from 'octokit'
 
-import { createIssueCommentUnlessMarkerExists } from '../github/comment-service.js'
-import { repositoryFullName } from '../github/repository-service.js'
-import { ensureSummaryIssueNumber } from '../reviews/repositories/publish.js'
-import { isRecord } from '../utils/error-utils.js'
+import { createIssueCommentUnlessMarkerExists } from '../github/comment-service.ts'
+import { repositoryFullName } from '../github/repository-service.ts'
+import { ensureSummaryIssueNumber } from '../reviews/repositories/publish.ts'
+import { isRecord } from '../utils/error-utils.ts'
 
 function replyTarget(input: Record<string, unknown>): {
   owner_login: string

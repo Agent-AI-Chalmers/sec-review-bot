@@ -1,8 +1,8 @@
 import type { Pool } from 'pg'
 import { expect, test } from 'vitest'
 
-import { InvalidCatalogCursorError, PostgresMemoryCatalogQueries } from '../src/catalog-queries.js'
-import { learningReport, reorganizationReport } from './maintenance-report.js'
+import { InvalidCatalogCursorError, PostgresMemoryCatalogQueries } from '../src/catalog-queries.ts'
+import { learningReport, reorganizationReport } from './maintenance-report.ts'
 
 const artifact = {
   uri: 's3://sec-review/memory/trees/memory-tree.v1.tar.zst',

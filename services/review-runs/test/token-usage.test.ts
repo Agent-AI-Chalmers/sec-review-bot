@@ -1,7 +1,7 @@
 import { expect, test } from 'vitest'
 
-import { TokenUsageTotals, type TokenUsage } from '../src/statistics/token-usage.js'
-import { tokenUsageFixture } from './contract-fixtures.js'
+import { TokenUsageTotals, type TokenUsage } from '../src/statistics/token-usage.ts'
+import { tokenUsageFixture } from './contract-fixtures.ts'
 
 const cases = tokenUsageFixture('aggregation.json') as {
   name: string

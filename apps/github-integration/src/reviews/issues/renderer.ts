@@ -1,6 +1,6 @@
-import { fileChangePaths } from '../file-change.js'
-import { validateRepoRelativePath } from '../repo-path.js'
-import type { ReviewRecord } from '../review-record.js'
+import { fileChangePaths } from '../file-change.ts'
+import { validateRepoRelativePath } from '../repo-path.ts'
+import type { ReviewRecord } from '../review-record.ts'
 import {
   displayText,
   inlineCode,
@@ -8,7 +8,7 @@ import {
   renderChangedFilesLines,
   renderReviewStatusLines,
   renderVerificationSummaryLines
-} from '../view-utils.js'
+} from '../view-utils.ts'
 
 interface IssueLike {
   issue_number: number

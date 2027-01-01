@@ -3,11 +3,11 @@ import React from 'react'
 import { expect, test, vi } from 'vitest'
 import { userEvent } from 'vitest/browser'
 
-import { MemoryEditorDialog } from '../../browser/features/memory/MemoryDialogs.js'
-import { FileWorkspace } from '../../browser/features/workspace/FileWorkspace.js'
-import { renderComponent } from './render.js'
+import { MemoryEditorDialog } from '../../browser/features/memory/MemoryDialogs.tsx'
+import { FileWorkspace } from '../../browser/features/workspace/FileWorkspace.tsx'
+import { renderComponent } from './render.tsx'
 
-vi.mock('../../browser/features/workspace/CodeEditor.js', () => ({
+vi.mock('../../browser/features/workspace/CodeEditor.tsx', () => ({
   CodeEditor: (): null => null
 }))
 

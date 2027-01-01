@@ -1,13 +1,13 @@
 import React from 'react'
 import { useSearchParams } from 'react-router-dom'
 
-import { LIST_RUN_QUERY_PARAMS } from '../../../../shared/list-run-query-params.js'
+import { LIST_RUN_QUERY_PARAMS } from '../../../../shared/list-run-query-params.ts'
 import {
   cursorTrail,
   loadCursorParents,
   rememberNextPage,
   saveCursorParents
-} from './cursor-history.js'
+} from './cursor-history.ts'
 
 const RANGE_MINUTES: Record<string, number> = {
   '1h': 60,

@@ -5,15 +5,15 @@ import Fastify from 'fastify'
 import { expect, test } from 'vitest'
 import { parse } from 'yaml'
 
-import type { MemoryCatalogStore } from '../src/catalog-store.js'
-import { registerResponseValidation } from '../src/response-validation.js'
-import { createApp } from '../src/server.js'
-import { CATALOG_CONTRACT_ROOT } from './contract-fixtures.js'
+import type { MemoryCatalogStore } from '../src/catalog-store.ts'
+import { registerResponseValidation } from '../src/response-validation.ts'
+import { createApp } from '../src/server.ts'
+import { CATALOG_CONTRACT_ROOT } from './contract-fixtures.ts'
 import {
   contractFixture,
   contractFixtureManifest,
   contractFixtureNames
-} from './contract-fixtures.js'
+} from './contract-fixtures.ts'
 
 const document = parse(readFileSync(path.join(CATALOG_CONTRACT_ROOT, 'openapi.yaml'), 'utf8')) as {
   components: { schemas: Record<string, object> }

@@ -4,10 +4,10 @@ import path from 'node:path'
 
 import { expect, test } from 'vitest'
 
-import type { IssueReviewInput } from '../../src/execution-api-types.generated.js'
-import { ExecutionRunConflictError, type ExecutionWorkflowInput } from '../../src/execution.js'
-import { TemporalExecutionClient } from '../../src/temporal-execution-client.js'
-import { REPOSITORY_ROOT as repositoryDirectory } from '../project-paths.js'
+import type { IssueReviewInput } from '../../src/execution-api-types.generated.ts'
+import { ExecutionRunConflictError, type ExecutionWorkflowInput } from '../../src/execution.ts'
+import { TemporalExecutionClient } from '../../src/temporal-execution-client.ts'
+import { REPOSITORY_ROOT as repositoryDirectory } from '../project-paths.ts'
 
 const temporalAddress = process.env.TEST_TEMPORAL_ADDRESS
 if (temporalAddress === undefined) {

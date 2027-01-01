@@ -3,8 +3,8 @@ import { tmpdir } from 'node:os'
 import path from 'node:path'
 
 import generatedArtifacts from '../generated-artifacts.json' with { type: 'json' }
-import { generateCorpus } from './generate.js'
-import { REPOSITORY_ROOT } from './paths.js'
+import { generateCorpus } from './generate.ts'
+import { REPOSITORY_ROOT } from './paths.ts'
 
 const temporaryRoot = mkdtempSync(path.join(tmpdir(), 'memory-tree-artifact-'))
 try {

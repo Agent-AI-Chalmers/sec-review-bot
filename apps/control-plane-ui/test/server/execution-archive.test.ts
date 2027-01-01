@@ -5,7 +5,7 @@ import { zstdCompressSync } from 'node:zlib'
 import tar from 'tar-stream'
 import { expect, test, vi } from 'vitest'
 
-import { readExecutionArchive } from '../../server/run/execution-archive.js'
+import { readExecutionArchive } from '../../server/run/execution-archive.ts'
 
 const repositoryRoot = path.resolve(import.meta.dirname, '../../../..')
 

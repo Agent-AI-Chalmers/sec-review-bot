@@ -42,7 +42,7 @@
 | --------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------- |
 | Execution、Memory Extraction 和 Memory Maintenance Worker | [`agents/README.zh.md`](agents/README.zh.md)                                                                   | Ruff 代码检查和格式化、ty、pytest                                                                         |
 | GitHub Integration                                        | [`apps/github-integration/README.zh.md`](apps/github-integration/README.zh.md)                                 | format、lint、typecheck、单元测试；数据库边界变化时运行集成测试                                           |
-| Review Runs                                               | [`services/review-runs/README.zh.md`](services/review-runs/README.zh.md)                                       | format、lint、typecheck、测试、PostgreSQL 集成测试                                                        |
+| Review Runs                                               | [`services/review-runs/README.zh.md`](services/review-runs/README.zh.md)                                       | format、lint、typecheck、测试、PostgreSQL 集成测试、build                                                 |
 | Control Plane UI                                          | [`apps/control-plane-ui/README.zh.md`](apps/control-plane-ui/README.zh.md)                                     | format、lint、typecheck、测试、build；涉及用户可见的界面或操作流程时，运行浏览器冒烟测试                  |
 | Execution Gateway                                         | [`services/execution-gateway/README.zh.md`](services/execution-gateway/README.zh.md)                           | format、lint、typecheck、测试、Temporal 集成测试                                                          |
 | Memory Catalog Server                                     | [`services/memory-catalog/README.zh.md`](services/memory-catalog/README.zh.md)                                 | format、lint、typecheck、测试、PostgreSQL 集成测试                                                        |
@@ -61,6 +61,10 @@
 使用 Oxfmt 格式化，目标行宽为 100 列，保留 fixtures 排除规则。生成产物应直接通过格式检查，无须再次改写；重复生成应保持相同字节。修改生成器时，参阅[契约工具指南](contracts/codegen/README.zh.md)。
 
 所有 TypeScript 包使用共享的 Oxlint 正确性规则和类型感知检查。import 应位于可执行语句之前，控制流程语句体应使用大括号，并明确处理 Promise 失败。
+
+<!-- doc-default: typescript-relative-imports; source=.oxlintrc.json -->
+
+在 TypeScript 中使用相对路径导入、重新导出或模拟测试依赖时，写出源文件的实际扩展名，例如 `./parser.ts` 或 `./Button.tsx`。编译器生成 JavaScript 时会重写这些路径。包名和指向编译产物的路径（如 `dist/server.js`）保持不变。
 
 简单内部函数和回调优先推断返回类型。定义稳定接口的导出函数应显式标注；已有上下文类型或通过 `satisfies` 检查的契约无需重复标注。
 

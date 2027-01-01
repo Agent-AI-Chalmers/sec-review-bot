@@ -1,7 +1,7 @@
 import { expect, test } from 'vitest'
 
-import { handlePullRequestReadyForReviewWithDeps } from '../../../../src/ingress/github/webhooks/pull-request-ready-for-review.js'
-import { unusedGitHub } from '../../../github-client.js'
+import { handlePullRequestReadyForReviewWithDeps } from '../../../../src/ingress/github/webhooks/pull-request-ready-for-review.ts'
+import { unusedGitHub } from '../../../github-client.ts'
 
 function createPayload({ fromFork = false } = {}) {
   return {

@@ -23,22 +23,22 @@
 // Each concrete store fences its writes with the claim token for the axis it owns.
 import { Pool } from 'pg'
 
-import type { ExecutionArtifactStorage } from '../contracts.js'
-import { Database } from '../database/database.js'
-import { transaction } from '../database/transaction.js'
-import { normalizeArtifactStorage, type ReviewRunRecord } from '../shapes.js'
-import { ExecutionStore } from './execution-store.js'
-import { InputBundleCandidateStore } from './input-bundle-candidate-store.js'
-import { OperatorDecisionStore } from './operator-decision-store.js'
-import { PreparationStore } from './preparation-store.js'
-import { abandonInFlightPublication } from './publication-abandon.js'
-import { PublicationClaimStore } from './publication-claim-store.js'
-import { PublicationStore } from './publication-store.js'
-import { ReviewRunAdmissionStore } from './review-run-admission-store.js'
-import { appendEvent } from './review-run-events.js'
-import { ReviewRunQueries, type DroppedRunRow } from './review-run-queries.js'
-import { queueRunNotice, RunNoticeStore } from './run-notices.js'
-import { SubmissionTransitionStore } from './submission-transition-store.js'
+import type { ExecutionArtifactStorage } from '../contracts.ts'
+import { Database } from '../database/database.ts'
+import { transaction } from '../database/transaction.ts'
+import { normalizeArtifactStorage, type ReviewRunRecord } from '../shapes.ts'
+import { ExecutionStore } from './execution-store.ts'
+import { InputBundleCandidateStore } from './input-bundle-candidate-store.ts'
+import { OperatorDecisionStore } from './operator-decision-store.ts'
+import { PreparationStore } from './preparation-store.ts'
+import { abandonInFlightPublication } from './publication-abandon.ts'
+import { PublicationClaimStore } from './publication-claim-store.ts'
+import { PublicationStore } from './publication-store.ts'
+import { ReviewRunAdmissionStore } from './review-run-admission-store.ts'
+import { appendEvent } from './review-run-events.ts'
+import { ReviewRunQueries, type DroppedRunRow } from './review-run-queries.ts'
+import { queueRunNotice, RunNoticeStore } from './run-notices.ts'
+import { SubmissionTransitionStore } from './submission-transition-store.ts'
 
 export type {
   CreateReviewRunArgs,
@@ -49,7 +49,7 @@ export type {
   ReviewRunAdmission,
   ReviewRunRecord,
   ExecutionStatus
-} from '../shapes.js'
+} from '../shapes.ts'
 
 const DEFAULT_CLAIM_TIMEOUT_MS = 10 * 60 * 1000
 
@@ -57,8 +57,8 @@ export type {
   PreparationExpiryBlocked,
   PreparationExpiryResult,
   PreparationWork
-} from './preparation-store.js'
-export type { DroppedRunRow, ParkedRun, RunRowsProjection } from './review-run-queries.js'
+} from './preparation-store.ts'
+export type { DroppedRunRow, ParkedRun, RunRowsProjection } from './review-run-queries.ts'
 
 export class ReviewRunStore {
   private readonly database: Database

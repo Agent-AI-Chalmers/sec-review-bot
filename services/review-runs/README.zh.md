@@ -241,10 +241,11 @@ pnpm run lint
 pnpm run typecheck
 pnpm test
 pnpm run test:integration
+pnpm run build
 ```
 
 `pnpm run typecheck` 检查源码和处理函数请求、返回值及注册表完整性的类型契约；`pnpm run test:types` 单独运行类型契约检查。
 
-`pnpm test` 构建服务并运行隔离测试。开发时可用 `pnpm test test/env.test.ts` 只运行一个文件。集成测试通过 `pnpm run test:integration` 单独运行，也可以追加测试路径或测试运行选项。
+`pnpm test` 运行单元测试，`pnpm run test:integration` 运行 PostgreSQL 集成测试。两者都直接使用 TypeScript 源码，也都可以指定测试文件，例如 `pnpm test test/env.test.ts`。单独运行 `pnpm run build` 可编译服务并将 SQL 文件和 OpenAPI 契约复制到 `dist/`。
 
 契约本身由族工具（位于 [`contracts/review-runs-api/tools`](../../contracts/review-runs-api/tools/README.md)）用 Spectral 检查，其投影也由该工具做新鲜度校验。

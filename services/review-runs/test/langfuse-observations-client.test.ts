@@ -5,7 +5,7 @@ import { expect, test } from 'vitest'
 import {
   LangfuseObservationsClient,
   LangfuseRateLimitError
-} from '../src/statistics/langfuse-observations-client.js'
+} from '../src/statistics/langfuse-observations-client.ts'
 
 test('Langfuse observations are read by session without one request per root', async (t) => {
   const originalFetch = globalThis.fetch

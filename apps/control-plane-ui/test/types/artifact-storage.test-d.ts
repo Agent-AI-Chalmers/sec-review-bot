@@ -1,7 +1,7 @@
 // Archive availability must retain its reference requirements, independently of generation freshness.
 import { expectTypeOf, test } from 'vitest'
 
-import type { ArtifactStorage } from '../../browser/features/runs/api.js'
+import type { ArtifactStorage } from '../../browser/features/runs/api.ts'
 
 type Storage = NonNullable<ArtifactStorage>
 type Archive = {

@@ -4,7 +4,7 @@ import { readFile } from 'node:fs/promises'
 import type { Pool, PoolClient } from 'pg'
 import { expect, test } from 'vitest'
 
-import { applySchemaVersions } from '../src/database/schema-version-runner.js'
+import { applySchemaVersions } from '../src/database/schema-version-runner.ts'
 
 function poolWithAppliedVersions(
   rows: Array<{ version: number; name: string; checksum: string }>,

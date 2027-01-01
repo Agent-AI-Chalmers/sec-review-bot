@@ -1,4 +1,4 @@
-import { requestUpstream, type UpstreamResult } from './request.js'
+import { requestUpstream, type UpstreamResult } from './request.ts'
 
 export type MemoryArtifactCollection = 'versions' | 'extractions'
 

@@ -7,7 +7,7 @@ import spectralCore from '@stoplight/spectral-core'
 import { afterEach, expect, test } from 'vitest'
 import { stringify } from 'yaml'
 
-import { lintOpenApi } from '../src/lint-openapi.js'
+import { lintOpenApi } from '../src/lint-openapi.ts'
 
 const directories: string[] = []
 
@@ -150,7 +150,7 @@ test('reports unresolved references and malformed YAML', async () => {
 function cli(args: string[]) {
   return spawnSync(
     process.execPath,
-    ['--import', 'tsx', join(import.meta.dirname, '../src/lint-openapi-cli.ts'), ...args],
+    [join(import.meta.dirname, '../src/lint-openapi-cli.ts'), ...args],
     { encoding: 'utf8' }
   )
 }

@@ -8,7 +8,7 @@
 // change without importing a sibling store.
 import type { PoolClient } from 'pg'
 
-import type { PublicationStatus } from '../shapes.js'
+import type { PublicationStatus } from '../shapes.ts'
 
 /** Converge a publication that has not concluded yet to `skipped`, in the caller's transaction.
  *

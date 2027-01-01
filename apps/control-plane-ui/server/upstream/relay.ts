@@ -1,7 +1,7 @@
 import type { ServerResponse } from 'node:http'
 
-import { PROXIED_CONTENT_TYPE, sendJson } from '../http.js'
-import { UpstreamRequestError, type UpstreamResult } from './request.js'
+import { PROXIED_CONTENT_TYPE, sendJson } from '../http.ts'
+import { UpstreamRequestError, type UpstreamResult } from './request.ts'
 
 /** The upstreams this BFF proxies, named the way their error codes name them. */
 export type UpstreamName = 'review_runs' | 'memory_catalog'

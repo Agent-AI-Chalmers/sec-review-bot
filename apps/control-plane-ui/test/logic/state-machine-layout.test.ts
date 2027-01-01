@@ -8,12 +8,12 @@ import {
   NODE_H,
   NODE_W,
   diagramGeometry
-} from '../../browser/features/runs/detail/state-machine-geometry.js'
+} from '../../browser/features/runs/detail/state-machine-geometry.ts'
 import {
   RETURN_EDGES,
   STATE_LAYOUT
-} from '../../browser/features/runs/detail/state-machine-layout.js'
-import { STATE_MACHINES } from '../../browser/features/runs/state-machines.generated.js'
+} from '../../browser/features/runs/detail/state-machine-layout.ts'
+import { STATE_MACHINES } from '../../browser/features/runs/state-machines.generated.ts'
 
 test('every drawn state has its own cell, and no cell names an undeclared state', () => {
   for (const machine of STATE_MACHINES) {

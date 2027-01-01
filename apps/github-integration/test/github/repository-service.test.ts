@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest'
 
-import { splitRepoFullName } from '../../src/github/repository-service.js'
+import { splitRepoFullName } from '../../src/github/repository-service.ts'
 
 test('splitRepoFullName accepts a valid owner and repository pair', () => {
   expect(splitRepoFullName('octo/example.repo')).toStrictEqual({

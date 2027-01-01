@@ -1,7 +1,7 @@
 import react from '@vitejs/plugin-react'
 import type { UserConfig } from 'vite'
 
-import { mockApi } from './mock-api/index.js'
+import { mockApi } from './mock-api/index.ts'
 
 export default function createViteConfig(): UserConfig {
   return {

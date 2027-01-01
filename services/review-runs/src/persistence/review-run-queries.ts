@@ -2,9 +2,9 @@
 // pagination, coordination queues, parked work, events, and execution statistics.
 import type { Pool } from 'pg'
 
-import type { ReviewRunWorkflow, ExecutionArtifactStorage } from '../contracts.js'
-import type { Database } from '../database/database.js'
-import { normalizeArtifactStorage } from '../shapes.js'
+import type { ReviewRunWorkflow, ExecutionArtifactStorage } from '../contracts.ts'
+import type { Database } from '../database/database.ts'
+import { normalizeArtifactStorage } from '../shapes.ts'
 import type {
   ExecutionStatisticsSummary,
   ExecutionStatus,
@@ -12,10 +12,10 @@ import type {
   PublicationStatus,
   ReviewRunEvent,
   ReviewRunRecord
-} from '../shapes.js'
-import { TOKEN_FIELDS } from '../statistics/token-usage.js'
-import { listEvents } from './review-run-events.js'
-import { RUN_SELECT, rowToRecord, type ReviewRunRow } from './run-record-projection.js'
+} from '../shapes.ts'
+import { TOKEN_FIELDS } from '../statistics/token-usage.ts'
+import { listEvents } from './review-run-events.ts'
+import { RUN_SELECT, rowToRecord, type ReviewRunRow } from './run-record-projection.ts'
 
 function tokenProjection(alias: 's' | 'g'): string {
   return TOKEN_FIELDS.map((field) => `'${field}', ${alias}.${field}`).join(', ')

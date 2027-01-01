@@ -5,7 +5,7 @@ import { expect, test } from 'vitest'
 import {
   classifyPreparationFailure,
   InvalidPreparationInputError
-} from '../../src/review-runs/preparation-failure.js'
+} from '../../src/review-runs/preparation-failure.ts'
 
 test('preparation retries a transient GitHub response with bounded backoff', () => {
   const error = Object.assign(new Error('GitHub unavailable'), {

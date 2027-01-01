@@ -11,14 +11,14 @@ import {
 import { IconChevronDown, IconSitemap } from '@tabler/icons-react'
 import React from 'react'
 
-import { ICON_SIZE } from '../../../shared/design.js'
-import { formatDate, useLanguage, useMessages } from '../../../shared/i18n.js'
-import { readPreference, writePreference } from '../../../shared/local-preferences.js'
-import type { Run, RunEvent } from '../api.js'
-import { failureCodeLabel, formatDuration } from '../format.js'
-import { STATE_MACHINES_BY_LANGUAGE, type CoordinationAxis } from '../state-machines.generated.js'
-import { eventAxisLabel } from '../status.js'
-import { StateMachineDiagram } from './StateMachineDiagram.js'
+import { ICON_SIZE } from '../../../shared/design.ts'
+import { formatDate, useLanguage, useMessages } from '../../../shared/i18n.tsx'
+import { readPreference, writePreference } from '../../../shared/local-preferences.ts'
+import type { Run, RunEvent } from '../api.ts'
+import { failureCodeLabel, formatDuration } from '../format.ts'
+import { STATE_MACHINES_BY_LANGUAGE, type CoordinationAxis } from '../state-machines.generated.ts'
+import { eventAxisLabel } from '../status.tsx'
+import { StateMachineDiagram } from './StateMachineDiagram.tsx'
 import {
   TRANSITIONS_PAGE_SIZE,
   actualTransitions,
@@ -26,7 +26,7 @@ import {
   stateLabelForEvent,
   transitionDuration,
   transitionExplanation
-} from './transitions.js'
+} from './transitions.ts'
 
 const FIT_PREFERENCE_KEY = 'state-machine-fit'
 

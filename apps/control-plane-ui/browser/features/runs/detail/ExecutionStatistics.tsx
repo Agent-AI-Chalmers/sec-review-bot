@@ -1,10 +1,10 @@
 import { Accordion, Badge, Button, Drawer, Group, Table, Text, UnstyledButton } from '@mantine/core'
 import React from 'react'
 
-import { formatCount, formatMetric, formatPartialTokenUsage } from '../../../shared/format.js'
-import { formatDate, type Language, useLanguage, useMessages } from '../../../shared/i18n.js'
-import { sumTokenUsage } from '../../../shared/token-totals.js'
-import type { Run } from '../api.js'
+import { formatCount, formatMetric, formatPartialTokenUsage } from '../../../shared/format.ts'
+import { formatDate, type Language, useLanguage, useMessages } from '../../../shared/i18n.tsx'
+import { sumTokenUsage } from '../../../shared/token-totals.ts'
+import type { Run } from '../api.ts'
 
 type Statistics = NonNullable<Run['execution_statistics']>
 type StatisticsGroup = Statistics['groups'][number]

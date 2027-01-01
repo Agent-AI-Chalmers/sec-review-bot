@@ -1,11 +1,11 @@
 import type { IncomingMessage, ServerResponse } from 'node:http'
 
-import { ARTIFACT_BUCKET, type ArtifactStore } from '../artifacts/store.js'
-import { RequestBodyTooLargeError, readBoundedRequestBody, sendJson } from '../http.js'
-import { buildMemoryTreeArtifact } from '../memory/memory-tree-artifact.js'
-import { requireSameOrigin } from '../request-security.js'
-import type { MemoryCatalogClient } from '../upstream/memory-catalog-client.js'
-import { sendUpstreamFailure, writeUpstreamResult } from '../upstream/relay.js'
+import { ARTIFACT_BUCKET, type ArtifactStore } from '../artifacts/store.ts'
+import { RequestBodyTooLargeError, readBoundedRequestBody, sendJson } from '../http.ts'
+import { buildMemoryTreeArtifact } from '../memory/memory-tree-artifact.ts'
+import { requireSameOrigin } from '../request-security.ts'
+import type { MemoryCatalogClient } from '../upstream/memory-catalog-client.ts'
+import { sendUpstreamFailure, writeUpstreamResult } from '../upstream/relay.ts'
 
 type MemoryWriteCommand = { operation_id: string } & (
   | { action: 'pause' | 'resume'; expected_version: number }

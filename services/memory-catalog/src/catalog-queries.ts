@@ -15,7 +15,7 @@ import type {
   MemoryTreeVersionList,
   ObservationBacklog,
   ObservationList
-} from './contract-types.generated.js'
+} from './contract-types.generated.ts'
 
 type CatalogOverviewRange = '30d' | '90d' | 'all'
 

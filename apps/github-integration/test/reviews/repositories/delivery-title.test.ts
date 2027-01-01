@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest'
 
-import { buildDeliveryDraftPrTitle } from '../../../src/reviews/repositories/delivery-title.js'
+import { buildDeliveryDraftPrTitle } from '../../../src/reviews/repositories/delivery-title.ts'
 
 test('repository draft PR title uses the primary changed code file and case id', () => {
   const title = buildDeliveryDraftPrTitle({

@@ -18,12 +18,6 @@ const AXIS_STORES = [
   'persistence/execution-store.ts'
 ] as const
 
-/** The modules `file` imports, normalized to the `.ts` basename used by `AXIS_STORES`.
- *
- * Sources import the compiled specifier (`.js`), so the extension is rewritten rather than
- * compared literally: comparing against the source extension is what made an earlier version of
- * this check pass no matter what was imported.
- */
 function importedModules(file: string): string[] {
   const { program, errors } = parseSync(file, readFileSync(path.join(SRC, file), 'utf8'))
   expect(errors).toStrictEqual([])
@@ -38,7 +32,7 @@ function importedModules(file: string): string[] {
     }
     const specifier = statement.source?.value
     if (specifier?.startsWith('.')) {
-      modules.push(path.basename(specifier).replace(/\.js$/, '.ts'))
+      modules.push(path.basename(specifier))
     }
   }
   return modules

@@ -6,7 +6,7 @@ import path from 'node:path'
 import { Transform, Writable, type Readable } from 'node:stream'
 import { finished, pipeline } from 'node:stream/promises'
 
-import type { ArtifactStore } from './store.js'
+import type { ArtifactStore } from './store.ts'
 
 /** The identity Review Runs or Memory Catalog published for one stored object. */
 export interface AvailableArtifact {

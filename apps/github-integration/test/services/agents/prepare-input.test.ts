@@ -9,11 +9,11 @@ import path from 'path'
 import type { Octokit } from 'octokit'
 import { expect, afterAll, beforeAll, test } from 'vitest'
 
-import { WORKSPACE_SNAPSHOT_TAR_NAME } from '../../../src/artifacts/git-workspace.js'
-import { EXECUTION_API_VERSION } from '../../../src/execution/execution-api-version.js'
-import type { IssueContext } from '../../../src/github/issue-service.js'
-import type { PullRequestContext } from '../../../src/github/pull-request-service.js'
-import { fakeGitHub, githubJson } from '../../github-client.js'
+import { WORKSPACE_SNAPSHOT_TAR_NAME } from '../../../src/artifacts/git-workspace.ts'
+import { EXECUTION_API_VERSION } from '../../../src/execution/execution-api-version.ts'
+import type { IssueContext } from '../../../src/github/issue-service.ts'
+import type { PullRequestContext } from '../../../src/github/pull-request-service.ts'
+import { fakeGitHub, githubJson } from '../../github-client.ts'
 
 const execFileAsync = promisify(execFile)
 
@@ -225,7 +225,7 @@ test(
     process.env['GITHUB_SERVER_URL'] = `file://${tempRoot}`
     try {
       const { prepareIssueReviewInput } =
-        await import('../../../src/reviews/issues/prepare-input.js')
+        await import('../../../src/reviews/issues/prepare-input.ts')
       const gitServerRoot = path.join(tempRoot, 'octo')
       const remoteRepoPath = path.join(gitServerRoot, 'demo.git')
       const source_repo_path = path.join(tempRoot, 'source-repo')
@@ -352,9 +352,9 @@ test(
     try {
       const refs = await createGitFixture(tempRoot)
       const { preparePullRequestReviewInput } =
-        await import('../../../src/reviews/pull-requests/prepare-input.js')
+        await import('../../../src/reviews/pull-requests/prepare-input.ts')
       const { fullReviewWindow } =
-        await import('../../../src/reviews/pull-requests/review-window.js')
+        await import('../../../src/reviews/pull-requests/review-window.ts')
       const pr: PullRequestContext = {
         action: 'opened',
         previous_head_sha: null,
@@ -480,7 +480,7 @@ test(
     try {
       const refs = await createGitFixture(tempRoot)
       const { prepareRepositoryReviewInput } =
-        await import('../../../src/reviews/repositories/prepare-input.js')
+        await import('../../../src/reviews/repositories/prepare-input.ts')
       const octokit = repositoryOctokit(refs)
       const full = await prepareRepositoryReviewInput({
         run_id: 'run-repo-full',
@@ -592,9 +592,9 @@ test(
     try {
       const refs = await createGitFixture(tempRoot)
       const { preparePullRequestReviewInput } =
-        await import('../../../src/reviews/pull-requests/prepare-input.js')
+        await import('../../../src/reviews/pull-requests/prepare-input.ts')
       const { pushReviewWindow } =
-        await import('../../../src/reviews/pull-requests/review-window.js')
+        await import('../../../src/reviews/pull-requests/review-window.ts')
       const pr: PullRequestContext = {
         action: 'synchronize',
         previous_head_sha: refs.mid_sha,

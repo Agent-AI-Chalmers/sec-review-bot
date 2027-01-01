@@ -3,9 +3,9 @@ import { readFileSync } from 'node:fs'
 
 import { Pool } from 'pg'
 
-import { transaction } from '../database/transaction.js'
-import type { ExecutionStatisticsSnapshot } from './execution-statistics.js'
-import { TOKEN_FIELDS } from './token-usage.js'
+import { transaction } from '../database/transaction.ts'
+import type { ExecutionStatisticsSnapshot } from './execution-statistics.ts'
+import { TOKEN_FIELDS } from './token-usage.ts'
 
 export interface ExecutionStatisticsWork {
   runId: string

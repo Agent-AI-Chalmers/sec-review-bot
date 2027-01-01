@@ -1,4 +1,4 @@
-import { asErrorWithResponse } from '../../utils/error-utils.js'
+import { asErrorWithResponse } from '../../utils/error-utils.ts'
 
 /**
  * Whether a failed `git.createRef` means the branch already exists.

@@ -4,8 +4,8 @@ import path from 'node:path'
 import { Ajv2020 } from 'ajv/dist/2020.js'
 import { expect, test } from 'vitest'
 
-import { MEDIA_TYPE, sha256, validateArchive } from '../src/archive.js'
-import { FIXTURE_ROOT, CONTRACT_ROOT } from '../src/paths.js'
+import { MEDIA_TYPE, sha256, validateArchive } from '../src/archive.ts'
+import { FIXTURE_ROOT, CONTRACT_ROOT } from '../src/paths.ts'
 
 interface FixtureRecord {
   file: string

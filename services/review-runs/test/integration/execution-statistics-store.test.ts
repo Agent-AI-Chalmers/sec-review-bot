@@ -3,10 +3,10 @@ import { randomUUID } from 'node:crypto'
 import { Pool } from 'pg'
 import { expect, test } from 'vitest'
 
-import { ReviewRunStore } from '../../src/persistence/review-run-store.js'
-import { ExecutionStatisticsStore } from '../../src/statistics/execution-statistics-store.js'
-import { aggregateExecutionStatistics } from '../../src/statistics/execution-statistics.js'
-import { TOKEN_FIELDS } from '../../src/statistics/token-usage.js'
+import { ReviewRunStore } from '../../src/persistence/review-run-store.ts'
+import { ExecutionStatisticsStore } from '../../src/statistics/execution-statistics-store.ts'
+import { aggregateExecutionStatistics } from '../../src/statistics/execution-statistics.ts'
+import { TOKEN_FIELDS } from '../../src/statistics/token-usage.ts'
 
 function databaseUrl(): string {
   const value = process.env.TEST_DATABASE_URL ?? process.env.DATABASE_URL

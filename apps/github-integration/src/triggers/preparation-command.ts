@@ -11,15 +11,15 @@ import {
   publishAndSubmitInputBundle,
   recoverInputBundlePublication,
   type InputBundlePublicationStore
-} from '../artifacts/input-bundle-publication.js'
-import { isSetupDeclarationError } from '../github/setup-declaration.js'
-import { admitReviewRun } from '../review-runs/admission.js'
-import { ReviewRunsSubmissionError, reviewRunsClient } from '../review-runs/client.js'
+} from '../artifacts/input-bundle-publication.ts'
+import { isSetupDeclarationError } from '../github/setup-declaration.ts'
+import { admitReviewRun } from '../review-runs/admission.ts'
+import { ReviewRunsSubmissionError, reviewRunsClient } from '../review-runs/client.ts'
 import {
   PreparationClaimLostError,
   startPreparationClaimHeartbeat
-} from '../review-runs/preparation-claim.js'
-import { classifyPreparationFailure } from '../review-runs/preparation-failure.js'
+} from '../review-runs/preparation-claim.ts'
+import { classifyPreparationFailure } from '../review-runs/preparation-failure.ts'
 
 /**
  * The review-runs slice a webhook trigger drives.

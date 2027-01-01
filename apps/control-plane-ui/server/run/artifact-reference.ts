@@ -1,6 +1,6 @@
-import type { PublishedArtifact } from '../artifacts/published-artifact.js'
-import { publishedArtifact } from '../artifacts/published-artifact.js'
-import { MAX_EXECUTION_ARCHIVE_VIEW_BYTES } from './execution-archive.js'
+import type { PublishedArtifact } from '../artifacts/published-artifact.ts'
+import { publishedArtifact } from '../artifacts/published-artifact.ts'
+import { MAX_EXECUTION_ARCHIVE_VIEW_BYTES } from './execution-archive.ts'
 
 const EXECUTION_ARCHIVE = 'execution-archive.v1.tar.zst'
 const EXECUTION_ARCHIVE_MEDIA_TYPE = 'application/tar+zstd'

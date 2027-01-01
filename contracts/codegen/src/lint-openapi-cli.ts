@@ -1,7 +1,7 @@
-#!/usr/bin/env -S node --import tsx
+#!/usr/bin/env node
 import spectralCore from '@stoplight/spectral-core'
 
-import { lintOpenApi } from './lint-openapi.js'
+import { lintOpenApi } from './lint-openapi.ts'
 
 const [filename, ...extra] = process.argv.slice(2)
 if (filename === undefined || extra.length > 0) {

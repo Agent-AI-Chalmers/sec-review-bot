@@ -3,11 +3,11 @@ import React from 'react'
 import { afterEach, expect, test, vi } from 'vitest'
 import { userEvent } from 'vitest/browser'
 
-import type { TrajectoryEvent } from '../../browser/features/trajectory/trajectory-model.js'
-import { TrajectoryTimeline } from '../../browser/features/trajectory/TrajectoryTimeline.js'
-import { readTrajectoryJsonl } from '../../shared/trajectory-events.js'
+import type { TrajectoryEvent } from '../../browser/features/trajectory/trajectory-model.ts'
+import { TrajectoryTimeline } from '../../browser/features/trajectory/TrajectoryTimeline.tsx'
+import { readTrajectoryJsonl } from '../../shared/trajectory-events.ts'
 import failedAnalysis from '../fixtures/trajectory-failed-analysis.jsonl?raw'
-import { renderComponent } from './render.js'
+import { renderComponent } from './render.tsx'
 
 afterEach(() => document.documentElement.removeAttribute('data-mantine-color-scheme'))
 

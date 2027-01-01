@@ -1,7 +1,7 @@
 import React from 'react'
 
-import { useLanguage, useMessages } from '../../shared/i18n.js'
-import type { CatalogOverview } from './api-types.generated.js'
+import { useLanguage, useMessages } from '../../shared/i18n.tsx'
+import type { CatalogOverview } from './api-types.generated.ts'
 
 export function MemoryTrend({ overview }: { overview: CatalogOverview }): React.JSX.Element {
   const t = useMessages()

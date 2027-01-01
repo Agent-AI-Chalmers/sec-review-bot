@@ -2,9 +2,9 @@ import { Button, Group, Modal, Stack, Text, Textarea, TextInput } from '@mantine
 import { useMutation } from '@tanstack/react-query'
 import React from 'react'
 
-import { useMessages, type Message } from '../../../shared/i18n.js'
-import { adminRunAction, type AdminRunAction } from '../api.js'
-import { abandonFailureMessageKey } from '../format.js'
+import { useMessages, type Message } from '../../../shared/i18n.tsx'
+import { adminRunAction, type AdminRunAction } from '../api.ts'
+import { abandonFailureMessageKey } from '../format.ts'
 
 /** What one operator decision says about itself; everything else is shared. */
 export interface AdminRunActionConfig {

@@ -8,7 +8,7 @@ import {
   secret,
   enterprise_hostname,
   github_api_version
-} from './config.js'
+} from './config.ts'
 
 const defaultOctokit = Octokit.defaults({
   // Keep explicit REST API version to avoid deprecated API behavior.

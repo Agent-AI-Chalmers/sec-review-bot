@@ -1,4 +1,4 @@
-import { expect, test } from './fixtures.js'
+import { expect, test } from './fixtures.ts'
 
 test('production viewer and memory initialize with application styles @desktop-only', async ({
   page,

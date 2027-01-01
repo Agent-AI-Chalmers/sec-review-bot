@@ -5,24 +5,24 @@ import type { App } from 'octokit'
 import {
   repository_review_dispatch_max_body_bytes,
   repository_review_dispatch_read_timeout_ms
-} from '../../../config.js'
-import { splitRepoFullName } from '../../../github/repository-service.js'
-import { backgroundPreparations } from '../../../reviews/background-preparations.js'
+} from '../../../config.ts'
+import { splitRepoFullName } from '../../../github/repository-service.ts'
+import { backgroundPreparations } from '../../../reviews/background-preparations.ts'
 import {
   dispatchRepositoryReview,
   RepositoryReviewDispatchValidationError
-} from '../../../triggers/repository-review.js'
+} from '../../../triggers/repository-review.ts'
 import {
   normalizeRepositoryReviewDispatchPayload,
   type RepositoryReviewDispatchPayload
-} from '../../../triggers/repository-review.js'
-import { asErrorMessage } from '../../../utils/error-utils.js'
-import { logError } from '../../../utils/logger.js'
+} from '../../../triggers/repository-review.ts'
+import { asErrorMessage } from '../../../utils/error-utils.ts'
+import { logError } from '../../../utils/logger.ts'
 import {
   authorizeRepositoryReviewDispatchOidc,
   RepositoryReviewOidcError,
   type GitHubActionsOidcVerifier
-} from './oidc-authorizer.js'
+} from './oidc-authorizer.ts'
 
 interface DispatchContext {
   app: App
@@ -50,11 +50,11 @@ function writeJson(
 }
 
 class DispatchBodyReadError extends Error {
-  constructor(
-    message: string,
-    readonly status_code: number
-  ) {
+  readonly status_code: number
+
+  constructor(message: string, status_code: number) {
     super(message)
+    this.status_code = status_code
     this.name = 'DispatchBodyReadError'
   }
 }

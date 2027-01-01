@@ -4,8 +4,8 @@ import { zstdCompressSync } from 'node:zlib'
 
 import tar from 'tar-stream'
 
-import { isMemoryContentPath } from '../../shared/memory-tree-path.js'
-import { decompressRestrictedPaxArchive } from '../artifacts/tar-zstd.js'
+import { isMemoryContentPath } from '../../shared/memory-tree-path.ts'
+import { decompressRestrictedPaxArchive } from '../artifacts/tar-zstd.ts'
 
 export const MEMORY_TREE_MEDIA_TYPE = 'application/tar+zstd'
 export const MEMORY_TREE_FILENAME = 'memory-tree.v1.tar.zst'

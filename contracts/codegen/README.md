@@ -4,7 +4,7 @@ Language: English | [中文](README.zh.md)
 
 This development-only package provides the OpenAPI lint policy and TypeScript generation rules shared by the Execution API, Review Runs API, and Memory Catalog API tools. The tools for each contract maintain its specification, generation command, output manifest, formatting, and generated-output consistency checks.
 
-Consumers declare a `workspace:*` dependency. Run `pnpm install --frozen-lockfile` from the repository root to use the shared workspace lockfile. The package exports TypeScript source; consumers run it with `node --import tsx`, as the contract tools do. No separate build is needed.
+Consumers declare a `workspace:*` dependency. Run `pnpm install --frozen-lockfile` from the repository root to use the shared workspace lockfile. Node.js runs the exported TypeScript source directly without a separate build.
 
 `lint-openapi <openapi.yaml>` checks one contract with Spectral's official OpenAPI rules and the project's explicit operation-security and 500/413 response requirements. Each API family's `lint:contract` script invokes this command. The executable ruleset lives in `src/lint-openapi.ts`; it imports rule functions directly, so no ruleset bundler or YAML rule loader is needed. Diagnostics include source locations and rule codes. Errors fail the command; warnings remain non-fatal.
 

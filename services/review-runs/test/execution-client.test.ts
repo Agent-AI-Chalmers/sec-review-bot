@@ -11,8 +11,8 @@ import {
   EXECUTION_STATUS_QUERY_LIMIT,
   ExecutionSubmissionUncertainError,
   submitExecutionRun
-} from '../src/execution-client.js'
-import { EXECUTION_API_SPEC_PATH as SPEC_PATH } from './generated-paths.js'
+} from '../src/execution-client.ts'
+import { EXECUTION_API_SPEC_PATH as SPEC_PATH } from './generated-paths.ts'
 
 const originalFetch = globalThis.fetch
 

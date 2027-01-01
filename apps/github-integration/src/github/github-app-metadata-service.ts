@@ -1,5 +1,5 @@
-import { EXECUTION_PUBLISH_ERROR_CODES } from '../execution/publish-error-code.js'
-import { DeterministicExecutionPublishError } from '../execution/publish-error.js'
+import { EXECUTION_PUBLISH_ERROR_CODES } from '../execution/publish-error-code.ts'
+import { DeterministicExecutionPublishError } from '../execution/publish-error.ts'
 
 interface GitHubAppMetadata {
   id: number | null

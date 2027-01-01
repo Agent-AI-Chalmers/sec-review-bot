@@ -4,7 +4,7 @@ import path from 'node:path'
 import { expect, test } from 'vitest'
 import { parse } from 'yaml'
 
-import { REPOSITORY_ROOT as REPO_ROOT, CONTRACT_ROOT } from '../src/paths.js'
+import { REPOSITORY_ROOT as REPO_ROOT, CONTRACT_ROOT } from '../src/paths.ts'
 
 test('the HTTP contract is a hand-maintained YAML source, not a service projection', () => {
   const contract = parse(readFileSync(path.join(CONTRACT_ROOT, 'v1', 'openapi.yaml'), 'utf8')) as {
@@ -41,7 +41,7 @@ test('the generated artifact manifest covers the generator output and CI filter'
       ).not.toThrow()
     }
   }
-  const generatedModule = await import('../src/generate.js')
+  const generatedModule = await import('../src/generate.ts')
 
   expect(outputs).toStrictEqual(generatedModule.outputPaths.map(path.normalize))
 
