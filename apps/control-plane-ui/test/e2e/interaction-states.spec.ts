@@ -12,18 +12,27 @@ async function tabTo(page: Page, target: Locator): Promise<void> {
   throw new Error('Target was not reached through keyboard navigation')
 }
 
-async function expectVisibleKeyboardFocus(target: Locator): Promise<void> {
+async function expectKeyboardOutline(page: Page, target: Locator): Promise<void> {
+  const before = await target.evaluate((element) => getComputedStyle(element).outline)
+  await tabTo(page, target)
   await expect(target).toBeFocused()
   const focus = await target.evaluate((element) => {
     const style = getComputedStyle(element)
+    // Let the browser resolve alpha for any CSS color syntax.
+    const pixel = new OffscreenCanvas(1, 1).getContext('2d')!
+    pixel.fillStyle = style.outlineColor
+    pixel.fillRect(0, 0, 1, 1)
     return {
       focusVisible: element.matches(':focus-visible'),
-      hasIndicator:
-        (style.outlineStyle !== 'none' && style.outlineWidth !== '0px') ||
-        style.boxShadow !== 'none'
+      outline: style.outline,
+      width: parseFloat(style.outlineWidth),
+      alpha: pixel.getImageData(0, 0, 1, 1).data[3]
     }
   })
-  expect(focus).toEqual({ focusVisible: true, hasIndicator: true })
+  expect(focus.focusVisible).toBe(true)
+  expect(focus.outline).not.toBe(before)
+  expect(focus.width).toBeGreaterThan(0)
+  expect(focus.alpha).toBeGreaterThan(0)
 }
 
 test.beforeEach(async ({ fixtureRuntime }) => {
@@ -33,16 +42,13 @@ test.beforeEach(async ({ fixtureRuntime }) => {
   )
 })
 
-test('primary links and commands expose visible keyboard focus', async ({ page }) => {
+test('primary links and commands show a nontransparent outline on keyboard focus', async ({
+  page
+}) => {
   await openAuthenticatedRuns(page)
 
-  const runsLink = page.getByRole('link', { name: 'Runs', exact: true })
-  await tabTo(page, runsLink)
-  await expectVisibleKeyboardFocus(runsLink)
-
-  const jump = page.getByRole('button', { name: 'Jump to run' })
-  await tabTo(page, jump)
-  await expectVisibleKeyboardFocus(jump)
+  await expectKeyboardOutline(page, page.getByRole('link', { name: 'Runs', exact: true }))
+  await expectKeyboardOutline(page, page.getByRole('button', { name: 'Jump to run' }))
 })
 
 test('disabled and loading button states match their behavior', async ({ page }) => {
