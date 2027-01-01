@@ -18,7 +18,7 @@ pnpm run typecheck
 pnpm test
 ```
 
-`generate` 和 `check` 共用各生成器的 `generatedArtifacts()` 输出描述，避免维护两份清单。`tools/generated-artifacts.json` 记录生成哪些文件及写入位置；测试会核对它与生成器一致，并检查 CI 是否覆盖每个输出文件。
+`generate` 和 `check` 共用各生成器的 `generatedArtifacts()` 输出描述，避免维护两份清单。`tools/generated-artifacts.json` 列出生成的文件。包内测试核对清单与生成器是否一致。仓库级检查脚本 `.github/ci/check-changed-areas.py` 验证每个输出文件的变更都会触发契约检查。
 
 ## 目录结构
 
@@ -34,6 +34,6 @@ tools/
     generate-schemas.ts      提交的 v1 JSON Schema
     generate-state-machines.ts  契约 x-state-machines 的 TypeScript 视图
   test/
-    generated-artifacts.test.ts       manifest ↔ 生成器 ↔ CI 过滤器
+    generated-artifacts.test.ts       manifest ↔ 生成器
     contract-generation-guards.test.ts  生成器在无法如实表达的输入上失败
 ```

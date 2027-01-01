@@ -16,7 +16,7 @@ pnpm run typecheck
 pnpm test
 ```
 
-`generate` and `check` use the same output descriptions from each generator's `generatedArtifacts()`, avoiding two separately maintained lists. `tools/generated-artifacts.json` records every output and location; tests compare it with the generators and verify CI coverage for each file.
+`generate` and `check` use the same output descriptions from each generator's `generatedArtifacts()`, avoiding two separately maintained lists. `tools/generated-artifacts.json` lists the generated files. Package tests compare the list with the generators. The repository checker `.github/ci/check-changed-areas.py` verifies that each output triggers contract checks.
 
 ## Layout
 
@@ -32,6 +32,6 @@ tools/
     generate-schemas.ts      the committed v1 JSON Schemas
     generate-state-machines.ts  TypeScript view of the contract's x-state-machines
   test/
-    generated-artifacts.test.ts       manifest ↔ generators ↔ CI filter
+    generated-artifacts.test.ts       manifest ↔ generators
     contract-generation-guards.test.ts  generators fail on input they cannot represent
 ```

@@ -16,7 +16,7 @@ test('the HTTP contract is a hand-maintained YAML source, not a service projecti
   expect(contract['x-contract-source']).toBe('hand-maintained')
 })
 
-test('the generated artifact manifest covers the generator output and CI filter', async () => {
+test('the generated artifact manifest matches the generator outputs and references readable files', async () => {
   const manifest = JSON.parse(
     readFileSync(path.join(CONTRACT_ROOT, 'tools', 'generated-artifacts.json'), 'utf8')
   ) as {
@@ -50,17 +50,6 @@ test('the generated artifact manifest covers the generator output and CI filter'
   const generatedModule = await import('../src/generate.ts')
 
   expect(outputs).toStrictEqual(generatedModule.outputPaths.map(path.normalize))
-
-  const filters = parse(
-    readFileSync(path.join(REPO_ROOT, '.github', 'ci', 'changed-areas.yml'), 'utf8')
-  ) as Record<string, string[]>
-  for (const outputPath of generatedModule.outputPaths) {
-    const relativeOutput = path.relative(REPO_ROOT, outputPath)
-    expect(
-      filters['contract-tools'] ?? [],
-      `contract-tools CI filter does not cover ${relativeOutput}`
-    ).toContain(relativeOutput)
-  }
 })
 
 test('the shared fixture manifest covers every schema and fixture exactly once', () => {
