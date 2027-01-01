@@ -52,6 +52,33 @@ After changing a contract, complete the checks required by the [contracts guide]
 
 List the commands you ran to check the change and report the results. Also note any relevant checks you did not run.
 
+### Optional Mutation Testing
+
+Before refactoring or pruning tests, use mutation testing to see which behavior changes your tests catch. Start each example at the repository root.
+
+Check `trajectory_path` with mutmut. This test file runs without repository-level contract fixtures. You can remove `agents/mutants/` after reviewing the results.
+
+```bash
+cd agents
+PYTEST_ADDOPTS=tests/runtime/test_trajectory_paths.py uvx --with . mutmut run '*x_trajectory_path__*'
+```
+
+Open a temporary shell with `npx` to check GitHub default branch resolution with StrykerJS.
+
+```bash
+cd apps/github-integration
+npx -p @stryker-mutator/core -p @stryker-mutator/vitest-runner
+```
+
+Run the following command in that shell. Change the source and test paths for subsequent runs, then type `exit` when done.
+
+```bash
+stryker run --testRunner vitest --reporters clear-text \
+  -m src/github/default-branch-service.ts -t test/github/default-branch-service.test.ts
+```
+
+Review surviving mutations individually. Add a test when a mutation changes behavior that matters to callers.
+
 ## Formatting And Lint Responsibilities
 
 <!-- doc-default: oxfmt-print-width; source=.oxfmtrc.json -->

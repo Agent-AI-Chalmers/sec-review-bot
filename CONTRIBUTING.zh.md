@@ -54,6 +54,33 @@
 
 列出你实际运行的检查命令，并说明结果。如果还有与本次修改有关的检查没有运行，也要写清楚。
 
+### 按需运行变异测试
+
+重构或精简测试前，可以用变异测试检查哪些行为变化会被测试发现。以下两个示例分别从仓库根目录开始。
+
+用 mutmut 检查 `trajectory_path`。选用的测试无需读取仓库级契约样例。检查完结果后可以删除 `agents/mutants/`。
+
+```bash
+cd agents
+PYTEST_ADDOPTS=tests/runtime/test_trajectory_paths.py uvx --with . mutmut run '*x_trajectory_path__*'
+```
+
+用 `npx` 打开临时 Shell，在其中用 StrykerJS 检查 GitHub 默认分支解析。
+
+```bash
+cd apps/github-integration
+npx -p @stryker-mutator/core -p @stryker-mutator/vitest-runner
+```
+
+在临时 Shell 中运行以下命令。可以更换源码和测试路径重复运行，完成后输入 `exit`。
+
+```bash
+stryker run --testRunner vitest --reporters clear-text \
+  -m src/github/default-branch-service.ts -t test/github/default-branch-service.test.ts
+```
+
+逐个查看存活的变异。只有当变异改变了需要保护的行为时，才值得补测试。
+
 ## 格式化与 Lint 职责
 
 <!-- doc-default: oxfmt-print-width; source=.oxfmtrc.json -->
