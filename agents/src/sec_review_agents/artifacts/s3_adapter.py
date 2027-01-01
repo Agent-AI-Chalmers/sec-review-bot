@@ -88,6 +88,12 @@ def download_s3_object(
     return destination
 
 
+def _object_metadata(head: Mapping[str, Any]) -> dict[str, str]:
+    # User metadata comes from HTTP headers. Botocore can preserve their
+    # original casing, including RustFS's "Sha256" and "Size-Bytes".
+    return {name.lower(): value for name, value in head.get("Metadata", {}).items()}
+
+
 def read_s3_artifact_reference(*, key: str) -> ArtifactReference | None:
     """Read a publisher's descriptor; exact-prefix listing establishes absence.
 
@@ -104,7 +110,7 @@ def read_s3_artifact_reference(*, key: str) -> ArtifactReference | None:
     if not any(item.get("Key") == key for item in listed.get("Contents", [])):
         return None
     head = client.head_object(Bucket=bucket, Key=key)
-    metadata = head.get("Metadata", {})
+    metadata = _object_metadata(head)
     reference = ArtifactReference.from_mapping(
         {
             "uri": f"s3://{bucket}/{key}",
@@ -209,10 +215,10 @@ def _assert_existing_object_matches(
     description: str,
     error: ClientError | None,
 ) -> None:
+    metadata = _object_metadata(head)
     if (
-        head.get("Metadata", {}).get("sha256")
-        != reference.digest.removeprefix("sha256:")
-        or head.get("Metadata", {}).get("size-bytes") != str(reference.size_bytes)
+        metadata.get("sha256") != reference.digest.removeprefix("sha256:")
+        or metadata.get("size-bytes") != str(reference.size_bytes)
         or head.get("ContentLength") != reference.size_bytes
         or head.get("ContentType") != reference.media_type
     ):
