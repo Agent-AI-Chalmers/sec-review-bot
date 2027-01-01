@@ -244,6 +244,9 @@ jobs:
           TEST_DATABASE_URL: postgresql://memory_catalog:ci-test-password@127.0.0.1:5432/memory_catalog_test
         run: pnpm run test:integration
 
+      - name: Build Memory Catalog
+        run: pnpm run build
+
   execution-gateway:
     name: Execution Gateway
     needs: changes
@@ -273,6 +276,9 @@ jobs:
 
       - name: Integration test
         run: pnpm run test:integration
+
+      - name: Build Execution Gateway
+        run: pnpm run build
 
   github-integration:
     name: GitHub Integration
@@ -307,6 +313,9 @@ jobs:
       # Deliberately no `test:integration` step. The only integration test here is the opt-in S3
       # upload check, which self-skips without `SEC_REVIEW_TEST_S3_ENDPOINT`, so a CI step would
       # pass vacuously.
+
+      - name: Build GitHub Integration
+        run: pnpm run build
 
   control-plane-ui:
     name: Control Plane UI
