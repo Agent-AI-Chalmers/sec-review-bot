@@ -7,7 +7,11 @@ files should remain thin entrypoints.
 
 import ast
 
-from tests.arch.architecture_test_helpers import PACKAGE_ROOT, import_violations
+from tests.arch.architecture_test_helpers import (
+    PACKAGE_ROOT,
+    assert_no_imports,
+    import_graph,
+)
 
 
 def test_runtime_package_stays_domain_neutral() -> None:
@@ -88,25 +92,11 @@ def test_issue_workflow_variants_stay_in_their_own_modules() -> None:
 
 
 def test_local_materialization_is_cli_only() -> None:
-    local_materialization_root = PACKAGE_ROOT / "cli" / "local_materialization"
-    non_cli_roots = [
-        path
-        for path in PACKAGE_ROOT.iterdir()
-        if path.is_dir() and path.name not in {"__pycache__", "cli"}
-    ]
-    violations: list[str] = []
-
-    assert local_materialization_root.exists()
-
-    for root in non_cli_roots:
-        violations.extend(
-            import_violations(
-                root,
-                ("sec_review_agents.cli.local_materialization",),
-            )
-        )
-
-    assert violations == []
+    importers = import_graph().find_modules_that_directly_import(
+        "sec_review_agents.cli.local_materialization", as_package=True
+    )
+    cli = "sec_review_agents.cli"
+    assert importers <= {cli} | import_graph().find_descendants(cli)
 
 
 def test_local_cli_entrypoints_do_not_patch_import_paths() -> None:
@@ -124,13 +114,11 @@ def test_local_cli_entrypoints_do_not_patch_import_paths() -> None:
 
 def test_delivery_planning_agent_does_not_build_stage_result_contracts() -> None:
     """Keep model invocation separate from delivery-stage result projection."""
-    agent_path = PACKAGE_ROOT / "agents" / "delivery_planning" / "agent.py"
-    violations = import_violations(
-        agent_path,
-        ("sec_review_agents.delivery_stages.planning.result",),
+    assert_no_imports(
+        "agents.delivery_planning.agent",
+        "delivery_stages.planning.stage",
+        "delivery_stages.result",
     )
-
-    assert violations == []
 
 
 def test_delivery_result_module_does_not_own_execution_results() -> None:

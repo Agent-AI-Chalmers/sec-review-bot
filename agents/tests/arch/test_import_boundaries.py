@@ -9,104 +9,65 @@ import ast
 import os
 import subprocess
 import sys
+from collections.abc import Iterator
+from graphlib import TopologicalSorter
+from pathlib import Path
 
 from tests.arch.architecture_test_helpers import (
     PACKAGE_ROOT,
-    import_violations,
+    assert_no_imports,
+    import_graph,
     module_import_edges,
-    strongly_connected_modules,
 )
 
 
 def test_foundational_packages_do_not_import_upper_layers() -> None:
     # Keep this as a one-way layering check. Foundational packages may share
     # small helpers, but they should not pull in workflows, execution workers, or stages.
-    foundational_roots = [
-        PACKAGE_ROOT / "utils",
-        PACKAGE_ROOT / "resources",
-        PACKAGE_ROOT / "workspace",
-        PACKAGE_ROOT / "filesystem",
-        PACKAGE_ROOT / "artifacts",
-    ]
-    forbidden_prefixes = (
-        "sec_review_agents.cli",
-        "sec_review_agents.delivery_stages",
-        "sec_review_agents.llm",
-        "sec_review_agents.mcp",
-        "sec_review_agents.memory",
-        "sec_review_agents.observability",
-        "sec_review_agents.review_stages",
-        "sec_review_agents.entrypoints",
-        "sec_review_agents.runtime",
-        "sec_review_agents.scan_stages",
-        "sec_review_agents.temporal",
-        "sec_review_agents.workflows",
-    )
-    violations: list[str] = []
-
-    for root in foundational_roots:
-        violations.extend(import_violations(root, forbidden_prefixes))
-
-    assert violations == []
-
-
-def test_delivery_stages_do_not_import_repository_workflow_orchestration() -> None:
-    delivery_root = PACKAGE_ROOT / "delivery_stages"
-    forbidden_prefixes = (
-        "sec_review_agents.repository_cases",
-        "sec_review_agents.workflows.repository.",
-        "sec_review_agents.workflows.repository_case.stage",
-    )
-    violations = import_violations(delivery_root, forbidden_prefixes)
-
-    assert violations == []
+    for source in ("utils", "resources", "workspace", "filesystem", "artifacts"):
+        assert_no_imports(
+            source,
+            "cli",
+            "delivery_stages",
+            "llm",
+            "mcp",
+            "memory",
+            "observability",
+            "review_stages",
+            "entrypoints",
+            "runtime",
+            "scan_stages",
+            "temporal",
+            "workflows",
+        )
 
 
 def test_runtime_package_does_not_import_domain_or_workflow_packages() -> None:
-    runtime_root = PACKAGE_ROOT / "runtime"
-    violations = import_violations(
-        runtime_root,
-        (
-            "sec_review_agents.scan_stages",
-            "sec_review_agents.review_stages",
-            "sec_review_agents.delivery_stages",
-            "sec_review_agents.workflows",
-        ),
+    assert_no_imports(
+        "runtime", "scan_stages", "review_stages", "delivery_stages", "workflows"
     )
-
-    assert violations == []
 
 
 def test_stages_and_runtime_do_not_manage_agent_mcp_connections() -> None:
     """Agent invocation owns MCP sessions; callers must not assemble its tools."""
-    forbidden = (
-        "sec_review_agents.mcp",
-        "langchain.mcp",
-        "fastmcp",
-        "mcp",
-        "sec_review_agents.agents.analysis.mcp",
-        "sec_review_agents.agents.mitigation.mcp",
-        "sec_review_agents.agents.verification.mcp",
-        "sec_review_agents.agents.single_agent.mcp",
-    )
-    violations = []
-    for name in ("review_stages", "scan_stages", "delivery_stages", "runtime"):
-        violations.extend(import_violations(PACKAGE_ROOT / name, forbidden))
-    assert violations == []
+    # Grimp collapses external imports to their top-level packages.
+    forbidden = ("langchain.mcp", "fastmcp", "mcp")
+    for source in ("review_stages", "scan_stages", "delivery_stages", "runtime"):
+        assert_no_imports(
+            source,
+            "mcp",
+            "agents.analysis.mcp",
+            "agents.mitigation.mcp",
+            "agents.verification.mcp",
+            "agents.single_agent.mcp",
+        )
+        for path in (PACKAGE_ROOT / source).rglob("*.py"):
+            tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+            assert not list(_forbidden_external_imports(tree, forbidden)), path
 
 
 def test_execution_archives_package_does_not_import_orchestration_packages() -> None:
-    violations = import_violations(
-        PACKAGE_ROOT / "execution_archives",
-        (
-            "sec_review_agents.cli",
-            "sec_review_agents.entrypoints",
-            "sec_review_agents.memory",
-            "sec_review_agents.workflows",
-        ),
-    )
-
-    assert violations == []
+    assert_no_imports("execution_archives", "cli", "entrypoints", "memory", "workflows")
 
 
 def test_memory_package_does_not_own_execution_archive_publication() -> None:
@@ -115,13 +76,10 @@ def test_memory_package_does_not_own_execution_archive_publication() -> None:
         "ExecutionArchivePublicationRequest",
         "publish_execution_archive_activity",
     }
-    violations = import_violations(
-        memory_root,
-        (
-            "sec_review_agents.workflows.memory.scheduling",
-            "sec_review_agents.execution_archives.publication",
-        ),
+    assert_no_imports(
+        "memory", "workflows.memory.scheduling", "execution_archives.publication"
     )
+    violations = []
 
     for path in memory_root.rglob("*.py"):
         tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
@@ -156,6 +114,11 @@ def test_review_stages_package_does_not_own_workflow_specific_implementations() 
     assert violations == []
 
 
+def _module_name(path: Path) -> str:
+    relative = path.relative_to(PACKAGE_ROOT.parent).with_suffix("")
+    return ".".join(relative.parts).removesuffix(".__init__")
+
+
 def test_review_single_agent_core_stays_workflow_neutral() -> None:
     single_agent_root = PACKAGE_ROOT / "review_stages" / "single_agent"
     single_agent_agent_root = PACKAGE_ROOT / "agents" / "single_agent"
@@ -177,9 +140,6 @@ def test_review_single_agent_core_stays_workflow_neutral() -> None:
         "IssueReviewInput",
         "PullRequestReviewInput",
         "RepositoryReviewInput",
-        "sec_review_agents.workflows.issue",
-        "sec_review_agents.workflows.pull_request",
-        "sec_review_agents.workflows.repository",
         'input_data["issue"]',
         'input_data.get("issue")',
         "issue-review",
@@ -205,6 +165,14 @@ def test_review_single_agent_core_stays_workflow_neutral() -> None:
             if path.name != "issue.py"
         ),
     ):
+        assert_no_imports(
+            _module_name(path).removeprefix("sec_review_agents."),
+            "workflows.issue",
+            "workflows.pull_request",
+            "workflows.repository",
+            "workflows.repository_case",
+            include_descendants=False,
+        )
         source = path.read_text(encoding="utf-8")
         for token in forbidden_tokens:
             if token in source:
@@ -214,31 +182,12 @@ def test_review_single_agent_core_stays_workflow_neutral() -> None:
 
 
 def test_observability_package_does_not_import_workspace() -> None:
-    observability_root = PACKAGE_ROOT / "observability"
-    violations = import_violations(
-        observability_root,
-        ("sec_review_agents.workspace",),
-    )
-
-    assert violations == []
+    assert_no_imports("observability", "workspace")
 
 
 def test_execution_protocol_does_not_leak_into_workflow_input_consumers() -> None:
-    roots = [
-        PACKAGE_ROOT / "cli",
-        PACKAGE_ROOT / "workflows",
-    ]
-    violations: list[str] = []
-
-    for root in roots:
-        violations.extend(
-            import_violations(
-                root,
-                ("sec_review_agents.entrypoints.execution_protocol",),
-            )
-        )
-
-    assert violations == []
+    for source in ("cli", "workflows"):
+        assert_no_imports(source, "entrypoints.execution_protocol")
 
 
 def test_input_preparation_import_does_not_eagerly_load_upper_layers() -> None:
@@ -285,121 +234,64 @@ print(json.dumps(sorted(
 
 
 def test_execution_protocol_does_not_import_stage_modules() -> None:
-    protocol_path = PACKAGE_ROOT / "entrypoints" / "execution_protocol.py"
-    assert protocol_path.exists()
-    violations = import_violations(
-        protocol_path,
-        (
-            "sec_review_agents.review_stages.analysis.stage",
-            "sec_review_agents.review_stages.mitigation.stage",
-            "sec_review_agents.review_stages.verification.stage",
-            "sec_review_agents.scan_stages.discovery.stage",
-            "sec_review_agents.scan_stages.triage.stage",
-            "sec_review_agents.delivery_stages.planning.stage",
-        ),
+    assert_no_imports(
+        "entrypoints.execution_protocol",
+        "review_stages.analysis.stage",
+        "review_stages.mitigation.stage",
+        "review_stages.verification.stage",
+        "scan_stages.discovery.stage",
+        "scan_stages.triage.stage",
+        "delivery_stages.planning.stage",
     )
 
-    assert violations == []
+
+def test_import_graph_covers_all_source_modules() -> None:
+    """Grimp can silently skip a directory without an __init__.py."""
+    modules = import_graph().modules
+    missing = []
+    for path in PACKAGE_ROOT.rglob("*.py"):
+        name = _module_name(path)
+        if name not in modules:
+            missing.append(name)
+    assert missing == []
 
 
 def test_internal_modules_do_not_have_import_cycles() -> None:
-    module_edges = module_import_edges()
-    violations = strongly_connected_modules(module_edges)
-
-    assert violations == []
+    TopologicalSorter(module_import_edges(import_graph())).prepare()
 
 
 def test_scan_stages_package_does_not_import_review_or_delivery() -> None:
-    scan_root = PACKAGE_ROOT / "scan_stages"
-    forbidden_prefixes = (
-        "sec_review_agents.review_stages",
-        "sec_review_agents.delivery_stages",
+    assert_no_imports("scan_stages", "review_stages", "delivery_stages")
+
+
+def test_delivery_stages_do_not_import_review_stage_implementations() -> None:
+    assert_no_imports(
+        "delivery_stages",
+        "review_stages.analysis",
+        "review_stages.mitigation",
+        "review_stages.verification",
     )
-    violations = import_violations(scan_root, forbidden_prefixes)
-
-    assert violations == []
-
-
-def test_delivery_stages_package_does_not_import_review_stage_implementations() -> None:
-    delivery_root = PACKAGE_ROOT / "delivery_stages"
-    forbidden_prefixes = (
-        "sec_review_agents.review_stages.analysis",
-        "sec_review_agents.review_stages.mitigation",
-        "sec_review_agents.review_stages.verification",
-        "sec_review_agents.workflows.repository_case.cvss",
-    )
-    violations = import_violations(delivery_root, forbidden_prefixes)
-
-    assert violations == []
 
 
 def test_delivery_stages_do_not_import_workflow_packages() -> None:
-    delivery_root = PACKAGE_ROOT / "delivery_stages"
-    violations: list[str] = []
-
-    for path in delivery_root.rglob("*.py"):
-        tree = ast.parse(path.read_text(), filename=str(path))
-        for node in ast.walk(tree):
-            module = ""
-            if isinstance(node, ast.ImportFrom):
-                module = node.module or ""
-            elif isinstance(node, ast.Import):
-                for alias in node.names:
-                    module = alias.name
-                    if module.startswith("sec_review_agents.workflows"):
-                        violations.append(
-                            f"{path.relative_to(PACKAGE_ROOT)} imports {module}"
-                        )
-                continue
-            if module.startswith("sec_review_agents.workflows"):
-                violations.append(f"{path.relative_to(PACKAGE_ROOT)} imports {module}")
-
-    assert violations == []
+    assert_no_imports("delivery_stages", "workflows")
 
 
 def test_workflow_entrypoints_stay_thin() -> None:
-    workflow_paths = [
-        PACKAGE_ROOT / "workflows" / "issue" / "__init__.py",
-        PACKAGE_ROOT / "workflows" / "pull_request" / "__init__.py",
-        PACKAGE_ROOT / "workflows" / "repository" / "__init__.py",
-    ]
-    forbidden_prefixes = (
-        "sec_review_agents.review_stages.analysis",
-        "sec_review_agents.review_stages.mitigation",
-        "sec_review_agents.review_stages.verification",
-        "sec_review_agents.review_stages.single_agent",
-        "sec_review_agents.review_stages.workflow",
-    )
-    violations: list[str] = []
-
-    for path in workflow_paths:
-        tree = ast.parse(path.read_text(), filename=str(path))
-        for node in ast.walk(tree):
-            if isinstance(node, ast.ImportFrom):
-                module = node.module or ""
-                if module.startswith(forbidden_prefixes):
-                    violations.append(
-                        f"{path.relative_to(PACKAGE_ROOT)} imports {module}"
-                    )
-            elif isinstance(node, ast.Import):
-                for alias in node.names:
-                    if alias.name.startswith(forbidden_prefixes):
-                        violations.append(
-                            f"{path.relative_to(PACKAGE_ROOT)} imports {alias.name}"
-                        )
-
-    assert violations == []
+    for source in ("workflows.issue", "workflows.pull_request", "workflows.repository"):
+        assert_no_imports(
+            source,
+            "review_stages.analysis",
+            "review_stages.mitigation",
+            "review_stages.verification",
+            "review_stages.single_agent",
+            include_descendants=False,
+        )
 
 
 def test_repository_case_does_not_import_parent_repository_workflow() -> None:
     """A prepared case runs independently of triage, batch scheduling, and delivery."""
-    assert (
-        import_violations(
-            PACKAGE_ROOT / "workflows" / "repository_case",
-            ("sec_review_agents.workflows.repository.",),
-        )
-        == []
-    )
+    assert_no_imports("workflows.repository_case", "workflows.repository")
 
 
 def test_module_documentation_precedes_imports() -> None:
@@ -422,6 +314,22 @@ def test_module_documentation_precedes_imports() -> None:
             ):
                 misplaced.append(f"{path.relative_to(PACKAGE_ROOT)}:{node.lineno}")
     assert misplaced == []
+
+
+def _forbidden_external_imports(
+    tree: ast.Module, forbidden: tuple[str, ...]
+) -> Iterator[str]:
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            prefix = ""
+        elif isinstance(node, ast.ImportFrom) and not node.level:
+            prefix = f"{node.module}."
+        else:
+            continue
+        for alias in node.names:
+            name = prefix + alias.name
+            if any(name == root or name.startswith(root + ".") for root in forbidden):
+                yield name
 
 
 def test_temporal_connection_protocol_has_one_owner() -> None:
@@ -454,5 +362,6 @@ def test_temporal_connection_protocol_has_one_owner() -> None:
                 parts.insert(0, imports.get(value.id, value.id))
                 if ".".join(parts) == "temporalio.client.Client.connect":
                     violations.append(f"{path.relative_to(PACKAGE_ROOT)}:{node.lineno}")
-        violations.extend(import_violations(path, ("temporalio.contrib.pydantic",)))
+        for name in _forbidden_external_imports(tree, ("temporalio.contrib.pydantic",)):
+            violations.append(f"{path.relative_to(PACKAGE_ROOT)} imports {name}")
     assert violations == []
