@@ -5,16 +5,8 @@ import {
   type TrustedDefaultBranch
 } from '../../src/github/default-branch-service.ts'
 import { resolveTrustedRepositoryIdentity } from '../../src/github/pull-request-service.ts'
+import { fetchTrustedRepositoryTriggerConfig } from '../../src/github/repo-config-service.ts'
 import { fakeGitHub, githubFile, githubJson } from '../github-client.ts'
-
-interface RepoGetCall {
-  owner: string
-  repo: string
-}
-
-interface BranchGetCall extends RepoGetCall {
-  branch: string
-}
 
 function makeOctokit(options: {
   default_branch?: string
@@ -23,27 +15,10 @@ function makeOctokit(options: {
    * to a RequestError with that status instead of retrying a thrown network fault). */
   getStatus?: number
   branchStatus?: number
-  onRepoGet?: (call: RepoGetCall) => void
-  onBranchGet?: (call: BranchGetCall) => void
 }) {
-  const calls = {
-    repoGet: [] as RepoGetCall[],
-    branchGet: [] as BranchGetCall[]
-  }
-  const { octokit, requests } = fakeGitHub(({ url }) => {
-    // GET /repos/{owner}/{repo}            -> repository metadata
-    // GET /repos/{owner}/{repo}/branches/{branch} -> branch head
-    // GET /repos/{owner}/{repo}/contents/{path}   -> the config file
-    const match = /\/repos\/([^/]+)\/([^/]+)(\/.*)?$/.exec(new URL(url).pathname)
-    const owner = match?.[1] ?? ''
-    const repo = match?.[2] ?? ''
-    const tail = match?.[3] ?? ''
-
-    const branchMatch = /^\/branches\/(.+)$/.exec(tail)
-    if (branchMatch) {
-      const branch = decodeURIComponent(branchMatch[1] ?? '')
-      calls.branchGet.push({ owner, repo, branch })
-      options.onBranchGet?.({ owner, repo, branch })
+  return fakeGitHub(({ url }) => {
+    const { pathname } = new URL(url)
+    if (pathname.includes('/branches/')) {
       if (options.branchStatus !== undefined) {
         return githubJson({ message: 'not found' }, options.branchStatus)
       }
@@ -52,23 +27,20 @@ function makeOctokit(options: {
       })
     }
 
-    if (tail.startsWith('/contents/')) {
+    if (pathname.includes('/contents/')) {
       return githubFile('sec_review_bot:\n  trigger_mode: manual_only\n')
     }
 
-    calls.repoGet.push({ owner, repo })
-    options.onRepoGet?.({ owner, repo })
     if (options.getStatus !== undefined) {
       return githubJson({ message: 'forbidden' }, options.getStatus)
     }
     return githubJson({ default_branch: options.default_branch ?? 'main' })
   })
-  return { octokit, calls, requests }
 }
 
 // Invariant 3: branch name/SHA resolved by API, not from any payload field.
 test('resolveTrustedDefaultBranch resolves the default branch via the API', async () => {
-  const { octokit, calls } = makeOctokit({
+  const { octokit, requests } = makeOctokit({
     default_branch: 'trunk',
     head_sha: 'trunk-sha'
   })
@@ -80,8 +52,10 @@ test('resolveTrustedDefaultBranch resolves the default branch via the API', asyn
     default_branch: 'trunk',
     head_sha: 'trunk-sha'
   })
-  expect(calls.repoGet).toStrictEqual([{ owner: 'octo', repo: 'example' }])
-  expect(calls.branchGet).toStrictEqual([{ owner: 'octo', repo: 'example', branch: 'trunk' }])
+  expect(requests.map(({ url }) => new URL(url).pathname)).toStrictEqual([
+    '/repos/octo/example',
+    '/repos/octo/example/branches/trunk'
+  ])
 })
 
 // Invariant 4: API failure -> explicit failure, no fallback.
@@ -105,33 +79,21 @@ test('resolveTrustedDefaultBranch throws when the branch API call fails', async 
   ).rejects.toSatisfy((e: { status?: number }) => e.status === 404)
 })
 
-test('resolveTrustedDefaultBranch rejects an empty default branch', async () => {
-  const { octokit } = makeOctokit({ default_branch: '' })
+const repoPath = '/repos/octo/example'
+
+test.each([
+  { response: { default_branch: '' }, paths: [repoPath] },
+  { response: { default_branch: '   ' }, paths: [repoPath] },
+  { response: { head_sha: '   ' }, paths: [repoPath, `${repoPath}/branches/main`] }
+])('resolveTrustedDefaultBranch rejects blank values in $response', async ({ response, paths }) => {
+  const { octokit, requests } = makeOctokit(response)
   await expect(
     resolveTrustedDefaultBranch(octokit, {
       owner_login: 'octo',
       repo_name: 'example'
     })
-  ).rejects.toThrow(/empty default branch/)
-})
-
-// Invariant 2: recipe source repository == base repo; never the head/fork.
-test('resolveTrustedRepositoryIdentity prefers base repo identity over head/fork', () => {
-  expect(
-    resolveTrustedRepositoryIdentity({
-      repo_full_name: 'octo/example',
-      base_repo_full_name: 'octo/example'
-    })
-  ).toStrictEqual({ owner_login: 'octo', repo_name: 'example' })
-})
-
-test('resolveTrustedRepositoryIdentity never uses the head repo for a fork PR', () => {
-  // top-level repo is the base repo; head/fork is mallory/example
-  const identity = resolveTrustedRepositoryIdentity({
-    repo_full_name: 'octo/example',
-    base_repo_full_name: 'octo/example'
-  })
-  expect(identity.owner_login).not.toBe('mallory')
+  ).rejects.toThrow()
+  expect(requests.map(({ url }) => new URL(url).pathname)).toStrictEqual(paths)
 })
 
 test('resolveTrustedRepositoryIdentity falls back to repo_full_name when base is missing', () => {
@@ -143,31 +105,19 @@ test('resolveTrustedRepositoryIdentity falls back to repo_full_name when base is
   ).toStrictEqual({ owner_login: 'octo', repo_name: 'example' })
 })
 
-// Wiring: a fork PR's trusted identity (base repo) drives which repository the
-// config/declaration resolution actually hits.
-test('fetchTrustedRepositoryTriggerConfig resolves against the base repo, not the fork', async () => {
-  const { octokit, calls } = makeOctokit({
-    default_branch: 'main',
-    head_sha: 'base-sha'
-  })
-  const { fetchTrustedRepositoryTriggerConfig } =
-    await import('../../src/github/repo-config-service.ts')
-
+test('reads the trigger config from the base repository at its default branch', async () => {
+  const { octokit, requests } = makeOctokit({ default_branch: 'trunk' })
   const identity = resolveTrustedRepositoryIdentity({
-    repo_full_name: 'octo/example',
+    repo_full_name: 'contributor/fork',
     base_repo_full_name: 'octo/example'
   })
-  await fetchTrustedRepositoryTriggerConfig(octokit, identity).catch(() => undefined)
+  await fetchTrustedRepositoryTriggerConfig(octokit, identity)
 
-  for (const call of calls.repoGet) {
-    expect(call.owner).toBe('octo')
-    expect(call.repo).toBe('example')
-    expect(call.owner).not.toBe('mallory')
-  }
-  expect.assert(calls.repoGet.length >= 1)
-  expect.assert(calls.branchGet.length >= 1)
-  for (const call of calls.branchGet) {
-    expect(call.owner).toBe('octo')
-    expect(call.owner).not.toBe('mallory')
-  }
+  const urls = requests.map(({ url }) => new URL(url))
+  expect(urls.map(({ pathname }) => decodeURIComponent(pathname))).toStrictEqual([
+    '/repos/octo/example',
+    '/repos/octo/example/branches/trunk',
+    '/repos/octo/example/contents/.sec-review/config.yml'
+  ])
+  expect(urls[2]?.searchParams.get('ref')).toBe('trunk')
 })

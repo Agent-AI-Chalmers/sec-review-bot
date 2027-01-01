@@ -1,5 +1,5 @@
 {
-  "$comment": "Every artifact generated from this family's contract, with the file that renders it and the contract it derives from. Paths are relative to the repository root. The tool's test asserts this matches the generators' own declared outputs and that CI triggers on each. Regenerate with: pnpm --dir contracts/review-runs-api/tools run generate",
+  "$comment": "Every artifact generated from this family's contract, with the file that renders it and the contract it derives from. Paths are relative to the repository root. The tool checks the declared outputs against the generators. The repository CI checker verifies filter coverage. Regenerate with: pnpm --dir contracts/review-runs-api/tools run generate",
   "family": "review-runs-api",
   "generators": [
     {

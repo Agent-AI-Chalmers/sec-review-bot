@@ -2,7 +2,7 @@
 
 import pytest
 from jsonschema import Draft202012Validator
-from langchain_core.messages import AIMessage
+from langchain_core.messages import AIMessage, HumanMessage
 
 from sec_review_agents.runtime.token_usage import (
     MAX_TOKEN_COUNT,
@@ -164,6 +164,24 @@ def test_raw_openai_usage_keeps_cache_writes_and_reasoning(input_key, output_key
     }
 
 
+@pytest.mark.parametrize(
+    "details,field,expected",
+    [
+        ({"input_token_details": {"cache_read": 4}}, "cache_read_input_tokens", 4),
+        ({"output_token_details": {"reasoning": 2}}, "reasoning_tokens", 2),
+    ],
+)
+def test_response_metadata_preserves_one_sided_langchain_details(
+    details, field, expected
+):
+    raw = {"input_tokens": 10, "output_tokens": 3, **details}
+    usage = message_token_usage({"response_metadata": {"token_usage": raw}})
+
+    assert usage is not None
+    assert usage[field] == expected
+    assert usage["total_tokens"] == 13
+
+
 @pytest.mark.parametrize("key", ["completion_tokens_details", "output_tokens_details"])
 def test_partial_openai_usage_preserves_reasoning_without_input_details(key):
     usage = message_token_usage(
@@ -260,6 +278,10 @@ def test_zero_is_reported_and_source_total_alone_is_not_an_allocation():
     assert usage is not None
     assert usage["input_tokens"] == usage["cache_read_input_tokens"] == 0
     assert usage["output_tokens"] is None
+
+
+def test_human_message_has_no_reported_token_usage():
+    assert message_token_usage(HumanMessage(content="Review the endpoint.")) is None
 
 
 def test_writer_owns_usage_conversion_and_preserves_raw_response_evidence(tmp_path):

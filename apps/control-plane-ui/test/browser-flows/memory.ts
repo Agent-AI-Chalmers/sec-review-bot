@@ -436,13 +436,11 @@ export async function runMemoryOverviewFlow({
 export async function runMemoryVersionFlow({
   page,
   name,
-  viewport,
-  screenshotPath
+  viewport
 }: {
   page: Page
   name: string
   viewport: { width: number; height: number } | null
-  screenshotPath: string
 }) {
   assert.ok(viewport, 'Browser flow requires a viewport')
   await page.goto('/memory', { waitUntil: 'domcontentloaded' })
@@ -505,13 +503,8 @@ export async function runMemoryVersionFlow({
     .locator('tr[aria-current="true"]')
     .getByText('Already current', { exact: true })
     .waitFor()
-  await page.screenshot({
-    path: screenshotPath,
-    fullPage: true
-  })
-  const memoryBody = await page.locator('body').boundingBox()
   assert.ok(
-    memoryBody !== null && memoryBody.width <= viewport.width + 1,
+    (await page.evaluate(() => document.documentElement.scrollWidth)) <= viewport.width + 1,
     `${name} memory layout overflows horizontally`
   )
   if (viewport.width <= 600) {

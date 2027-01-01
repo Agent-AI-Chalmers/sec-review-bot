@@ -76,8 +76,7 @@ test.describe('local memory fixtures', () => {
     await runMemoryVersionFlow({
       page,
       name: testInfo.project.name,
-      viewport: page.viewportSize(),
-      screenshotPath: testInfo.outputPath('memory-versions.png')
+      viewport: page.viewportSize()
     })
   })
 

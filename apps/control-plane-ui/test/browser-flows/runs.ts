@@ -9,8 +9,7 @@ export async function runRunsFlow({
   page,
   server,
   waitUntil,
-  expectedHeaders,
-  screenshotPath
+  expectedHeaders
 }: {
   name: string
   viewport: { width: number; height: number } | null
@@ -22,18 +21,13 @@ export async function runRunsFlow({
     options?: { timeoutMs?: number; intervalMs?: number }
   ) => Promise<void>
   expectedHeaders: string[]
-  screenshotPath: string
 }) {
   assert.ok(viewport, 'Browser flow requires a viewport')
-  await page.screenshot({
-    path: screenshotPath,
-    fullPage: true
-  })
 
-  const body = await page.locator('body').boundingBox()
-  if (body === null || body.width > viewport.width + 1) {
-    throw new Error(`${name} layout overflows horizontally.`)
-  }
+  assert.ok(
+    (await page.evaluate(() => document.documentElement.scrollWidth)) <= viewport.width + 1,
+    `${name} layout overflows horizontally.`
+  )
 
   const rowCount = await page.locator('tbody tr').count()
   if (rowCount === 0) {

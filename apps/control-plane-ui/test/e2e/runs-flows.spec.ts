@@ -96,8 +96,7 @@ test('runs browser behavior', async ({ page, fixtureRuntime }, testInfo) => {
     page,
     server: fixtureRuntime.server,
     waitUntil,
-    expectedHeaders: EXPECTED_HEADERS,
-    screenshotPath: testInfo.outputPath('runs.png')
+    expectedHeaders: EXPECTED_HEADERS
   })
   test.skip(!hasRuns, 'The external deployment currently has no runs to inspect.')
 })
