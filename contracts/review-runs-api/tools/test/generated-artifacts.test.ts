@@ -3,7 +3,7 @@
 // `generated-artifacts.json` lists what is derived from this family's contract and where it
 // lands. If it drifts from the generators it guards nothing, so the manifest and the code
 // check each other rather than each being trusted alone.
-import { existsSync, readFileSync } from 'node:fs'
+import { readFileSync } from 'node:fs'
 import path from 'node:path'
 
 import * as codegen from '@sec-review-bot/contract-codegen'
@@ -25,7 +25,13 @@ const MANIFEST_PATH = path.join(
 )
 
 interface Manifest {
-  generators: Array<{ name: string; inputs: string[]; outputs: string[] }>
+  generators: Array<{
+    name: string
+    script: string
+    code_inputs?: string[]
+    inputs: string[]
+    outputs: string[]
+  }>
 }
 
 const ACTUAL_OUTPUTS: Record<string, string[]> = {
@@ -70,28 +76,18 @@ test('the manifest lists exactly the artifacts the generators write', () => {
   }
 })
 
-test('every input the manifest names exists', () => {
-  // `inputs` states what a generator reads. A path that does not exist is a false statement
-  // about the generation relationship: either the input was moved, or the declaration was
-  // never accurate. Both make the manifest useless for deciding what to regenerate.
+test('every file the manifest names exists', () => {
   const manifest = JSON.parse(readFileSync(MANIFEST_PATH, 'utf8')) as Manifest
   for (const generator of manifest.generators) {
-    for (const input of generator.inputs) {
-      expect.assert(
-        existsSync(path.join(REPO_ROOT, input)),
-        `${generator.name} declares input ${input}, which does not exist`
-      )
-    }
-  }
-})
-
-test('every file the manifest names exists', () => {
-  for (const generator of (JSON.parse(readFileSync(MANIFEST_PATH, 'utf8')) as Manifest)
-    .generators) {
-    for (const output of generator.outputs) {
+    for (const file of [
+      generator.script,
+      ...(generator.code_inputs ?? []),
+      ...generator.inputs,
+      ...generator.outputs
+    ]) {
       expect(
-        () => readFileSync(path.join(REPO_ROOT, output), 'utf8'),
-        `${output} is listed in the manifest but cannot be read`
+        () => readFileSync(path.join(REPO_ROOT, file)),
+        `${file} is listed in the manifest but cannot be read`
       ).not.toThrow()
     }
   }

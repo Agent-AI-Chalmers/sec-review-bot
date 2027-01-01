@@ -24,6 +24,7 @@ test('the generated artifact manifest covers the generator output and CI filter'
     generators: Array<{
       name: string
       script: string
+      code_inputs?: string[]
       inputs: string[]
       outputs: string[]
     }>
@@ -34,7 +35,12 @@ test('the generated artifact manifest covers the generator output and CI filter'
     outputs.map((output) => path.join(REPO_ROOT, output))
   )
   for (const generator of manifest.generators) {
-    for (const declaredPath of [generator.script, ...generator.inputs, ...generator.outputs]) {
+    for (const declaredPath of [
+      generator.script,
+      ...(generator.code_inputs ?? []),
+      ...generator.inputs,
+      ...generator.outputs
+    ]) {
       expect(
         () => readFileSync(path.join(REPO_ROOT, declaredPath)),
         `${declaredPath} is listed in the manifest but cannot be read`
