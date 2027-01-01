@@ -3,9 +3,9 @@ import path from 'node:path'
 
 import Ajv2020Module, { type ValidateFunction } from 'ajv/dist/2020.js'
 
-import { contractsRoot } from './contract-paths.js'
-import { validateExecutionInput } from './execution-api-validation.js'
-import type { ExecutionWorkflowInput } from './execution.js'
+import { contractsRoot } from './contract-paths.ts'
+import { validateExecutionInput } from './execution-api-validation.ts'
+import type { ExecutionWorkflowInput } from './execution.ts'
 
 interface ExecutionWorkflowInputSchema {
   'x-temporal-workflow-type': string

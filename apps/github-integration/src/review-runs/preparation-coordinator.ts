@@ -4,20 +4,20 @@ import { clearInterval } from 'node:timers'
 
 import type { App } from 'octokit'
 
-import { installationOctokitForRepo } from '../github/installation-client.js'
-import { startIssueReviewCommand } from '../triggers/issue-review.js'
-import { startPullRequestReviewCommand } from '../triggers/pull-request-review.js'
-import { dispatchRepositoryReview } from '../triggers/repository-review.js'
-import { integerEnv } from '../utils/env.js'
-import { isRecord } from '../utils/error-utils.js'
-import { logError, logInfo } from '../utils/logger.js'
-import { reviewRunsClient, type PreparationCoordinatorStore } from './client.js'
-import { classifyPreparationFailure, InvalidPreparationInputError } from './preparation-failure.js'
+import { installationOctokitForRepo } from '../github/installation-client.ts'
+import { startIssueReviewCommand } from '../triggers/issue-review.ts'
+import { startPullRequestReviewCommand } from '../triggers/pull-request-review.ts'
+import { dispatchRepositoryReview } from '../triggers/repository-review.ts'
+import { integerEnv } from '../utils/env.ts'
+import { isRecord } from '../utils/error-utils.ts'
+import { logError, logInfo } from '../utils/logger.ts'
+import { reviewRunsClient, type PreparationCoordinatorStore } from './client.ts'
+import { classifyPreparationFailure, InvalidPreparationInputError } from './preparation-failure.ts'
 import {
   parseRepositoryPreparationInput,
   parseIssuePreparationInput,
   parsePullRequestPreparationInput
-} from './preparation-input.js'
+} from './preparation-input.ts'
 
 interface PreparationCoordinator {
   stop: () => Promise<void>

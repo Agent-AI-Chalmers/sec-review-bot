@@ -1,14 +1,14 @@
 import type { Pool, PoolClient } from 'pg'
 
-import type { ReviewRunWorkflow, ExecutionArtifactStorage } from '../contracts.js'
-import { SUBMISSION_STATE_UNCERTAIN } from '../errors.js'
+import type { ReviewRunWorkflow, ExecutionArtifactStorage } from '../contracts.ts'
+import { SUBMISSION_STATE_UNCERTAIN } from '../errors.ts'
 import {
   normalizeArtifactStorage,
   type ExecutionStatus,
   type PublicationStatus,
   type PreparationStatus,
   type ReviewRunRecord
-} from '../shapes.js'
+} from '../shapes.ts'
 
 type JsonObject = Record<string, unknown>
 

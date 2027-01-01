@@ -5,9 +5,9 @@ import { createServer } from 'node:http'
 import type { FastifyInstance } from 'fastify'
 import { expect, vi, test, type TestContext } from 'vitest'
 
-import { PostgresMemoryCatalogStore } from '../src/catalog-store.js'
+import { PostgresMemoryCatalogStore } from '../src/catalog-store.ts'
 process.env.NODE_ENV = 'test'
-const { startMemoryCatalogServer } = await import('../src/server.js')
+const { startMemoryCatalogServer } = await import('../src/server.ts')
 
 async function setup(t: TestContext) {
   const occupied = createServer()

@@ -3,18 +3,18 @@ import crypto from 'node:crypto'
 import { Client, Pool } from 'pg'
 import { expect, test as base } from 'vitest'
 
-import { PostgresMemoryCatalogQueries } from '../../src/catalog-queries.js'
+import { PostgresMemoryCatalogQueries } from '../../src/catalog-queries.ts'
 import {
   ExtractionConflictError,
   AutomationPausedError,
   MemoryTreeVersionConflictError,
   PostgresMemoryCatalogStore
-} from '../../src/catalog-store.js'
+} from '../../src/catalog-store.ts'
 import type {
   ArtifactReference,
   ExtractionRegistration
-} from '../../src/contract-types.generated.js'
-import { learningReport, reorganizationReport } from '../maintenance-report.js'
+} from '../../src/contract-types.generated.ts'
+import { learningReport, reorganizationReport } from '../maintenance-report.ts'
 
 const databaseUrl = process.env.TEST_DATABASE_URL
 if (databaseUrl === undefined) {

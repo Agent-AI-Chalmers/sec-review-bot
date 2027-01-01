@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest'
 
-import { observePublicationStep, observeRun } from '../src/observability.js'
+import { observePublicationStep, observeRun } from '../src/observability.ts'
 
 test('observed run excludes internal inputs, publish context, and diagnostic messages', () => {
   const observed = observeRun({

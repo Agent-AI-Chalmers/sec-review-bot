@@ -9,8 +9,8 @@ import path from 'node:path'
 import { formatGenerated } from '@sec-review-bot/contract-codegen'
 import { parse as parseYaml } from 'yaml'
 
-import type { GeneratedArtifact } from './generated-artifact.js'
-import { REPO_ROOT } from './repo-root.js'
+import type { GeneratedArtifact } from './generated-artifact.ts'
+import { REPO_ROOT } from './repo-root.ts'
 
 const SPEC_PATH = path.resolve(REPO_ROOT, 'contracts', 'review-runs-api', 'v1', 'openapi.yaml')
 

@@ -1,4 +1,4 @@
-import { logError } from '../utils/logger.js'
+import { logError } from '../utils/logger.ts'
 
 type FailureLogger = (event: string, fields: Record<string, unknown>) => void
 

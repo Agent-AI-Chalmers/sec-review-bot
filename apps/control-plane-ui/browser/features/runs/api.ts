@@ -1,4 +1,4 @@
-import { api, request } from '../../shared/api-client.js'
+import { api, request } from '../../shared/api-client.ts'
 import type {
   ArtifactStorage,
   OperationResponseById,
@@ -6,7 +6,7 @@ import type {
   PublicationStep,
   Run,
   RunEvent
-} from './api-types.generated.js'
+} from './api-types.generated.ts'
 
 export type { ArtifactStorage, ParkedRun, PublicationStep, Run, RunEvent }
 export {
@@ -14,7 +14,7 @@ export {
   api,
   isUnauthorizedApiError,
   throwIfUnauthorized
-} from '../../shared/api-client.js'
+} from '../../shared/api-client.ts'
 
 /** The operator decisions Review Runs accepts for a parked run. */
 export type AdminRunAction = 'abandon' | 'resume' | 'give-up'

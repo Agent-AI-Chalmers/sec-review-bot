@@ -1,8 +1,8 @@
 import { IconRobot, IconSettings, IconTool, IconUser } from '@tabler/icons-react'
 import React from 'react'
 
-import { ICON_SIZE } from '../../shared/design.js'
-import type { TrajectoryRole } from './trajectory-model.js'
+import { ICON_SIZE } from '../../shared/design.ts'
+import type { TrajectoryRole } from './trajectory-model.ts'
 
 export function rolePresentation(role: TrajectoryRole): {
   color: string

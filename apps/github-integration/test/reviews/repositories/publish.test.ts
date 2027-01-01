@@ -3,15 +3,15 @@ import { expect, test } from 'vitest'
 import type {
   PublicationStepRecord,
   PublicationStepStore
-} from '../../../src/review-runs/client.js'
-import { classifyPublicationFailure } from '../../../src/review-runs/publication-failure.js'
+} from '../../../src/review-runs/client.ts'
+import { classifyPublicationFailure } from '../../../src/review-runs/publication-failure.ts'
 import {
   ensureSummaryIssueNumber,
   publishDeliveryDraftPrs
-} from '../../../src/reviews/repositories/publish.js'
-import { REPOSITORY_SECURITY_SUMMARY_ISSUE_TITLE } from '../../../src/reviews/repositories/renderer.js'
-import type { RepositoryDelivery } from '../../../src/reviews/repositories/result.js'
-import { fakeGitHub, githubJson, unusedGitHub } from '../../github-client.js'
+} from '../../../src/reviews/repositories/publish.ts'
+import { REPOSITORY_SECURITY_SUMMARY_ISSUE_TITLE } from '../../../src/reviews/repositories/renderer.ts'
+import type { RepositoryDelivery } from '../../../src/reviews/repositories/result.ts'
+import { fakeGitHub, githubJson, unusedGitHub } from '../../github-client.ts'
 
 function delivery(delivery_id: string): RepositoryDelivery {
   return {

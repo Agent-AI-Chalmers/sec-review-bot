@@ -4,8 +4,8 @@ import { expect, test } from 'vitest'
 import {
   authorizeManualCommentCommand,
   normalizeRepositoryPermission
-} from '../../src/github/manual-command-authorization.js'
-import { fakeGitHub, githubJson, unusedGitHub } from '../github-client.js'
+} from '../../src/github/manual-command-authorization.ts'
+import { fakeGitHub, githubJson, unusedGitHub } from '../github-client.ts'
 
 function octokitWithPermission(permission: string): Octokit {
   return fakeGitHub(() => githubJson({ permission })).octokit

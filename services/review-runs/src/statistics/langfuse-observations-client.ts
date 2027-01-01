@@ -1,11 +1,11 @@
 import { TextDecoder } from 'node:util'
 
-import { ResponseTooLargeError, readBoundedResponseBody } from '../bounded-response.js'
+import { ResponseTooLargeError, readBoundedResponseBody } from '../bounded-response.ts'
 import {
   REVIEW_AGENT_NAMES,
   type ExecutionStatisticsRead,
   type LangfuseObservation
-} from './execution-statistics.js'
+} from './execution-statistics.ts'
 
 const OBSERVATIONS_V2_PATH = '/api/public/v2/observations'
 const LANGFUSE_SDK_INSTRUMENTATION_SCOPE = 'langfuse-sdk'

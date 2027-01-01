@@ -16,7 +16,7 @@ import { expect, test } from 'vitest'
 // (`TS2307`), but the URL form loads the same file at runtime and is not a static reference.
 const { REVIEW_RUNS_FASTIFY_OPTIONS, registerReviewRunsRoutes } = (await import(
   new URL('../dist/http/server-surface.js', import.meta.url).href
-)) as typeof import('../src/http/server-surface.js')
+)) as typeof import('../src/http/server-surface.ts')
 
 const SERVICE_TOKEN = 'service-token'
 const READ_TOKEN = 'read-token'
@@ -507,7 +507,7 @@ test('a preparation input checkpoint is fenced by the HTTP route claim token', a
 test('a deterministic publication failure maps to 409 with its code', async () => {
   const { DeterministicReviewRunError, PUBLICATION_STEP_ERROR_CODES } = (await import(
     new URL('../dist/errors.js', import.meta.url).href
-  )) as typeof import('../src/errors.js')
+  )) as typeof import('../src/errors.ts')
   const app = await buildApp({
     preparations: {
       renewClaim: async () => {

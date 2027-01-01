@@ -2,10 +2,10 @@ import { ActionIcon, Alert, Button, Group, Paper, Switch, Tooltip } from '@manti
 import { IconEdit, IconInfoCircle } from '@tabler/icons-react'
 import React from 'react'
 
-import { ICON_SIZE } from '../../shared/design.js'
-import { useMessages } from '../../shared/i18n.js'
-import { RefreshControls } from '../../shared/refresh.js'
-import type { MemoryTreeAutomation } from './api-types.generated.js'
+import { ICON_SIZE } from '../../shared/design.ts'
+import { useMessages } from '../../shared/i18n.tsx'
+import { RefreshControls } from '../../shared/refresh.tsx'
+import type { MemoryTreeAutomation } from './api-types.generated.ts'
 
 export function MemoryHeader({
   automation,

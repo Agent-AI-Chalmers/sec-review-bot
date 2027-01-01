@@ -1,13 +1,13 @@
 import { expect, test } from 'vitest'
 
-import type { RunEvent } from '../../browser/features/runs/api.js'
-import { stateLabel } from '../../browser/features/runs/detail/transitions.js'
+import type { RunEvent } from '../../browser/features/runs/api.ts'
+import { stateLabel } from '../../browser/features/runs/detail/transitions.ts'
 import {
   STATE_MACHINES,
   STATE_MACHINES_BY_LANGUAGE,
   machineForEvent,
   stateMachine
-} from '../../browser/features/runs/state-machines.generated.js'
+} from '../../browser/features/runs/state-machines.generated.ts'
 import {
   EXECUTION_STATUSES,
   PREPARATION_STATUSES,
@@ -18,8 +18,8 @@ import {
   runPublicationStatusLabel,
   publicationStatusLabel,
   publicationStatusColor
-} from '../../browser/features/runs/status.js'
-import type { Language } from '../../browser/shared/i18n.js'
+} from '../../browser/features/runs/status.tsx'
+import type { Language } from '../../browser/shared/i18n.tsx'
 
 test('filters and visual tones cover exactly the contract state machines', () => {
   const filters = {

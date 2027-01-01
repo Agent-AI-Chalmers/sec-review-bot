@@ -1,6 +1,6 @@
 import { clearInterval } from 'node:timers'
 
-import { logWarn } from '../utils/logger.js'
+import { logWarn } from '../utils/logger.ts'
 
 interface PreparationClaimStore {
   renewPreparationClaim: (runId: string, token: string) => Promise<boolean>

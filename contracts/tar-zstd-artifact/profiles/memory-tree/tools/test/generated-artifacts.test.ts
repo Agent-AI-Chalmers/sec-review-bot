@@ -4,8 +4,8 @@ import path from 'node:path'
 import { expect, test } from 'vitest'
 
 import generatedArtifacts from '../generated-artifacts.json' with { type: 'json' }
-import { corpusCaseDefinitions } from '../src/corpus.js'
-import { REPOSITORY_ROOT as REPO_ROOT } from '../src/paths.js'
+import { corpusCaseDefinitions } from '../src/corpus.ts'
+import { REPOSITORY_ROOT as REPO_ROOT } from '../src/paths.ts'
 
 test('the generated artifact manifest exactly covers fixture outputs', () => {
   const expected = [

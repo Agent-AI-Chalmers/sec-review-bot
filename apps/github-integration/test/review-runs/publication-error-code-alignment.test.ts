@@ -12,9 +12,9 @@ import path from 'node:path'
 import { expect, test } from 'vitest'
 import { parse as parseYaml } from 'yaml'
 
-import { EXECUTION_PUBLISH_ERROR_CODES } from '../../src/execution/publish-error-code.js'
-import { classifyPublicationFailure } from '../../src/review-runs/publication-failure.js'
-import { REPOSITORY_ROOT } from '../project-paths.js'
+import { EXECUTION_PUBLISH_ERROR_CODES } from '../../src/execution/publish-error-code.ts'
+import { classifyPublicationFailure } from '../../src/review-runs/publication-failure.ts'
+import { REPOSITORY_ROOT } from '../project-paths.ts'
 
 /** The `PUBLICATION_STEP_*` members of the contract's `ErrorResponse.code` enum. The
  * contract is the single source of truth for the vocabulary Review Runs emits. */

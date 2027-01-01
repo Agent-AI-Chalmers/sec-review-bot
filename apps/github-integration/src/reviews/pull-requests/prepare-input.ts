@@ -6,21 +6,21 @@ import type { Octokit } from 'octokit'
 import {
   exportWorkspaceWindow,
   materializeWorkspaceWithCommitHistory
-} from '../../artifacts/git-workspace.js'
-import { EXECUTION_API_VERSION } from '../../execution/execution-api-version.js'
+} from '../../artifacts/git-workspace.ts'
+import { EXECUTION_API_VERSION } from '../../execution/execution-api-version.ts'
 import type {
   InputBundleArtifactRef,
   PullRequestReviewInput,
   PullRequestReviewSubject
-} from '../../execution/input.js'
-import type { TestChangesPolicy } from '../../execution/input.js'
-import { MAX_PR_COMMIT_SHAS } from '../../execution/input.js'
-import { type TrustedDefaultBranch } from '../../github/default-branch-service.js'
-import { getInstallationAccessToken } from '../../github/installation-auth.js'
+} from '../../execution/input.ts'
+import type { TestChangesPolicy } from '../../execution/input.ts'
+import { MAX_PR_COMMIT_SHAS } from '../../execution/input.ts'
+import { type TrustedDefaultBranch } from '../../github/default-branch-service.ts'
+import { getInstallationAccessToken } from '../../github/installation-auth.ts'
 import {
   resolveTrustedRepositoryIdentity,
   type PullRequestContext
-} from '../../github/pull-request-service.js'
+} from '../../github/pull-request-service.ts'
 import {
   archiveInputBundleAndBuildInput,
   buildGitRemoteUrl,
@@ -28,8 +28,8 @@ import {
   ensureCleanDirectory,
   finalizeInputBundleWorkspace,
   readSetupDeclaration
-} from '../shared/input-bundle.js'
-import type { ReviewWindow } from './review-window.js'
+} from '../shared/input-bundle.ts'
+import type { ReviewWindow } from './review-window.ts'
 
 export interface PreparedPullRequestReview {
   run_id: string

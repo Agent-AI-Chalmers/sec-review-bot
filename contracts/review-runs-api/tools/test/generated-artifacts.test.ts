@@ -9,11 +9,11 @@ import path from 'node:path'
 import { expect, test } from 'vitest'
 import { parse } from 'yaml'
 
-import { staleGeneratedArtifacts } from '../src/check.js'
-import { generatedArtifacts as schemas } from '../src/generate-schemas.js'
-import { generatedArtifacts as stateMachines } from '../src/generate-state-machines.js'
-import { generatedArtifacts as types } from '../src/generate-types.js'
-import { REPO_ROOT } from '../src/repo-root.js'
+import { staleGeneratedArtifacts } from '../src/check.ts'
+import { generatedArtifacts as schemas } from '../src/generate-schemas.ts'
+import { generatedArtifacts as stateMachines } from '../src/generate-state-machines.ts'
+import { generatedArtifacts as types } from '../src/generate-types.ts'
+import { REPO_ROOT } from '../src/repo-root.ts'
 
 const MANIFEST_PATH = path.join(
   REPO_ROOT,

@@ -16,7 +16,7 @@ import { readFileSync } from 'node:fs'
 import { expect, test } from 'vitest'
 import { parse as parseYaml } from 'yaml'
 
-import { REVIEW_RUNS_API_SPEC_PATH as SPEC_PATH } from './generated-paths.js'
+import { REVIEW_RUNS_API_SPEC_PATH as SPEC_PATH } from './generated-paths.ts'
 
 type Schema = {
   properties?: Record<string, unknown>

@@ -2,10 +2,10 @@ import { Badge, Group, SegmentedControl, Text } from '@mantine/core'
 import { IconFileCode } from '@tabler/icons-react'
 import React from 'react'
 
-import { ICON_SIZE } from '../../shared/design.js'
-import { useMessages } from '../../shared/i18n.js'
-import { parsePatch, type DiffFile, type DiffRow, type DiffRowKind } from './diff-parse.js'
-import { HighlightText } from './TrajectoryText.js'
+import { ICON_SIZE } from '../../shared/design.ts'
+import { useMessages } from '../../shared/i18n.tsx'
+import { parsePatch, type DiffFile, type DiffRow, type DiffRowKind } from './diff-parse.ts'
+import { HighlightText } from './TrajectoryText.tsx'
 
 function patchLineKind(line: string): string {
   if (line.startsWith('*** ')) {

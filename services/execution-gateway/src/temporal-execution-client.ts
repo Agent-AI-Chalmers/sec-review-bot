@@ -10,17 +10,17 @@ import {
   type WorkflowExecutionDescription
 } from '@temporalio/client'
 
-import type { ExecutionArtifactStorage, ExecutionError } from './execution-api-types.generated.js'
-import { isExecutionError, validateExecutionResult } from './execution-api-validation.js'
+import type { ExecutionArtifactStorage, ExecutionError } from './execution-api-types.generated.ts'
+import { isExecutionError, validateExecutionResult } from './execution-api-validation.ts'
 import {
   executionWorkflowType,
   validateExecutionSubmission
-} from './execution-workflow-validation.js'
+} from './execution-workflow-validation.ts'
 import {
   ExecutionRunConflictError,
   type ExecutionRecord,
   type ExecutionWorkflowInput
-} from './execution.js'
+} from './execution.ts'
 
 function fingerprint(request: ExecutionWorkflowInput): string {
   // The fingerprint represents the caller's logical request. `timeout_seconds` is

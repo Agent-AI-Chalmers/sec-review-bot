@@ -1,17 +1,17 @@
 import type { Octokit } from 'octokit'
 
-import { resolveTrustedDefaultBranch } from '../../github/default-branch-service.js'
-import type { FileChange, FileMode } from '../file-change.js'
-import type { ReviewRecord } from '../review-record.js'
-import { sanitizeBranchSegment } from '../shared/branch-name.js'
-import { publishDraftPullRequest } from '../shared/draft-pull-request.js'
-import { displayText } from '../view-utils.js'
+import { resolveTrustedDefaultBranch } from '../../github/default-branch-service.ts'
+import type { FileChange, FileMode } from '../file-change.ts'
+import type { ReviewRecord } from '../review-record.ts'
+import { sanitizeBranchSegment } from '../shared/branch-name.ts'
+import { publishDraftPullRequest } from '../shared/draft-pull-request.ts'
+import { displayText } from '../view-utils.ts'
 import {
   buildDraftPullRequestBodyFromReviewRecord,
   buildDraftPullRequestTitleFromReviewRecord,
   hasReviewRecordPatchReadyForPromotion,
   normalizePromotionFilePath
-} from './renderer.js'
+} from './renderer.ts'
 
 interface IssueContext {
   issue_number: number

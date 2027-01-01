@@ -10,20 +10,20 @@ import type { Octokit } from 'octokit'
 // with controlled connector and Review Runs dependencies.
 import { expect, afterAll, test } from 'vitest'
 
-import { publishedInputBundleReference } from '../../src/artifacts/input-storage.js'
-import { EXECUTION_API_VERSION } from '../../src/execution/execution-api-version.js'
-import type { RepositoryReviewInput } from '../../src/execution/input.js'
-import { ReviewRunsSubmissionError } from '../../src/review-runs/client.js'
-import type { ReviewRunAdmission, ReviewRunRecord } from '../../src/review-runs/client.js'
-import type { PreparedRepositoryReviewRun } from '../../src/reviews/repositories/prepare-review.js'
+import { publishedInputBundleReference } from '../../src/artifacts/input-storage.ts'
+import { EXECUTION_API_VERSION } from '../../src/execution/execution-api-version.ts'
+import type { RepositoryReviewInput } from '../../src/execution/input.ts'
+import { ReviewRunsSubmissionError } from '../../src/review-runs/client.ts'
+import type { ReviewRunAdmission, ReviewRunRecord } from '../../src/review-runs/client.ts'
+import type { PreparedRepositoryReviewRun } from '../../src/reviews/repositories/prepare-review.ts'
 import {
   dispatchRepositoryReview,
   resolveRepositoryReviewDispatch,
   RepositoryReviewDispatchValidationError
-} from '../../src/triggers/repository-review.js'
-import { fakeApp as fakeGitHubApp } from '../github-app-stubs.js'
-import { fakeGitHub, githubJson, unusedGitHub } from '../github-client.js'
-import { inputBundlePublicationStore } from '../input-bundle-publication-store.js'
+} from '../../src/triggers/repository-review.ts'
+import { fakeApp as fakeGitHubApp } from '../github-app-stubs.ts'
+import { fakeGitHub, githubJson, unusedGitHub } from '../github-client.ts'
+import { inputBundlePublicationStore } from '../input-bundle-publication-store.ts'
 
 /** An admitted run record as Review Runs returns it, with the axis shapes spelled once.
  *

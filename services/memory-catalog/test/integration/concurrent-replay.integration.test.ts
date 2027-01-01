@@ -9,8 +9,8 @@ import crypto from 'node:crypto'
 import { Pool, type PoolClient } from 'pg'
 import { expect, test } from 'vitest'
 
-import { PostgresMemoryCatalogStore } from '../../src/catalog-store.js'
-import type { Actor } from '../../src/contract-types.generated.js'
+import { PostgresMemoryCatalogStore } from '../../src/catalog-store.ts'
+import type { Actor } from '../../src/contract-types.generated.ts'
 
 const databaseUrl = process.env.TEST_DATABASE_URL
 if (databaseUrl === undefined) {

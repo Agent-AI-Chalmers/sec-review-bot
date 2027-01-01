@@ -1,9 +1,9 @@
 import { useQuery } from '@tanstack/react-query'
 
-import { lastChecked, usePolling } from '../../../shared/refresh.js'
-import type { OperationResponseById } from '../api-types.generated.js'
-import { api, parkedRuns, throwIfUnauthorized } from '../api.js'
-import { runsRequestQuery } from './useRunsLocation.js'
+import { lastChecked, usePolling } from '../../../shared/refresh.tsx'
+import type { OperationResponseById } from '../api-types.generated.ts'
+import { api, parkedRuns, throwIfUnauthorized } from '../api.ts'
+import { runsRequestQuery } from './useRunsLocation.ts'
 
 export function useRunsData(query: string) {
   const polling = usePolling()

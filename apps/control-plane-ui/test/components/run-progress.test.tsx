@@ -2,10 +2,10 @@ import { screen } from '@testing-library/react'
 import React from 'react'
 import { expect, test } from 'vitest'
 
-import type { OperationResponseById } from '../../browser/features/runs/api-types.generated.js'
-import { RunProgress } from '../../browser/features/runs/detail/RunProgress.js'
-import { createRunFixtures } from '../../mock-api/runs/generate.js'
-import { renderComponent } from './render.js'
+import type { OperationResponseById } from '../../browser/features/runs/api-types.generated.ts'
+import { RunProgress } from '../../browser/features/runs/detail/RunProgress.tsx'
+import { createRunFixtures } from '../../mock-api/runs/generate.ts'
+import { renderComponent } from './render.tsx'
 
 const now = Date.parse('2026-11-12T12:00:00Z')
 const { runs } = createRunFixtures(now)

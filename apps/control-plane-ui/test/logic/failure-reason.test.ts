@@ -1,8 +1,8 @@
 import { expect, test } from 'vitest'
 
-import { ApiError } from '../../browser/shared/api-client.js'
-import { failureReason } from '../../browser/shared/format.js'
-import { translate, type Translator } from '../../browser/shared/i18n.js'
+import { ApiError } from '../../browser/shared/api-client.ts'
+import { failureReason } from '../../browser/shared/format.ts'
+import { translate, type Translator } from '../../browser/shared/i18n.tsx'
 
 const t: Translator = (key, ...args) => translate('en', key, ...args)
 

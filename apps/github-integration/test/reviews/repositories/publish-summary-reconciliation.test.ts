@@ -6,12 +6,12 @@
 // the requester is told nothing was published.
 import { expect, test } from 'vitest'
 
-import { EXECUTION_API_VERSION } from '../../../src/execution/execution-api-version.js'
-import { setGitHubAppMetadata } from '../../../src/github/github-app-metadata-service.js'
-import type { PublicationStepStore } from '../../../src/review-runs/client.js'
-import { handleRepositoryReviewRun } from '../../../src/reviews/repositories/publish.js'
-import { REPOSITORY_SECURITY_SUMMARY_ISSUE_TITLE } from '../../../src/reviews/repositories/renderer.js'
-import { fakeGitHub, githubJson } from '../../github-client.js'
+import { EXECUTION_API_VERSION } from '../../../src/execution/execution-api-version.ts'
+import { setGitHubAppMetadata } from '../../../src/github/github-app-metadata-service.ts'
+import type { PublicationStepStore } from '../../../src/review-runs/client.ts'
+import { handleRepositoryReviewRun } from '../../../src/reviews/repositories/publish.ts'
+import { REPOSITORY_SECURITY_SUMMARY_ISSUE_TITLE } from '../../../src/reviews/repositories/renderer.ts'
+import { fakeGitHub, githubJson } from '../../github-client.ts'
 
 // The summary comment is recognized by this app's bot, so the app identity must be set.
 setGitHubAppMetadata({ id: 1, slug: 'sec-review-bot', name: 'Sec Review Bot' })

@@ -14,11 +14,11 @@ import {
 import { IconChevronDown, IconEdit, IconPlayerPlay, IconUpload } from '@tabler/icons-react'
 import React from 'react'
 
-import { readTrajectoryJsonl } from '../../../shared/trajectory-events.js'
-import { ICON_SIZE } from '../../shared/design.js'
-import { useMessages } from '../../shared/i18n.js'
-import type { TrajectoryEvent } from '../trajectory/trajectory-model.js'
-import { TrajectoryTimeline } from '../trajectory/TrajectoryTimeline.js'
+import { readTrajectoryJsonl } from '../../../shared/trajectory-events.ts'
+import { ICON_SIZE } from '../../shared/design.ts'
+import { useMessages } from '../../shared/i18n.tsx'
+import type { TrajectoryEvent } from '../trajectory/trajectory-model.ts'
+import { TrajectoryTimeline } from '../trajectory/TrajectoryTimeline.tsx'
 
 /** Read trajectory JSONL. */
 export function parseViewerInput(input: string): TrajectoryEvent[] {

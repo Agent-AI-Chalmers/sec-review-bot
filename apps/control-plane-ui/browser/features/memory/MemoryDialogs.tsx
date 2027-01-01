@@ -1,9 +1,9 @@
 import { Alert, Button, Group, Modal } from '@mantine/core'
 import React from 'react'
 
-import { isMemoryContentPath } from '../../../shared/memory-tree-path.js'
-import { useMessages } from '../../shared/i18n.js'
-import { FileWorkspace } from '../workspace/FileWorkspace.js'
+import { isMemoryContentPath } from '../../../shared/memory-tree-path.ts'
+import { useMessages } from '../../shared/i18n.tsx'
+import { FileWorkspace } from '../workspace/FileWorkspace.tsx'
 
 function sameFiles(left: Record<string, string>, right: Record<string, string>): boolean {
   const names = Object.keys(left)

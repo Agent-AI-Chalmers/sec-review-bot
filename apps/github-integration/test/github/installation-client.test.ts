@@ -7,10 +7,10 @@ import type { App } from 'octokit'
 // to `getInstallationOctokit`, nor that a missing installation propagates as a 404.
 import { expect, test } from 'vitest'
 
-import { installationOctokitForRepo } from '../../src/github/installation-client.js'
-import { splitRepoFullName } from '../../src/github/repository-service.js'
-import { fakeApp } from '../github-app-stubs.js'
-import { fakeGitHub, githubJson } from '../github-client.js'
+import { installationOctokitForRepo } from '../../src/github/installation-client.ts'
+import { splitRepoFullName } from '../../src/github/repository-service.ts'
+import { fakeApp } from '../github-app-stubs.ts'
+import { fakeGitHub, githubJson } from '../github-client.ts'
 
 /** A minimal App shape: the lookup answer plus a replacement client factory. */
 function appDouble(options: {

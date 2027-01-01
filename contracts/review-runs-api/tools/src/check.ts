@@ -7,10 +7,10 @@
 import { readFileSync } from 'node:fs'
 import path from 'node:path'
 
-import { generatedArtifacts as schemas } from './generate-schemas.js'
-import { generatedArtifacts as stateMachines } from './generate-state-machines.js'
-import { generatedArtifacts as types } from './generate-types.js'
-import { REPO_ROOT } from './repo-root.js'
+import { generatedArtifacts as schemas } from './generate-schemas.ts'
+import { generatedArtifacts as stateMachines } from './generate-state-machines.ts'
+import { generatedArtifacts as types } from './generate-types.ts'
+import { REPO_ROOT } from './repo-root.ts'
 
 const REGENERATE_COMMAND = 'pnpm --dir contracts/review-runs-api/tools run generate'
 

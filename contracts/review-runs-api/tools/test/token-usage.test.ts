@@ -4,7 +4,7 @@ import path from 'node:path'
 import { expect, test } from 'vitest'
 import { parse } from 'yaml'
 
-import { REPO_ROOT, SPEC_PATH, type OpenApiDocument } from '../src/generate-types.js'
+import { REPO_ROOT, SPEC_PATH, type OpenApiDocument } from '../src/generate-types.ts'
 
 test('the self-contained ExecutionTokenUsage schema matches token-usage v1', () => {
   // Review Runs deploys openapi.yaml alone. Only the explanatory text can differ.

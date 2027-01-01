@@ -3,7 +3,7 @@ import { expect, test } from 'vitest'
 import {
   PreparationClaimLostError,
   startPreparationClaimHeartbeat
-} from '../../src/review-runs/preparation-claim.js'
+} from '../../src/review-runs/preparation-claim.ts'
 
 test('preparation heartbeat renews the claim while work remains active', async ({
   onTestFinished

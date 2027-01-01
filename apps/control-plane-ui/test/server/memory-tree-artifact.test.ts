@@ -9,7 +9,7 @@ import {
   buildMemoryTreeArtifact,
   memoryTreeObjectKey,
   readMemoryTreeArtifact
-} from '../../server/memory/memory-tree-artifact.js'
+} from '../../server/memory/memory-tree-artifact.ts'
 
 const repositoryRoot = path.resolve(import.meta.dirname, '../../../..')
 

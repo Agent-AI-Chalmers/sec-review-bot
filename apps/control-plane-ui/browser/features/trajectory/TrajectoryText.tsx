@@ -3,7 +3,7 @@ import React from 'react'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 
-import { markdownWithoutXmlTags } from './markdown-xml.js'
+import { markdownWithoutXmlTags } from './markdown-xml.ts'
 
 export function HighlightText({
   value,

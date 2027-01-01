@@ -13,21 +13,21 @@ import type { Octokit } from 'octokit'
 import {
   WORKSPACE_SNAPSHOT_TAR_NAME,
   createWorkspaceSnapshotTar
-} from '../../artifacts/git-workspace.js'
-import { input_bundle_staging_root } from '../../config.js'
-import { writeInputBundleManifest } from '../../execution/input-bundle-manifest.js'
+} from '../../artifacts/git-workspace.ts'
+import { input_bundle_staging_root } from '../../config.ts'
+import { writeInputBundleManifest } from '../../execution/input-bundle-manifest.ts'
 import {
   INPUT_BUNDLE_MEDIA_TYPE,
   MAX_WORKFLOW_INPUT_BYTES,
   type InputBundleArtifactRef
-} from '../../execution/input.js'
+} from '../../execution/input.ts'
 import {
   MAX_SETUP_DECLARATION_BYTES,
   SetupDeclarationError,
   isSetupDeclarationError,
   parseSetupDeclaration
-} from '../../github/setup-declaration.js'
-import { asErrorWithResponse, isRecord } from '../../utils/error-utils.js'
+} from '../../github/setup-declaration.ts'
+import { asErrorWithResponse, isRecord } from '../../utils/error-utils.ts'
 
 const execFileAsync = promisify(execFile)
 

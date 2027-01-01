@@ -1,8 +1,8 @@
 import AxeBuilder from '@axe-core/playwright'
 import type { Page } from '@playwright/test'
 
-import { reviewRunsFixture, trajectoryCorpus } from '../support/contract-fixtures.js'
-import { expect, openAuthenticatedRuns, test } from './fixtures.js'
+import { reviewRunsFixture, trajectoryCorpus } from '../support/contract-fixtures.ts'
+import { expect, openAuthenticatedRuns, test } from './fixtures.ts'
 
 type AxeViolation = Readonly<{
   id: string

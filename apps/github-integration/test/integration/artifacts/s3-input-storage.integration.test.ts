@@ -19,7 +19,7 @@ test.skipIf(!endpoint || !bucket)('S3 input upload is immutable and idempotent',
   process.env['SEC_REVIEW_ARTIFACT_S3_ENDPOINT'] = endpoint
   process.env['SEC_REVIEW_ARTIFACT_S3_BUCKET'] = bucket
   const { publishInputBundle, inputBundleExists, publishedInputBundleReference } =
-    await import('../../../src/artifacts/input-storage.js')
+    await import('../../../src/artifacts/input-storage.ts')
   const directory = await fs.mkdtemp(path.join(os.tmpdir(), 's3-input-storage-'))
   const source = path.join(directory, 'input-bundle.tar.zst')
   const content = Buffer.from('s3-integration-input-bundle')

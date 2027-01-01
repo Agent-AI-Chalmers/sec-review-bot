@@ -1,6 +1,6 @@
-import type { ExecutionArtifactStorage } from '../contracts.js'
-import type { ExecutionRunStatus } from '../execution-client.js'
-import type { ActiveRun } from '../persistence/review-run-queries.js'
+import type { ExecutionArtifactStorage } from '../contracts.ts'
+import type { ExecutionRunStatus } from '../execution-client.ts'
+import type { ActiveRun } from '../persistence/review-run-queries.ts'
 
 interface ObservationStore {
   executions: {

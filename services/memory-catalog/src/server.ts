@@ -16,10 +16,10 @@ import {
   type AuthenticatedMemoryTreeRestoreOperation,
   type AuthenticatedMemoryTreeVersionCreation,
   type MemoryCatalogStore
-} from './catalog-store.js'
-import { integerEnv } from './env.js'
-import { registerResponseValidation } from './response-validation.js'
-import type { PathParameters, QueryParameters, RequestBody } from './route-types.js'
+} from './catalog-store.ts'
+import { integerEnv } from './env.ts'
+import { registerResponseValidation } from './response-validation.ts'
+import type { PathParameters, QueryParameters, RequestBody } from './route-types.ts'
 
 function requiredEnv(name: string): string {
   const value = process.env[name]?.trim()

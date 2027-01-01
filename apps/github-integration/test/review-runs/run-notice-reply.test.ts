@@ -2,10 +2,10 @@ import type { Octokit } from 'octokit'
 // Verifies a failure notice resolves its target repository without posting to the wrong one.
 import { expect, test } from 'vitest'
 
-import { repositoryFullName } from '../../src/github/repository-service.js'
-import { classifyPreparationFailure } from '../../src/review-runs/preparation-failure.js'
-import { sendRunNoticeReply } from '../../src/review-runs/run-notice-reply.js'
-import { fakeGitHub, githubJson } from '../github-client.js'
+import { repositoryFullName } from '../../src/github/repository-service.ts'
+import { classifyPreparationFailure } from '../../src/review-runs/preparation-failure.ts'
+import { sendRunNoticeReply } from '../../src/review-runs/run-notice-reply.ts'
+import { fakeGitHub, githubJson } from '../github-client.ts'
 
 const keepNoticeClaim = async (): Promise<void> => {}
 

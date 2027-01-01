@@ -2,8 +2,8 @@
 // by project-paths.ts; tests do not import other packages’ generator implementations.
 import path from 'node:path'
 
-import { REPOSITORY_ROOT as REPO_ROOT } from './project-paths.js'
-export { REPOSITORY_ROOT as REPO_ROOT } from './project-paths.js'
+import { REPOSITORY_ROOT as REPO_ROOT } from './project-paths.ts'
+export { REPOSITORY_ROOT as REPO_ROOT } from './project-paths.ts'
 
 export const REVIEW_RUNS_API_SPEC_PATH = path.join(
   REPO_ROOT,

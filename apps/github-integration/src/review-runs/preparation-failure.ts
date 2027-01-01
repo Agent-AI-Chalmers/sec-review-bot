@@ -1,6 +1,6 @@
 // Classifies preparation failures before they cross Review Runs boundary.
 // The result controls durable retry scheduling, not GitHub-specific workflow logic.
-import { asErrorWithResponse, errorCode } from '../utils/error-utils.js'
+import { asErrorWithResponse, errorCode } from '../utils/error-utils.ts'
 
 /** A persisted connector input cannot become valid by waiting for an external service. */
 export class InvalidPreparationInputError extends Error {

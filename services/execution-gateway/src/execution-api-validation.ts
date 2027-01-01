@@ -3,13 +3,13 @@ import path from 'node:path'
 
 import Ajv2020Module, { type AnySchemaObject } from 'ajv/dist/2020.js'
 
-import { contractsRoot } from './contract-paths.js'
+import { contractsRoot } from './contract-paths.ts'
 import type {
   ExecutionError,
   ExecutionWorkflow,
   WorkflowInputByName
-} from './execution-api-types.generated.js'
-import { EXECUTION_API_VERSION } from './execution-api-version.js'
+} from './execution-api-types.generated.ts'
+import { EXECUTION_API_VERSION } from './execution-api-version.ts'
 
 const schemaByWorkflow: Record<ExecutionWorkflow, string> = {
   'issue-review': 'issue-review-input.schema.json',

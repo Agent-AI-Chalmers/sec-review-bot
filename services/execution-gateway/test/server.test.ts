@@ -7,8 +7,8 @@ import {
   ExecutionRunConflictError,
   type ExecutionRecord,
   type ExecutionWorkflowInput
-} from '../src/execution.js'
-import { createApp } from '../src/server.js'
+} from '../src/execution.ts'
+import { createApp } from '../src/server.ts'
 
 class FakeExecutionRunClient {
   readonly records = new Map<string, ExecutionRecord>()

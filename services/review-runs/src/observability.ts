@@ -1,7 +1,7 @@
-import type { PublicationStepRecord, ReviewRunRecord } from './persistence/review-run-store.js'
-import type { ExecutionStatisticsSummary, ObservedRun, PublicationStepSummary } from './shapes.js'
+import type { PublicationStepRecord, ReviewRunRecord } from './persistence/review-run-store.ts'
+import type { ExecutionStatisticsSummary, ObservedRun, PublicationStepSummary } from './shapes.ts'
 
-export type { ObservedRun, PublicationStepSummary } from './shapes.js'
+export type { ObservedRun, PublicationStepSummary } from './shapes.ts'
 
 export function observeRun(
   run: ReviewRunRecord,

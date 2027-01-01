@@ -2,11 +2,11 @@ import { ActionIcon, Group, MantineProvider, Tooltip } from '@mantine/core'
 import { IconLanguage, IconLogout, IconMoon, IconSun } from '@tabler/icons-react'
 import React from 'react'
 
-import { ICON_SIZE } from '../shared/design.js'
-import { useLanguage, useMessages } from '../shared/i18n.js'
-import { readPreference, writePreference } from '../shared/local-preferences.js'
-import { logout } from './session-api.js'
-import { mantineTheme } from './theme.js'
+import { ICON_SIZE } from '../shared/design.ts'
+import { useLanguage, useMessages } from '../shared/i18n.tsx'
+import { readPreference, writePreference } from '../shared/local-preferences.ts'
+import { logout } from './session-api.ts'
+import { mantineTheme } from './theme.ts'
 
 export type Theme = 'light' | 'dark'
 export type RefreshInterval = 5000 | 15000 | 30000 | 60000

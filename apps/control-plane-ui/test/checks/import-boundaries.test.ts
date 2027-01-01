@@ -28,14 +28,8 @@ function resolveLocalImport(
   if (!specifier.startsWith('.')) {
     return null
   }
-  const base = path.resolve(path.dirname(from), specifier.replace(/\.js$/, ''))
-  for (const extension of ['.ts', '.tsx']) {
-    const candidate = `${base}${extension}`
-    if (candidate.startsWith(sourceRoot) && knownFiles.has(candidate)) {
-      return candidate
-    }
-  }
-  return null
+  const candidate = path.resolve(path.dirname(from), specifier)
+  return knownFiles.has(candidate) ? candidate : null
 }
 
 async function localImportGraph(): Promise<Map<string, string[]>> {

@@ -1,8 +1,8 @@
-import { isRecord } from '../utils/error-utils.js'
+import { isRecord } from '../utils/error-utils.ts'
 import {
   EXECUTION_PUBLISH_ERROR_CODES,
   type ExecutionPublishErrorCode
-} from './publish-error-code.js'
+} from './publish-error-code.ts'
 
 interface ErrorOptionsWithCause {
   cause?: unknown

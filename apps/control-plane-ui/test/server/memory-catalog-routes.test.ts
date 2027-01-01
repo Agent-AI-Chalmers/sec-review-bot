@@ -2,8 +2,8 @@ import { createServer } from 'node:http'
 
 import { expect, test, type TestContext } from 'vitest'
 
-import { createControlPlaneUiBffServer } from '../../server/create-bff.js'
-import { loginCookie } from './support.js'
+import { createControlPlaneUiBffServer } from '../../server/create-bff.ts'
+import { loginCookie } from './support.ts'
 
 test('memory writes require configured catalog access', async () => {
   const reviewRuns = createServer((_request, response) => response.end('{}'))

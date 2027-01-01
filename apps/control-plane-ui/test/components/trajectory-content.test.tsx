@@ -2,8 +2,8 @@ import { act, fireEvent, screen, waitFor } from '@testing-library/react'
 import React from 'react'
 import { afterEach, expect, test, vi } from 'vitest'
 
-import { TrajectoryContent } from '../../browser/features/trajectory/TrajectoryContent.js'
-import { renderComponent } from './render.js'
+import { TrajectoryContent } from '../../browser/features/trajectory/TrajectoryContent.tsx'
+import { renderComponent } from './render.tsx'
 
 function trajectoryResponse(content: string): Response {
   return Response.json({

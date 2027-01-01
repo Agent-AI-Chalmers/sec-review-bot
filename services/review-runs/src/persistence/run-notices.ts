@@ -3,9 +3,9 @@ import crypto from 'node:crypto'
 
 import type { Pool, PoolClient } from 'pg'
 
-import type { Database } from '../database/database.js'
-import { transaction } from '../database/transaction.js'
-import type { RunNoticeWork } from '../shapes.js'
+import type { Database } from '../database/database.ts'
+import { transaction } from '../database/transaction.ts'
+import type { RunNoticeWork } from '../shapes.ts'
 
 export async function queueRunNotice(
   client: PoolClient,

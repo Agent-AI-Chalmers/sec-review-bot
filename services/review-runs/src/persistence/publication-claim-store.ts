@@ -5,11 +5,11 @@ import crypto from 'node:crypto'
 
 import type { Pool, PoolClient } from 'pg'
 
-import type { Database } from '../database/database.js'
-import { transaction } from '../database/transaction.js'
-import type { PublicationStatus, PublicationWork } from '../shapes.js'
-import { appendEvent } from './review-run-events.js'
-import { PUBLICATION_WORK_SELECT, rowToRecord, type ReviewRunRow } from './run-record-projection.js'
+import type { Database } from '../database/database.ts'
+import { transaction } from '../database/transaction.ts'
+import type { PublicationStatus, PublicationWork } from '../shapes.ts'
+import { appendEvent } from './review-run-events.ts'
+import { PUBLICATION_WORK_SELECT, rowToRecord, type ReviewRunRow } from './run-record-projection.ts'
 
 const CLAIM_WAIT_INTERVAL_MS = 250
 

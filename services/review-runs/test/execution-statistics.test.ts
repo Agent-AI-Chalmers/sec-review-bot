@@ -1,7 +1,7 @@
 import { expect, test, vi } from 'vitest'
 
-import { aggregateExecutionStatistics } from '../src/statistics/execution-statistics.js'
-import { tokenUsageFixture } from './contract-fixtures.js'
+import { aggregateExecutionStatistics } from '../src/statistics/execution-statistics.ts'
+import { tokenUsageFixture } from './contract-fixtures.ts'
 
 test('execution statistics aggregate native provider/model usage by review agent', () => {
   const snapshot = aggregateExecutionStatistics({

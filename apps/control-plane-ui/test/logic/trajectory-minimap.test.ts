@@ -6,7 +6,7 @@ import {
   minimapMarkWidth,
   minimapTicks,
   nearestSegment
-} from '../../browser/features/trajectory/trajectory-minimap.js'
+} from '../../browser/features/trajectory/trajectory-minimap.ts'
 
 test('a long message stays current while it covers the viewport center', () => {
   const segments = [

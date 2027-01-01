@@ -7,10 +7,10 @@ import { expect, test, vi } from 'vitest'
 import type {
   IssueReviewInput,
   PullRequestReviewInput
-} from '../src/execution-api-types.generated.js'
-import { ExecutionRunConflictError, type ExecutionWorkflowInput } from '../src/execution.js'
-import { TemporalExecutionClient } from '../src/temporal-execution-client.js'
-import { REPOSITORY_ROOT } from './project-paths.js'
+} from '../src/execution-api-types.generated.ts'
+import { ExecutionRunConflictError, type ExecutionWorkflowInput } from '../src/execution.ts'
+import { TemporalExecutionClient } from '../src/temporal-execution-client.ts'
+import { REPOSITORY_ROOT } from './project-paths.ts'
 
 function clientFor(value: unknown, onStart = () => {}): TemporalExecutionClient {
   // Exercise the actual client methods with an in-process Temporal transport.

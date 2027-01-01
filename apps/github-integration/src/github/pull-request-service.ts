@@ -1,7 +1,7 @@
 import type { Octokit } from 'octokit'
 
-import { isRecord } from '../utils/error-utils.js'
-import { splitRepoFullName } from './repository-service.js'
+import { isRecord } from '../utils/error-utils.ts'
+import { splitRepoFullName } from './repository-service.ts'
 
 function asRecord(value: unknown): Record<string, unknown> {
   return isRecord(value) ? value : {}

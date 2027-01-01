@@ -2,7 +2,7 @@ import { runInNewContext } from 'node:vm'
 
 import { expect, test } from 'vitest'
 
-import { asErrorMessage, asErrorWithResponse } from '../../src/utils/error-utils.js'
+import { asErrorMessage, asErrorWithResponse } from '../../src/utils/error-utils.ts'
 
 test('asErrorMessage reads errors from another realm', () => {
   const error: unknown = runInNewContext('new Error("Request failed")')

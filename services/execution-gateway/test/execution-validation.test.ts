@@ -9,14 +9,14 @@ import {
   isExecutionError,
   validateExecutionInput,
   validateExecutionResult
-} from '../src/execution-api-validation.js'
-import { EXECUTION_API_VERSION } from '../src/execution-api-version.js'
+} from '../src/execution-api-validation.ts'
+import { EXECUTION_API_VERSION } from '../src/execution-api-version.ts'
 import {
   executionWorkflowType,
   validateExecutionSubmission,
   validateExecutionWorkflowInput
-} from '../src/execution-workflow-validation.js'
-import { REPOSITORY_ROOT as REPO_ROOT } from './project-paths.js'
+} from '../src/execution-workflow-validation.ts'
+import { REPOSITORY_ROOT as REPO_ROOT } from './project-paths.ts'
 
 function contractFixture(name: string): unknown {
   return JSON.parse(

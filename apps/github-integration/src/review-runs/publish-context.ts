@@ -1,6 +1,6 @@
-import { EXECUTION_PUBLISH_ERROR_CODES } from '../execution/publish-error-code.js'
-import { DeterministicExecutionPublishError } from '../execution/publish-error.js'
-import { splitRepoFullName } from '../github/repository-service.js'
+import { EXECUTION_PUBLISH_ERROR_CODES } from '../execution/publish-error-code.ts'
+import { DeterministicExecutionPublishError } from '../execution/publish-error.ts'
+import { splitRepoFullName } from '../github/repository-service.ts'
 /**
  * Defines the persisted context needed to publish completed review runs.
  *
@@ -20,9 +20,9 @@ import { splitRepoFullName } from '../github/repository-service.js'
  * under which trigger context the result should be published to GitHub. It is
  * an internal recovery record, not a copy of the original request payload.
  */
-import type { PreparedIssueReviewRun } from '../reviews/issues/prepare-review.js'
-import type { PreparedPullRequestReviewRun } from '../reviews/pull-requests/prepare-review.js'
-import type { PreparedRepositoryReviewRun } from '../reviews/repositories/prepare-review.js'
+import type { PreparedIssueReviewRun } from '../reviews/issues/prepare-review.ts'
+import type { PreparedPullRequestReviewRun } from '../reviews/pull-requests/prepare-review.ts'
+import type { PreparedRepositoryReviewRun } from '../reviews/repositories/prepare-review.ts'
 
 type JsonObject = Record<string, unknown>
 

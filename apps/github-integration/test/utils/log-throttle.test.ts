@@ -1,7 +1,7 @@
 // Verifies the in-memory log throttle bounds both per-key frequency and total remembered keys.
 import { expect, test } from 'vitest'
 
-import { createLogThrottle } from '../../src/utils/log-throttle.js'
+import { createLogThrottle } from '../../src/utils/log-throttle.ts'
 
 test('a key logs once per window and again after it elapses', () => {
   let clock = 1_000

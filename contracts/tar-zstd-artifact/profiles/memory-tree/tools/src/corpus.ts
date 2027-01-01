@@ -1,4 +1,4 @@
-import { canonicalManifest, type ArchiveEntry } from './archive.js'
+import { canonicalManifest, type ArchiveEntry } from './archive.ts'
 
 export interface CorpusCaseDefinition {
   file: string

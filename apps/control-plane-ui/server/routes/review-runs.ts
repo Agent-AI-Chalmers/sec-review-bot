@@ -1,10 +1,10 @@
 import type { IncomingMessage, ServerResponse } from 'node:http'
 
-import { LIST_RUN_QUERY_PARAMS } from '../../shared/list-run-query-params.js'
-import { RequestBodyTooLargeError, readBoundedRequestBody, sendJson } from '../http.js'
-import { requireSameOrigin } from '../request-security.js'
-import { sendUpstreamFailure, writeUpstreamResult } from '../upstream/relay.js'
-import type { ReviewRunsClient } from '../upstream/review-runs-client.js'
+import { LIST_RUN_QUERY_PARAMS } from '../../shared/list-run-query-params.ts'
+import { RequestBodyTooLargeError, readBoundedRequestBody, sendJson } from '../http.ts'
+import { requireSameOrigin } from '../request-security.ts'
+import { sendUpstreamFailure, writeUpstreamResult } from '../upstream/relay.ts'
+import type { ReviewRunsClient } from '../upstream/review-runs-client.ts'
 
 /** The UUID a Review Runs run id is (see the contract's `runId` path parameter). */
 const RUN_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/

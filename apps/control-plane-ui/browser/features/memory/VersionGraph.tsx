@@ -8,10 +8,10 @@ import {
 } from '@tabler/icons-react'
 import React from 'react'
 
-import { BREAKPOINTS, ICON_SIZE } from '../../shared/design.js'
-import { formatDate, useLanguage, useMessages } from '../../shared/i18n.js'
-import type { MemoryTreeVersion } from './api-types.generated.js'
-import { MaintenanceReportButton } from './MaintenanceReport.js'
+import { BREAKPOINTS, ICON_SIZE } from '../../shared/design.ts'
+import { formatDate, useLanguage, useMessages } from '../../shared/i18n.tsx'
+import type { MemoryTreeVersion } from './api-types.generated.ts'
+import { MaintenanceReportButton } from './MaintenanceReport.tsx'
 
 export type VersionGraphItem = MemoryTreeVersion
 

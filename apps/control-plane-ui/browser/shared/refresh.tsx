@@ -2,9 +2,9 @@ import { Button, Group, Menu, Switch, Text, Tooltip } from '@mantine/core'
 import { IconCheck, IconChevronDown, IconRefresh } from '@tabler/icons-react'
 import React from 'react'
 
-import { usePreferences } from '../app/preferences.js'
-import { ICON_SIZE } from './design.js'
-import { formatDate, useLanguage, useMessages } from './i18n.js'
+import { usePreferences } from '../app/preferences.tsx'
+import { ICON_SIZE } from './design.ts'
+import { formatDate, useLanguage, useMessages } from './i18n.tsx'
 
 interface RefreshState {
   refresh: () => Promise<void>

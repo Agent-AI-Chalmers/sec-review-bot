@@ -13,10 +13,10 @@
 // absent.
 import type { Octokit } from 'octokit'
 
-import { EXECUTION_PUBLISH_ERROR_CODES } from '../../execution/publish-error-code.js'
-import type { PublicationStepStore } from '../../review-runs/client.js'
-import { classifyPublicationFailure } from '../../review-runs/publication-failure.js'
-import { asErrorMessage, errorCode } from '../../utils/error-utils.js'
+import { EXECUTION_PUBLISH_ERROR_CODES } from '../../execution/publish-error-code.ts'
+import type { PublicationStepStore } from '../../review-runs/client.ts'
+import { classifyPublicationFailure } from '../../review-runs/publication-failure.ts'
+import { asErrorMessage, errorCode } from '../../utils/error-utils.ts'
 
 /** Whether a publish error is the "no attempts left, reconcile first" signal. */
 export function isPublicationStepExhausted(error: unknown): boolean {

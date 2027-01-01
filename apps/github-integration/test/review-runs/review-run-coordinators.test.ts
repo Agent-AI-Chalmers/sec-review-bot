@@ -4,19 +4,19 @@ import { expect, test } from 'vitest'
 import type {
   PreparationCoordinatorStore,
   RunNoticeCoordinatorStore
-} from '../../src/review-runs/client.js'
+} from '../../src/review-runs/client.ts'
 import {
   prepareReviewRunsOnce,
   startPreparationCoordinator
-} from '../../src/review-runs/preparation-coordinator.js'
-import { parsePullRequestPreparationInput } from '../../src/review-runs/preparation-input.js'
+} from '../../src/review-runs/preparation-coordinator.ts'
+import { parsePullRequestPreparationInput } from '../../src/review-runs/preparation-input.ts'
 import {
   deliverRunNoticeOnce,
   startRunNoticeCoordinator
-} from '../../src/review-runs/run-notice-coordinator.js'
-import { fakeApp } from '../github-app-stubs.js'
-import { fakeGitHub, githubJson } from '../github-client.js'
-import { inputBundlePublicationStore } from '../input-bundle-publication-store.js'
+} from '../../src/review-runs/run-notice-coordinator.ts'
+import { fakeApp } from '../github-app-stubs.ts'
+import { fakeGitHub, githubJson } from '../github-client.ts'
+import { inputBundlePublicationStore } from '../input-bundle-publication-store.ts'
 
 /** Preparation command dependencies that input-validation tests never reach. */
 function unreachedPreparationMembers(): Pick<

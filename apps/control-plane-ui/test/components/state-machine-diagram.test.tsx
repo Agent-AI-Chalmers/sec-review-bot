@@ -2,10 +2,10 @@ import React from 'react'
 import { expect, test } from 'vitest'
 import { userEvent, page } from 'vitest/browser'
 
-import { StateMachineDiagram } from '../../browser/features/runs/detail/StateMachineDiagram.js'
-import { stateMachine } from '../../browser/features/runs/state-machines.generated.js'
-import { createRunFixtures } from '../../mock-api/runs/generate.js'
-import { renderComponent } from './render.js'
+import { StateMachineDiagram } from '../../browser/features/runs/detail/StateMachineDiagram.tsx'
+import { stateMachine } from '../../browser/features/runs/state-machines.generated.ts'
+import { createRunFixtures } from '../../mock-api/runs/generate.ts'
+import { renderComponent } from './render.tsx'
 
 const { runs } = createRunFixtures(Date.parse('2026-11-12T12:00:00Z'))
 

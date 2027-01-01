@@ -1,14 +1,14 @@
 import { expect, test } from 'vitest'
 
-import type { MemoryCatalogStore } from '../src/catalog-store.js'
+import type { MemoryCatalogStore } from '../src/catalog-store.ts'
 import {
   ExtractionConflictError,
   AutomationPausedError,
   PublicationAbandonedError,
   MemoryTreeVersionConflictError
-} from '../src/catalog-store.js'
-import { createApp } from '../src/server.js'
-import { learningReport, reorganizationReport } from './maintenance-report.js'
+} from '../src/catalog-store.ts'
+import { createApp } from '../src/server.ts'
+import { learningReport, reorganizationReport } from './maintenance-report.ts'
 
 const auth = {
   workerToken: 'worker-secret',

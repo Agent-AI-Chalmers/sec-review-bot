@@ -1,6 +1,6 @@
 import type { Locator, Page } from '@playwright/test'
 
-import { expect, openAuthenticatedRuns, test } from './fixtures.js'
+import { expect, openAuthenticatedRuns, test } from './fixtures.ts'
 
 async function tabTo(page: Page, target: Locator): Promise<void> {
   for (let attempt = 0; attempt < 30; attempt += 1) {

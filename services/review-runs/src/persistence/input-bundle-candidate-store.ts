@@ -2,9 +2,9 @@
 // external object reads/writes happen in the connector, outside this transaction.
 import type { PoolClient } from 'pg'
 
-import type { InputBundleCandidate } from '../contract-types.generated.js'
-import type { Database } from '../database/database.js'
-import { transaction } from '../database/transaction.js'
+import type { InputBundleCandidate } from '../contract-types.generated.ts'
+import type { Database } from '../database/database.ts'
+import { transaction } from '../database/transaction.ts'
 
 export async function requirePreparationClaim(
   client: PoolClient,

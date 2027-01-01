@@ -1,10 +1,10 @@
 import type {
   ExecutionStatisticsStore,
   ExecutionStatisticsWork
-} from './execution-statistics-store.js'
-import { aggregateExecutionStatistics } from './execution-statistics.js'
-import { LangfuseRateLimitError } from './langfuse-observations-client.js'
-import type { LangfuseObservationsClient } from './langfuse-observations-client.js'
+} from './execution-statistics-store.ts'
+import { aggregateExecutionStatistics } from './execution-statistics.ts'
+import { LangfuseRateLimitError } from './langfuse-observations-client.ts'
+import type { LangfuseObservationsClient } from './langfuse-observations-client.ts'
 
 const OBSERVATION_TIME_MARGIN_MS = 5 * 60 * 1000
 

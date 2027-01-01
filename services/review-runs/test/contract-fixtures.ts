@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs'
 import path from 'node:path'
 
-import { CONTRACTS_ROOT } from './project-paths.js'
+import { CONTRACTS_ROOT } from './project-paths.ts'
 
 export function tokenUsageFixture(name: string): unknown {
   return JSON.parse(

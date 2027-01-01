@@ -1,6 +1,6 @@
 import type { Page } from '@playwright/test'
 
-import { expect, test } from './fixtures.js'
+import { expect, test } from './fixtures.ts'
 
 type Theme = 'light' | 'dark'
 

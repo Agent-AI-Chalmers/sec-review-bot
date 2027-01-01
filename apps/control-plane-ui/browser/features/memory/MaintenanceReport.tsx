@@ -2,9 +2,9 @@ import { Anchor, Badge, Button, Code, Group, Modal, Stack, Text } from '@mantine
 import { IconListCheck } from '@tabler/icons-react'
 import React from 'react'
 
-import { ICON_SIZE } from '../../shared/design.js'
-import { useMessages } from '../../shared/i18n.js'
-import type { MaintenanceReport } from './api-types.generated.js'
+import { ICON_SIZE } from '../../shared/design.ts'
+import { useMessages } from '../../shared/i18n.tsx'
+import type { MaintenanceReport } from './api-types.generated.ts'
 
 type Decision = MaintenanceReport['observation_decisions'][number]
 

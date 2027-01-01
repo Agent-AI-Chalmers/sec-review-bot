@@ -1,7 +1,7 @@
 import { readFile } from 'node:fs/promises'
 import path from 'node:path'
 
-import { outputPaths, renderGeneratedTypes } from './generate.js'
+import { outputPaths, renderGeneratedTypes } from './generate.ts'
 
 for (const outputPath of outputPaths) {
   const expected = await renderGeneratedTypes(outputPath)

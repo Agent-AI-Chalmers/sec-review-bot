@@ -2,26 +2,26 @@
 // connector input to resume preparation after an integration restart.
 import type { Octokit } from 'octokit'
 
-import type { TestChangesPolicy } from '../execution/input.js'
-import type { TrustedDefaultBranch } from '../github/default-branch-service.js'
-import { getPullRequestContext, type PullRequestContext } from '../github/pull-request-service.js'
-import { reviewRunsClient } from '../review-runs/client.js'
+import type { TestChangesPolicy } from '../execution/input.ts'
+import type { TrustedDefaultBranch } from '../github/default-branch-service.ts'
+import { getPullRequestContext, type PullRequestContext } from '../github/pull-request-service.ts'
+import { reviewRunsClient } from '../review-runs/client.ts'
 import type {
   PullRequestReviewEventType,
   PullRequestPreparationInput,
   PullRequestReference
-} from '../review-runs/preparation-input.js'
-import { pullRequestReviewPublishContext } from '../review-runs/publish-context.js'
+} from '../review-runs/preparation-input.ts'
+import { pullRequestReviewPublishContext } from '../review-runs/publish-context.ts'
 import {
   preparePullRequestReview,
   type PreparedPullRequestReviewRun
-} from '../reviews/pull-requests/prepare-review.js'
+} from '../reviews/pull-requests/prepare-review.ts'
 import {
   runPreparationCommand,
   type ClaimedPreparation,
   type PreparationAdmission,
   type PreparationCommandStore
-} from './preparation-command.js'
+} from './preparation-command.ts'
 
 interface StartPullRequestReviewCommandDeps {
   prepare_review: typeof preparePullRequestReview

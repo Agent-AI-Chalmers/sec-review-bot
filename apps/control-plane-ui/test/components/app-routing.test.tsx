@@ -3,14 +3,14 @@ import React from 'react'
 import { BrowserRouter } from 'react-router-dom'
 import { expect, test, vi } from 'vitest'
 
-import { App } from '../../browser/app/App.js'
-import { renderComponent } from './render.js'
+import { App } from '../../browser/app/App.tsx'
+import { renderComponent } from './render.tsx'
 
-vi.mock('../../browser/app/preferences.js', () => ({
+vi.mock('../../browser/app/preferences.tsx', () => ({
   PreferenceControls: (): null => null
 }))
 
-vi.mock('../../browser/features/runs/overview/Runs.js', () => ({
+vi.mock('../../browser/features/runs/overview/Runs.tsx', () => ({
   Runs: (): React.JSX.Element => <div>Runs route</div>
 }))
 

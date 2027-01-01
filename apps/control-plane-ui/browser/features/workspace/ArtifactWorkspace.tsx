@@ -3,12 +3,12 @@ import { IconDownload, IconExternalLink } from '@tabler/icons-react'
 import { useQuery } from '@tanstack/react-query'
 import React from 'react'
 
-import { throwIfUnauthorized } from '../../shared/api-client.js'
-import { ICON_SIZE } from '../../shared/design.js'
-import { useMessages, type Message } from '../../shared/i18n.js'
-import { ResourceLoadError } from '../../shared/ResourceLoadError.js'
-import { LoadingState } from '../../shared/StateMessage.js'
-import { FileWorkspace } from './FileWorkspace.js'
+import { throwIfUnauthorized } from '../../shared/api-client.ts'
+import { ICON_SIZE } from '../../shared/design.ts'
+import { useMessages, type Message } from '../../shared/i18n.tsx'
+import { ResourceLoadError } from '../../shared/ResourceLoadError.tsx'
+import { LoadingState } from '../../shared/StateMessage.tsx'
+import { FileWorkspace } from './FileWorkspace.tsx'
 
 export interface ArtifactFiles {
   files: Record<string, string>

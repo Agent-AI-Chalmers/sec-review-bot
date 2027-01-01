@@ -1,5 +1,5 @@
-import type { PullRequestFile } from '../../github/pull-request-service.js'
-import { asErrorWithResponse } from '../../utils/error-utils.js'
+import type { PullRequestFile } from '../../github/pull-request-service.ts'
+import { asErrorWithResponse } from '../../utils/error-utils.ts'
 
 /**
  * The change window a review run is scoped to.

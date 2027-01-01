@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest'
 
-import { BackgroundPreparations } from '../../src/reviews/background-preparations.js'
+import { BackgroundPreparations } from '../../src/reviews/background-preparations.ts'
 
 test('BackgroundPreparations waits for admitted preparation work during shutdown', async () => {
   const preparations = new BackgroundPreparations()

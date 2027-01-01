@@ -1,17 +1,17 @@
 import { createServer, type Server, type IncomingMessage, type ServerResponse } from 'node:http'
 import path from 'node:path'
 
-import type { ArtifactStore } from './artifacts/store.js'
-import { applySecurityHeaders } from './request-security.js'
-import { createMemoryRoutes } from './routes/memory.js'
-import { createReviewRunsRoutes } from './routes/review-runs.js'
-import { createRunArtifactRoutes } from './routes/run-artifacts.js'
-import { createSessionRoutes } from './routes/session.js'
-import { createStaticRoutes } from './routes/static.js'
-import { createMemoryCatalogClient } from './upstream/memory-catalog-client.js'
-import { createReviewRunsClient } from './upstream/review-runs-client.js'
+import type { ArtifactStore } from './artifacts/store.ts'
+import { applySecurityHeaders } from './request-security.ts'
+import { createMemoryRoutes } from './routes/memory.ts'
+import { createReviewRunsRoutes } from './routes/review-runs.ts'
+import { createRunArtifactRoutes } from './routes/run-artifacts.ts'
+import { createSessionRoutes } from './routes/session.ts'
+import { createStaticRoutes } from './routes/static.ts'
+import { createMemoryCatalogClient } from './upstream/memory-catalog-client.ts'
+import { createReviewRunsClient } from './upstream/review-runs-client.ts'
 
-export type { ArtifactStore } from './artifacts/store.js'
+export type { ArtifactStore } from './artifacts/store.ts'
 
 const MAX_UPSTREAM_JSON_BYTES = 4 * 1024 * 1024
 const DEFAULT_UPSTREAM_REQUEST_TIMEOUT_MS = 10_000

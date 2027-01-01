@@ -15,40 +15,40 @@ import { IconFileText, IconListDetails, IconBrain } from '@tabler/icons-react'
 import React from 'react'
 import { Link, Navigate, Route, Routes, useLocation, useMatch } from 'react-router-dom'
 
-import { ApiError } from '../shared/api-client.js'
-import { ICON_SIZE } from '../shared/design.js'
-import { failureReason } from '../shared/format.js'
-import { useMessages } from '../shared/i18n.js'
-import { NotFound } from '../shared/NotFound.js'
-import { PreferenceControls } from './preferences.js'
-import { login } from './session-api.js'
+import { ApiError } from '../shared/api-client.ts'
+import { ICON_SIZE } from '../shared/design.ts'
+import { failureReason } from '../shared/format.ts'
+import { useMessages } from '../shared/i18n.tsx'
+import { NotFound } from '../shared/NotFound.tsx'
+import { PreferenceControls } from './preferences.tsx'
+import { login } from './session-api.ts'
 
 const Runs = React.lazy(async () => ({
-  default: (await import('../features/runs/overview/Runs.js')).Runs
+  default: (await import('../features/runs/overview/Runs.tsx')).Runs
 }))
 const Detail = React.lazy(async () => ({
-  default: (await import('../features/runs/detail/Detail.js')).Detail
+  default: (await import('../features/runs/detail/Detail.tsx')).Detail
 }))
 const RunFilesPage = React.lazy(async () => ({
-  default: (await import('../features/runs/detail/RunFilesViewer.js')).RunFilesPage
+  default: (await import('../features/runs/detail/RunFilesViewer.tsx')).RunFilesPage
 }))
 const Memory = React.lazy(async () => ({
-  default: (await import('../features/memory/Memory.js')).Memory
+  default: (await import('../features/memory/Memory.tsx')).Memory
 }))
 const MemoryFilesPage = React.lazy(async () => ({
-  default: (await import('../features/memory/MemoryViewerPage.js')).MemoryFilesPage
+  default: (await import('../features/memory/MemoryViewerPage.tsx')).MemoryFilesPage
 }))
 const MemoryVersionDiffPage = React.lazy(async () => ({
-  default: (await import('../features/memory/MemoryViewerPage.js')).MemoryVersionDiffPage
+  default: (await import('../features/memory/MemoryViewerPage.tsx')).MemoryVersionDiffPage
 }))
 const VersionTrajectoryPage = React.lazy(async () => ({
-  default: (await import('../features/memory/MemoryViewerPage.js')).VersionTrajectoryPage
+  default: (await import('../features/memory/MemoryViewerPage.tsx')).VersionTrajectoryPage
 }))
 const ExtractionTrajectoryPage = React.lazy(async () => ({
-  default: (await import('../features/memory/MemoryViewerPage.js')).ExtractionTrajectoryPage
+  default: (await import('../features/memory/MemoryViewerPage.tsx')).ExtractionTrajectoryPage
 }))
 const Viewer = React.lazy(async () => ({
-  default: (await import('../features/viewer/Viewer.js')).Viewer
+  default: (await import('../features/viewer/Viewer.tsx')).Viewer
 }))
 
 function RouteFallback() {

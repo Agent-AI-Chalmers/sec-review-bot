@@ -4,9 +4,9 @@ import { ReadableStream } from 'node:stream/web'
 
 import { expect, test, vi } from 'vitest'
 
-import { EXECUTION_API_VERSION } from '../../src/execution/execution-api-version.js'
-import { reviewRunsClient, type ReviewRunRecord } from '../../src/review-runs/client.js'
-import { asErrorWithResponse, errorCode } from '../../src/utils/error-utils.js'
+import { EXECUTION_API_VERSION } from '../../src/execution/execution-api-version.ts'
+import { reviewRunsClient, type ReviewRunRecord } from '../../src/review-runs/client.ts'
+import { asErrorWithResponse, errorCode } from '../../src/utils/error-utils.ts'
 
 const preparingRun: ReviewRunRecord = {
   run_id: 'run-1',

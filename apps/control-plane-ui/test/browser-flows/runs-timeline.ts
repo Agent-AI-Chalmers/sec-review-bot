@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 
 import type { Page } from '@playwright/test'
 
-import { chooseRunFilter } from './runs-fixture-support.js'
+import { chooseRunFilter } from './runs-fixture-support.ts'
 
 export async function runRunsTimelineFlow({
   name,

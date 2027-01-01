@@ -1,10 +1,10 @@
 import { expect, test } from 'vitest'
 
-import { publishedArtifact } from '../../server/artifacts/published-artifact.js'
-import { ARTIFACT_BUCKET } from '../../server/artifacts/store.js'
-import { catalogArtifactReference } from '../../server/memory/artifact-reference.js'
-import { memoryTreeObjectKey } from '../../server/memory/memory-tree-artifact.js'
-import { publishedExecutionArchive } from '../../server/run/artifact-reference.js'
+import { publishedArtifact } from '../../server/artifacts/published-artifact.ts'
+import { ARTIFACT_BUCKET } from '../../server/artifacts/store.ts'
+import { catalogArtifactReference } from '../../server/memory/artifact-reference.ts'
+import { memoryTreeObjectKey } from '../../server/memory/memory-tree-artifact.ts'
+import { publishedExecutionArchive } from '../../server/run/artifact-reference.ts'
 
 const BUCKET = ARTIFACT_BUCKET
 const DIGEST = `sha256:${'a'.repeat(64)}`

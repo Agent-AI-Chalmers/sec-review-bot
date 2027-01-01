@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 
 import type { Page, Locator } from '@playwright/test'
 
-import { openPublishedRepositoryRun } from './runs-fixture-support.js'
+import { openPublishedRepositoryRun } from './runs-fixture-support.ts'
 
 async function clickAndWaitForExpansion({
   control,

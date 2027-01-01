@@ -1,4 +1,4 @@
-import { startReviewRunsServer } from './runtime/server-runtime.js'
+import { startReviewRunsServer } from './runtime/server-runtime.ts'
 
 if (process.env.NODE_ENV !== 'test') {
   const running = await startReviewRunsServer()

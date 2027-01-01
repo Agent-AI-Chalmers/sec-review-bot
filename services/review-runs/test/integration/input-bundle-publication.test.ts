@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto'
 import { Pool } from 'pg'
 import { expect, test } from 'vitest'
 
-import { ReviewRunStore } from '../../src/persistence/review-run-store.js'
+import { ReviewRunStore } from '../../src/persistence/review-run-store.ts'
 
 async function fixture() {
   const connectionString = process.env.TEST_DATABASE_URL
@@ -243,7 +243,7 @@ test('publication operations cross the authenticated HTTP contract with real Pos
   const { default: Fastify } = await import('fastify')
   const { registerReviewRunsRoutes, REVIEW_RUNS_FASTIFY_OPTIONS } = (await import(
     new URL('../../dist/http/server-surface.js', import.meta.url).href
-  )) as typeof import('../../src/http/server-surface.js')
+  )) as typeof import('../../src/http/server-surface.ts')
   const app = Fastify(REVIEW_RUNS_FASTIFY_OPTIONS)
   try {
     await registerReviewRunsRoutes(app, {

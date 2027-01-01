@@ -1,14 +1,14 @@
 import { expect, test } from 'vitest'
 
-import { extractIssueContext } from '../../src/github/issue-service.js'
-import { extractPullRequestContext } from '../../src/github/pull-request-service.js'
-import { InvalidPreparationInputError } from '../../src/review-runs/preparation-failure.js'
+import { extractIssueContext } from '../../src/github/issue-service.ts'
+import { extractPullRequestContext } from '../../src/github/pull-request-service.ts'
+import { InvalidPreparationInputError } from '../../src/review-runs/preparation-failure.ts'
 import {
   parseIssuePreparationInput,
   parsePullRequestPreparationInput,
   type IssuePreparationInput,
   type PullRequestPreparationInput
-} from '../../src/review-runs/preparation-input.js'
+} from '../../src/review-runs/preparation-input.ts'
 
 const trusted_default_branch = { default_branch: 'main', head_sha: 'trusted' }
 const repository = {

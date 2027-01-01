@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest'
 
-import { isBranchAlreadyExists } from '../../../src/reviews/shared/branch-already-exists.js'
+import { isBranchAlreadyExists } from '../../../src/reviews/shared/branch-already-exists.ts'
 
 function githubError(status: number, data?: { message?: string }): Error {
   return Object.assign(new Error('Request failed'), {

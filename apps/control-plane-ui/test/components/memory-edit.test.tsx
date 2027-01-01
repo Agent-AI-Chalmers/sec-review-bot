@@ -3,25 +3,25 @@ import React from 'react'
 import { afterEach, expect, test, vi } from 'vitest'
 import { userEvent } from 'vitest/browser'
 
-import { Memory } from '../../browser/features/memory/Memory.js'
-import { api, apiPost, ApiError } from '../../browser/shared/api-client.js'
-import { renderComponent } from './render.js'
+import { Memory } from '../../browser/features/memory/Memory.tsx'
+import { api, apiPost, ApiError } from '../../browser/shared/api-client.ts'
+import { renderComponent } from './render.tsx'
 
-vi.mock('../../browser/shared/api-client.js', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('../../browser/shared/api-client.js')>()),
+vi.mock('../../browser/shared/api-client.ts', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../browser/shared/api-client.ts')>()),
   api: vi.fn(),
   apiPost: vi.fn()
 }))
-vi.mock('../../browser/features/memory/MemoryOverview.js', () => ({
+vi.mock('../../browser/features/memory/MemoryOverview.tsx', () => ({
   MemoryOverview: (): null => null
 }))
-vi.mock('../../browser/features/memory/MemoryVersionHistory.js', () => ({
+vi.mock('../../browser/features/memory/MemoryVersionHistory.tsx', () => ({
   MemoryVersionHistory: (): null => null
 }))
-vi.mock('../../browser/features/memory/MemoryObservationList.js', () => ({
+vi.mock('../../browser/features/memory/MemoryObservationList.tsx', () => ({
   MemoryObservationList: (): null => null
 }))
-vi.mock('../../browser/features/workspace/FileWorkspace.js', () => ({
+vi.mock('../../browser/features/workspace/FileWorkspace.tsx', () => ({
   FileWorkspace: ({
     files,
     onFilesChange

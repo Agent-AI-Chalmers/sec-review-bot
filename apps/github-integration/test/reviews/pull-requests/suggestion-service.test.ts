@@ -5,8 +5,8 @@ import { join, dirname } from 'node:path'
 
 import { expect, test } from 'vitest'
 
-import { generateSuggestionCandidatesFromReviewRecord } from '../../../src/reviews/pull-requests/suggestion-service.js'
-import type { ReviewRecord } from '../../../src/reviews/review-record.js'
+import { generateSuggestionCandidatesFromReviewRecord } from '../../../src/reviews/pull-requests/suggestion-service.ts'
+import type { ReviewRecord } from '../../../src/reviews/review-record.ts'
 
 function reviewRecordWithPatchDiff(patch_diff: string): ReviewRecord {
   return {

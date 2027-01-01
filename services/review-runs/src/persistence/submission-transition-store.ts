@@ -2,13 +2,13 @@
 // attempt budgets remain in `ExecutionStore` because those writes touch only the execution axis.
 import type { Pool, PoolClient } from 'pg'
 
-import type { ReviewRunWorkflow } from '../contracts.js'
-import type { Database } from '../database/database.js'
-import { transaction } from '../database/transaction.js'
-import { requirePreparationClaim } from './input-bundle-candidate-store.js'
-import { abandonInFlightPublication } from './publication-abandon.js'
-import { appendEvent } from './review-run-events.js'
-import { queueRunNotice } from './run-notices.js'
+import type { ReviewRunWorkflow } from '../contracts.ts'
+import type { Database } from '../database/database.ts'
+import { transaction } from '../database/transaction.ts'
+import { requirePreparationClaim } from './input-bundle-candidate-store.ts'
+import { abandonInFlightPublication } from './publication-abandon.ts'
+import { appendEvent } from './review-run-events.ts'
+import { queueRunNotice } from './run-notices.ts'
 
 type JsonObject = Record<string, unknown>
 type SubmissionError = { code?: string | null; message: string }

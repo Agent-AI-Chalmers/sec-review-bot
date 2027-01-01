@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest'
 
-import { normalizeArtifactStorage } from '../src/shapes.js'
+import { normalizeArtifactStorage } from '../src/shapes.ts'
 
 test('an available artifact storage record keeps its artifact reference', () => {
   const artifact = {

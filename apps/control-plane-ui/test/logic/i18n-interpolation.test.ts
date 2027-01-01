@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest'
 
-import { messages, translate } from '../../browser/shared/i18n.js'
+import { messages, translate } from '../../browser/shared/i18n.tsx'
 
 test('file names are literal values, including replacement syntax and placeholders', () => {
   for (const language of ['en', 'zh'] as const) {

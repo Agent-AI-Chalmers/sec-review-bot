@@ -1,11 +1,11 @@
 import type { IncomingMessage, ServerResponse } from 'node:http'
 
-import type { ArtifactStore } from '../artifacts/store.js'
-import { PROXIED_CONTENT_TYPE, sendJson } from '../http.js'
-import type { MemoryCatalogClient } from '../upstream/memory-catalog-client.js'
-import { sendUpstreamFailure, writeUpstreamResult } from '../upstream/relay.js'
-import { createMemoryArtifactRoutes } from './memory-artifacts.js'
-import { createMemoryWriteRoutes } from './memory-writes.js'
+import type { ArtifactStore } from '../artifacts/store.ts'
+import { PROXIED_CONTENT_TYPE, sendJson } from '../http.ts'
+import type { MemoryCatalogClient } from '../upstream/memory-catalog-client.ts'
+import { sendUpstreamFailure, writeUpstreamResult } from '../upstream/relay.ts'
+import { createMemoryArtifactRoutes } from './memory-artifacts.ts'
+import { createMemoryWriteRoutes } from './memory-writes.ts'
 
 function memoryCatalogPath(bffUrl: string): string | null {
   const url = new URL(bffUrl, 'http://control-plane-ui.local')

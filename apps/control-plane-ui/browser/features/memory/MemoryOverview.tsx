@@ -2,15 +2,15 @@ import { SegmentedControl, Table, Tooltip } from '@mantine/core'
 import { IconInfoCircle } from '@tabler/icons-react'
 import type React from 'react'
 
-import { ICON_SIZE } from '../../shared/design.js'
-import { workflowLabel } from '../../shared/format.js'
-import { useMessages } from '../../shared/i18n.js'
-import { EmptyState } from '../../shared/StateMessage.js'
+import { ICON_SIZE } from '../../shared/design.ts'
+import { workflowLabel } from '../../shared/format.ts'
+import { useMessages } from '../../shared/i18n.tsx'
+import { EmptyState } from '../../shared/StateMessage.tsx'
 import type {
   CatalogOverview as CatalogOverviewContract,
   GetCatalogOverviewQuery
-} from './api-types.generated.js'
-import { MemoryTrend } from './MemoryTrend.js'
+} from './api-types.generated.ts'
+import { MemoryTrend } from './MemoryTrend.tsx'
 
 export type CatalogOverview = CatalogOverviewContract
 

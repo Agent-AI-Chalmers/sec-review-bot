@@ -7,17 +7,17 @@ import {
   runRunsChineseCheck,
   runRunsClockCheck,
   runRunsInputAndThemeChecks
-} from '../browser-flows/runs-environments.js'
-import { runFixtureAdminFlow, runRunsErrorFlow } from '../browser-flows/runs-errors.js'
-import { runFixtureRunDeliveryFlow } from '../browser-flows/runs-fixture-delivery.js'
+} from '../browser-flows/runs-environments.ts'
+import { runFixtureAdminFlow, runRunsErrorFlow } from '../browser-flows/runs-errors.ts'
+import { runFixtureRunDeliveryFlow } from '../browser-flows/runs-fixture-delivery.ts'
 import {
   runFixtureRunListFlow,
   runFixtureRunRangeFlow
-} from '../browser-flows/runs-fixture-list.js'
-import { runFixtureRunStatisticsFlow } from '../browser-flows/runs-fixture-statistics.js'
-import { runRunsTimelineFlow } from '../browser-flows/runs-timeline.js'
-import { runRunsFlow } from '../browser-flows/runs.js'
-import { MOCK_API_NOW, openAuthenticatedRuns, test } from './fixtures.js'
+} from '../browser-flows/runs-fixture-list.ts'
+import { runFixtureRunStatisticsFlow } from '../browser-flows/runs-fixture-statistics.ts'
+import { runRunsTimelineFlow } from '../browser-flows/runs-timeline.ts'
+import { runRunsFlow } from '../browser-flows/runs.ts'
+import { MOCK_API_NOW, openAuthenticatedRuns, test } from './fixtures.ts'
 
 const EXPECTED_HEADERS = [
   'Run',

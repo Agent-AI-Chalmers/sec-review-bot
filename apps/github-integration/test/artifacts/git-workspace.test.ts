@@ -14,7 +14,7 @@ import {
   materializeWorkspaceWithCommitHistory,
   retryGitFetch,
   withConfiguredGitFetchProxy
-} from '../../src/artifacts/git-workspace.js'
+} from '../../src/artifacts/git-workspace.ts'
 
 const execFileAsync = promisify(execFile)
 

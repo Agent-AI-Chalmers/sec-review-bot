@@ -1,4 +1,4 @@
-import { expect, openAuthenticatedRuns, test } from './fixtures.js'
+import { expect, openAuthenticatedRuns, test } from './fixtures.ts'
 
 test('runs navigation waits for the UI without waiting for unrelated network activity', async ({
   page,

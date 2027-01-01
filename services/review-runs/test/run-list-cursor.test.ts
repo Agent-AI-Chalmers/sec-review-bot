@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest'
 
-import { decodeRunListCursor, encodeRunListCursor } from '../src/persistence/review-run-queries.js'
+import { decodeRunListCursor, encodeRunListCursor } from '../src/persistence/review-run-queries.ts'
 
 const CURSOR = {
   created_at_cursor: '2026-10-30T15:04:05.123456Z',

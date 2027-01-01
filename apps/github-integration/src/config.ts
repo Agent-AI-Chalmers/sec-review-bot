@@ -3,7 +3,7 @@ import nodePath from 'path'
 
 import dotenv from 'dotenv'
 
-import { integerEnv } from './utils/env.js'
+import { integerEnv } from './utils/env.ts'
 
 const PACKAGE_ENV_PATH = nodePath.resolve(import.meta.dirname, '.env')
 const DIST_ENV_PATH = nodePath.resolve(import.meta.dirname, '../.env')

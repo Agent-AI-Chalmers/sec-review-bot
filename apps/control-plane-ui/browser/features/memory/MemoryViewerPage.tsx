@@ -4,20 +4,20 @@ import { useQuery } from '@tanstack/react-query'
 import type React from 'react'
 import { useParams } from 'react-router-dom'
 
-import { api, throwIfUnauthorized } from '../../shared/api-client.js'
-import { ICON_SIZE } from '../../shared/design.js'
-import { useMessages } from '../../shared/i18n.js'
-import { NotFound } from '../../shared/NotFound.js'
-import { LoadingState } from '../../shared/StateMessage.js'
-import { TrajectoryContent } from '../trajectory/TrajectoryContent.js'
-import type { TrajectoryTarget } from '../trajectory/TrajectoryViewer.js'
-import type { MemoryTreeVersion } from './api-types.generated.js'
-import { MemoryFilesContent } from './MemoryFilesViewer.js'
+import { api, throwIfUnauthorized } from '../../shared/api-client.ts'
+import { ICON_SIZE } from '../../shared/design.ts'
+import { useMessages } from '../../shared/i18n.tsx'
+import { NotFound } from '../../shared/NotFound.tsx'
+import { LoadingState } from '../../shared/StateMessage.tsx'
+import { TrajectoryContent } from '../trajectory/TrajectoryContent.tsx'
+import type { TrajectoryTarget } from '../trajectory/TrajectoryViewer.tsx'
+import type { MemoryTreeVersion } from './api-types.generated.ts'
+import { MemoryFilesContent } from './MemoryFilesViewer.tsx'
 import {
   MemoryDiffLoadError,
   MemoryVersionDiffContent,
   MemoryVersionDiffTitle
-} from './MemoryVersionDiff.js'
+} from './MemoryVersionDiff.tsx'
 
 function numericVersion(value: string | undefined): number | undefined {
   if (!value || !/^\d+$/.test(value)) {

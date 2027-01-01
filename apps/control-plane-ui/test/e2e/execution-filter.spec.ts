@@ -1,4 +1,4 @@
-import { openAuthenticatedRuns, openRunFilters, test, expect } from './fixtures.js'
+import { openAuthenticatedRuns, openRunFilters, test, expect } from './fixtures.ts'
 
 test('execution filter keeps long selected labels and selected options visible', async ({
   page

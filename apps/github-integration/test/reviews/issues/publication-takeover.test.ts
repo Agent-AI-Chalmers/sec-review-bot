@@ -2,15 +2,15 @@ import { randomUUID } from 'node:crypto'
 
 import { expect, test } from 'vitest'
 
-import { setGitHubAppMetadata } from '../../../src/github/github-app-metadata-service.js'
+import { setGitHubAppMetadata } from '../../../src/github/github-app-metadata-service.ts'
 import type {
   PublicationStepRecord,
   PublicationStepStore
-} from '../../../src/review-runs/client.js'
-import { PublicationClaimLostError } from '../../../src/review-runs/publication-claim.js'
-import { handleIssueReviewRun } from '../../../src/reviews/issues/publish.js'
-import { contractFixture } from '../../contract-fixtures.js'
-import { fakeGitHub, githubJson } from '../../github-client.js'
+} from '../../../src/review-runs/client.ts'
+import { PublicationClaimLostError } from '../../../src/review-runs/publication-claim.ts'
+import { handleIssueReviewRun } from '../../../src/reviews/issues/publish.ts'
+import { contractFixture } from '../../contract-fixtures.ts'
+import { fakeGitHub, githubJson } from '../../github-client.ts'
 
 for (const pauseAt of ['comment lookup', 'accepted comment'] as const) {
   test(`publication takeover recovers while the old owner is paused at ${pauseAt}`, async () => {

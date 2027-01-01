@@ -1,13 +1,13 @@
 import { expect, test } from 'vitest'
 
-import { PublicationClaimLostError } from '../../../src/review-runs/publication-claim.js'
-import type { FileMode } from '../../../src/reviews/file-change.js'
+import { PublicationClaimLostError } from '../../../src/review-runs/publication-claim.ts'
+import type { FileMode } from '../../../src/reviews/file-change.ts'
 import {
   buildRepositoryDeliveryBranchName,
   createRepositoryDeliveryDraftPr as createRepositoryDeliveryDraftPrWithClaim
-} from '../../../src/reviews/repositories/delivery-draft-pr.js'
-import type { RepositoryDelivery } from '../../../src/reviews/repositories/result.js'
-import { fakeGitHub, githubJson } from '../../github-client.js'
+} from '../../../src/reviews/repositories/delivery-draft-pr.ts'
+import type { RepositoryDelivery } from '../../../src/reviews/repositories/result.ts'
+import { fakeGitHub, githubJson } from '../../github-client.ts'
 
 test('repository delivery branch identity includes both run and delivery', () => {
   const delivery = { delivery_id: 'case/shared' } as RepositoryDelivery

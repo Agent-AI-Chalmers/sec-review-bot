@@ -2,21 +2,21 @@ import { clearImmediate, clearInterval } from 'node:timers'
 
 import type { App } from 'octokit'
 
-import { installationOctokitForRepo } from '../github/installation-client.js'
-import { handleIssueReviewRun } from '../reviews/issues/publish.js'
-import { handlePullRequestReviewRun } from '../reviews/pull-requests/publish.js'
-import { handleRepositoryReviewRun } from '../reviews/repositories/publish.js'
-import { integerEnv } from '../utils/env.js'
-import { asErrorMessage, errorCode } from '../utils/error-utils.js'
-import { logError, logInfo, logWarn } from '../utils/logger.js'
+import { installationOctokitForRepo } from '../github/installation-client.ts'
+import { handleIssueReviewRun } from '../reviews/issues/publish.ts'
+import { handlePullRequestReviewRun } from '../reviews/pull-requests/publish.ts'
+import { handleRepositoryReviewRun } from '../reviews/repositories/publish.ts'
+import { integerEnv } from '../utils/env.ts'
+import { asErrorMessage, errorCode } from '../utils/error-utils.ts'
+import { logError, logInfo, logWarn } from '../utils/logger.ts'
 import {
   reviewRunsClient,
   type PublicationCoordinatorStore,
   type PublicationHeartbeatStore,
   type PublicationWork
-} from './client.js'
-import { isPublicationClaimLostError, PublicationClaimLostError } from './publication-claim.js'
-import { classifyPublicationFailure } from './publication-failure.js'
+} from './client.ts'
+import { isPublicationClaimLostError, PublicationClaimLostError } from './publication-claim.ts'
+import { classifyPublicationFailure } from './publication-failure.ts'
 
 export interface PublicationCoordinator {
   stop: () => Promise<void>

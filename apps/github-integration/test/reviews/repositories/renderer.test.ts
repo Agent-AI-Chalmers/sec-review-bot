@@ -4,14 +4,14 @@ import {
   buildRepositorySummaryWorkflowView,
   buildDeliveryDraftPrBody,
   renderRepositorySecuritySummaryComment
-} from '../../../src/reviews/repositories/renderer.js'
+} from '../../../src/reviews/repositories/renderer.ts'
 import type {
   RepositoryCaseResult,
   RepositoryScanSummary,
   RepositoryWorkflowResult
-} from '../../../src/reviews/repositories/result.js'
-import type { ReviewRecord } from '../../../src/reviews/review-record.js'
-import { coverageHeadline, renderReviewStatusLines } from '../../../src/reviews/view-utils.js'
+} from '../../../src/reviews/repositories/result.ts'
+import type { ReviewRecord } from '../../../src/reviews/review-record.ts'
+import { coverageHeadline, renderReviewStatusLines } from '../../../src/reviews/view-utils.ts'
 
 function reviewRecord(
   overrides: {

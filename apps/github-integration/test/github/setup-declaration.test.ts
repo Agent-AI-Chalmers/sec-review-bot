@@ -3,8 +3,8 @@ import path from 'node:path'
 
 import { expect, test } from 'vitest'
 
-import { SetupDeclarationError, parseSetupDeclaration } from '../../src/github/setup-declaration.js'
-import { CONTRACTS_ROOT } from '../contract-fixtures.js'
+import { SetupDeclarationError, parseSetupDeclaration } from '../../src/github/setup-declaration.ts'
+import { CONTRACTS_ROOT } from '../contract-fixtures.ts'
 
 // Shared corpus of the setup-declaration contract family, also run by the
 // Execution Worker's own test suite. Keeping both sides on the same files is what stops

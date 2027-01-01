@@ -1,7 +1,7 @@
 import React from 'react'
 
-import type { MemoryTreeContentResponse } from '../../../shared/artifact-content.js'
-import { api, apiPost } from '../../shared/api-client.js'
+import type { MemoryTreeContentResponse } from '../../../shared/artifact-content.ts'
+import { api, apiPost } from '../../shared/api-client.ts'
 
 interface EditorFiles {
   initialFiles: Record<string, string>

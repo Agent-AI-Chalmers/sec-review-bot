@@ -9,8 +9,8 @@ import * as ajvFormats from 'ajv-formats'
 import { Ajv2020, type AnySchemaObject, type ValidateFunction } from 'ajv/dist/2020.js'
 import { expect, test } from 'vitest'
 
-import { ReviewRunStore } from '../../src/persistence/review-run-store.js'
-import { REPO_ROOT } from '../generated-paths.js'
+import { ReviewRunStore } from '../../src/persistence/review-run-store.ts'
+import { REPO_ROOT } from '../generated-paths.ts'
 
 // The record contract's value-level check.
 //

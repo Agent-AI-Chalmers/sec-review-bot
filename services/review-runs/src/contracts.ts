@@ -5,7 +5,7 @@
  * execute the run. Review Runs only admits a validated request, persists its
  * coordination identity, and coordinates execution by reference.
  */
-import type { OperationOptionsById } from './execution-api-types.generated.js'
+import type { OperationOptionsById } from './execution-api-types.generated.ts'
 
 /**
  * The workflows this service accepts.
@@ -22,4 +22,4 @@ export type ReviewRunWorkflow = OperationOptionsById['createRun']['path']['workf
  * The hand-maintained Execution API contract owns this shape;
  * `execution-api-types.generated.ts` is its generated local projection.
  */
-export type { ExecutionArtifactStorage } from './execution-api-types.generated.js'
+export type { ExecutionArtifactStorage } from './execution-api-types.generated.ts'

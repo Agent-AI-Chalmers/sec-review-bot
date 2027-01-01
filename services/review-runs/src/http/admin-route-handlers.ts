@@ -1,5 +1,5 @@
-import type { ReviewRunStore } from '../persistence/review-run-store.js'
-import type { OperationHandlers } from './route-handlers.js'
+import type { ReviewRunStore } from '../persistence/review-run-store.ts'
+import type { OperationHandlers } from './route-handlers.ts'
 
 export function buildAdminRouteHandlers(store: ReviewRunStore) {
   return {

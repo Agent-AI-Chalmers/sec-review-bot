@@ -9,8 +9,8 @@ import { readFileSync } from 'node:fs'
 import { expect, test } from 'vitest'
 import { parse as parseYaml } from 'yaml'
 
-import { STATE_MACHINES, type MachineBody } from '../src/state-machines.generated.js'
-import { REVIEW_RUNS_API_SPEC_PATH as SPEC_PATH } from './generated-paths.js'
+import { STATE_MACHINES, type MachineBody } from '../src/state-machines.generated.ts'
+import { REVIEW_RUNS_API_SPEC_PATH as SPEC_PATH } from './generated-paths.ts'
 
 type Spec = {
   components?: { schemas?: Record<string, unknown> }

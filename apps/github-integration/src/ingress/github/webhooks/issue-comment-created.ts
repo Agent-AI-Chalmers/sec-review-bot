@@ -7,22 +7,22 @@ import {
   extractCommentCommand,
   recognizedMentions,
   unmatchedMentions
-} from '../../../github/comment-command-service.js'
-import { resolveTrustedDefaultBranch } from '../../../github/default-branch-service.js'
-import { extractIssueContext } from '../../../github/issue-service.js'
-import { authorizeManualCommentCommand } from '../../../github/manual-command-authorization.js'
-import { getPullRequestContext } from '../../../github/pull-request-service.js'
+} from '../../../github/comment-command-service.ts'
+import { resolveTrustedDefaultBranch } from '../../../github/default-branch-service.ts'
+import { extractIssueContext } from '../../../github/issue-service.ts'
+import { authorizeManualCommentCommand } from '../../../github/manual-command-authorization.ts'
+import { getPullRequestContext } from '../../../github/pull-request-service.ts'
 import {
   isSelfOriginatedWebhookEvent,
   logSkippedSelfOriginatedEvent
-} from '../../../github/webhook-origin-guard.js'
-import { backgroundPreparations } from '../../../reviews/background-preparations.js'
-import { startIssueReviewCommand } from '../../../triggers/issue-review.js'
-import { startPullRequestReviewCommand } from '../../../triggers/pull-request-review.js'
-import { asErrorWithResponse } from '../../../utils/error-utils.js'
-import { createLogThrottle } from '../../../utils/log-throttle.js'
-import { logError, logInfo } from '../../../utils/logger.js'
-import { type TrustedRefHandlerDeps, type WebhookHandlerArgs } from './handler-deps.js'
+} from '../../../github/webhook-origin-guard.ts'
+import { backgroundPreparations } from '../../../reviews/background-preparations.ts'
+import { startIssueReviewCommand } from '../../../triggers/issue-review.ts'
+import { startPullRequestReviewCommand } from '../../../triggers/pull-request-review.ts'
+import { asErrorWithResponse } from '../../../utils/error-utils.ts'
+import { createLogThrottle } from '../../../utils/log-throttle.ts'
+import { logError, logInfo } from '../../../utils/logger.ts'
+import { type TrustedRefHandlerDeps, type WebhookHandlerArgs } from './handler-deps.ts'
 
 type IssueCommentCreatedWebhookEvent = Pick<
   EmitterWebhookEvent<'issue_comment.created'>,

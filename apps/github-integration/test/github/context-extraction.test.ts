@@ -1,10 +1,10 @@
 import { expect, test } from 'vitest'
 
-import { extractIssueContext, IssueContextExtractionError } from '../../src/github/issue-service.js'
+import { extractIssueContext, IssueContextExtractionError } from '../../src/github/issue-service.ts'
 import {
   extractPullRequestContext,
   PullRequestContextExtractionError
-} from '../../src/github/pull-request-service.js'
+} from '../../src/github/pull-request-service.ts'
 
 test('extractIssueContext rejects payloads missing required identity fields', () => {
   expect(() => extractIssueContext({})).toThrow(

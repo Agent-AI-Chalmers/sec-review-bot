@@ -4,9 +4,9 @@ import { Readable } from 'node:stream'
 import type { App } from 'octokit'
 import { expect, test } from 'vitest'
 
-import { createAppHttpHandler } from '../../../src/ingress/http/app-http-handler.js'
-import { fakeApp as fakeGitHubApp } from '../../github-app-stubs.js'
-import { githubJson } from '../../github-client.js'
+import { createAppHttpHandler } from '../../../src/ingress/http/app-http-handler.ts'
+import { fakeApp as fakeGitHubApp } from '../../github-app-stubs.ts'
+import { githubJson } from '../../github-client.ts'
 
 /** A real App; the dispatch handler is stubbed in every test here, so its transport is unused. */
 function unusedApp(): App {

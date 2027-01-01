@@ -7,7 +7,7 @@ import spectralCore from '@stoplight/spectral-core'
 import { afterEach, expect, test } from 'vitest'
 import { stringify } from 'yaml'
 
-import { lintOpenApi } from '../src/lint-openapi.js'
+import { lintOpenApi } from '../src/lint-openapi.ts'
 
 const directories: string[] = []
 

@@ -2,11 +2,11 @@ import { Button, Collapse, Group, SegmentedControl } from '@mantine/core'
 import { IconChevronDown, IconChevronRight } from '@tabler/icons-react'
 import React from 'react'
 
-import { CopyAction } from '../../shared/CopyAction.js'
-import { ICON_SIZE } from '../../shared/design.js'
-import { useMessages } from '../../shared/i18n.js'
-import { useSectionOpen } from './section-state.js'
-import { TrajectoryText } from './TrajectoryText.js'
+import { CopyAction } from '../../shared/CopyAction.tsx'
+import { ICON_SIZE } from '../../shared/design.ts'
+import { useMessages } from '../../shared/i18n.tsx'
+import { useSectionOpen } from './section-state.ts'
+import { TrajectoryText } from './TrajectoryText.tsx'
 
 export function TrajectorySection({
   kind,

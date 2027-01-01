@@ -6,9 +6,9 @@ import {
   normalizeLogin,
   setGitHubAppMetadata,
   wasAuthoredByCurrentAppBot
-} from '../../src/github/github-app-metadata-service.js'
-import { isSelfOriginatedWebhookEvent } from '../../src/github/webhook-origin-guard.js'
-import { classifyPublicationFailure } from '../../src/review-runs/publication-failure.js'
+} from '../../src/github/github-app-metadata-service.ts'
+import { isSelfOriginatedWebhookEvent } from '../../src/github/webhook-origin-guard.ts'
+import { classifyPublicationFailure } from '../../src/review-runs/publication-failure.ts'
 
 beforeEach(() => {
   setGitHubAppMetadata({ slug: 'sec-review-bot' })

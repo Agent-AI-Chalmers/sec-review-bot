@@ -3,9 +3,9 @@ import { expect, test } from 'vitest'
 import {
   resolveTrustedDefaultBranch,
   type TrustedDefaultBranch
-} from '../../src/github/default-branch-service.js'
-import { resolveTrustedRepositoryIdentity } from '../../src/github/pull-request-service.js'
-import { fakeGitHub, githubFile, githubJson } from '../github-client.js'
+} from '../../src/github/default-branch-service.ts'
+import { resolveTrustedRepositoryIdentity } from '../../src/github/pull-request-service.ts'
+import { fakeGitHub, githubFile, githubJson } from '../github-client.ts'
 
 interface RepoGetCall {
   owner: string
@@ -151,7 +151,7 @@ test('fetchTrustedRepositoryTriggerConfig resolves against the base repo, not th
     head_sha: 'base-sha'
   })
   const { fetchTrustedRepositoryTriggerConfig } =
-    await import('../../src/github/repo-config-service.js')
+    await import('../../src/github/repo-config-service.ts')
 
   const identity = resolveTrustedRepositoryIdentity({
     repo_full_name: 'octo/example',

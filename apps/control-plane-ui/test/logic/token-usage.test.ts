@@ -3,10 +3,10 @@ import { expect, test } from 'vitest'
 import {
   buildTrajectoryDocument,
   type TrajectoryEvent
-} from '../../browser/features/trajectory/trajectory-model.js'
-import { isTokenUsage, type TokenUsage } from '../../shared/token-usage.js'
-import { validateTrajectoryEvent } from '../../shared/trajectory-events.js'
-import { tokenUsageFixture } from '../support/contract-fixtures.js'
+} from '../../browser/features/trajectory/trajectory-model.ts'
+import { isTokenUsage, type TokenUsage } from '../../shared/token-usage.ts'
+import { validateTrajectoryEvent } from '../../shared/trajectory-events.ts'
+import { tokenUsageFixture } from '../support/contract-fixtures.ts'
 
 const { cases } = tokenUsageFixture('manifest.json') as {
   cases: { name: string; expect: 'accept' | 'reject_shape' | 'reject_values'; usage: unknown }[]

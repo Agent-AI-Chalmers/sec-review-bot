@@ -7,7 +7,7 @@ import {
   VERSION_OBSERVATION_IDS,
   type AutomationRow,
   type MemoryCatalogQueries
-} from './catalog-queries.js'
+} from './catalog-queries.ts'
 import type {
   AutomaticVersionPublicationOwner,
   ExtractionPublication,
@@ -24,8 +24,8 @@ import type {
   MemoryTreeVersionCreation,
   MemoryTreeVersionCreationResult,
   MemoryTreeVersionSource
-} from './contract-types.generated.js'
-import { applySchemaVersions } from './database/schema-version-runner.js'
+} from './contract-types.generated.ts'
+import { applySchemaVersions } from './database/schema-version-runner.ts'
 
 export type AuthenticatedMemoryTreeAutomationOperation = MemoryTreeAutomationOperation & {
   actor: Actor

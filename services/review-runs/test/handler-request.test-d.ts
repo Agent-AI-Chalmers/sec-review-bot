@@ -1,7 +1,7 @@
 import { expectTypeOf, test } from 'vitest'
 
-import type { OperationOptionsById } from '../src/contract-types.generated.js'
-import type { OperationHandlers, OperationRequest } from '../src/http/route-handlers.js'
+import type { OperationOptionsById } from '../src/contract-types.generated.ts'
+import type { OperationHandlers, OperationRequest } from '../src/http/route-handlers.ts'
 
 // This file is compiler-analyzed only; the registry is a type fixture, never executed.
 declare const handlers: OperationHandlers

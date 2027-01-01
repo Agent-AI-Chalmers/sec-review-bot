@@ -3,9 +3,9 @@ import React from 'react'
 import { MemoryRouter } from 'react-router-dom'
 import { expect, test, vi } from 'vitest'
 
-import type { ObservationRecord } from '../../browser/features/memory/api-types.generated.js'
-import { MemoryObservationList } from '../../browser/features/memory/MemoryObservationList.js'
-import { renderComponent } from './render.js'
+import type { ObservationRecord } from '../../browser/features/memory/api-types.generated.ts'
+import { MemoryObservationList } from '../../browser/features/memory/MemoryObservationList.tsx'
+import { renderComponent } from './render.tsx'
 
 function observation(index: number): ObservationRecord {
   return {

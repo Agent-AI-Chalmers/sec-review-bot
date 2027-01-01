@@ -1,6 +1,6 @@
 import React from 'react'
 
-import { readPreference, writePreference } from './local-preferences.js'
+import { readPreference, writePreference } from './local-preferences.ts'
 
 export type Language = 'en' | 'zh'
 

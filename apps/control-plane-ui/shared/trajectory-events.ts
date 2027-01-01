@@ -1,4 +1,4 @@
-import { isTokenUsage, type TokenUsage } from './token-usage.js'
+import { isTokenUsage, type TokenUsage } from './token-usage.ts'
 
 interface ExecutionContext {
   seq: number

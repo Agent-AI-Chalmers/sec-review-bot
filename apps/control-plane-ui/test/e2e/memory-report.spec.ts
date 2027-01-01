@@ -1,6 +1,6 @@
 import { expect, type Page } from '@playwright/test'
 
-import { test } from './fixtures.js'
+import { test } from './fixtures.ts'
 
 test.beforeEach(async ({ fixtureRuntime }) => {
   test.skip(

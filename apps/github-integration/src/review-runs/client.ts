@@ -2,9 +2,9 @@
 // contract details out of GitHub workflows and coordinators.
 import { TextDecoder } from 'node:util'
 
-import { integerEnv } from '../utils/env.js'
-import { parsePublishContextForWorkflow, type PublishContext } from './publish-context.js'
-import { operationRoutes } from './review-runs-api.generated.js'
+import { integerEnv } from '../utils/env.ts'
+import { parsePublishContextForWorkflow, type PublishContext } from './publish-context.ts'
+import { operationRoutes } from './review-runs-api.generated.ts'
 import type {
   OperationOptionsById,
   OperationResponseById,
@@ -14,7 +14,7 @@ import type {
   ReviewRunAdmission,
   ReviewRunRecord,
   RunNoticeWork
-} from './review-runs-api.generated.js'
+} from './review-runs-api.generated.ts'
 
 export type {
   PublicationStepRecord,

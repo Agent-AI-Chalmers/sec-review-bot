@@ -4,7 +4,7 @@
 // the names. What it guards is the other direction: the route must keep publishing an enum.
 // If it stopped, the alias would widen to `string` and nothing else would fail — the service
 // would accept any workflow name at compile time while the Execution API still rejected the rest.
-import type { OperationOptionsById } from '../src/execution-api-types.generated.js'
+import type { OperationOptionsById } from '../src/execution-api-types.generated.ts'
 
 type SpecWorkflow = OperationOptionsById['createRun']['path']['workflow']
 

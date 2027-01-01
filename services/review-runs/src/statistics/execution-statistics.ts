@@ -1,6 +1,6 @@
 import crypto from 'node:crypto'
 
-import { tokenCount, TokenUsageTotals, type TokenUsage } from './token-usage.js'
+import { tokenCount, TokenUsageTotals, type TokenUsage } from './token-usage.ts'
 
 // Review Runs intentionally owns this allowlist because it decides what enters review totals.
 // Keep it aligned with agents/src/sec_review_agents/runtime/agent_names.py when agents change.

@@ -1,4 +1,4 @@
-import type { InputBundlePublicationStore } from '../src/artifacts/input-bundle-publication.js'
+import type { InputBundlePublicationStore } from '../src/artifacts/input-bundle-publication.ts'
 
 /** Lightweight ledger boundary for trigger tests; protocol behavior has its own crash probes. */
 export function inputBundlePublicationStore(): Pick<

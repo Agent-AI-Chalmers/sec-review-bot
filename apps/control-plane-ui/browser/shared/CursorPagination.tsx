@@ -1,7 +1,7 @@
 import { Button, Group, Pagination, Select, Text } from '@mantine/core'
 import type React from 'react'
 
-import { useMessages } from './i18n.js'
+import { useMessages } from './i18n.tsx'
 
 const PAGE_SIZES: readonly number[] = [10, 20, 50, 100]
 

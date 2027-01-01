@@ -1,4 +1,4 @@
-import type { TrajectoryEvent } from './trajectory-events.js'
+import type { TrajectoryEvent } from './trajectory-events.ts'
 
 /** JSON responses produced by this application's artifact preview routes. */
 export interface MemoryTreeContentResponse {

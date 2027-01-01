@@ -44,7 +44,7 @@ test('uploads an immutable input bundle to its deterministic run key', async () 
     })
   )
   s3.on(PutObjectCommand).resolves({})
-  const { publishInputBundle } = await import('../../src/artifacts/input-storage.js')
+  const { publishInputBundle } = await import('../../src/artifacts/input-storage.ts')
 
   const published = await publishInputBundle(await reference(), 'run-123')
 
@@ -64,7 +64,7 @@ test('reuses an existing object only when immutable metadata matches', async () 
       'media-type': input.media_type
     }
   })
-  const { publishInputBundle } = await import('../../src/artifacts/input-storage.js')
+  const { publishInputBundle } = await import('../../src/artifacts/input-storage.ts')
 
   const published = await publishInputBundle(input, 'run-123')
 
@@ -74,7 +74,7 @@ test('reuses an existing object only when immutable metadata matches', async () 
 
 test('rejects conflicting content at the immutable run key', async () => {
   s3.on(HeadObjectCommand).resolves({ ContentLength: 99, Metadata: {} })
-  const { publishInputBundle } = await import('../../src/artifacts/input-storage.js')
+  const { publishInputBundle } = await import('../../src/artifacts/input-storage.ts')
 
   await expect(publishInputBundle(await reference(), 'run-123')).rejects.toThrow(
     /conflicts with existing content/
@@ -103,7 +103,7 @@ test('a concurrent identical conditional write is recovered after a 412', async 
       $metadata: { httpStatusCode: 412 }
     })
   )
-  const { publishInputBundle } = await import('../../src/artifacts/input-storage.js')
+  const { publishInputBundle } = await import('../../src/artifacts/input-storage.ts')
   const result = await publishInputBundle(input, 'run')
   expect(result.uri).toMatch(/^s3:/)
   expect(heads).toBe(2)
@@ -113,7 +113,7 @@ for (const status of [403, 404]) {
   test(`scoped listing establishes absence after HEAD ${status}`, async () => {
     const input = await reference()
     const { inputBundleExists, publishedInputBundleReference } =
-      await import('../../src/artifacts/input-storage.js')
+      await import('../../src/artifacts/input-storage.ts')
     const published = publishedInputBundleReference(input, 'run')
     const key = new URL(published.uri).pathname.slice(1)
     s3.on(HeadObjectCommand).rejects(

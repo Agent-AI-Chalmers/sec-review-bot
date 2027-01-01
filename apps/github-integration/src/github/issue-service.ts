@@ -1,4 +1,4 @@
-import { isRecord } from '../utils/error-utils.js'
+import { isRecord } from '../utils/error-utils.ts'
 
 function asRecord(value: unknown): Record<string, unknown> {
   return isRecord(value) ? value : {}

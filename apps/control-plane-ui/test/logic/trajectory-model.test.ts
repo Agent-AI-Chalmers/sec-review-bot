@@ -2,8 +2,8 @@ import { readFileSync } from 'node:fs'
 
 import { expect, test } from 'vitest'
 
-import { buildTrajectoryDocument } from '../../browser/features/trajectory/trajectory-model.js'
-import { readTrajectoryJsonl } from '../../shared/trajectory-events.js'
+import { buildTrajectoryDocument } from '../../browser/features/trajectory/trajectory-model.ts'
+import { readTrajectoryJsonl } from '../../shared/trajectory-events.ts'
 
 test('trajectory normalization separates content, reasoning, usage, and tool linkage', () => {
   const document = buildTrajectoryDocument([

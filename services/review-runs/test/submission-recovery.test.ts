@@ -3,8 +3,8 @@ import { expect, test } from 'vitest'
 import {
   MAX_UNRESOLVED_SUBMISSION_RECOVERIES,
   recoverReviewRunSubmission
-} from '../src/runtime/submission-recovery.js'
-import type { ReviewRunRecord } from '../src/shapes.js'
+} from '../src/runtime/submission-recovery.ts'
+import type { ReviewRunRecord } from '../src/shapes.ts'
 
 function run(input: Record<string, unknown> | null = { api_version: 'v1' }): ReviewRunRecord {
   return {

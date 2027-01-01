@@ -6,18 +6,18 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 
 import { expect, afterAll, test } from 'vitest'
 
-import type { InputBundlePublicationStore } from '../../src/artifacts/input-bundle-publication.js'
-import type { PublishContext } from '../../src/review-runs/publish-context.js'
-import type { InputBundleCandidate } from '../../src/review-runs/review-runs-api.generated.js'
+import type { InputBundlePublicationStore } from '../../src/artifacts/input-bundle-publication.ts'
+import type { PublishContext } from '../../src/review-runs/publish-context.ts'
+import type { InputBundleCandidate } from '../../src/review-runs/review-runs-api.generated.ts'
 
 const root = await fs.mkdtemp(path.join(os.tmpdir(), 'file-input-publication-'))
 process.env.SEC_REVIEW_ARTIFACT_STORE = 'file'
 process.env.SEC_REVIEW_INPUT_BUNDLE_ROOT = root
 afterAll(() => fs.rm(root, { recursive: true, force: true }))
 const { publishedInputBundleReference, publishInputBundle, inputBundleExists } =
-  await import('../../src/artifacts/input-storage.js')
+  await import('../../src/artifacts/input-storage.ts')
 const { publishAndSubmitInputBundle, recoverInputBundlePublication } =
-  await import('../../src/artifacts/input-bundle-publication.js')
+  await import('../../src/artifacts/input-bundle-publication.ts')
 
 async function bundle(content = 'same immutable archive') {
   const attempt = await fs.mkdtemp(path.join(root, 'attempt-'))

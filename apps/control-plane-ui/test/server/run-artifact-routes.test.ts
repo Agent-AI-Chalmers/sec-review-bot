@@ -4,8 +4,8 @@ import { Readable } from 'node:stream'
 
 import { expect, test } from 'vitest'
 
-import { createControlPlaneUiBffServer } from '../../server/create-bff.js'
-import { executionArchive, loginCookie } from './support.js'
+import { createControlPlaneUiBffServer } from '../../server/create-bff.ts'
+import { executionArchive, loginCookie } from './support.ts'
 
 test('BFF streams only the artifact referenced by an authenticated run', async () => {
   const runId = 'run-1'

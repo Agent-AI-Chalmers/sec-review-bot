@@ -1,10 +1,10 @@
 import { Modal } from '@mantine/core'
 import React from 'react'
 
-import type { MemoryTreeContentResponse } from '../../../shared/artifact-content.js'
-import { api } from '../../shared/api-client.js'
-import { useMessages } from '../../shared/i18n.js'
-import { ArtifactWorkspace } from '../workspace/ArtifactWorkspace.js'
+import type { MemoryTreeContentResponse } from '../../../shared/artifact-content.ts'
+import { api } from '../../shared/api-client.ts'
+import { useMessages } from '../../shared/i18n.tsx'
+import { ArtifactWorkspace } from '../workspace/ArtifactWorkspace.tsx'
 
 export function MemoryFilesContent({
   version,

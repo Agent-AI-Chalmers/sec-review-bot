@@ -1,4 +1,4 @@
-import type { PublicationStepErrorCode } from './error-codes.generated.js'
+import type { PublicationStepErrorCode } from './error-codes.generated.ts'
 
 /** Execution may have accepted the submission. Check execution.status for the current outcome. */
 export const SUBMISSION_STATE_UNCERTAIN = 'SUBMISSION_STATE_UNCERTAIN'

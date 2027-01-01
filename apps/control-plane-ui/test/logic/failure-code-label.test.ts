@@ -8,9 +8,9 @@ import {
   abandonFailureMessageKey,
   failureCodeLabel,
   KNOWN_FAILURE_CODE_KEYS
-} from '../../browser/features/runs/format.js'
-import { ApiError } from '../../browser/shared/api-client.js'
-import { messages, translate, type Translator } from '../../browser/shared/i18n.js'
+} from '../../browser/features/runs/format.ts'
+import { ApiError } from '../../browser/shared/api-client.ts'
+import { messages, translate, type Translator } from '../../browser/shared/i18n.tsx'
 
 const t: Translator = (key, ...args) => translate('en', key, ...args)
 

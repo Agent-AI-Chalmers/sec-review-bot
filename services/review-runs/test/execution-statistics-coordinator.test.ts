@@ -1,8 +1,8 @@
 import { expect, test } from 'vitest'
 
-import { reconcileExecutionStatisticsPass } from '../src/statistics/execution-statistics-coordinator.js'
-import type { ExecutionStatisticsWork } from '../src/statistics/execution-statistics-store.js'
-import { LangfuseRateLimitError } from '../src/statistics/langfuse-observations-client.js'
+import { reconcileExecutionStatisticsPass } from '../src/statistics/execution-statistics-coordinator.ts'
+import type { ExecutionStatisticsWork } from '../src/statistics/execution-statistics-store.ts'
+import { LangfuseRateLimitError } from '../src/statistics/langfuse-observations-client.ts'
 
 function work(index: number): ExecutionStatisticsWork {
   return {

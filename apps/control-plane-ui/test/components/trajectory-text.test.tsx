@@ -3,10 +3,10 @@ import React from 'react'
 import { expect, test, vi } from 'vitest'
 import { userEvent, page } from 'vitest/browser'
 
-import { TrajectorySection } from '../../browser/features/trajectory/TrajectorySection.js'
-import { HighlightedMarkdown } from '../../browser/features/trajectory/TrajectoryText.js'
-import { TrajectoryTimeline } from '../../browser/features/trajectory/TrajectoryTimeline.js'
-import { renderComponent } from './render.js'
+import { TrajectorySection } from '../../browser/features/trajectory/TrajectorySection.tsx'
+import { HighlightedMarkdown } from '../../browser/features/trajectory/TrajectoryText.tsx'
+import { TrajectoryTimeline } from '../../browser/features/trajectory/TrajectoryTimeline.tsx'
+import { renderComponent } from './render.tsx'
 
 const source =
   '<role>Reviewer</role>\n\n<instructions>\n## Checks\n\n**Keep evidence.**\n\n`<literal/>`\n\n```xml\n<code>kept</code>\n```\n</instructions>'

@@ -1,10 +1,10 @@
 import { useQuery } from '@tanstack/react-query'
 
-import { usePolling } from '../../../shared/refresh.js'
-import type { OperationResponseById } from '../api-types.generated.js'
-import { api, type PublicationStep, type Run, type RunEvent } from '../api.js'
-import { hasRunOutcome } from '../format.js'
-import { STATE_MACHINES } from '../state-machines.generated.js'
+import { usePolling } from '../../../shared/refresh.tsx'
+import type { OperationResponseById } from '../api-types.generated.ts'
+import { api, type PublicationStep, type Run, type RunEvent } from '../api.ts'
+import { hasRunOutcome } from '../format.ts'
+import { STATE_MACHINES } from '../state-machines.generated.ts'
 
 function refreshMode(run: Run | undefined): 'poll' | 'notice' | 'onReturn' | 'stop' {
   if (!run || !hasRunOutcome(run)) {

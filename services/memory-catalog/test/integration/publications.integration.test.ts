@@ -9,12 +9,12 @@ import {
   ExtractionConflictError,
   MemoryTreeVersionConflictError,
   PostgresMemoryCatalogStore
-} from '../../src/catalog-store.js'
+} from '../../src/catalog-store.ts'
 import type {
   ArtifactReference,
   ExtractionPublicationIntent
-} from '../../src/contract-types.generated.js'
-import { learningReport, reorganizationReport } from '../maintenance-report.js'
+} from '../../src/contract-types.generated.ts'
+import { learningReport, reorganizationReport } from '../maintenance-report.ts'
 
 function artifact(character: string): ArtifactReference {
   return {

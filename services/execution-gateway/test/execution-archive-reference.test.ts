@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest'
 
-import { parseExecutionArchiveArtifact } from '../src/temporal-execution-client.js'
+import { parseExecutionArchiveArtifact } from '../src/temporal-execution-client.ts'
 
 const artifact = {
   status: 'available',

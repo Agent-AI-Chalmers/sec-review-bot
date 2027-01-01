@@ -8,7 +8,7 @@
 import type { App } from 'octokit'
 import type { Octokit } from 'octokit'
 
-import { splitRepoFullName } from './repository-service.js'
+import { splitRepoFullName } from './repository-service.ts'
 
 /** The installation-scoped client for a repository this app is installed on.
  *

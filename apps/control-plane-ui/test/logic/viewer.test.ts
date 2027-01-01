@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest'
 
-import { parseViewerInput } from '../../browser/features/viewer/Viewer.js'
+import { parseViewerInput } from '../../browser/features/viewer/Viewer.tsx'
 
 test('viewer parses repository trajectory JSONL', () => {
   const events = parseViewerInput(

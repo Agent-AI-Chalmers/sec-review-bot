@@ -5,14 +5,14 @@ import path from 'node:path'
 import openapiGlue from '@platformatic/fastify-openapi-glue'
 import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest } from 'fastify'
 
-import { contractsRoot } from './contract-paths.js'
-import { integerEnv } from './env.js'
-import type { ExecutionError } from './execution-api-types.generated.js'
-import { supportedWorkflows } from './execution-api-validation.js'
-import { validateExecutionSubmission } from './execution-workflow-validation.js'
-import { ExecutionRunConflictError, type ExecutionRecord } from './execution.js'
-import type { PathParameters, RequestBody } from './route-types.js'
-import { executionError, TemporalExecutionClient } from './temporal-execution-client.js'
+import { contractsRoot } from './contract-paths.ts'
+import { integerEnv } from './env.ts'
+import type { ExecutionError } from './execution-api-types.generated.ts'
+import { supportedWorkflows } from './execution-api-validation.ts'
+import { validateExecutionSubmission } from './execution-workflow-validation.ts'
+import { ExecutionRunConflictError, type ExecutionRecord } from './execution.ts'
+import type { PathParameters, RequestBody } from './route-types.ts'
+import { executionError, TemporalExecutionClient } from './temporal-execution-client.ts'
 
 function specPath(): string {
   const moduleDirectory = import.meta.dirname

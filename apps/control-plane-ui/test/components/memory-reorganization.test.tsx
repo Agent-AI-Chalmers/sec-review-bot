@@ -3,9 +3,9 @@ import React from 'react'
 import { expect, test, vi } from 'vitest'
 import { userEvent } from 'vitest/browser'
 
-import type { MemoryTreeVersion } from '../../browser/features/memory/api-types.generated.js'
-import { MemoryVersionHistory } from '../../browser/features/memory/MemoryVersionHistory.js'
-import { renderComponent } from './render.js'
+import type { MemoryTreeVersion } from '../../browser/features/memory/api-types.generated.ts'
+import { MemoryVersionHistory } from '../../browser/features/memory/MemoryVersionHistory.tsx'
+import { renderComponent } from './render.tsx'
 
 const trajectoryReference = {
   uri: 's3://test/trajectory',

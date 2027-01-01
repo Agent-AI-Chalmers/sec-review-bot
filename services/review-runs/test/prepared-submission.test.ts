@@ -1,8 +1,8 @@
 import { expect, test } from 'vitest'
 
-import { ExecutionSubmissionUncertainError } from '../src/execution-client.js'
-import { submitPreparedRun } from '../src/runtime/prepared-submission.js'
-import type { ReviewRunRecord } from '../src/shapes.js'
+import { ExecutionSubmissionUncertainError } from '../src/execution-client.ts'
+import { submitPreparedRun } from '../src/runtime/prepared-submission.ts'
+import type { ReviewRunRecord } from '../src/shapes.ts'
 
 const run: ReviewRunRecord = {
   run_id: 'run-1',

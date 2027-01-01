@@ -7,28 +7,28 @@ import {
   ApiError,
   isUnauthorizedApiError,
   throwIfUnauthorized
-} from '../../shared/api-client.js'
-import { CursorPagination } from '../../shared/CursorPagination.js'
-import { useMessages, type Message } from '../../shared/i18n.js'
-import { ResourceLoadError } from '../../shared/ResourceLoadError.js'
-import { LoadingState } from '../../shared/StateMessage.js'
-import { TrajectoryViewer, type TrajectoryTarget } from '../trajectory/TrajectoryViewer.js'
+} from '../../shared/api-client.ts'
+import { CursorPagination } from '../../shared/CursorPagination.tsx'
+import { useMessages, type Message } from '../../shared/i18n.tsx'
+import { ResourceLoadError } from '../../shared/ResourceLoadError.tsx'
+import { LoadingState } from '../../shared/StateMessage.tsx'
+import { TrajectoryViewer, type TrajectoryTarget } from '../trajectory/TrajectoryViewer.tsx'
 import type {
   MemoryTreeAutomation,
   MemoryTreeAutomationOperation,
   MemoryTreeRestoreOperation,
   MemoryTreeVersion
-} from './api-types.generated.js'
-import { MemoryEditorDialog, MemoryRestoreDialog } from './MemoryDialogs.js'
-import { MemoryFilesViewer } from './MemoryFilesViewer.js'
-import { MemoryHeader } from './MemoryHeader.js'
-import { MemoryObservationList } from './MemoryObservationList.js'
-import { MemoryOverview } from './MemoryOverview.js'
-import { MemoryVersionDiffViewer } from './MemoryVersionDiff.js'
-import { MemoryVersionHistory } from './MemoryVersionHistory.js'
-import { useMemoryEditor } from './useMemoryEditor.js'
-import { DEFAULT_PAGE_SIZE, useMemoryResources } from './useMemoryResources.js'
-import type { PagedResource } from './usePagedResource.js'
+} from './api-types.generated.ts'
+import { MemoryEditorDialog, MemoryRestoreDialog } from './MemoryDialogs.tsx'
+import { MemoryFilesViewer } from './MemoryFilesViewer.tsx'
+import { MemoryHeader } from './MemoryHeader.tsx'
+import { MemoryObservationList } from './MemoryObservationList.tsx'
+import { MemoryOverview } from './MemoryOverview.tsx'
+import { MemoryVersionDiffViewer } from './MemoryVersionDiff.tsx'
+import { MemoryVersionHistory } from './MemoryVersionHistory.tsx'
+import { useMemoryEditor } from './useMemoryEditor.ts'
+import { DEFAULT_PAGE_SIZE, useMemoryResources } from './useMemoryResources.ts'
+import type { PagedResource } from './usePagedResource.ts'
 
 type Version = MemoryTreeVersion
 type RestoreRequest = Omit<MemoryTreeRestoreOperation, 'actor'>

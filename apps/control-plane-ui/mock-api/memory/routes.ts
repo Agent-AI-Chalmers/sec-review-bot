@@ -6,12 +6,12 @@ import type {
   ObservationRecord,
   MemoryTreeAutomation,
   MemoryTreeAutomationOperationResult
-} from '../../browser/features/memory/api-types.generated.js'
+} from '../../browser/features/memory/api-types.generated.ts'
 import type {
   MemoryTreeContentResponse,
   TrajectoryContentResponse
-} from '../../shared/artifact-content.js'
-import { validateTrajectoryEvent } from '../../shared/trajectory-events.js'
+} from '../../shared/artifact-content.ts'
+import { validateTrajectoryEvent } from '../../shared/trajectory-events.ts'
 import historySamples from '../data/memory-history-samples.json' with { type: 'json' }
 import memoryTrajectory from '../data/memory-trajectory.json' with { type: 'json' }
 

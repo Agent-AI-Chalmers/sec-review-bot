@@ -1,4 +1,4 @@
-import type { FixtureRun, FixtureStep } from './generate.js'
+import type { FixtureRun, FixtureStep } from './generate.ts'
 
 export function validateRun(run: FixtureRun, steps: readonly FixtureStep[]): void {
   const fail = (reason: string): never => {

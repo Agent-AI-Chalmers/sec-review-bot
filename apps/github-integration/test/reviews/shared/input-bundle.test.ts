@@ -5,14 +5,14 @@ import path from 'node:path'
 import type { Octokit } from 'octokit'
 import { expect, test } from 'vitest'
 
-import { MAX_WORKFLOW_INPUT_BYTES } from '../../../src/execution/input.js'
+import { MAX_WORKFLOW_INPUT_BYTES } from '../../../src/execution/input.ts'
 import {
   archiveInputBundle,
   archiveInputBundleAndBuildInput,
   assertWorkflowInputFits,
   readSetupDeclaration
-} from '../../../src/reviews/shared/input-bundle.js'
-import { fakeGitHub, githubFile, githubJson } from '../../github-client.js'
+} from '../../../src/reviews/shared/input-bundle.ts'
+import { fakeGitHub, githubFile, githubJson } from '../../github-client.ts'
 
 /**
  * Read setup declarations through an octokit whose Git Trees and Contents APIs use a

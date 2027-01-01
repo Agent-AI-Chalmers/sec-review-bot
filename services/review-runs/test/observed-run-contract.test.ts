@@ -11,10 +11,10 @@ import * as ajvFormats from 'ajv-formats'
 import { Ajv2020, type AnySchemaObject, type ValidateFunction } from 'ajv/dist/2020.js'
 import { expect, test } from 'vitest'
 
-import { observeRun } from '../src/observability.js'
-import type { ReviewRunRecord } from '../src/persistence/review-run-store.js'
-import { tokenUsageFixture } from './contract-fixtures.js'
-import { REPO_ROOT } from './generated-paths.js'
+import { observeRun } from '../src/observability.ts'
+import type { ReviewRunRecord } from '../src/persistence/review-run-store.ts'
+import { tokenUsageFixture } from './contract-fixtures.ts'
+import { REPO_ROOT } from './generated-paths.ts'
 
 const CONTRACT_VERSION_DIR = path.join('contracts', 'review-runs-api', 'v1')
 const FIXTURES = path.join(CONTRACT_VERSION_DIR, 'fixtures')

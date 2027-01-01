@@ -3,7 +3,7 @@ import { Pool } from 'pg'
 // coordinator started before initialization would query tables that do not exist yet.
 import { expect, test } from 'vitest'
 
-import { ReviewRunStore } from '../src/persistence/review-run-store.js'
+import { ReviewRunStore } from '../src/persistence/review-run-store.ts'
 
 test('fan-out reads refuse to run before initialize()', async () => {
   const store = new ReviewRunStore({

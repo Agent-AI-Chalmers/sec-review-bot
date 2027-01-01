@@ -1,8 +1,8 @@
 import crypto from 'node:crypto'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 
-import { RequestBodyTooLargeError, readBoundedRequestBody, sendJson } from '../http.js'
-import { requireSameOrigin } from '../request-security.js'
+import { RequestBodyTooLargeError, readBoundedRequestBody, sendJson } from '../http.ts'
+import { requireSameOrigin } from '../request-security.ts'
 
 export interface SessionRoutes {
   authenticated(request: IncomingMessage): boolean

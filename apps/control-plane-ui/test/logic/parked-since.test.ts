@@ -1,7 +1,7 @@
 import { expect, test } from 'vitest'
 
-import type { Run, RunEvent } from '../../browser/features/runs/api.js'
-import { parkedSince } from '../../browser/features/runs/format.js'
+import type { Run, RunEvent } from '../../browser/features/runs/api.ts'
+import { parkedSince } from '../../browser/features/runs/format.ts'
 
 function event(overrides: Partial<RunEvent>): RunEvent {
   return {

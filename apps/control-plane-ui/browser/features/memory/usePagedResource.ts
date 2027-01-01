@@ -1,7 +1,7 @@
 import { useQuery, type UseQueryResult } from '@tanstack/react-query'
 import React from 'react'
 
-import { usePolling } from '../../shared/refresh.js'
+import { usePolling } from '../../shared/refresh.tsx'
 
 /** One page request: its filter, page size, and the cursors walked to reach it. */
 export interface PageQuery<Filter, Cursor> {

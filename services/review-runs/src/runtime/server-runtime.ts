@@ -1,9 +1,9 @@
 // Composes the Review Runs process: durable stores, background coordinators, and HTTP surface.
 import Fastify from 'fastify'
 
-import type { ReviewRunWorkflow } from '../contracts.js'
-import { integerEnv } from '../env.js'
-import { SUBMISSION_STATE_UNCERTAIN } from '../errors.js'
+import type { ReviewRunWorkflow } from '../contracts.ts'
+import { integerEnv } from '../env.ts'
+import { SUBMISSION_STATE_UNCERTAIN } from '../errors.ts'
 import {
   ExecutionSubmissionUncertainError,
   getExecutionRunStatus,
@@ -12,15 +12,15 @@ import {
   submitExecutionRun,
   type ExecutionRunStatus,
   type ExecutionRunStatusBatch
-} from '../execution-client.js'
-import { REVIEW_RUNS_FASTIFY_OPTIONS, registerReviewRunsRoutes } from '../http/server-surface.js'
-import { ReviewRunStore } from '../persistence/review-run-store.js'
-import { reconcileExecutionStatisticsPass } from '../statistics/execution-statistics-coordinator.js'
-import { ExecutionStatisticsStore } from '../statistics/execution-statistics-store.js'
-import { LangfuseObservationsClient } from '../statistics/langfuse-observations-client.js'
-import { coordinateReviewRunsOnce, startReviewRunCoordinatorLoop } from './coordinator.js'
-import { recoverReviewRunSubmission } from './submission-recovery.js'
-import { observeExecutionRun } from './terminal-coordination.js'
+} from '../execution-client.ts'
+import { REVIEW_RUNS_FASTIFY_OPTIONS, registerReviewRunsRoutes } from '../http/server-surface.ts'
+import { ReviewRunStore } from '../persistence/review-run-store.ts'
+import { reconcileExecutionStatisticsPass } from '../statistics/execution-statistics-coordinator.ts'
+import { ExecutionStatisticsStore } from '../statistics/execution-statistics-store.ts'
+import { LangfuseObservationsClient } from '../statistics/langfuse-observations-client.ts'
+import { coordinateReviewRunsOnce, startReviewRunCoordinatorLoop } from './coordinator.ts'
+import { recoverReviewRunSubmission } from './submission-recovery.ts'
+import { observeExecutionRun } from './terminal-coordination.ts'
 
 const STATUSES_NEEDING_RUN_RECORD = new Set(['succeeded', 'failed'])
 

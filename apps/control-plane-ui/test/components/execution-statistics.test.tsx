@@ -4,9 +4,9 @@ import { expect, test } from 'vitest'
 import { userEvent } from 'vitest/browser'
 
 import observedRun from '../../../../contracts/review-runs-api/v1/fixtures/observed-run-agent-phases.json'
-import type { Run } from '../../browser/features/runs/api.js'
-import { ExecutionStatistics } from '../../browser/features/runs/detail/ExecutionStatistics.js'
-import { renderComponent } from './render.js'
+import type { Run } from '../../browser/features/runs/api.ts'
+import { ExecutionStatistics } from '../../browser/features/runs/detail/ExecutionStatistics.tsx'
+import { renderComponent } from './render.tsx'
 
 const statistics: NonNullable<Run['execution_statistics']> = {
   reconciliation_status: 'settled',

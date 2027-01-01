@@ -1,6 +1,6 @@
 import React from 'react'
 
-import { readPreference, writePreference } from '../../shared/local-preferences.js'
+import { readPreference, writePreference } from '../../shared/local-preferences.ts'
 
 const SIDEBAR_WIDTH_KEY = 'file-workspace-sidebar-width'
 const DEFAULT_SIDEBAR_WIDTH = 240

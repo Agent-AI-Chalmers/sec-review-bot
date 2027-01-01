@@ -2,10 +2,10 @@ import { Container, Modal, Text } from '@mantine/core'
 import React from 'react'
 import { useParams } from 'react-router-dom'
 
-import type { RunArtifactContentResponse } from '../../../../shared/artifact-content.js'
-import { api } from '../../../shared/api-client.js'
-import { useMessages } from '../../../shared/i18n.js'
-import { ArtifactWorkspace } from '../../workspace/ArtifactWorkspace.js'
+import type { RunArtifactContentResponse } from '../../../../shared/artifact-content.ts'
+import { api } from '../../../shared/api-client.ts'
+import { useMessages } from '../../../shared/i18n.tsx'
+import { ArtifactWorkspace } from '../../workspace/ArtifactWorkspace.tsx'
 
 export function RunFilesContent({
   runId,

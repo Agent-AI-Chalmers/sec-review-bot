@@ -1,6 +1,6 @@
 import AxeBuilder from '@axe-core/playwright'
 
-import { expect, openAuthenticatedRuns, openRunFilters, test } from './fixtures.js'
+import { expect, openAuthenticatedRuns, openRunFilters, test } from './fixtures.ts'
 
 test.beforeEach(async ({ page, fixtureRuntime }) => {
   test.skip(

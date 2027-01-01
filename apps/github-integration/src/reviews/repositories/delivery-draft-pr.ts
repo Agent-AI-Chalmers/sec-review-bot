@@ -2,14 +2,14 @@ import crypto from 'node:crypto'
 
 import type { Octokit } from 'octokit'
 
-import type { FileChange, FileMode } from '../file-change.js'
-import { validateContractPublishableRepoRelativePath } from '../repo-path.js'
-import { sanitizeBranchSegment } from '../shared/branch-name.js'
-import { publishDraftPullRequest } from '../shared/draft-pull-request.js'
-import { displayText } from '../view-utils.js'
-import { buildDeliveryDraftPrTitle } from './delivery-title.js'
-import { buildDeliveryDraftPrBody } from './renderer.js'
-import type { RepositoryCaseResult, RepositoryDelivery } from './result.js'
+import type { FileChange, FileMode } from '../file-change.ts'
+import { validateContractPublishableRepoRelativePath } from '../repo-path.ts'
+import { sanitizeBranchSegment } from '../shared/branch-name.ts'
+import { publishDraftPullRequest } from '../shared/draft-pull-request.ts'
+import { displayText } from '../view-utils.ts'
+import { buildDeliveryDraftPrTitle } from './delivery-title.ts'
+import { buildDeliveryDraftPrBody } from './renderer.ts'
+import type { RepositoryCaseResult, RepositoryDelivery } from './result.ts'
 
 interface RepositoryContext {
   owner_login: string

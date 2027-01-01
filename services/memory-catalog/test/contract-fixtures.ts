@@ -1,7 +1,7 @@
 import { readFileSync, readdirSync } from 'node:fs'
 import path from 'node:path'
 
-import { CONTRACTS_ROOT } from './project-paths.js'
+import { CONTRACTS_ROOT } from './project-paths.ts'
 
 export const CATALOG_CONTRACT_ROOT = path.join(CONTRACTS_ROOT, 'memory-catalog-api', 'v1')
 const fixturesRoot = path.join(CATALOG_CONTRACT_ROOT, 'fixtures')

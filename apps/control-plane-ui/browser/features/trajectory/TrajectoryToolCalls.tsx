@@ -2,14 +2,14 @@ import { Badge, Button, Code, Collapse, Group, Text } from '@mantine/core'
 import { IconArrowDown, IconChevronDown, IconChevronRight, IconTool } from '@tabler/icons-react'
 import type React from 'react'
 
-import { ICON_SIZE } from '../../shared/design.js'
-import { useMessages } from '../../shared/i18n.js'
-import { DiffView } from './DiffView.js'
-import { useSectionOpen } from './section-state.js'
-import { ToolArguments } from './ToolArguments.js'
-import type { ToolCallView } from './trajectory-model.js'
-import type { TimelineAnchors } from './trajectory-navigation.js'
-import { HighlightText } from './TrajectoryText.js'
+import { ICON_SIZE } from '../../shared/design.ts'
+import { useMessages } from '../../shared/i18n.tsx'
+import { DiffView } from './DiffView.tsx'
+import { useSectionOpen } from './section-state.ts'
+import { ToolArguments } from './ToolArguments.tsx'
+import type { ToolCallView } from './trajectory-model.ts'
+import type { TimelineAnchors } from './trajectory-navigation.ts'
+import { HighlightText } from './TrajectoryText.tsx'
 
 function ToolCall({
   call,

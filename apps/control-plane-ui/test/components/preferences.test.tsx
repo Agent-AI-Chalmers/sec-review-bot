@@ -2,8 +2,8 @@ import { act, renderHook } from '@testing-library/react'
 import React from 'react'
 import { expect, test, vi } from 'vitest'
 
-import { Preferences, usePreferences } from '../../browser/app/preferences.js'
-import { LanguageProvider, useLanguage } from '../../browser/shared/i18n.js'
+import { Preferences, usePreferences } from '../../browser/app/preferences.tsx'
+import { LanguageProvider, useLanguage } from '../../browser/shared/i18n.tsx'
 
 function renderPreferences() {
   return renderHook(() => ({ ...useLanguage(), ...usePreferences() }), {

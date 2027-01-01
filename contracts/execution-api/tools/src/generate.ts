@@ -2,9 +2,9 @@
 import { mkdirSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 
-import { generatedArtifacts as payloadTypes } from './generate-api-types.js'
-import { generatedArtifacts as apiTypes } from './generate-types.js'
-import { REPO_ROOT } from './repo-root.js'
+import { generatedArtifacts as payloadTypes } from './generate-api-types.ts'
+import { generatedArtifacts as apiTypes } from './generate-types.ts'
+import { REPO_ROOT } from './repo-root.ts'
 
 if (process.argv[1] !== undefined && import.meta.filename === path.resolve(process.argv[1])) {
   for (const artifact of [...apiTypes(), ...payloadTypes()]) {

@@ -8,8 +8,8 @@ import {
   runMemoryTrajectoryFlow,
   runMemoryEditFlow,
   runMemoryPreflightFlow
-} from '../browser-flows/memory.js'
-import { openAuthenticatedRuns, test } from './fixtures.js'
+} from '../browser-flows/memory.ts'
+import { openAuthenticatedRuns, test } from './fixtures.ts'
 
 async function waitUntil(
   predicate: () => boolean | Promise<boolean>,

@@ -6,15 +6,15 @@ import { readFileSync } from 'node:fs'
 
 import { Pool, type PoolClient } from 'pg'
 
-import type { PreparationWork as ContractPreparationWork } from '../contract-types.generated.js'
-import type { ReviewRunWorkflow } from '../contracts.js'
-import type { Database } from '../database/database.js'
-import { transaction } from '../database/transaction.js'
-import { SUBMISSION_STATE_UNCERTAIN } from '../errors.js'
-import { skipPendingExecution } from './execution-skip.js'
-import { abandonInFlightPublication } from './publication-abandon.js'
-import { appendEvent } from './review-run-events.js'
-import { queueRunNotice } from './run-notices.js'
+import type { PreparationWork as ContractPreparationWork } from '../contract-types.generated.ts'
+import type { ReviewRunWorkflow } from '../contracts.ts'
+import type { Database } from '../database/database.ts'
+import { transaction } from '../database/transaction.ts'
+import { SUBMISSION_STATE_UNCERTAIN } from '../errors.ts'
+import { skipPendingExecution } from './execution-skip.ts'
+import { abandonInFlightPublication } from './publication-abandon.ts'
+import { appendEvent } from './review-run-events.ts'
+import { queueRunNotice } from './run-notices.ts'
 
 const CLAIMABLE_PREPARATION = readFileSync(
   new URL('../sql/queries/claimable-preparation.sql', import.meta.url),

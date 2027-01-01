@@ -1,10 +1,10 @@
 import type { Octokit } from 'octokit'
 
-import type { IssueReviewInput, TestChangesPolicy } from '../../execution/input.js'
-import type { TrustedDefaultBranch } from '../../github/default-branch-service.js'
-import type { IssueContext } from '../../github/issue-service.js'
-import { logInfo } from '../../utils/logger.js'
-import { prepareIssueReviewInput } from './prepare-input.js'
+import type { IssueReviewInput, TestChangesPolicy } from '../../execution/input.ts'
+import type { TrustedDefaultBranch } from '../../github/default-branch-service.ts'
+import type { IssueContext } from '../../github/issue-service.ts'
+import { logInfo } from '../../utils/logger.ts'
+import { prepareIssueReviewInput } from './prepare-input.ts'
 
 interface PrepareIssueReviewArgs {
   run_id: string

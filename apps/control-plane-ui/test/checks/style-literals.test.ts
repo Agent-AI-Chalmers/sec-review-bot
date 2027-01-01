@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest'
 
-import { findStyleLiterals } from '../../scripts/style-literals.js'
+import { findStyleLiterals } from '../../scripts/style-literals.ts'
 
 test('style literal reporting classifies only nonzero px and rem values', () => {
   const findings = findStyleLiterals({

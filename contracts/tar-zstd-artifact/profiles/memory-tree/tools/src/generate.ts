@@ -1,9 +1,9 @@
 import { mkdirSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 
-import { buildArchive, MEDIA_TYPE, sha256 } from './archive.js'
-import { corpusCaseDefinitions } from './corpus.js'
-import { FIXTURE_ROOT } from './paths.js'
+import { buildArchive, MEDIA_TYPE, sha256 } from './archive.ts'
+import { corpusCaseDefinitions } from './corpus.ts'
+import { FIXTURE_ROOT } from './paths.ts'
 
 export interface CorpusManifestEntry {
   file: string

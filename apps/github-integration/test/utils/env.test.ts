@@ -1,6 +1,6 @@
 import { expect, test, vi } from 'vitest'
 
-import { integerEnv } from '../../src/utils/env.js'
+import { integerEnv } from '../../src/utils/env.ts'
 
 test('integerEnv defaults only when the variable is unset', ({ onTestFinished }) => {
   onTestFinished(() => {

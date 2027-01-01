@@ -5,7 +5,7 @@ import {
   renderAnalysisNarratives,
   renderChangedFilesLines,
   renderVerificationSummaryLines
-} from '../../src/reviews/view-utils.js'
+} from '../../src/reviews/view-utils.ts'
 
 test('view utils render missing inline code values with explicit fallback', () => {
   expect(inlineCode(null)).toBe('`unknown`')

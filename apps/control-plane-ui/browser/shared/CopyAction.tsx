@@ -3,8 +3,8 @@ import { useClipboard } from '@mantine/hooks'
 import { IconAlertCircle, IconCheck, IconCopy } from '@tabler/icons-react'
 import React from 'react'
 
-import { ICON_SIZE } from './design.js'
-import { useMessages } from './i18n.js'
+import { ICON_SIZE } from './design.ts'
+import { useMessages } from './i18n.tsx'
 
 /** Copies a value and confirms it briefly; used for run ids and artifact digests. */
 export function CopyAction({

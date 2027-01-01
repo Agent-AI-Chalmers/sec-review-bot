@@ -1,8 +1,8 @@
 import type { Octokit } from 'octokit'
 import { parse as parseYaml } from 'yaml'
 
-import { asErrorWithResponse, isRecord } from '../utils/error-utils.js'
-import { resolveTrustedDefaultBranch } from './default-branch-service.js'
+import { asErrorWithResponse, isRecord } from '../utils/error-utils.ts'
+import { resolveTrustedDefaultBranch } from './default-branch-service.ts'
 
 // Repo config lives under `.sec-review/`.
 const CONFIG_PATH = '.sec-review/config.yml'

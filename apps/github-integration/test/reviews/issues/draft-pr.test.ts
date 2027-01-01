@@ -1,14 +1,14 @@
 import { expect, test } from 'vitest'
 
-import { PublicationClaimLostError } from '../../../src/review-runs/publication-claim.js'
-import type { FileMode } from '../../../src/reviews/file-change.js'
+import { PublicationClaimLostError } from '../../../src/review-runs/publication-claim.ts'
+import type { FileMode } from '../../../src/reviews/file-change.ts'
 import {
   buildDraftBranchName,
   createDraftPullRequestFromIssueReviewRecord as createDraftPullRequestWithClaim
-} from '../../../src/reviews/issues/draft-pr.js'
-import { buildSuggestedDraftPrPlanFromReviewRecord } from '../../../src/reviews/issues/renderer.js'
-import type { ReviewRecord } from '../../../src/reviews/review-record.js'
-import { fakeGitHub, githubJson } from '../../github-client.js'
+} from '../../../src/reviews/issues/draft-pr.ts'
+import { buildSuggestedDraftPrPlanFromReviewRecord } from '../../../src/reviews/issues/renderer.ts'
+import type { ReviewRecord } from '../../../src/reviews/review-record.ts'
+import { fakeGitHub, githubJson } from '../../github-client.ts'
 
 type CreateDraftPrParams = Parameters<typeof createDraftPullRequestWithClaim>[0]
 type CreateDraftPrIssue = CreateDraftPrParams['issue']

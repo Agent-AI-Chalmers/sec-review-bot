@@ -3,7 +3,7 @@ import { randomInt } from 'node:crypto'
 import { expect, test as base, type Page } from '@playwright/test'
 import { preview, type PreviewServer } from 'vite'
 
-import createViteConfig from '../../vite.config.js'
+import createViteConfig from '../../vite.config.ts'
 
 export const MOCK_API_NOW = '2026-11-12T12:00:00Z'
 
