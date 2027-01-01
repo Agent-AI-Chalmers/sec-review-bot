@@ -164,6 +164,24 @@ def test_raw_openai_usage_keeps_cache_writes_and_reasoning(input_key, output_key
     }
 
 
+@pytest.mark.parametrize(
+    "details,field,expected",
+    [
+        ({"input_token_details": {"cache_read": 4}}, "cache_read_input_tokens", 4),
+        ({"output_token_details": {"reasoning": 2}}, "reasoning_tokens", 2),
+    ],
+)
+def test_response_metadata_preserves_one_sided_langchain_details(
+    details, field, expected
+):
+    raw = {"input_tokens": 10, "output_tokens": 3, **details}
+    usage = message_token_usage({"response_metadata": {"token_usage": raw}})
+
+    assert usage is not None
+    assert usage[field] == expected
+    assert usage["total_tokens"] == 13
+
+
 @pytest.mark.parametrize("key", ["completion_tokens_details", "output_tokens_details"])
 def test_partial_openai_usage_preserves_reasoning_without_input_details(key):
     usage = message_token_usage(
