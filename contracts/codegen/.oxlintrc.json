@@ -1,5 +1,5 @@
 {
-  "ignorePatterns": ["dist/**", "node_modules/**", ".agent-input-bundles/**"],
+  "ignorePatterns": ["dist/**", "node_modules/**"],
   "overrides": [
     {
       "files": ["**/*.js"],

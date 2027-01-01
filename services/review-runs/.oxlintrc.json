@@ -1,4 +1,4 @@
 {
-  "ignorePatterns": ["dist/**", "node_modules/**", ".agent-input-bundles/**"],
+  "ignorePatterns": ["dist/**", "node_modules/**"],
   "extends": ["../../.oxlintrc.json"]
 }
