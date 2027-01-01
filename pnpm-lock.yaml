@@ -225,8 +225,8 @@ importers:
         specifier: 'catalog:'
         version: 0.85.0
       rumdl:
-        specifier: 0.4.4
-        version: 0.4.4
+        specifier: 0.4.5
+        version: 0.4.5
 
   apps/control-plane-ui:
     dependencies:
@@ -2217,48 +2217,48 @@ packages:
   '@rolldown/pluginutils@1.1.2':
     resolution: {integrity: sha512-9r1cDtD0TxNBF9lVoW3Xj29xy+K+6581w4SN++wpqCDp+PG7i6hL1iU6H3pxy0ULkApALahn4s8uvN/AsKAIWA==}
 
-  '@rumdl/cli-darwin-arm64@0.4.4':
-    resolution: {integrity: sha512-AG8P0p1V2zWYMT+iFDJJo6hKMaHKpCANP5g7K1hfDg7GJYl5wUnPtxyrCVCfAQCSp27X9M9x+aGaFi9jMTpEng==}
+  '@rumdl/cli-darwin-arm64@0.4.5':
+    resolution: {integrity: sha512-lSVojkrzJOg/SxLWYuGXwhcyQPh3/1vcUHWrDhUFksDcZADxIVicZKZNQdx2ZLHNq9PEpX925uQRx1zX4gPn4w==}
     engines: {node: '>=18.0.0'}
     cpu: [arm64]
     os: [darwin]
 
-  '@rumdl/cli-darwin-x64@0.4.4':
-    resolution: {integrity: sha512-8PxUBFLPh/1rb5t7h4bg7QeZOGxymVdc9HDbk7qHxtKOHxPmMVnNbUUijI1PrXbqmX3fOmBgBUz71CdpAYJNMQ==}
+  '@rumdl/cli-darwin-x64@0.4.5':
+    resolution: {integrity: sha512-r+mUERnfGi8JQ0K5GWwzy79+Z+bbVBO2k5k43JmSMmor+nC/Pj7obVMCUGgUgwyShmMyx6FvHKjtWsD2FEXI8Q==}
     engines: {node: '>=18.0.0'}
     cpu: [x64]
     os: [darwin]
 
-  '@rumdl/cli-linux-arm64-musl@0.4.4':
-    resolution: {integrity: sha512-/Tvlivy1KoeX2q4hIYzPfChmUMExiWeYi57Ep9KEJ1+k86nFGIW3yZh5HmOwPTY1w/jHQtBojZwXgP50b3MP1Q==}
+  '@rumdl/cli-linux-arm64-musl@0.4.5':
+    resolution: {integrity: sha512-mwCHNcHm3OKqXsbgnEJVFTfy0TeHJeM0XAoiBsMBmIROYelruin5n72GnyA1JVV/05aUnY9plp0IQ5mh75CwcQ==}
     engines: {node: '>=18.0.0'}
     cpu: [arm64]
     os: [linux]
     libc: [musl]
 
-  '@rumdl/cli-linux-arm64@0.4.4':
-    resolution: {integrity: sha512-oA+omUC/S6l4YPQLIAIvFdx0xKlkKWM7o5FI/FszJ3pYXlQoCzztLclpwXRAI+WB7gHwa6T7QNp36CR6Z6qT6Q==}
+  '@rumdl/cli-linux-arm64@0.4.5':
+    resolution: {integrity: sha512-yP1cyVTVlsSaVtOiOHFRR5FcMHtVLOpTRd5srqDLVoVpXrP/nWu0VU1ynQbAn5QJeqtHst8POekg2vuSQVVtEQ==}
     engines: {node: '>=18.0.0'}
     cpu: [arm64]
     os: [linux]
     libc: [glibc]
 
-  '@rumdl/cli-linux-x64-musl@0.4.4':
-    resolution: {integrity: sha512-EF41rmQU/W34nZMztHStVCy/6pbOsYwsuxyNz08cMIvKJZMAk7Iq2hUN7HwHtnIqqF5lcm0CVU9tLOLbZkfR7w==}
+  '@rumdl/cli-linux-x64-musl@0.4.5':
+    resolution: {integrity: sha512-K/kW6m7whdsAxJd7UTEjDGvs6hEjejKrfZf8d+LtvxWBXXrRAyxUTOJewpXxhcvUshjkHsROOjPjlFzwa/yBKg==}
     engines: {node: '>=18.0.0'}
     cpu: [x64]
     os: [linux]
     libc: [musl]
 
-  '@rumdl/cli-linux-x64@0.4.4':
-    resolution: {integrity: sha512-WlEdmbT2j2kmqOGFlsymgPSdExQt0n8bbSCri/8fOQhq6mATzAM52otttE0/NG4+DQEOWYmZplgVu4zqsJEUAw==}
+  '@rumdl/cli-linux-x64@0.4.5':
+    resolution: {integrity: sha512-fhNDbEsVsvphFP0TvuLNiv/id7FHA9C5bvzFH6B9UWKhK0zQKFmLuR91tzsQIPefBhBzrY2JipjZO2WP9uzARQ==}
     engines: {node: '>=18.0.0'}
     cpu: [x64]
     os: [linux]
     libc: [glibc]
 
-  '@rumdl/cli-win32-x64@0.4.4':
-    resolution: {integrity: sha512-5Bbuf+huz6eBwREK68DbjDsg2x5/KBEAtpErR7vg9USLj0MSxj0pXX6YVfWru4qvy2x3BIQouVVwXOOFSx0P7g==}
+  '@rumdl/cli-win32-x64@0.4.5':
+    resolution: {integrity: sha512-xoHtckeWthiRYRzHii63MskEP5AMB2gMia0YoV7g6+D+7uOI7TrTcuZurOQ5HmxrdVvm9VmO9vSUR5EzfGtFUw==}
     engines: {node: '>=18.0.0'}
     cpu: [x64, arm64]
     os: [win32]
@@ -4217,8 +4217,8 @@ packages:
     engines: {node: ^20.19.0 || >=22.12.0}
     hasBin: true
 
-  rumdl@0.4.4:
-    resolution: {integrity: sha512-nnAcrFQfSP8j65haDCu0LWEJ3Y5MSHOJxkCkiUxbd6OtTxX9X2AYVoe6yVzbWIFYrm8Nicwr9qLNbrZY/zYQYg==}
+  rumdl@0.4.5:
+    resolution: {integrity: sha512-I8W0jQ1orFRDX4gUNJz/OvVqDcuz/8lpGl61xSqshrdKPlsvVN0m1xz+Z5tA8XRJAvEUfvh1jwHP9Ca4cWvgcw==}
     engines: {node: '>=18.0.0'}
     hasBin: true
 
@@ -6025,25 +6025,25 @@ snapshots:
 
   '@rolldown/pluginutils@1.1.2': {}
 
-  '@rumdl/cli-darwin-arm64@0.4.4':
+  '@rumdl/cli-darwin-arm64@0.4.5':
     optional: true
 
-  '@rumdl/cli-darwin-x64@0.4.4':
+  '@rumdl/cli-darwin-x64@0.4.5':
     optional: true
 
-  '@rumdl/cli-linux-arm64-musl@0.4.4':
+  '@rumdl/cli-linux-arm64-musl@0.4.5':
     optional: true
 
-  '@rumdl/cli-linux-arm64@0.4.4':
+  '@rumdl/cli-linux-arm64@0.4.5':
     optional: true
 
-  '@rumdl/cli-linux-x64-musl@0.4.4':
+  '@rumdl/cli-linux-x64-musl@0.4.5':
     optional: true
 
-  '@rumdl/cli-linux-x64@0.4.4':
+  '@rumdl/cli-linux-x64@0.4.5':
     optional: true
 
-  '@rumdl/cli-win32-x64@0.4.4':
+  '@rumdl/cli-win32-x64@0.4.5':
     optional: true
 
   '@scalar/helpers@0.21.5': {}
@@ -8419,15 +8419,15 @@ snapshots:
       '@rolldown/binding-win32-arm64-msvc': 1.6.0
       '@rolldown/binding-win32-x64-msvc': 1.6.0
 
-  rumdl@0.4.4:
+  rumdl@0.4.5:
     optionalDependencies:
-      '@rumdl/cli-darwin-arm64': 0.4.4
-      '@rumdl/cli-darwin-x64': 0.4.4
-      '@rumdl/cli-linux-arm64': 0.4.4
-      '@rumdl/cli-linux-arm64-musl': 0.4.4
-      '@rumdl/cli-linux-x64': 0.4.4
-      '@rumdl/cli-linux-x64-musl': 0.4.4
-      '@rumdl/cli-win32-x64': 0.4.4
+      '@rumdl/cli-darwin-arm64': 0.4.5
+      '@rumdl/cli-darwin-x64': 0.4.5
+      '@rumdl/cli-linux-arm64': 0.4.5
+      '@rumdl/cli-linux-arm64-musl': 0.4.5
+      '@rumdl/cli-linux-x64': 0.4.5
+      '@rumdl/cli-linux-x64-musl': 0.4.5
+      '@rumdl/cli-win32-x64': 0.4.5
 
   safe-array-concat@1.1.4:
     dependencies:
