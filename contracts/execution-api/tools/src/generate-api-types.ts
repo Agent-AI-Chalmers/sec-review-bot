@@ -136,7 +136,7 @@ function projectSchema(value: unknown, common: JsonSchema): unknown {
 
   return Object.fromEntries(
     Object.entries(node)
-      .filter(([key]) => key !== 'allOf' && key !== 'maxItems')
+      .filter(([key]) => key !== 'allOf')
       .map(([key, child]) => [key, projectSchema(child, common)])
   )
 }
@@ -153,10 +153,7 @@ async function compileDeclaration(
   return (
     await compile({ ...projected, title: name }, name, {
       bannerComment: '',
-      enableConstEnums: false,
-      format: false,
-      ignoreMinAndMaxItems: true,
-      unknownAny: true
+      ignoreMinAndMaxItems: true
     })
   ).trim()
 }

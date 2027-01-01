@@ -26,7 +26,7 @@
     "oxc-parser": "0.165.1",
     "oxc-resolver": "11.25.1",
     "oxfmt": "catalog:",
-    "rumdl": "0.4.4"
+    "rumdl": "0.4.5"
   },
   "engines": {
     "node": ">=26.15.1 <27"
