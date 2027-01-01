@@ -22,11 +22,17 @@ export interface RepositoryScanTarget {
   scan_mode: 'full' | 'incremental'
   base_sha: string | null
   head_sha: string
+  /**
+   * @maxItems 20000
+   */
   commit_shas: string[]
 }
 
 export interface RepositoryScanScope {
   paths_ignore: string[]
+  /**
+   * @maxItems 5000
+   */
   incremental_changed_files: {
     path: string
     status: 'added' | 'modified' | 'deleted' | 'renamed' | 'copied' | 'type_changed'
@@ -115,6 +121,9 @@ export interface PullRequestReviewInput {
     base_sha: string
     head_ref: string
     head_sha: string
+    /**
+     * @maxItems 20000
+     */
     commit_shas: string[]
     review_window: {
       kind: 'full' | 'push'

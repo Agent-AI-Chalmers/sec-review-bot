@@ -450,8 +450,8 @@ importers:
         specifier: workspace:*
         version: link:../../codegen
       json-schema-to-typescript:
-        specifier: 17.0.2
-        version: 17.0.2
+        specifier: 18.3.0
+        version: 18.3.0
       yaml:
         specifier: ^2.9.1
         version: 2.9.1
@@ -3491,8 +3491,8 @@ packages:
   json-schema-ref-resolver@3.0.1:
     resolution: {integrity: sha512-w+HwgljXpVwZ3IidoUR1qPZxSOQ+NRQWuVe6a5pe8XbHsNZE4UAwVPUvzZagn7yBKbJtt6UJnRFYbNTRPZI45Q==}
 
-  json-schema-to-typescript@17.0.2:
-    resolution: {integrity: sha512-qFGDQBaOLB+/gcCrtG4NkNHRYlbSZxtQFE80wDQMuqhRn/wI/B7oXGvKAFSbdRdQM3hIlRRiCzXj1wJz4ZHRWg==}
+  json-schema-to-typescript@18.3.0:
+    resolution: {integrity: sha512-5w1yTAW5ewz/246mxjNFZZ6Y+xxvI3eT4pGH5uEjTZ8xeGZMGZqcD2I7TN4yNEnR+0j8aN9ZhkhcfjYFkAkjOw==}
     engines: {node: '>=22.19.0'}
     hasBin: true
 
@@ -4052,11 +4052,6 @@ packages:
   postgres-interval@1.2.0:
     resolution: {integrity: sha512-9ZhXKM/rw350N1ovuWHbGxnGh/SNJ4cnxHiM0rxE4VN41wsg8P8zWn9hv/buK00RP4WvlOyr/RBDiptyxVbkZQ==}
     engines: {node: '>=0.10.0'}
-
-  prettier@3.10.3:
-    resolution: {integrity: sha512-BTnIlluKDaNehpeqxmLdnGWzqQymkp9A7bk0oPcKBeXaTGreVa0Kc/Wmu/T1baKNCbxvDPBVCaRP4ZGCfL16QA==}
-    engines: {node: '>=14'}
-    hasBin: true
 
   pretty-format@27.5.1:
     resolution: {integrity: sha512-Qb1gy5OrP5+zDf2Bvnzdl3jsTf1qXVMazbvCoKhtKqVs4/YK4ozX4gKQJJVyNe+cajNPn0KoC0MC3FUmaHWEmQ==}
@@ -7376,15 +7371,11 @@ snapshots:
     dependencies:
       dequal: 2.0.3
 
-  json-schema-to-typescript@17.0.2:
+  json-schema-to-typescript@18.3.0:
     dependencies:
-      '@apidevtools/json-schema-ref-parser': 16.1.8(@types/json-schema@7.0.15)
       '@types/json-schema': 7.0.15
-      '@types/lodash': 4.17.28
       js-yaml: 5.6.1
-      lodash: 4.18.1
       minimist: 1.2.8
-      prettier: 3.10.3
       tinyglobby: 0.2.17
 
   json-schema-traverse@1.0.0: {}
@@ -8204,8 +8195,6 @@ snapshots:
   postgres-interval@1.2.0:
     dependencies:
       xtend: 4.0.2
-
-  prettier@3.10.3: {}
 
   pretty-format@27.5.1:
     dependencies:
