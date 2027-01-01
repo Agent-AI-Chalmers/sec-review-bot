@@ -43,6 +43,5 @@ COPY --from=builder /prod ./
 # working tree never reaches this COPY because `contracts/.dockerignore` keeps it out of the
 # build context.
 COPY --from=contracts execution-api /app/contracts/execution-api
-RUN rm -rf dist/test
 
 CMD ["node", "dist/app.js"]

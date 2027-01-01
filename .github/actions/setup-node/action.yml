@@ -20,9 +20,3 @@ runs:
       shell: bash
       working-directory: ${{ github.workspace }}
       run: pnpm install --frozen-lockfile
-    - name: Check Node.js package boundaries
-      shell: bash
-      working-directory: ${{ github.workspace }}
-      run: |
-        node --test .github/ci/check-package-boundaries.test.mjs
-        node .github/ci/check-package-boundaries.mjs

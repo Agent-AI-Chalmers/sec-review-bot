@@ -29,6 +29,18 @@ automation-config:
   # The trusted review setup is executable repository automation.
   - '.sec-review/**'
 
+node-boundaries:
+  - 'apps/**'
+  - 'services/**'
+  - 'contracts/**'
+  - 'smoke-tests/**'
+  - 'package.json'
+  - 'pnpm-workspace.yaml'
+  - 'pnpm-lock.yaml'
+  - '.github/actions/setup-node/**'
+  - '.github/ci/**'
+  - '.github/workflows/ci.yml'
+
 ops:
   - '.oxfmtrc.json'
   # Deployment scripts, Compose topology, and deployment smoke tooling.
@@ -155,6 +167,7 @@ control-plane-ui:
   - '.github/workflows/ci.yml'
 
 agents:
+  - 'ruff.toml'
   - '.github/actions/setup-python/**'
   - 'agents/**'
   # The wheel packages the canonical contract schemas.
@@ -166,6 +179,7 @@ agents:
   - '.github/workflows/ci.yml'
 
 scripts:
+  - 'ruff.toml'
   - '.github/actions/setup-python/**'
   - '.github/ci/validate-pr-description.py'
   - 'scripts/**'
@@ -185,6 +199,7 @@ scripts:
   - '.github/workflows/ci.yml'
 
 documentation:
+  - 'ruff.toml'
   - '**/*.md'
   # The docs dependency group uses the agents Python version and lockfile.
   - 'agents/.python-version'

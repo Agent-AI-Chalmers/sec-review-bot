@@ -5,6 +5,8 @@ import asyncio
 import sys
 from pathlib import Path
 
+from temporalio.exceptions import WorkflowAlreadyStartedError
+
 from sec_review_agents.entrypoints.memory_maintenance_worker.schedules import (
     MEMORY_MAINTENANCE_SCHEDULE_DEFAULT_INTERVAL_SECONDS,
     MEMORY_MAINTENANCE_SCHEDULE_ID,
@@ -30,7 +32,6 @@ from sec_review_agents.workflows.memory.maintenance import (
     MemoryMaintenanceRequest,
     MemoryMaintenanceWorkflow,
 )
-from temporalio.exceptions import WorkflowAlreadyStartedError
 
 # Match the isolated local Memory stack in compose.memory.env.sample.
 DEFAULT_TEMPORAL_ADDRESS = "127.0.0.1:17233"

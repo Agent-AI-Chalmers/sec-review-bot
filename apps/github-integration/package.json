@@ -9,7 +9,7 @@
     "build": "pnpm run clean && tsc -p tsconfig.build.json",
     "server": "pnpm run build && node dist/app.js",
     "dev": "node --watch --watch-preserve-output src/app.ts",
-    "test": "rm -rf dist && node scripts/test-runner.mjs unit",
+    "test": "node scripts/test-runner.mjs unit",
     "test:integration": "node scripts/test-runner.mjs integration",
     "typecheck": "tsc --noEmit -p tsconfig.json && pnpm run test:types",
     "lint": "oxlint . --deny-warnings",

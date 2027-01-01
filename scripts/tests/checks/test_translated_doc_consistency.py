@@ -1,6 +1,7 @@
 from pathlib import Path
 
 import pytest
+
 from scripts.checks.translated_doc_consistency import pair_failures
 
 

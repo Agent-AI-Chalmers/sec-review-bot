@@ -3,6 +3,7 @@ from pathlib import Path
 from textwrap import dedent
 
 import pytest
+
 from scripts.checks.markdown_links import markdown_links, missing_links
 from scripts.checks.markdown_utils import iter_markdown_files
 from scripts.checks.markdown_wrapping import Finding, wrapping_findings

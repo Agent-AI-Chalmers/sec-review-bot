@@ -3,6 +3,7 @@ from argparse import Namespace
 from unittest.mock import AsyncMock
 
 import pytest
+
 from scripts.experiments import memory_maintain
 from sec_review_agents.agents.memory_maintainer.model import (
     MemoryMaintenanceOutput,

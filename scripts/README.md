@@ -57,7 +57,7 @@ uv --project agents run python -m scripts.ops.memory_ops --help
 uv --project agents run python -m pytest scripts/tests
 ```
 
-The `--project` option selects the agents environment and keeps the current working directory. pytest reads `scripts/pytest.toml` for these tests. Ruff uses `scripts/ruff.toml` for both linting and formatting.
+The `--project` option selects the agents environment and keeps the current working directory. pytest reads `scripts/pytest.toml` for these tests. Scripts and agents share the repository’s `ruff.toml` for linting and formatting.
 
 ## Operational Probes
 
