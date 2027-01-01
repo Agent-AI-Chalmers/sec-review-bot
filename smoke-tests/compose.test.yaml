@@ -40,20 +40,27 @@ services:
     volumes:
       - smoke-temporal:/var/lib/temporal
   execution-gateway:
+    # Probe promptly on startup and restart without changing steady-state checks.
+    healthcheck: &startup
+      start_period: 10s
+      start_interval: 1s
     image: sec-review-smoke/execution-gateway:local
     restart: 'no'
     ports: !reset []
   review-runs:
+    healthcheck: *startup
     environment:
       AGENT_EXECUTION_BACKGROUND_POLL_INTERVAL_MS: '1000'
     image: sec-review-smoke/review-runs:local
     restart: 'no'
     ports: !reset []
   memory-catalog-server:
+    healthcheck: *startup
     image: sec-review-smoke/memory-catalog:local
     restart: 'no'
     ports: !reset []
   control-plane-ui:
+    healthcheck: *startup
     image: sec-review-smoke/control-plane-ui:local
     restart: 'no'
     ports: !reset []
