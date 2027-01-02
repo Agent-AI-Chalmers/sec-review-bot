@@ -2,6 +2,7 @@ import { fileChangePaths } from '../file-change.ts'
 import { validateRepoRelativePath } from '../repo-path.ts'
 import type { ReviewRecord } from '../review-record.ts'
 import {
+  codeBlock,
   displayText,
   inlineCode,
   renderAnalysisNarratives,
@@ -152,7 +153,7 @@ function renderIssueCodeModificationSummary(
   )
 
   if (draftPrPlan.patch_preview) {
-    lines.push('', '### Patch Preview', '', '```diff', draftPrPlan.patch_preview, '```')
+    lines.push('', '### Patch Preview', '', codeBlock('diff', draftPrPlan.patch_preview))
   }
 
   lines.push(
@@ -260,17 +261,20 @@ function normalizeDisplayFiles(items: unknown): string[] {
 function buildPatchPreviewFromReviewRecord(
   review_record: ReviewRecord | null | undefined
 ): string | null {
-  const patch = asNonEmptyString(review_record?.mitigation?.patch_diff)
+  const patch = review_record?.mitigation.patch_diff
   if (!patch) {
     return null
   }
 
-  const previewLines = patch
+  // A context line containing only a space still counts toward its Git hunk.
+  const preview = patch
+    .replace(/\n$/, '')
     .split('\n')
     .filter((line) => !line.startsWith('diff --git '))
     .slice(0, 32)
+    .join('\n')
 
-  return previewLines.join('\n').trim() || null
+  return preview.trim() ? preview : null
 }
 
 function renderFoldedBlock(summary: string, bodyLines: unknown): string[] {
@@ -386,7 +390,7 @@ export async function buildSuggestedDraftPrPlanFromReviewRecord({
         asNonEmptyString(review_record?.analysis?.overview),
         asNonEmptyString(review_record?.mitigation?.overview)
       ].filter((item): item is string => Boolean(item)),
-      code_changes: changed_files.map((item) => `\`${item}\``),
+      code_changes: changed_files.map((item) => inlineCode(item)),
       verification: [
         buildVerifierHeadline(verification),
         `Coverage: ${inlineCode(verification.coverage ?? 'unknown')}`,

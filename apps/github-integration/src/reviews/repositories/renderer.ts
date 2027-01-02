@@ -1,6 +1,7 @@
 import { fileChangePaths } from '../file-change.ts'
 import type { ReviewRecord } from '../review-record.ts'
 import {
+  codeBlock,
   displayText,
   cvssSeverityRank,
   inlineCode,
@@ -326,8 +327,8 @@ function blockedConfirmedCaseTitle(
 }
 
 function renderReferencePatch(patch_diff: unknown): string[] {
-  const patch = displayText(patch_diff, '').trim()
-  if (!patch) {
+  const patch = displayText(patch_diff).replace(/\n$/, '')
+  if (!patch.trim()) {
     return []
   }
   const maxPatchChars = 12000
@@ -340,9 +341,7 @@ function renderReferencePatch(patch_diff: unknown): string[] {
     '<details>',
     '<summary>Reference patch</summary>',
     '',
-    '```diff',
-    visiblePatch,
-    '```',
+    codeBlock('diff', visiblePatch),
     '',
     '</details>'
   ]

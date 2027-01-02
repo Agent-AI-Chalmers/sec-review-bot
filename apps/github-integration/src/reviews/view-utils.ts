@@ -45,12 +45,21 @@ export function displayText(value: unknown, fallback = ''): string {
   return fallback
 }
 
+function backtickFence(text: string, minimum: number): string {
+  const length = text
+    .matchAll(/`+/g)
+    .reduce((size, match) => Math.max(size, match[0].length + 1), minimum)
+  return '`'.repeat(length)
+}
+
+export function codeBlock(language: string, text: string): string {
+  const fence = backtickFence(text, 3)
+  return [fence + language, text, fence].join('\n')
+}
+
 export function inlineCode(value: unknown, fallback = 'unknown'): string {
   const text = displayText(value, fallback)
-  const longestRun = text
-    .matchAll(/`+/g)
-    .reduce((longest, match) => Math.max(longest, match[0].length), 0)
-  const fence = '`'.repeat(longestRun + 1)
+  const fence = backtickFence(text, 1)
   const padding = text.startsWith('`') || text.endsWith('`') ? ' ' : ''
   return `${fence}${padding}${text}${padding}${fence}`
 }
@@ -67,7 +76,7 @@ export function renderChangedFilesLines(
   options: { emptyText?: string } = {}
 ): string[] {
   const items = asList(changedFiles)
-    .map((item) => nonEmptyText(item))
+    .map((item) => displayText(item).trim())
     .filter((item) => item.length > 0)
 
   if (items.length === 0) {
@@ -171,7 +180,7 @@ function renderLocationList(locations: unknown): string[] {
     'Locations:',
     '',
     ...items.map((item) => {
-      const file = nonEmptyText(item.file)
+      const file = displayText(item.file).trim()
       const line = typeof item.line === 'number' ? `:${item.line}` : ''
       const label = nonEmptyText(item.label)
       const anchor = file ? inlineCode(`${file}${line}`) : inlineCode('unknown')

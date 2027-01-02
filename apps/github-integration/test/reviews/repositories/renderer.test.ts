@@ -1,595 +1,464 @@
 import { expect, test } from 'vitest'
 
 import {
-  buildRepositorySummaryWorkflowView,
   buildDeliveryDraftPrBody,
+  buildRepoReviewSummaryBody,
+  buildRepositorySummaryWorkflowView,
   renderRepositorySecuritySummaryComment
 } from '../../../src/reviews/repositories/renderer.ts'
-import type {
-  RepositoryCaseResult,
-  RepositoryScanSummary,
-  RepositoryWorkflowResult
+import {
+  parseRepositoryWorkflowResult,
+  type RepositoryCaseResult,
+  type RepositoryWorkflowResult
 } from '../../../src/reviews/repositories/result.ts'
-import type { ReviewRecord } from '../../../src/reviews/review-record.ts'
-import { coverageHeadline, renderReviewStatusLines } from '../../../src/reviews/view-utils.ts'
+import { parseReviewRecord } from '../../../src/reviews/review-record.ts'
+import { contractFixture } from '../../contract-fixtures.ts'
 
-function reviewRecord(
-  overrides: {
-    analysis?: Partial<ReviewRecord['analysis']>
-    mitigation?: Partial<ReviewRecord['mitigation']>
-    verification?: Partial<ReviewRecord['verification']>
-    cvss?: Partial<NonNullable<ReviewRecord['cvss']>> | null
-  } = {}
-): ReviewRecord {
-  return {
-    analysis: {
-      verdict: null,
-      overview: null,
-      narratives: [],
-      ...overrides.analysis
-    },
-    mitigation: {
-      overview: null,
-      file_changes: [],
-      patch_diff: null,
-      ...overrides.mitigation
-    },
-    verification: {
-      overview: null,
-      target_claim: null,
-      validation_level: null,
-      coverage: null,
-      regression: null,
-      next_step: null,
-      findings: [],
-      evidence: [],
-      residual_risks: [],
-      ...overrides.verification
-    },
-    cvss:
-      overrides.cvss === undefined || overrides.cvss === null
-        ? (overrides.cvss ?? null)
-        : {
-            outcome: null,
-            base_score: null,
-            severity: null,
-            vector: null,
-            overview: null,
-            not_scored_reason: null,
-            ...overrides.cvss
-          }
-  }
+const repo = { repo_full_name: 'octo/example' }
+type Summary = Parameters<typeof renderRepositorySecuritySummaryComment>[0]
+type Published = Summary['published_delivery_entries'][number]
+
+function result(name = 'repository-review-result.json') {
+  return parseRepositoryWorkflowResult(contractFixture(name))
 }
 
-function scanSummary(overrides: Partial<RepositoryScanSummary> = {}): RepositoryScanSummary {
+function reviewed() {
+  const [item] = result().case_results
+  expect.assert(item)
+  return item
+}
+
+function summary(
+  workflow: RepositoryWorkflowResult,
+  options: Partial<Omit<Summary, 'workflow_result'>> = {}
+) {
+  return renderRepositorySecuritySummaryComment({
+    workflow_result: buildRepositorySummaryWorkflowView(workflow, { run_id: 'scan-3' }),
+    event_type: 'manual',
+    target_branch: 'release',
+    published_delivery_entries: [],
+    ...options
+  })
+}
+
+function sections(markdown: string) {
+  const titles = Array.from(markdown.matchAll(/^<summary>(.*)<\/summary>$/gm), (match) => match[1])
+  expect(markdown.match(/^<details>$/gm) ?? []).toHaveLength(titles.length)
+  expect(markdown.match(/^<\/details>$/gm) ?? []).toHaveLength(titles.length)
+  return titles
+}
+
+test('the long-lived issue identifies the repository, independently of each run', () => {
+  const body = buildRepoReviewSummaryBody({ repo })
+  expect(body.split('\n')[0]).toBe('# Repository Security Review Summary')
+  expect(body).toContain('`octo/example`')
+  expect(buildRepoReviewSummaryBody({ repo: {} })).toContain('`unknown/unknown`')
+})
+
+test('one view preserves the triaged and reviewed counts, including cases without a score', () => {
+  const workflow = result('repository-review-result-mixed-cases.json')
+  const [ready, blocked] = workflow.case_results
+  expect.assert(ready && blocked)
+  const unscored = {
+    ...reviewed(),
+    case_id: 'no-score',
+    review_record: parseReviewRecord(contractFixture('review-record-deleted-file.json'))
+  }
+  const undecided = {
+    case_id: 'clear',
+    deliverable: false,
+    reason: null,
+    review_record: parseReviewRecord(contractFixture('review-record-no-actionable.json'))
+  }
+  const cases = [ready, blocked, unscored, undecided]
+  const view = buildRepositorySummaryWorkflowView({
+    ...workflow,
+    case_results: cases,
+    case_count: cases.length
+  })
+  expect(view).toStrictEqual({
+    run_id: 'unknown',
+    case_count: 4,
+    case_results: cases,
+    scan_summary: workflow.scan_summary,
+    deletion_review_skipped: false,
+    cvss_summary: {
+      scored_case_count: 2,
+      not_scored_case_count: 1,
+      unscored_case_count: 2,
+      severity_counts: { critical: 0, high: 2, medium: 0, low: 0, none: 0, unknown: 0 }
+    }
+  })
+  const body = renderRepositorySecuritySummaryComment({
+    workflow_result: view,
+    event_type: 'manual',
+    target_branch: 'release',
+    published_delivery_entries: []
+  })
+  expect(body).toContain('**Trigger:** `manual`\n**Branch:** `release`\n**Run ID:** `unknown`')
+  expect(body).toContain('- Scan mode: `full`')
+  expect(body).not.toMatch(/^- (Base|Head) sha:/m)
+  expect(body).toContain('- Reviewed cases: `4`\n- Cases after triage: `1`')
+  expect(body).toContain(
+    '- Deleted files in window: `3`\n- Ready for delivery: `2`\n- Blocked confirmed cases: `1`'
+  )
+  expect(body).toContain('- CVSS scored cases: `2`\n- CVSS not-scored cases: `1`')
+  expect(body).toContain(
+    '- Case CVSS severities: `critical=0`, `high=2`, `medium=0`, `low=0`, `none=0`'
+  )
+  expect(body).not.toContain('### Published Delivery PRs')
+  expect(sections(body).filter((title) => title?.startsWith('['))).toStrictEqual([
+    '[high] case-blocked-1 — A production token was committed to repository history.'
+  ])
+})
+
+test.each([
+  [true, 250],
+  [false, 4]
+] as const)('skipped deletions are visible before folded scan details (%s)', (skipped, deleted) => {
+  const workflow = result()
+  workflow.deletion_review_skipped = skipped
+  Object.assign(workflow.scan_summary, {
+    scannable_file_count: 13,
+    skipped_file_count: 1,
+    deleted_file_count: deleted
+  })
+  const body = summary(workflow, {
+    event_type: 'scheduled',
+    scan_target: { scan_mode: 'window', base_sha: ' base ', head_sha: ' head ' }
+  })
+  const [intro, details] = body.split('<summary>Review summary details</summary>')
+  expect(intro).toContain('**Trigger:** `scheduled`')
+  expect(intro).toContain('**Run ID:** `scan-3`')
+  if (skipped) {
+    expect(intro).toContain('Deletion review skipped')
+    expect(intro).toContain('`250` files')
+  } else {
+    expect(body).not.toContain('Deletion review skipped')
+  }
+  expect(details).toContain(
+    '- Scan mode: `window`\n- Scannable files: `13`\n- Scanned files: `12`\n- Skipped files: `1`'
+  )
+  expect(details).toContain('- Discovery candidates: `2`')
+  expect(details).toContain('- Suppressed candidates: `1`')
+  expect(details).toContain('- Deleted files in window: `' + deleted + '`')
+  expect(details).toContain('- Base sha: `base`\n- Head sha: `head`')
+  expect(body).not.toContain('### Blocked Confirmed Cases')
+})
+
+test('blocked cases keep the review stages in order and include only a reference patch', () => {
+  const workflow = result()
+  const item = reviewed()
+  item.deliverable = false
+  const { analysis, mitigation, verification } = item.review_record
+  analysis.verdict = 'confirmed-defect'
+  const patch = [
+    '--- a/README.md',
+    '+++ b/README.md',
+    '@@ -1,3 +1,3 @@',
+    '-old',
+    '+new',
+    ' ```',
+    ' last   ',
+    ''
+  ].join('\n')
+  mitigation.patch_diff = patch
+  verification.coverage = 'partial'
+  verification.next_step = 'manual-review'
+  const body = summary({ ...workflow, case_results: [item] })
+  expect(body).toContain('### Blocked Confirmed Cases')
+  expect(sections(body)).toStrictEqual([
+    'Review summary details',
+    '[medium] case-1 — ' + analysis.overview,
+    'Analysis',
+    'CVSS',
+    'Mitigation',
+    'Reference patch',
+    'Verification'
+  ])
+  expect(body).toContain('- Analysis: `confirmed security defect`')
+  expect(body).toContain('- Verification: `partial coverage; static review;')
+  expect(body).toContain('- Base score: `5.8` (`medium`)')
+  expect(body).toContain(item.review_record.cvss?.overview)
+  expect(body).toContain('- Key metrics: `AV=N, AC=L, AT=N, PR=L, UI=N`')
+  expect(body).toContain('<summary>Mitigation</summary>\n\n' + mitigation.overview)
+  expect(body).toContain('````diff\n' + patch + '````')
+  expect(body).toContain('<summary>Verification</summary>\n\n' + verification.overview)
+})
+
+test.each([
+  [96, ''],
+  [97, '!']
+] as const)(
+  'the blocked title has a 96-character overview and the reference patch has its own limit (%i)',
+  (length, excess) => {
+    const workflow = result()
+    const item = reviewed()
+    item.deliverable = false
+    const { analysis, mitigation } = item.review_record
+    analysis.overview = 'x'.repeat(length)
+    const prefix = 'p'.repeat(12000)
+    mitigation.patch_diff = prefix + excess
+    const body = summary({ ...workflow, case_results: [item] })
+    expect(sections(body)[1]).toBe(
+      '[medium] case-1 — ' + (length === 96 ? analysis.overview : 'x'.repeat(93) + '...')
+    )
+    expect(body).toContain('<summary>Analysis</summary>\n\n' + analysis.overview)
+    const patch = body.split('```diff\n')[1]?.split('\n```')[0]
+    if (!excess) {
+      expect(patch).toBe(prefix)
+    } else {
+      expect(patch?.startsWith(prefix + '\n\n')).toBe(true)
+      expect(patch).toContain('reference patch truncated')
+      expect(patch).not.toContain('!')
+    }
+  }
+)
+
+test.each(['Needs a manual decision.', null])(
+  'a blocked risk without stage summaries reports its delivery reason (%s)',
+  (reason) => {
+    const item = reviewed()
+    item.deliverable = false
+    item.reason = reason
+    const review = item.review_record
+    review.cvss = null
+    review.analysis = { verdict: 'plausible-risk', overview: null, narratives: [] }
+    review.mitigation = { overview: null, file_changes: [], patch_diff: '  ' }
+    review.verification.overview = null
+    const body = summary({ ...result(), case_results: [item] })
+    expect(sections(body)[1]).toBe('[unscored] case-1 — confirmed but not fully verified')
+    expect(body).not.toContain('Reference patch')
+    for (const section of ['Mitigation', 'Verification']) {
+      expect(body).toContain(
+        '<summary>' + section + '</summary>\n\n' + (reason ?? 'No verified fix was produced.')
+      )
+    }
+  }
+)
+
+function published(
+  id: string,
+  score: number | null,
+  severity: string | null,
+  overrides: Partial<Published> = {}
+): Published {
   return {
-    scannable_file_count: 0,
-    scanned_file_count: 0,
-    skipped_file_count: 0,
-    candidate_count: 0,
-    triaged_case_count: 0,
-    suppressed_candidate_count: 0,
-    deleted_file_count: 0,
+    delivery_id: id,
+    title: id,
+    case_count: 1,
+    html_url: 'https://example.test/' + id,
+    cvss_base_score: score,
+    cvss_severity: severity,
+    cvss_outcome: score == null ? null : 'scored',
+    file_changes: [],
     ...overrides
   }
 }
 
-function repositoryResult(
-  case_results: RepositoryCaseResult[] = [],
-  options: {
-    scan_summary?: Partial<RepositoryScanSummary>
-    deletion_review_skipped?: boolean
-  } = {}
-): RepositoryWorkflowResult {
-  return {
-    api_version: 'v1',
-    scan_summary: scanSummary(options.scan_summary),
-    case_results,
-    case_count: case_results.length,
-    deliveries: [],
-    deletion_review_skipped: options.deletion_review_skipped ?? false
+test('PRs group by risk and break ties by case count and title, keeping zero distinct from missing scores', () => {
+  const body = summary(result(), {
+    published_delivery_entries: [
+      published('zero', 0, 'none'),
+      published('skipped', null, null, { cvss_outcome: 'skipped' }),
+      published('no-score', null, null, { cvss_outcome: 'not-scored' }),
+      published('z', 7.2, 'high'),
+      published('b', 7.2, 'HIGH', { case_count: 2 }),
+      published('a', 7.2, 'high', { case_count: 2 }),
+      published('missing', null, null),
+      published('urgent', 9.5, 'critical'),
+      published('top', 8, 'high')
+    ]
+  })
+  expect(body).toContain('Delivery PRs published this run: `9`')
+  expect(body).toContain('### Published Delivery PRs')
+  expect(body).toContain("Grouped by each delivery PR's highest case CVSS severity")
+  expect(body.split('\n').filter((line) => /^#### |\d+\. \[CVSS /.test(line))).toStrictEqual([
+    '#### critical (1)',
+    '1. [CVSS 9.5] urgent (cases=1): https://example.test/urgent',
+    '#### high (4)',
+    '1. [CVSS 8.0] top (cases=1): https://example.test/top',
+    '2. [CVSS 7.2] a (cases=2): https://example.test/a',
+    '3. [CVSS 7.2] b (cases=2): https://example.test/b',
+    '4. [CVSS 7.2] z (cases=1): https://example.test/z',
+    '#### none (1)',
+    '1. [CVSS 0.0] zero (cases=1): https://example.test/zero',
+    '#### not-scored (1)',
+    '1. [CVSS not-scored] no-score (cases=1): https://example.test/no-score',
+    '#### skipped (1)',
+    '1. [CVSS skipped] skipped (cases=1): https://example.test/skipped',
+    '#### unscored (1)',
+    '1. [CVSS unscored] missing (cases=1): https://example.test/missing'
+  ])
+  expect(body).not.toContain('### Coordination Notes')
+})
+
+test('coordination notes include only shared paths with links in delivery ID order', () => {
+  const alpha = { path: 'a.txt', status: 'deleted' } as const
+  const zip = { path: 'z.txt', status: 'deleted' } as const
+  const body = summary(result(), {
+    published_delivery_entries: [
+      published('third', 5, 'medium', { file_changes: [zip, alpha] }),
+      published('second', null, null, {
+        file_changes: [zip, { path: 'unique', status: 'deleted' }]
+      }),
+      published('first', null, null, { file_changes: [alpha] })
+    ]
+  })
+  const notes = body.split('### Coordination Notes')[1]
+  expect(
+    notes
+      ?.split('\n')
+      .filter((line) => line.startsWith('- '))
+      .map((line) => line.slice(0, line.lastIndexOf(')') + 1))
+  ).toStrictEqual([
+    '- Shared modified file `a.txt`: [`first`](https://example.test/first), [`third`](https://example.test/third)',
+    '- Shared modified file `z.txt`: [`second`](https://example.test/second), [`third`](https://example.test/third)'
+  ])
+})
+
+function draft(cases: RepositoryCaseResult[], ids: string[]) {
+  return buildDeliveryDraftPrBody({
+    repo,
+    delivery: {
+      delivery_id: 'group',
+      case_ids: ids,
+      case_count: ids.length,
+      file_changes: [{ path: 'src/server.js', status: 'deleted' }]
+    },
+    case_results: cases
+  })
+}
+
+test('draft case cards follow the delivery and omit unrelated cases and reference patches', () => {
+  const first = reviewed()
+  first.review_record.verification.findings = ['Check the retry queue.']
+  const second = {
+    ...reviewed(),
+    case_id: 'case-2',
+    review_record: parseReviewRecord(contractFixture('review-record-deleted-file.json'))
   }
-}
+  const excluded = { ...reviewed(), case_id: 'unrelated' }
+  excluded.review_record.analysis.overview = 'Unrelated overview'
+  const body = draft([first, excluded, second], ['case-2', 'case-1'])
+  expect(body.split('\n').slice(0, 3)).toStrictEqual([
+    '<!-- sec-review-bot-delivery-id: group -->',
+    '<!-- sec-review-bot-case-count: 2 -->',
+    '<!-- sec-review-bot-primary-case-id: case-2 -->'
+  ])
+  expect(body).toContain('`2` confirmed case(s) in `octo/example`')
+  expect(body).toContain('## Modified Files\n\n- `src/server.js`')
+  expect(body).toContain('## Case Details')
+  const stages = ['Analysis', 'CVSS', 'Mitigation', 'Verification']
+  expect(sections(body)).toStrictEqual([
+    'View case case-2',
+    ...stages,
+    'View case case-1',
+    ...stages
+  ])
+  const [unscored, scored] = body.split('<summary>View case case-1</summary>')
+  expect(unscored).toContain('- Analysis: `confirmed security defect`')
+  expect(unscored).toContain('Outcome: `not-scored`')
+  expect(unscored).toContain(second.review_record.cvss?.not_scored_reason)
+  expect(unscored).not.toContain('Base score:')
+  expect(scored).toContain('### Case `case-1`')
+  expect(scored).toContain('- Analysis: `confirmed security vulnerability`')
+  expect(scored).toContain('- Vector: `CVSS:4.0/AV:N/AC:L/AT:N/PR:L/UI:N`')
+  expect(body).not.toContain('#### CVSS')
+  expect(scored).toContain(first.review_record.analysis.overview)
+  expect(scored).toContain(first.review_record.mitigation.overview)
+  expect(scored).toContain('Check the retry queue.')
+  expect(body).not.toContain('Unrelated overview')
+  expect(body).not.toContain('```diff')
+})
 
-function summaryView(
-  case_results: RepositoryCaseResult[] = [],
-  options: {
-    scan_summary?: Partial<RepositoryScanSummary>
-    deletion_review_skipped?: boolean
-  } = {}
-) {
-  return buildRepositorySummaryWorkflowView(repositoryResult(case_results, options), {
-    run_id: 'run-1'
+test('an unclassified case stays out of blocked cards and a missing score reason has a fallback', () => {
+  const item = reviewed()
+  item.deliverable = false
+  item.review_record.analysis.verdict = null
+  item.review_record.cvss = {
+    outcome: 'not-scored',
+    base_score: null,
+    severity: null,
+    vector: null,
+    overview: null,
+    not_scored_reason: null
+  }
+  expect(sections(summary({ ...result(), case_results: [item] }))).toStrictEqual([
+    'Review summary details'
+  ])
+  const body = draft([item], [item.case_id])
+  expect(body).toContain('Current case is not independently CVSS-scoreable.')
+  expect(body).not.toContain('Base score:')
+})
+
+test('a skipped CVSS assessment shows the explanation without inventing a numeric score', () => {
+  const item = reviewed()
+  item.review_record.cvss = {
+    outcome: 'skipped',
+    base_score: null,
+    severity: null,
+    vector: null,
+    overview: 'Deferred assessment.',
+    not_scored_reason: null
+  }
+  const body = draft([item], [item.case_id])
+  expect(body).toContain('<summary>CVSS</summary>\n\nDeferred assessment.\n\n- Outcome: `skipped`')
+  expect(body).not.toContain('- Base score:')
+})
+
+test('a numeric zero counts as scored and an unfamiliar severity stays visible', () => {
+  const item = reviewed()
+  const original = item.review_record.cvss
+  expect.assert(original)
+  item.review_record.cvss = { ...original, base_score: 0, severity: 'NONE' }
+  const other = reviewed()
+  other.case_id = 'other'
+  other.review_record.cvss = { ...original, severity: 'custom', vector: 'CVSS:4.0/AV:N/PR:L' }
+  const view = buildRepositorySummaryWorkflowView({
+    ...result(),
+    case_count: 2,
+    case_results: [item, other]
   })
-}
-
-test('repository renderer derives blocked confirmed case cards from case results', () => {
-  const review_record = reviewRecord({
-    analysis: {
-      verdict: 'confirmed-defect',
-      overview: 'Webhook retry payloads can reuse stale signature metadata.'
-    },
-    cvss: {
-      outcome: 'scored',
-      base_score: 5.8,
-      severity: 'medium',
-      vector: 'CVSS:4.0/AV:N/AC:L/AT:N/PR:L/UI:N',
-      overview: 'This can allow replay through the internal queue.'
-    },
-    mitigation: {
-      overview: 'The attempted patch covers direct webhook requests only.',
-      patch_diff: 'diff --git a/src/webhook.ts b/src/webhook.ts\n+verifyRetrySignature()'
-    },
-    verification: {
-      coverage: 'partial',
-      regression: 'not-run',
-      validation_level: 'static',
-      next_step: 'manual-review',
-      overview: 'Queued retry payloads remain unverified.'
-    }
+  expect(view.cvss_summary).toMatchObject({
+    scored_case_count: 2,
+    unscored_case_count: 0,
+    severity_counts: { none: 1, unknown: 1 }
   })
-  const body = renderRepositorySecuritySummaryComment({
-    workflow_result: summaryView(
-      [
-        {
-          case_id: 'case-1',
-          deliverable: false,
-          reason: 'The verifier did not fully approve the patch.',
-          review_record
-        }
-      ],
-      {
-        scan_summary: {
-          scannable_file_count: 1,
-          scanned_file_count: 1,
-          triaged_case_count: 1,
-          suppressed_candidate_count: 0
-        }
-      }
-    ),
-    published_delivery_entries: [],
-    event_type: 'manual',
-    target_branch: 'main'
-  })
+  const body = draft([item, other], [item.case_id, other.case_id])
+  expect(body).toContain('- Base score: `0` (`NONE`)')
+  expect(body).toContain('- Key metrics: `AV=N, AC=?, AT=?, PR=L, UI=?`')
+})
 
-  expect(body).toMatch(/Blocked confirmed cases: `1`/)
-  expect(body).toMatch(/### Blocked Confirmed Cases/)
-  expect(body).toMatch(/<summary>\[medium\] case-1/)
-  expect(body).toMatch(/<summary>Analysis<\/summary>/)
-  expect(body).toMatch(/<summary>CVSS<\/summary>/)
-  expect(body).toMatch(/<summary>Mitigation<\/summary>/)
-  expect(body).toMatch(/<summary>Reference patch<\/summary>/)
-  expect(body).toMatch(/```diff\n(?:.|\n)*verifyRetrySignature/)
-  expect(body).toMatch(/<summary>Verification<\/summary>/)
-  expect.assert(
-    body.indexOf('<summary>Analysis</summary>') < body.indexOf('<summary>CVSS</summary>')
-  )
-  expect.assert(
-    body.indexOf('<summary>CVSS</summary>') < body.indexOf('<summary>Mitigation</summary>')
-  )
-  expect.assert(
-    body.indexOf('<summary>Mitigation</summary>') < body.indexOf('<summary>Verification</summary>')
-  )
-
-  // The card reuses the shared status vocabulary instead of restating it, and the
-  // title carries case identity rather than repeating the coverage rating.
+test('an empty stage uses the draft fallback and does not reuse the blocked reason', () => {
+  const item = reviewed()
+  item.reason = 'Stale rejection'
+  const record = item.review_record
+  record.cvss = null
+  record.analysis.overview = null
+  record.mitigation.overview = null
+  record.verification.overview = null
+  const body = draft([item], [item.case_id])
+  expect(body).toContain('<summary>Analysis</summary>\n\nNo analyzer overview was recorded.')
+  expect(body).toContain('<summary>CVSS</summary>\n\nNo CVSS score was recorded.')
+  expect(body).toContain('<summary>Mitigation</summary>\n\nNo mitigation overview was recorded.')
   expect(body).toContain(
-    renderReviewStatusLines({
-      analysis: review_record.analysis,
-      mitigation: review_record.mitigation,
-      verification: review_record.verification
-    }).join('\n')
+    '<summary>Verification</summary>\n\nNo verification overview was recorded.'
   )
-  const titleLine = body.split('\n').find((line) => line.startsWith('<summary>[medium] case-1'))
-  expect.assert(titleLine)
-  expect(titleLine).not.toContain(coverageHeadline(review_record.verification.coverage))
+  expect(body).not.toContain('Stale rejection')
 })
 
-test('repository blocked confirmed case uses deliverable reason as mitigation and verification fallback', () => {
-  const body = renderRepositorySecuritySummaryComment({
-    workflow_result: summaryView([
-      {
-        case_id: 'case-1',
-        deliverable: false,
-        reason: 'Verifier rejected the incomplete patch.',
-        review_record: reviewRecord({
-          analysis: {
-            verdict: 'confirmed-vulnerability',
-            overview: 'Signed webhook retries can be replayed.'
-          },
-          verification: {
-            coverage: 'partial',
-            regression: 'not-run',
-            validation_level: 'static'
-          }
-        })
-      }
-    ]),
-    published_delivery_entries: [],
-    event_type: 'manual',
-    target_branch: 'main'
+test('a draft without matching records still names the requested cases and files', () => {
+  const body = draft([reviewed()], ['other', 'another'])
+  expect(body).toContain('## Cases')
+  expect(body).toContain('- `other`\n- `another`')
+  expect(sections(body)).toStrictEqual([])
+  const empty = buildDeliveryDraftPrBody({
+    repo: {},
+    delivery: { delivery_id: 'empty', case_ids: [], case_count: 0, file_changes: [] }
   })
-
-  expect(body).toMatch(/<summary>Mitigation<\/summary>\n\nVerifier rejected the incomplete patch\./)
-  expect(body).toMatch(
-    /<summary>Verification<\/summary>\n\nVerifier rejected the incomplete patch\./
-  )
-  expect(body).not.toMatch(/No mitigation overview was recorded\./)
-  expect(body).not.toMatch(/No verification overview was recorded\./)
-})
-
-test('repository renderer preserves CVSS not-scored state', () => {
-  const summary = renderRepositorySecuritySummaryComment({
-    workflow_result: summaryView([
-      {
-        case_id: 'case-1',
-        deliverable: true,
-        reason: null,
-        review_record: reviewRecord({
-          cvss: {
-            outcome: 'scored',
-            base_score: 7.2,
-            severity: 'high'
-          }
-        })
-      },
-      {
-        case_id: 'case-2',
-        deliverable: true,
-        reason: null,
-        review_record: reviewRecord({
-          cvss: {
-            outcome: 'not-scored'
-          }
-        })
-      }
-    ]),
-    published_delivery_entries: [
-      {
-        delivery_id: 'delivery-1',
-        case_count: 1,
-        cvss_outcome: 'not-scored',
-        cvss_base_score: null,
-        cvss_severity: null,
-        file_changes: [],
-        title: '[sec] container-runs-as-root',
-        html_url: 'https://example.test/pull/1'
-      }
-    ],
-    event_type: 'manual',
-    target_branch: 'main'
-  })
-
-  expect(summary).toMatch(/CVSS scored cases: `1`/)
-  expect(summary).toMatch(/CVSS not-scored cases: `1`/)
-  expect(summary).toMatch(/Case CVSS severities: `critical=0`, `high=1`/)
-  expect(summary).toMatch(/Grouped by each delivery PR's highest case CVSS severity\./)
-  expect(summary).toMatch(/#### not-scored \(1\)/)
-  expect(summary).toMatch(/\[CVSS not-scored\] \[sec\] container-runs-as-root/)
-  expect(summary).not.toMatch(/\[CVSS 0\.0\]/)
-
-  const body = buildDeliveryDraftPrBody({
-    repo: { repo_full_name: 'octo-org/example' },
-    delivery: {
-      delivery_id: 'delivery-1',
-      file_changes: [],
-      case_ids: ['case-1'],
-      case_count: 1
-    },
-    case_results: [
-      {
-        case_id: 'case-1',
-        deliverable: true,
-        reason: null,
-        review_record: reviewRecord({
-          cvss: {
-            outcome: 'not-scored'
-          }
-        })
-      }
-    ]
-  })
-
-  expect(body).toMatch(/Outcome: `not-scored`/)
-  expect(body).toMatch(/## Case Details/)
-  expect(body).not.toMatch(/#### Case Summary/)
-  expect(body).not.toMatch(/Verdict: `confirmed-defect`/)
-  expect(body).not.toMatch(/Affected paths:/)
-  expect(body).not.toMatch(/##### Evidence anchors/)
-  expect(body).not.toMatch(/Coverage: `full`/)
-  expect(body).not.toMatch(/Next step: `none`/)
-  expect(body).not.toMatch(/Case deliverable:/)
-  expect(body).not.toMatch(/- Analysis: `confirmed security defect`/)
-  expect(body).not.toMatch(/## Delivery CVSS/)
-  expect(body).toMatch(/<summary>CVSS<\/summary>/)
-  expect(body).not.toMatch(/<!-- case-level mitigation overview -->/)
-  expect(body).not.toMatch(/#### Mitigation notes/)
-  expect(body).not.toMatch(/- Outcome: `patched`/)
-  expect(body).not.toMatch(/Reviewer-visible concern\./)
-  expect(body).not.toMatch(/##### Residual risks/)
-  expect(body).not.toMatch(/^#### Evidence$/m)
-  expect(body).not.toMatch(/#### Analyzer Result/)
-  expect(body).not.toMatch(/#### CVSS Scoring/)
-  expect(body).not.toMatch(/<summary>Audit metadata<\/summary>/)
-  expect(body).not.toMatch(/This is hardening, not an independent vulnerability\./)
-  expect(body).not.toMatch(/CVSS v4 base score: `n\/a` \(`unknown`\)/)
-  expect(body).not.toMatch(/Target claim: \(none\)/)
-})
-
-test('repository summary workflow view projects a validated repository result without reparsing', () => {
-  const caseResult: RepositoryCaseResult = {
-    case_id: 'case-1',
-    deliverable: true,
-    reason: null,
-    review_record: reviewRecord()
-  }
-  const view = buildRepositorySummaryWorkflowView(
-    repositoryResult([caseResult], { scan_summary: { triaged_case_count: 1 } }),
-    { run_id: 'run-1' }
-  )
-
-  expect(view).toStrictEqual({
-    run_id: 'run-1',
-    case_count: 1,
-    deletion_review_skipped: false,
-    scan_summary: {
-      scannable_file_count: 0,
-      scanned_file_count: 0,
-      skipped_file_count: 0,
-      candidate_count: 0,
-      triaged_case_count: 1,
-      suppressed_candidate_count: 0,
-      deleted_file_count: 0
-    },
-    cvss_summary: {
-      scored_case_count: 0,
-      not_scored_case_count: 0,
-      unscored_case_count: 1,
-      severity_counts: {
-        critical: 0,
-        high: 0,
-        medium: 0,
-        low: 0,
-        none: 0,
-        unknown: 0
-      }
-    },
-    case_results: [caseResult]
-  })
-})
-
-test('repository draft PR body lists delivery modified files', () => {
-  const body = buildDeliveryDraftPrBody({
-    repo: { repo_full_name: 'octo-org/example' },
-    delivery: {
-      delivery_id: 'delivery-1',
-      file_changes: [{ path: 'src/server.js', status: 'deleted' }],
-      case_ids: ['case-1'],
-      case_count: 1
-    }
-  })
-
-  expect(body).toMatch(/## Modified Files/)
-  expect(body).toMatch(/- `src\/server\.js`/)
-  expect(body).not.toMatch(/Removed sensitive health metadata/)
-})
-
-test('repository draft PR body renders case details from case results', () => {
-  const body = buildDeliveryDraftPrBody({
-    repo: { repo_full_name: 'octo-org/example' },
-    delivery: {
-      delivery_id: 'delivery-1',
-      file_changes: [{ path: 'src/server.js', status: 'deleted' }],
-      case_ids: ['case-1'],
-      case_count: 1
-    },
-    case_results: [
-      {
-        case_id: 'case-1',
-        deliverable: true,
-        reason: null,
-        review_record: reviewRecord({
-          analysis: {
-            verdict: 'confirmed-defect',
-            overview: 'Preview endpoint exposed repository files.'
-          },
-          cvss: {
-            outcome: 'scored',
-            base_score: 8.7,
-            severity: 'high',
-            vector: 'CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N',
-            overview: 'High confidentiality impact.'
-          },
-          mitigation: {
-            overview: 'Restrict preview root.'
-          },
-          verification: {
-            coverage: 'full',
-            regression: 'not-run',
-            next_step: 'none',
-            validation_level: 'static',
-            findings: ['Reviewer-visible concern.'],
-            evidence: []
-          }
-        })
-      }
-    ]
-  })
-
-  expect(body).toMatch(/## Case Details/)
-  expect(body).toMatch(/<summary>View case case-1<\/summary>/)
-  expect(body).toMatch(/- Analysis: `confirmed security defect`/)
-  expect(body).toMatch(/<summary>Analysis<\/summary>/)
-  expect(body).toMatch(/<summary>CVSS<\/summary>/)
-  expect(body).toMatch(/<summary>Mitigation<\/summary>/)
-  expect(body).toMatch(/<summary>Verification<\/summary>/)
-  expect(body).toMatch(/Restrict preview root\./)
-  expect(body).toMatch(/Reviewer-visible concern\./)
-  expect(body).not.toMatch(/delivery\.cases/)
-})
-
-test('repository draft PR case details use delivery fallback text', () => {
-  const body = buildDeliveryDraftPrBody({
-    repo: { repo_full_name: 'octo-org/example' },
-    delivery: {
-      delivery_id: 'delivery-1',
-      file_changes: [],
-      case_ids: ['case-1'],
-      case_count: 1
-    },
-    case_results: [
-      {
-        case_id: 'case-1',
-        deliverable: true,
-        reason: null,
-        review_record: reviewRecord({
-          analysis: {
-            verdict: 'confirmed-defect',
-            overview: 'Preview endpoint exposed repository files.'
-          },
-          verification: {
-            coverage: 'full',
-            regression: 'not-run',
-            validation_level: 'static'
-          }
-        })
-      }
-    ]
-  })
-
-  expect(body).toMatch(/<summary>Mitigation<\/summary>\n\nNo mitigation overview was recorded\./)
-  expect(body).toMatch(
-    /<summary>Verification<\/summary>\n\nNo verification overview was recorded\./
-  )
-  expect(body).not.toMatch(/Verifier rejected the incomplete patch\./)
-})
-
-test('repository summary notes shared modified files across deliveries', () => {
-  const body = renderRepositorySecuritySummaryComment({
-    workflow_result: summaryView(),
-    published_delivery_entries: [
-      {
-        delivery_id: 'case-1',
-        case_count: 1,
-        cvss_outcome: null,
-        cvss_base_score: null,
-        cvss_severity: null,
-        file_changes: [{ path: 'src/server.js', status: 'deleted' }],
-        title: '[sec] first',
-        html_url: 'https://example.test/pull/1'
-      },
-      {
-        delivery_id: 'case-2',
-        case_count: 1,
-        cvss_outcome: null,
-        cvss_base_score: null,
-        cvss_severity: null,
-        file_changes: [{ path: 'src/server.js', status: 'deleted' }],
-        title: '[sec] second',
-        html_url: 'https://example.test/pull/2'
-      },
-      {
-        delivery_id: 'case-3',
-        case_count: 1,
-        cvss_outcome: null,
-        cvss_base_score: null,
-        cvss_severity: null,
-        file_changes: [{ path: 'Dockerfile', status: 'deleted' }],
-        title: '[sec] third',
-        html_url: 'https://example.test/pull/3'
-      }
-    ],
-    event_type: 'manual',
-    target_branch: 'main'
-  })
-
-  expect(body).toMatch(/### Coordination Notes/)
-  expect(body).toMatch(/Shared modified file `src\/server\.js`/)
-  expect(body).toMatch(/\[`case-1`\]\(https:\/\/example\.test\/pull\/1\)/)
-  expect(body).toMatch(/\[`case-2`\]\(https:\/\/example\.test\/pull\/2\)/)
-  expect(body).toMatch(
-    /These delivery PRs touch the same file; review publish order if publishing them together\./
-  )
-  expect(body).not.toMatch(/Shared modified file `Dockerfile`/)
-})
-
-test('repository renderer warns when deletion review was skipped', () => {
-  // A window over the deletion limit is a partial result that still completes successfully.
-  // If the comment looks the same as a fully reviewed run, a reader has no way to know that none
-  // of the window's deletions were examined.
-  const body = renderRepositorySecuritySummaryComment({
-    workflow_result: summaryView([], {
-      deletion_review_skipped: true,
-      scan_summary: {
-        scannable_file_count: 3,
-        scanned_file_count: 3,
-        triaged_case_count: 0,
-        suppressed_candidate_count: 0,
-        deleted_file_count: 250
-      }
-    }),
-    published_delivery_entries: [],
-    event_type: 'scheduled',
-    target_branch: 'main'
-  })
-
-  expect(body).toMatch(/Deletion review skipped/)
-  expect(body).toMatch(/`250` files/)
-  // The warning sits above the summary details, so skimming the top of the comment shows it.
-  expect.assert(body.indexOf('Deletion review skipped') < body.indexOf('Review summary details'))
-  expect(body).toMatch(/Deleted files in window: `250`/)
-})
-
-test('repository renderer stays quiet when deletion review ran', () => {
-  const body = renderRepositorySecuritySummaryComment({
-    workflow_result: summaryView([], {
-      deletion_review_skipped: false,
-      scan_summary: {
-        scannable_file_count: 3,
-        scanned_file_count: 3,
-        triaged_case_count: 0,
-        suppressed_candidate_count: 0,
-        deleted_file_count: 4
-      }
-    }),
-    published_delivery_entries: [],
-    event_type: 'scheduled',
-    target_branch: 'main'
-  })
-
-  expect(body).not.toMatch(/Deletion review skipped/)
-  expect(body).toMatch(/Deleted files in window: `4`/)
-})
-
-test('repository summary distinguishes triage, reviewed and delivery-ready case counts', () => {
-  const cases: RepositoryCaseResult[] = [
-    {
-      case_id: 'triage-case',
-      deliverable: true,
-      reason: null,
-      review_record: reviewRecord()
-    },
-    {
-      case_id: 'deletion-case',
-      deliverable: false,
-      reason: 'Analyzer failed.',
-      review_record: reviewRecord()
-    }
-  ]
-  const result = repositoryResult(cases, {
-    scan_summary: { triaged_case_count: 1, deleted_file_count: 3 }
-  })
-  const view = buildRepositorySummaryWorkflowView(result, { run_id: 'counts' })
-  expect(view.case_count).toBe(2)
-  expect(view.scan_summary.triaged_case_count).toBe(1)
-  const body = renderRepositorySecuritySummaryComment({
-    workflow_result: view,
-    published_delivery_entries: [],
-    event_type: 'manual',
-    target_branch: 'main'
-  })
-  expect(body).toMatch(/Reviewed cases: .2./)
-  expect(body).toMatch(/Cases after triage: .1./)
-  expect(body).toMatch(/Deleted files in window: .3./)
-  expect(body).toMatch(/Ready for delivery: .1./)
+  expect(empty).toContain('sec-review-bot-primary-case-id: unknown')
+  expect(empty).toContain('`unknown/unknown`')
+  expect(empty).toContain('No modified files were recorded.')
+  expect(empty).not.toContain('## Cases')
 })

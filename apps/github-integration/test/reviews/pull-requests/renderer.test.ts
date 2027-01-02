@@ -80,19 +80,21 @@ test('pull request renderer summarizes each review stage without implying PR fil
   expect(body).not.toMatch(/Next step: `none`/)
 })
 
-test('pull request renderer reports mitigation file count only when a patch exists', () => {
+test('PR locations and mitigation refer to the same distinct Git paths', () => {
+  const locations = [
+    { file: 'src/a b.ts', line: 27 },
+    { file: 'src/a  b.ts', line: 27 },
+    { file: 'src/a\tb.ts', label: 'caller' }
+  ]
   const body = renderAnalysisSummaryCommentFromReviewRecord({
     analysis: {
       verdict: 'confirmed-vulnerability',
       overview: 'A vulnerability was confirmed.',
-      narratives: []
+      narratives: [{ locations }]
     },
     mitigation: {
       overview: 'A patch was proposed.',
-      file_changes: [
-        { path: 'src/a.ts', status: 'deleted' },
-        { path: 'src/b.ts', status: 'deleted' }
-      ],
+      file_changes: locations.map(({ file }) => ({ path: file, status: 'deleted' })),
       patch_diff: 'patch'
     },
     verification: {
@@ -110,7 +112,11 @@ test('pull request renderer reports mitigation file count only when a patch exis
   })
 
   expect(body).toMatch(/- Analysis: `confirmed security vulnerability`/)
-  expect(body).toMatch(/- Mitigation: `patch proposed, 2 files changed`/)
+  expect(body).toMatch(/- Mitigation: `patch proposed, 3 files changed`/)
+  expect(body).toContain('- `src/a b.ts:27`')
+  expect(body).toContain('- `src/a  b.ts:27`')
+  expect(body).toContain('- `src/a\tb.ts`: caller')
+  expect(body).toContain('Changed files:\n\n- `src/a b.ts`\n- `src/a  b.ts`\n- `src/a\tb.ts`')
   expect(body).toMatch(
     /- Verification: `partial coverage; partial runtime validation; checks failed`/
   )
