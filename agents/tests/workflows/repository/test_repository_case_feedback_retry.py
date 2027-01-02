@@ -28,6 +28,7 @@ from sec_review_agents.workflows.repository_case.workflow import (
     RepositoryCaseReviewRequest,
     RepositoryCaseReviewWorkflow,
     build_repository_case_result_activity,
+    prepare_repository_case_activity,
 )
 from sec_review_agents.workflows.review_intent import TEST_CHANGES_ALLOW
 from sec_review_agents.workspace.snapshots import create_workspace_snapshot_tar
@@ -279,23 +280,6 @@ class _CaseWorkflowState:
 
 
 async def _run_case_workflow(state: _CaseWorkflowState) -> RepositoryCaseResult:
-    @activity.defn(name="prepare_repository_case_activity")
-    def fake_prepare_repository_case(
-        request: RepositoryCaseReviewRequest,
-    ) -> PreparedRepositoryCase:
-        return PreparedRepositoryCase.model_validate(
-            {
-                "case_execution_input": request.case_execution_input,
-                "published_trajectories_path": request.published_trajectories_path,
-                "artifact_paths": {
-                    "analyzer": "/tmp/cases/case-1/analyzer",
-                    "cvss": "/tmp/cases/case-1/cvss",
-                    "mitigator": "/tmp/cases/case-1/mitigator",
-                    "verifier": "/tmp/cases/case-1/verifier",
-                },
-            }
-        )
-
     @activity.defn(name="analyze_repository_case_activity")
     def fake_analyze_repository_case(
         _request: dict[str, Any],
@@ -357,7 +341,7 @@ async def _run_case_workflow(state: _CaseWorkflowState) -> RepositoryCaseResult:
                 task_queue="repository-case-test",
                 workflows=[RepositoryCaseReviewWorkflow],
                 activities=[
-                    fake_prepare_repository_case,
+                    prepare_repository_case_activity,
                     fake_analyze_repository_case,
                     fake_score_repository_case_cvss,
                     fake_mitigate_repository_case,

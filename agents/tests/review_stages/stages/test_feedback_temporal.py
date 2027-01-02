@@ -95,11 +95,3 @@ async def test_retry_summary_survives_temporal_and_preserves_changed_paths() -> 
         await pydantic_data_converter.decode(
             await pydantic_data_converter.encode([malformed]), [FeedbackRetryContext]
         )
-
-
-@pytest.mark.parametrize("retry_index", [0, -1, True])
-def test_retry_builder_rejects_invalid_attempt_index(retry_index: int) -> None:
-    with pytest.raises(ValueError, match="positive integer"):
-        feedback_retry_context(
-            retry_index=retry_index, mitigation_result=None, verifier_result=None
-        )

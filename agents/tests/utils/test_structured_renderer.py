@@ -145,7 +145,7 @@ def test_render_structured_markdown_preserves_inline_code_in_review_prose() -> N
     ]
 
 
-def test_prompt_profile_preserves_inline_code_in_target_claim() -> None:
+def test_prompt_renders_the_claim_as_prose_before_coverage_and_next_step() -> None:
     """Prompt rendering treats review claims as prose regardless of their length."""
     short_claim = "`MemoryObservationOutput` remains unchanged."
     long_claim = (
@@ -154,8 +154,13 @@ def test_prompt_profile_preserves_inline_code_in_target_claim() -> None:
     )
 
     assert render_structured_markdown(
-        {"target_claim": short_claim}, profile="prompt"
-    ) == [f"- Target claim: {short_claim}"]
+        {"next_step": "retry-ai", "coverage": "partial", "target_claim": short_claim},
+        profile="prompt",
+    ) == [
+        f"- Target claim: {short_claim}",
+        "- Coverage: `partial`",
+        "- Next step: `retry-ai`",
+    ]
     assert render_structured_markdown(
         {"target_claim": long_claim}, profile="prompt"
     ) == [f"- Target claim: {long_claim}"]

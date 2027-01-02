@@ -46,6 +46,8 @@ from sec_review_agents.workflows.repository_case.result import RepositoryCaseRes
 from sec_review_agents.workflows.repository_case.workflow import (
     RepositoryCaseReviewRequest,
     RepositoryCaseReviewWorkflow,
+    build_repository_case_result_activity,
+    prepare_repository_case_activity,
 )
 from sec_review_agents.workflows.review_intent import TEST_CHANGES_ALLOW
 from sec_review_agents.workflows.review_request import ReviewWorkflowRequest
@@ -104,18 +106,7 @@ def repository_case_review_request(case_id: str) -> RepositoryCaseReviewRequest:
 
 @pytest.mark.asyncio
 async def test_direct_case_passes_no_patch_assessment_to_result() -> None:
-    prepared_case: PreparedRepositoryCase = PreparedRepositoryCase.model_validate(
-        {
-            "published_trajectories_path": "/tmp/cases/case-1/trajectories",
-            "case_execution_input": repository_case_execution_input("case-1"),
-            "artifact_paths": {
-                "analyzer": "/tmp/cases/case-1/analyzer",
-                "cvss": "/tmp/cases/case-1/cvss",
-                "mitigator": "/tmp/cases/case-1/mitigator",
-                "verifier": "/tmp/cases/case-1/verifier",
-            },
-        }
-    )
+    request = repository_case_review_request("case-1")
     analysis_result = analysis_fixture(verdict="no-actionable-finding", narratives=[])
     mitigation_result: MitigationStageResult = MitigationStageResult(
         overview="Test mitigation",
@@ -131,11 +122,6 @@ async def test_direct_case_passes_no_patch_assessment_to_result() -> None:
     )
 
     with (
-        patch.object(
-            repository_case_direct,
-            "prepare_repository_case_activity",
-            return_value=prepared_case,
-        ),
         patch.object(
             repository_case_direct,
             "analyze_repository_case_activity",
@@ -158,23 +144,19 @@ async def test_direct_case_passes_no_patch_assessment_to_result() -> None:
             "verify_repository_case_activity",
             return_value=verifier_result,
         ) as verify_mock,
-        patch.object(
-            repository_case_direct,
-            "build_repository_case_result_activity",
-            return_value={"case_id": "case-1"},
-        ) as build_result_mock,
     ):
-        request = repository_case_review_request("case-1")
-        await repository_case_direct.run_repository_case_review_direct(request)
+        result = await repository_case_direct.run_repository_case_review_direct(request)
 
     verify_mock.assert_awaited_once_with(
         request,
-        prepared_case,
+        prepare_repository_case_activity(request),
         analysis_result,
         mitigation_result,
         None,
     )
-    assert build_result_mock.call_args.args[-1] == verifier_result
+    assert result.review_record.verification.overview == verifier_result.overview
+    assert result.review_record.verification.coverage == "full"
+    assert not result.deliverable
 
 
 @pytest.mark.asyncio
@@ -349,24 +331,6 @@ async def test_repository_review_workflow_isolates_case_failure_and_refills_wind
             ],
         )
 
-    @activity.defn(name="prepare_repository_case_activity")
-    def fake_prepare_repository_case(
-        request: RepositoryCaseReviewRequest,
-    ) -> PreparedRepositoryCase:
-        case_id = request.case_execution_input.case_id
-        return PreparedRepositoryCase.model_validate(
-            {
-                "case_execution_input": request.case_execution_input,
-                "published_trajectories_path": request.published_trajectories_path,
-                "artifact_paths": {
-                    "analyzer": f"/tmp/cases/{case_id}/analyzer",
-                    "cvss": f"/tmp/cases/{case_id}/cvss",
-                    "mitigator": f"/tmp/cases/{case_id}/mitigator",
-                    "verifier": f"/tmp/cases/{case_id}/verifier",
-                },
-            }
-        )
-
     @activity.defn(name="analyze_repository_case_activity")
     def fake_analyzer(
         _request: dict, prepared_case: PreparedRepositoryCase
@@ -416,9 +380,7 @@ async def test_repository_review_workflow_isolates_case_failure_and_refills_wind
             raise RuntimeError("case window was not refilled while case-1 ran")
         return MitigationStageResult(
             overview="Test mitigation",
-            file_changes=[
-                {"path": path, "status": "deleted"} for path in [f"{case_id}.py"]
-            ],
+            file_changes=[{"path": f"{case_id}.py", "status": "deleted"}],
         )
 
     @activity.defn(name="verify_repository_case_activity")
@@ -434,51 +396,8 @@ async def test_repository_review_workflow_isolates_case_failure_and_refills_wind
             target_claim="target claim",
             coverage="full",
             next_step="none",
-            findings=[],
-            evidence=[],
-            residual_risks=[],
-            validation_level=None,
-            regression=None,
-        )
-
-    @activity.defn(name="archive_repository_case_feedback_attempt_activity")
-    def fake_archive(
-        _prepared_case: PreparedRepositoryCase, _retry_context: FeedbackRetryContext
-    ) -> None:
-        return None
-
-    @activity.defn(name="build_repository_case_result_activity")
-    def fake_build_result(
-        prepared_case: PreparedRepositoryCase,
-        _analysis_result: AnalysisStageResult,
-        cvss_result: CvssStageResult | None,
-        mitigation_result: MitigationStageResult | None,
-        verifier_result: VerificationStageResult | None,
-    ) -> RepositoryCaseResult:
-        case_id = prepared_case.case_execution_input.case_id
-        return RepositoryCaseResult.model_validate(
-            {
-                "case_id": case_id,
-                "deliverable": True,
-                "reason": "unit-test",
-                "review_record": {
-                    "cvss": (
-                        cvss_result.model_dump(mode="json")
-                        if cvss_result is not None
-                        else None
-                    ),
-                    "mitigation": (
-                        mitigation_result.model_dump(mode="json")
-                        if mitigation_result is not None
-                        else {}
-                    ),
-                    "verification": (
-                        verifier_result.model_dump(mode="json")
-                        if verifier_result is not None
-                        else {}
-                    ),
-                },
-            }
+            validation_level="static",
+            regression="passed",
         )
 
     async def run_workflow() -> list[RepositoryCaseResult]:
@@ -493,13 +412,12 @@ async def test_repository_review_workflow_isolates_case_failure_and_refills_wind
                     ],
                     activities=[
                         fake_prepare_case_review_inputs,
-                        fake_prepare_repository_case,
+                        prepare_repository_case_activity,
                         fake_analyzer,
                         fake_cvss,
                         fake_mitigator,
                         fake_verifier,
-                        fake_archive,
-                        fake_build_result,
+                        build_repository_case_result_activity,
                     ],
                     activity_executor=executor,
                 ):
@@ -763,47 +681,34 @@ async def test_repository_discovery_workflow_refills_chunk_window(
 
 
 @pytest.mark.asyncio
-async def test_run_case_processing_starts_cvss_and_mitigation_in_parallel() -> None:
-    cvss_started = threading.Event()
-    mitigator_started = threading.Event()
-
-    @activity.defn(name="prepare_repository_case_activity")
-    def fake_prepare_repository_case(request: dict) -> PreparedRepositoryCase:
-        return PreparedRepositoryCase.model_validate(
-            {
-                "case_execution_input": request["case_execution_input"],
-                "published_trajectories_path": request["published_trajectories_path"],
-                "artifact_paths": {
-                    "analyzer": "/tmp/cases/case-1/analyzer",
-                    "cvss": "/tmp/cases/case-1/cvss",
-                    "mitigator": "/tmp/cases/case-1/mitigator",
-                    "verifier": "/tmp/cases/case-1/verifier",
-                },
-            }
-        )
+@pytest.mark.parametrize("runner", ["direct", "temporal"])
+@pytest.mark.parametrize("approved", [False, True], ids=["unresolved", "approved"])
+@pytest.mark.parametrize(
+    "scoring_fails", [False, True], ids=["scored", "scoring-failed"]
+)
+async def test_case_processing_runs_advisory_cvss_in_parallel_with_mitigation(
+    runner: str, approved: bool, scoring_fails: bool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A score cannot approve an unresolved patch. A scoring failure cannot block an approved one."""
+    cvss_started = asyncio.Event()
+    mitigation_started = asyncio.Event()
 
     @activity.defn(name="analyze_repository_case_activity")
-    def fake_analyzer(
-        _request: dict, _prepared_case: PreparedRepositoryCase
+    async def analyze(
+        _request: RepositoryCaseReviewRequest, _prepared: PreparedRepositoryCase
     ) -> AnalysisStageResult:
-        return analysis_fixture(
-            verdict="confirmed-vulnerability",
-            narratives=[
-                narrative_fixture(
-                    verdict="confirmed-defect", title="demo narrative", priority=1
-                )
-            ],
-        )
+        return analysis_fixture()
 
     @activity.defn(name="score_repository_case_cvss_activity")
-    def fake_cvss(
-        _request: dict,
-        _prepared_case: PreparedRepositoryCase,
-        _analysis_result: AnalysisStageResult,
+    async def score(
+        _request: RepositoryCaseReviewRequest,
+        _prepared: PreparedRepositoryCase,
+        _analysis: AnalysisStageResult,
     ) -> CvssStageResult:
         cvss_started.set()
-        if not mitigator_started.wait(1.0):
-            raise RuntimeError("Mitigator did not start while CVSS stage was running.")
+        await asyncio.wait_for(mitigation_started.wait(), timeout=2)
+        if scoring_fails:
+            raise RuntimeError("cvss failed")
         return build_cvss_v4_stage_result(
             outcome="scored",
             base_score=8.8,
@@ -812,525 +717,88 @@ async def test_run_case_processing_starts_cvss_and_mitigation_in_parallel() -> N
         )
 
     @activity.defn(name="mitigate_repository_case_activity")
-    def fake_mitigator(
-        _request: dict,
-        _prepared_case: PreparedRepositoryCase,
-        _analysis_result: AnalysisStageResult,
-        _retry_context: FeedbackRetryContext | None,
+    async def mitigate(
+        _request: RepositoryCaseReviewRequest,
+        _prepared: PreparedRepositoryCase,
+        _analysis: AnalysisStageResult,
+        _retry: FeedbackRetryContext | None,
     ) -> MitigationStageResult:
-        mitigator_started.set()
-        if not cvss_started.wait(1.0):
-            raise RuntimeError("CVSS did not start while mitigation stage was running.")
+        mitigation_started.set()
+        await asyncio.wait_for(cvss_started.wait(), timeout=2)
         return MitigationStageResult(
             overview="Test mitigation",
-            file_changes=[{"path": path, "status": "deleted"} for path in ["demo.py"]],
+            file_changes=[{"path": "demo.py", "status": "deleted"}],
         )
 
     @activity.defn(name="verify_repository_case_activity")
-    def fake_verifier(
-        _request: dict,
-        _prepared_case: PreparedRepositoryCase,
-        _analysis_result: AnalysisStageResult,
-        _mitigation_result: MitigationStageResult | None,
-        _retry_context: FeedbackRetryContext | None,
+    async def verify(
+        _request: RepositoryCaseReviewRequest,
+        _prepared: PreparedRepositoryCase,
+        _analysis: AnalysisStageResult,
+        _mitigation: MitigationStageResult,
+        _retry: FeedbackRetryContext | None,
     ) -> VerificationStageResult:
         return VerificationStageResult(
-            overview="No patch was available and coverage remains uncertain.",
+            overview="Test verification",
             target_claim="target claim",
-            coverage="unresolved",
-            next_step="manual-review",
-            findings=[],
-            evidence=[],
-            residual_risks=[],
-            validation_level=None,
-            regression=None,
+            coverage="full" if approved else "unresolved",
+            next_step="none" if approved else "manual-review",
+            validation_level="static",
+            regression="passed",
         )
 
-    @activity.defn(name="archive_repository_case_feedback_attempt_activity")
-    def fake_archive(
-        _prepared_case: PreparedRepositoryCase, _retry_context: FeedbackRetryContext
-    ) -> None:
-        return None
-
-    @activity.defn(name="build_repository_case_result_activity")
-    def fake_build_result(
-        prepared_case: PreparedRepositoryCase,
-        _analysis_result: AnalysisStageResult,
-        cvss_result: CvssStageResult,
-        _mitigation_result: MitigationStageResult | None,
-        verifier_result: VerificationStageResult | None,
-    ) -> RepositoryCaseResult:
-        return RepositoryCaseResult.model_validate(
-            {
-                "case_id": prepared_case.case_execution_input.case_id,
-                "deliverable": False,
-                "review_record": {
-                    "cvss": (
-                        cvss_result.model_dump(mode="json")
-                        if cvss_result is not None
-                        else None
-                    ),
-                    "verification": (
-                        verifier_result.model_dump(mode="json")
-                        if verifier_result is not None
-                        else {}
-                    ),
-                },
-            }
+    request = repository_case_review_request("case-1")
+    if runner == "direct":
+        monkeypatch.setattr(
+            repository_case_direct, "analyze_repository_case_activity", analyze
         )
-
-    async def run_workflow() -> RepositoryCaseResult:
+        monkeypatch.setattr(
+            repository_case_direct, "score_repository_case_cvss_activity", score
+        )
+        monkeypatch.setattr(
+            repository_case_direct, "mitigate_repository_case_activity", mitigate
+        )
+        monkeypatch.setattr(
+            repository_case_direct, "verify_repository_case_activity", verify
+        )
+        result = await repository_case_direct.run_repository_case_review_direct(request)
+    else:
+        queue = "repository-case-concurrency-test"
         async with temporal_time_skipping_environment() as env:
             with ThreadPoolExecutor(max_workers=2) as executor:
                 async with Worker(
                     env.client,
-                    task_queue="repository-case-concurrency-test",
+                    task_queue=queue,
                     workflows=[RepositoryCaseReviewWorkflow],
                     activities=[
-                        fake_prepare_repository_case,
-                        fake_analyzer,
-                        fake_cvss,
-                        fake_mitigator,
-                        fake_verifier,
-                        fake_archive,
-                        fake_build_result,
+                        prepare_repository_case_activity,
+                        analyze,
+                        score,
+                        mitigate,
+                        verify,
+                        build_repository_case_result_activity,
                     ],
                     activity_executor=executor,
                 ):
-                    request = repository_case_review_request("case-1")
-                    return await env.client.execute_workflow(
+                    result = await env.client.execute_workflow(
                         RepositoryCaseReviewWorkflow.run,
                         request,
-                        id="repository-case-concurrency-test",
-                        task_queue="repository-case-concurrency-test",
+                        id=queue,
+                        task_queue=queue,
                     )
-        raise AssertionError("Temporal test worker exited before returning.")
-
-    result = await run_workflow()
 
     assert result.case_id == "case-1"
-    assert result.review_record.cvss is not None
-    assert result.review_record.cvss.outcome == "scored"
-    assert result.review_record.verification.coverage == "unresolved"
+    record = result.review_record
+    assert record.mitigation.file_changes == [{"path": "demo.py", "status": "deleted"}]
     assert "diagnostics" not in result.model_dump()
-
-
-@pytest.mark.asyncio
-async def test_run_case_processing_cvss_failure_does_not_block_case() -> None:
-    @activity.defn(name="prepare_repository_case_activity")
-    def fake_prepare_repository_case(request: dict) -> PreparedRepositoryCase:
-        return PreparedRepositoryCase.model_validate(
-            {
-                "case_execution_input": request["case_execution_input"],
-                "published_trajectories_path": request["published_trajectories_path"],
-                "artifact_paths": {
-                    "analyzer": "/tmp/cases/case-1/analyzer",
-                    "cvss": "/tmp/cases/case-1/cvss",
-                    "mitigator": "/tmp/cases/case-1/mitigator",
-                    "verifier": "/tmp/cases/case-1/verifier",
-                },
-            }
-        )
-
-    @activity.defn(name="analyze_repository_case_activity")
-    def fake_analyzer(
-        _request: dict, _prepared_case: PreparedRepositoryCase
-    ) -> AnalysisStageResult:
-        return analysis_fixture(
-            verdict="confirmed-vulnerability",
-            narratives=[narrative_fixture(verdict="confirmed-vulnerability")],
-        )
-
-    @activity.defn(name="score_repository_case_cvss_activity")
-    def fake_cvss(
-        _request: dict,
-        _prepared_case: PreparedRepositoryCase,
-        _analysis_result: AnalysisStageResult,
-    ) -> CvssStageResult:
-        raise RuntimeError("cvss failed after retries")
-
-    @activity.defn(name="mitigate_repository_case_activity")
-    def fake_mitigator(
-        _request: dict,
-        _prepared_case: PreparedRepositoryCase,
-        _analysis_result: AnalysisStageResult,
-        _retry_context: FeedbackRetryContext | None,
-    ) -> MitigationStageResult:
-        return MitigationStageResult(
-            overview="Test mitigation",
-            file_changes=[{"path": path, "status": "deleted"} for path in ["demo.py"]],
-        )
-
-    @activity.defn(name="verify_repository_case_activity")
-    def fake_verifier(
-        _request: dict,
-        _prepared_case: PreparedRepositoryCase,
-        _analysis_result: AnalysisStageResult,
-        _mitigation_result: MitigationStageResult | None,
-        _retry_context: FeedbackRetryContext | None,
-    ) -> VerificationStageResult:
-        return VerificationStageResult(
-            overview="Verified.",
-            target_claim="target claim",
-            coverage="full",
-            next_step="none",
-            findings=[],
-            evidence=[],
-            residual_risks=[],
-            validation_level=None,
-            regression=None,
-        )
-
-    @activity.defn(name="archive_repository_case_feedback_attempt_activity")
-    def fake_archive(
-        _prepared_case: PreparedRepositoryCase, _retry_context: FeedbackRetryContext
-    ) -> None:
-        return None
-
-    @activity.defn(name="build_repository_case_result_activity")
-    def fake_build_result(
-        prepared_case: PreparedRepositoryCase,
-        _analysis_result: AnalysisStageResult,
-        cvss_result: CvssStageResult | None,
-        _mitigation_result: MitigationStageResult | None,
-        verifier_result: VerificationStageResult | None,
-    ) -> RepositoryCaseResult:
-        return RepositoryCaseResult.model_validate(
-            {
-                "case_id": prepared_case.case_execution_input.case_id,
-                "deliverable": True,
-                "review_record": {
-                    "cvss": (
-                        cvss_result.model_dump(mode="json")
-                        if cvss_result is not None
-                        else None
-                    ),
-                    "verification": (
-                        verifier_result.model_dump(mode="json")
-                        if verifier_result is not None
-                        else {}
-                    ),
-                },
-            }
-        )
-
-    async def run_workflow() -> RepositoryCaseResult:
-        async with temporal_time_skipping_environment() as env:
-            with ThreadPoolExecutor(max_workers=2) as executor:
-                async with Worker(
-                    env.client,
-                    task_queue="repository-case-cvss-failure-test",
-                    workflows=[RepositoryCaseReviewWorkflow],
-                    activities=[
-                        fake_prepare_repository_case,
-                        fake_analyzer,
-                        fake_cvss,
-                        fake_mitigator,
-                        fake_verifier,
-                        fake_archive,
-                        fake_build_result,
-                    ],
-                    activity_executor=executor,
-                ):
-                    request = repository_case_review_request("case-1")
-                    return await env.client.execute_workflow(
-                        RepositoryCaseReviewWorkflow.run,
-                        request,
-                        id="repository-case-cvss-failure-test",
-                        task_queue="repository-case-cvss-failure-test",
-                    )
-        raise AssertionError("Temporal test worker exited before returning.")
-
-    result = await run_workflow()
-
-    assert result.deliverable
-    assert result.review_record.cvss is None
-    assert result.review_record.verification.coverage == "full"
-
-
-@pytest.mark.asyncio
-async def test_direct_case_processing_starts_cvss_and_mitigation_in_parallel() -> None:
-    cvss_started = threading.Event()
-    mitigator_started = threading.Event()
-
-    prepared_case: PreparedRepositoryCase = PreparedRepositoryCase.model_validate(
-        {
-            "published_trajectories_path": "/tmp/cases/case-1/trajectories",
-            "case_execution_input": repository_case_execution_input("case-1"),
-            "artifact_paths": {
-                "analyzer": "/tmp/cases/case-1/analyzer",
-                "cvss": "/tmp/cases/case-1/cvss",
-                "mitigator": "/tmp/cases/case-1/mitigator",
-                "verifier": "/tmp/cases/case-1/verifier",
-            },
-        }
-    )
-
-    async def fake_cvss(
-        _request: dict,
-        _prepared_case: PreparedRepositoryCase,
-        _analysis_result: AnalysisStageResult,
-    ) -> CvssStageResult:
-        cvss_started.set()
-        if not await asyncio.to_thread(mitigator_started.wait, 1.0):
-            raise RuntimeError(
-                "Mitigator did not start while direct CVSS stage was running."
-            )
-        return build_cvss_v4_stage_result(
-            outcome="scored",
-            base_score=8.8,
-            severity="high",
-            overview="Test scoring outcome",
-        )
-
-    async def fake_mitigator(
-        _request: dict,
-        _prepared_case: PreparedRepositoryCase,
-        _analysis_result: AnalysisStageResult,
-        _retry_context: FeedbackRetryContext | None,
-    ) -> MitigationStageResult:
-        mitigator_started.set()
-        if not await asyncio.to_thread(cvss_started.wait, 1.0):
-            raise RuntimeError(
-                "CVSS did not start while direct mitigation stage was running."
-            )
-        return MitigationStageResult(
-            overview="Test mitigation",
-            file_changes=[{"path": path, "status": "deleted"} for path in ["demo.py"]],
-        )
-
-    async def fake_analyzer(
-        _request: dict,
-        _prepared_case: PreparedRepositoryCase,
-    ) -> AnalysisStageResult:
-        return analysis_fixture(
-            verdict="confirmed-vulnerability",
-            narratives=[narrative_fixture(verdict="confirmed-vulnerability")],
-        )
-
-    async def fake_verifier(
-        _request: dict,
-        _prepared_case: PreparedRepositoryCase,
-        _analysis_result: AnalysisStageResult,
-        _mitigation_result: MitigationStageResult | None,
-        _retry_context: FeedbackRetryContext | None,
-    ) -> VerificationStageResult:
-        return VerificationStageResult(
-            coverage="full",
-            overview="Test verification",
-            target_claim=None,
-            next_step="none",
-            validation_level=None,
-            regression=None,
-        )
-
-    def fake_build_result(
-        prepared_case: PreparedRepositoryCase,
-        _analysis_result: AnalysisStageResult,
-        cvss_result: CvssStageResult,
-        _mitigation_result: MitigationStageResult | None,
-        _verifier_result: VerificationStageResult | None,
-    ) -> RepositoryCaseResult:
-        return RepositoryCaseResult.model_validate(
-            {
-                "case_id": prepared_case.case_execution_input.case_id,
-                "deliverable": True,
-                "review_record": {
-                    "cvss": (
-                        cvss_result.model_dump(mode="json")
-                        if cvss_result is not None
-                        else None
-                    ),
-                },
-            }
-        )
-
-    with (
-        patch.object(
-            repository_case_direct,
-            "prepare_repository_case_activity",
-            return_value=prepared_case,
-        ),
-        patch.object(
-            repository_case_direct,
-            "analyze_repository_case_activity",
-            side_effect=fake_analyzer,
-        ),
-        patch.object(
-            repository_case_direct,
-            "score_repository_case_cvss_activity",
-            side_effect=fake_cvss,
-        ),
-        patch.object(
-            repository_case_direct,
-            "mitigate_repository_case_activity",
-            side_effect=fake_mitigator,
-        ),
-        patch.object(
-            repository_case_direct,
-            "verify_repository_case_activity",
-            side_effect=fake_verifier,
-        ),
-        patch.object(
-            repository_case_direct,
-            "should_retry_from_verifier_result",
-            return_value=False,
-        ),
-        patch.object(
-            repository_case_direct,
-            "build_repository_case_result_activity",
-            side_effect=fake_build_result,
-        ),
-    ):
-        result = await repository_case_direct.run_repository_case_review_direct(
-            RepositoryCaseReviewRequest.model_validate(
-                {
-                    "run_id": "run-test",
-                    "case_execution_input": prepared_case.case_execution_input,
-                    "cases_artifacts_path": "/tmp/local/artifacts/run-test/cases",
-                    "published_trajectories_path": "/tmp/local/artifacts/run-test/cases/case-1/trajectories",
-                    "timeout_seconds": 30,
-                    "runtime_context": {},
-                }
-            )
-        )
-
-    assert result.case_id == "case-1"
-    assert result.review_record.cvss is not None
-    assert result.review_record.cvss.outcome == "scored"
-
-
-@pytest.mark.asyncio
-async def test_direct_case_processing_cvss_failure_does_not_block_case() -> None:
-    prepared_case: PreparedRepositoryCase = PreparedRepositoryCase.model_validate(
-        {
-            "published_trajectories_path": "/tmp/cases/case-1/trajectories",
-            "case_execution_input": repository_case_execution_input("case-1"),
-            "artifact_paths": {
-                "analyzer": "/tmp/cases/case-1/analyzer",
-                "cvss": "/tmp/cases/case-1/cvss",
-                "mitigator": "/tmp/cases/case-1/mitigator",
-                "verifier": "/tmp/cases/case-1/verifier",
-            },
-        }
-    )
-
-    async def fake_analyzer(
-        _request: dict,
-        _prepared_case: PreparedRepositoryCase,
-    ) -> AnalysisStageResult:
-        return analysis_fixture(
-            verdict="confirmed-vulnerability",
-            narratives=[narrative_fixture(verdict="confirmed-vulnerability")],
-        )
-
-    async def fake_cvss(
-        _request: dict,
-        _prepared_case: PreparedRepositoryCase,
-        _analysis_result: AnalysisStageResult,
-    ) -> CvssStageResult:
-        raise RuntimeError("cvss model failed")
-
-    async def fake_mitigator(
-        _request: dict,
-        _prepared_case: PreparedRepositoryCase,
-        _analysis_result: AnalysisStageResult,
-        _retry_context: FeedbackRetryContext | None,
-    ) -> MitigationStageResult:
-        return MitigationStageResult(
-            overview="Test mitigation",
-            file_changes=[{"path": path, "status": "deleted"} for path in ["demo.py"]],
-        )
-
-    async def fake_verifier(
-        _request: dict,
-        _prepared_case: PreparedRepositoryCase,
-        _analysis_result: AnalysisStageResult,
-        _mitigation_result: MitigationStageResult | None,
-        _retry_context: FeedbackRetryContext | None,
-    ) -> VerificationStageResult:
-        return VerificationStageResult(
-            coverage="full",
-            overview="Test verification",
-            target_claim=None,
-            next_step="none",
-            validation_level=None,
-            regression=None,
-        )
-
-    def fake_build_result(
-        prepared_case: PreparedRepositoryCase,
-        _analysis_result: AnalysisStageResult,
-        cvss_result: CvssStageResult | None,
-        _mitigation_result: MitigationStageResult | None,
-        _verifier_result: VerificationStageResult | None,
-    ) -> RepositoryCaseResult:
-        return RepositoryCaseResult.model_validate(
-            {
-                "case_id": prepared_case.case_execution_input.case_id,
-                "deliverable": True,
-                "review_record": {
-                    "cvss": (
-                        cvss_result.model_dump(mode="json")
-                        if cvss_result is not None
-                        else None
-                    ),
-                },
-            }
-        )
-
-    with (
-        patch.object(
-            repository_case_direct,
-            "prepare_repository_case_activity",
-            return_value=prepared_case,
-        ),
-        patch.object(
-            repository_case_direct,
-            "analyze_repository_case_activity",
-            side_effect=fake_analyzer,
-        ),
-        patch.object(
-            repository_case_direct,
-            "score_repository_case_cvss_activity",
-            side_effect=fake_cvss,
-        ),
-        patch.object(
-            repository_case_direct,
-            "mitigate_repository_case_activity",
-            side_effect=fake_mitigator,
-        ),
-        patch.object(
-            repository_case_direct,
-            "verify_repository_case_activity",
-            side_effect=fake_verifier,
-        ),
-        patch.object(
-            repository_case_direct,
-            "should_retry_from_verifier_result",
-            return_value=False,
-        ),
-        patch.object(
-            repository_case_direct,
-            "build_repository_case_result_activity",
-            side_effect=fake_build_result,
-        ),
-    ):
-        result = await repository_case_direct.run_repository_case_review_direct(
-            RepositoryCaseReviewRequest.model_validate(
-                {
-                    "run_id": "run-test",
-                    "case_execution_input": prepared_case.case_execution_input,
-                    "cases_artifacts_path": "/tmp/local/artifacts/run-test/cases",
-                    "published_trajectories_path": "/tmp/local/artifacts/run-test/cases/case-1/trajectories",
-                    "timeout_seconds": 30,
-                    "runtime_context": {},
-                }
-            )
-        )
-
-    assert result.case_id == "case-1"
-    assert result.review_record.cvss is None
+    assert record.verification.coverage == ("full" if approved else "unresolved")
+    assert result.deliverable is approved
+    if scoring_fails:
+        assert record.cvss is None
+    else:
+        assert record.cvss is not None
+        assert record.cvss.outcome == "scored"
+        assert record.cvss.base_score == 8.8
 
 
 @pytest.mark.asyncio
