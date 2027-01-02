@@ -1,459 +1,216 @@
-import type { IncomingMessage, ServerResponse } from 'node:http'
-import { Readable } from 'node:stream'
+import { expect, test, vi } from 'vitest'
 
-import type { App } from 'octokit'
-import { expect, test } from 'vitest'
+import type { GitHubActionsOidcClaims } from '../../../../src/ingress/github/actions/oidc-authorizer.ts'
+import { handleRepositoryReviewDispatch } from '../../../../src/ingress/github/actions/repository-review-http-handler.ts'
+import { backgroundPreparations } from '../../../../src/reviews/background-preparations.ts'
+import {
+  type dispatchRepositoryReview,
+  RepositoryReviewDispatchValidationError
+} from '../../../../src/triggers/repository-review.ts'
+import { fakeApp } from '../../../github-app-stubs.ts'
+import { httpRequest } from '../../http-request.ts'
 
-import { RepositoryReviewDispatchValidationError } from '../../../../src/triggers/repository-review.ts'
-import { fakeApp as fakeGitHubApp } from '../../../github-app-stubs.ts'
-import { githubJson } from '../../../github-client.ts'
+vi.mock(import('../../../../src/config.ts'), async (original) => ({
+  ...(await original()),
+  repository_review_dispatch_max_body_bytes: 512,
+  repository_review_dispatch_read_timeout_ms: 100
+}))
 
-process.env.APP_ID = process.env.APP_ID || '123456'
-process.env.PRIVATE_KEY_PATH = process.env.PRIVATE_KEY_PATH || '/dev/null'
-process.env.WEBHOOK_SECRET = process.env.WEBHOOK_SECRET || 'webhook-test-secret'
-
-function oidcRequest(payload: Record<string, unknown>, token = 'test-oidc-token'): IncomingMessage {
-  const body = Buffer.from(JSON.stringify(payload), 'utf8')
-  const request = Readable.from([body]) as IncomingMessage
-  request.method = 'POST'
-  request.headers = {
-    'x-sec-review-bot-oidc-token': token
-  }
-  return request
+const payload = {
+  repo_full_name: 'octo/example',
+  target_branch: 'main',
+  correlation_id: 'actions-run-1',
+  scan_mode: 'full',
+  event_type: 'manual'
 }
+const workflow = 'octo/example/.github/workflows/sec-review-bot.yml@refs/heads/main'
 
-function oidcVerifier(claims: Record<string, unknown> = {}) {
-  return async () => ({
+async function dispatch({
+  method = 'POST',
+  body = JSON.stringify(payload),
+  token = 'test-oidc-token',
+  claims = {},
+  submit = async () => ({ run_id: 'submitted', replayed: false })
+}: {
+  method?: string
+  body?: string | null
+  token?: string | null
+  claims?: GitHubActionsOidcClaims
+  submit?: typeof dispatchRepositoryReview
+} = {}) {
+  const { app } = fakeApp()
+  const dispatchReview = vi.fn(submit)
+  const oidcVerifier = vi.fn(async () => ({
     repository: 'octo/example',
     ref: 'refs/heads/main',
     event_name: 'workflow_dispatch',
-    workflow_ref: 'octo/example/.github/workflows/sec-review-bot.yml@refs/heads/main',
+    workflow_ref: workflow,
     ...claims
-  })
+  }))
+  const response = await httpRequest(
+    (request, response) =>
+      handleRepositoryReviewDispatch({
+        app,
+        request,
+        response,
+        dispatchReview,
+        oidcVerifier
+      }),
+    { method, body, headers: token === null ? {} : { 'x-sec-review-bot-oidc-token': token } }
+  )
+  expect(response.headers['content-type']).toMatch(/^application\/json\b/)
+  return { ...response, dispatchReview, oidcVerifier }
 }
 
-function captureResponse(): ServerResponse & {
-  statusCodeValue?: number
-  body?: string
-} {
-  const response: {
-    statusCodeValue?: number
-    body?: string
-    writeHead: (status_code: number) => unknown
-    end: (body: string) => unknown
-  } = {
-    writeHead(status_code: number) {
-      this.statusCodeValue = status_code
-      return this
-    },
-    end(body: string) {
-      this.body = body
-      return this
-    }
+test('dispatch passes the payload and canonical repository and reports queued completion', async () => {
+  const input = {
+    ...payload,
+    repo_full_name: 'Octo/Example',
+    test_changes: 'deny',
+    correlation_id: 'a'.repeat(128)
   }
-  return response as ServerResponse & {
-    statusCodeValue?: number
-    body?: string
-  }
-}
-
-function fakeApp(): App {
-  // `dispatchReview` is injected in every test, so the App only has to answer the installation
-  // lookup; the branch and commit reads the real dispatch would make never happen.
-  return fakeGitHubApp({
-    respond: ({ url }) =>
-      /^\/repos\/[^/]+\/[^/]+\/installation$/.test(new URL(url).pathname)
-        ? githubJson({ id: 123 })
-        : githubJson({ message: 'Not Found' }, 404)
-  }).app
-}
-
-test('repository dispatch forwards test_changes to repository review submission', async () => {
-  const { handleRepositoryReviewDispatch } =
-    await import('../../../../src/ingress/github/actions/repository-review-http-handler.ts')
-  const calls: Array<{ test_changes: string | null }> = []
-  const response = captureResponse()
-
-  await handleRepositoryReviewDispatch({
-    app: fakeApp(),
-    request: oidcRequest({
-      repo_full_name: 'octo/example',
-      target_branch: 'main',
-      correlation_id: 'actions-run-1',
-      scan_mode: 'full',
-      event_type: 'manual',
-      test_changes: 'deny'
-    }),
-    response,
-    oidcVerifier: oidcVerifier(),
-    dispatchReview: async ({ payload }) => {
-      calls.push({
-        test_changes: (typeof payload.test_changes === 'string' ? payload.test_changes : '') || null
-      })
-      return {
-        run_id: 'run-1',
-        replayed: false
-      }
+  const result = await dispatch({
+    body: JSON.stringify(input).padEnd(512),
+    claims: {
+      repository: 'OCTO/EXAMPLE',
+      workflow_ref: workflow.replace('octo/example', 'OCTO/EXAMPLE')
     }
   })
-
-  expect(response.statusCodeValue).toBe(202)
-  expect(calls).toStrictEqual([{ test_changes: 'deny' }])
-})
-
-test('repository dispatch returns preparing as soon as durable admission completes', async () => {
-  const { handleRepositoryReviewDispatch } =
-    await import('../../../../src/ingress/github/actions/repository-review-http-handler.ts')
-  const response = captureResponse()
-  let finishPreparation: (() => void) | undefined
-
-  await handleRepositoryReviewDispatch({
-    app: fakeApp(),
-    request: oidcRequest({
-      repo_full_name: 'octo/example',
-      target_branch: 'main',
-      correlation_id: 'actions-run-immediate'
-    }),
-    response,
-    oidcVerifier: oidcVerifier(),
-    dispatchReview: async ({ on_admitted: onAdmitted }) => {
-      onAdmitted?.({
-        run_id: 'run-immediate',
-        status: 'pending',
-        replayed: false
-      })
-      await new Promise<void>((resolve) => {
-        finishPreparation = resolve
-      })
-      throw new Error('preparation failed after admission')
-    }
-  })
-
-  expect(response.statusCodeValue).toBe(202)
-  expect(JSON.parse(response.body ?? '{}')).toStrictEqual({
+  expect(result.oidcVerifier).toHaveBeenCalledExactlyOnceWith('test-oidc-token')
+  expect(result.dispatchReview).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({
+      payload: input,
+      verified_repository: 'octo/example'
+    })
+  )
+  expect(result.status).toBe(202)
+  expect(result.body).toStrictEqual({
     ok: true,
     accepted: true,
-    status: 'pending',
+    status: 'queued',
     replayed: false,
-    run_id: 'run-immediate',
-    repo_full_name: 'octo/example',
+    run_id: 'submitted',
+    repo_full_name: input.repo_full_name,
     summary_issue_url: null
   })
-  finishPreparation?.()
 })
 
-test('repository dispatch requires a correlation id before starting a review', async () => {
-  const { handleRepositoryReviewDispatch } =
-    await import('../../../../src/ingress/github/actions/repository-review-http-handler.ts')
-  const response = captureResponse()
+test.each([false, true])(
+  'durable admission replies before preparation settles, replayed=%s',
+  async (replayed) => {
+    const preparation = Promise.withResolvers<never>()
+    try {
+      const result = await dispatch({
+        submit: async ({ on_admitted }) => {
+          on_admitted?.({ run_id: 'admitted', status: 'pending', replayed })
+          return await preparation.promise
+        }
+      })
+      expect(result.status).toBe(202)
+      expect(result.body).toStrictEqual({
+        ok: true,
+        accepted: true,
+        status: 'pending',
+        replayed,
+        run_id: 'admitted',
+        repo_full_name: payload.repo_full_name,
+        summary_issue_url: null
+      })
+    } finally {
+      preparation.reject(new Error('preparation failed after admission'))
+      await backgroundPreparations.stop()
+    }
+  }
+)
 
-  await handleRepositoryReviewDispatch({
-    app: fakeApp(),
-    request: oidcRequest({
-      repo_full_name: 'octo/example',
-      target_branch: 'main'
-    }),
-    response,
-    oidcVerifier: oidcVerifier(),
-    dispatchReview: async () => expect.unreachable('invalid dispatch must not start a review')
-  })
-
-  expect(response.statusCodeValue).toBe(400)
-  expect(String(response.body)).toMatch(/correlation_id is required/)
+test.each([
+  { body: '{}'.padEnd(513), status: 413, hint: /too large/ },
+  { body: null, status: 408, hint: /timed out/ }
+])('dispatch sends HTTP $status before closing the connection', async (input) => {
+  const result = await dispatch({ body: input.body })
+  expect(result.status).toBe(input.status)
+  expect(result.headers.connection).toBe('close')
+  expect(result.body).toHaveProperty('ok', false)
+  expect(result.body).toHaveProperty('error', expect.stringMatching(input.hint))
+  expect(result.oidcVerifier).not.toHaveBeenCalled()
+  expect(result.dispatchReview).not.toHaveBeenCalled()
 })
 
-test('repository dispatch rejects manual incremental without base_sha as a bad request', async () => {
-  const { handleRepositoryReviewDispatch } =
-    await import('../../../../src/ingress/github/actions/repository-review-http-handler.ts')
-  const response = captureResponse()
+test.each([
+  { method: 'GET', status: 405, hint: /method/i },
+  { body: '{', status: 400, hint: /JSON/ },
+  {
+    body: JSON.stringify({ ...payload, repo_full_name: '  ' }),
+    status: 400,
+    hint: /repo_full_name/
+  },
+  {
+    body: JSON.stringify({ ...payload, repo_full_name: 'invalid' }),
+    status: 400,
+    hint: /repository/i
+  },
+  { body: JSON.stringify({ ...payload, target_branch: '' }), status: 400, hint: /target_branch/ },
+  {
+    body: JSON.stringify({ ...payload, correlation_id: undefined }),
+    status: 400,
+    hint: /correlation_id/
+  },
+  {
+    body: JSON.stringify({ ...payload, correlation_id: 'a'.repeat(129) }),
+    status: 400,
+    hint: /correlation_id/
+  },
+  { token: null, status: 401, hint: /Missing GitHub Actions OIDC token/ }
+])('dispatch rejects invalid input before verification ($status, $hint)', async (input) => {
+  const result = await dispatch(input)
+  expect(result.status).toBe(input.status)
+  expect(result.body).toHaveProperty('ok', false)
+  expect(result.body).toHaveProperty('error', expect.stringMatching(input.hint))
+  expect(result.oidcVerifier).not.toHaveBeenCalled()
+  expect(result.dispatchReview).not.toHaveBeenCalled()
+})
 
-  await handleRepositoryReviewDispatch({
-    app: fakeApp(),
-    request: oidcRequest({
-      repo_full_name: 'octo/example',
-      target_branch: 'main',
-      correlation_id: 'actions-run-1',
-      scan_mode: 'incremental',
-      event_type: 'manual'
-    }),
-    response,
-    oidcVerifier: oidcVerifier(),
-    dispatchReview: async () => {
+test.each([
+  [{ repository: 'octo/other' }, /repository does not match/],
+  [{ event_name: 'pull_request' }, /event is not allowed/],
+  [{ ref: 'refs/heads/dev' }, /ref does not match/],
+  [
+    { workflow_ref: workflow.replace('sec-review-bot.yml', 'other.yml') },
+    /workflow is not allowed/
+  ],
+  [
+    {
+      workflow_ref: workflow.replace('sec-review-bot.yml', 'other.yml'),
+      job_workflow_ref: workflow
+    },
+    /workflow is not allowed/
+  ],
+  [{ workflow_ref: workflow.replace('/main', '/dev') }, /workflow is not allowed/]
+] as const)('dispatch declines incompatible OIDC claims %j', async (claims, hint) => {
+  const result = await dispatch({ claims })
+  expect(result.status).toBe(403)
+  expect(result.body).toHaveProperty('ok', false)
+  expect(result.body).toHaveProperty('error', expect.stringMatching(hint))
+  expect(result.dispatchReview).not.toHaveBeenCalled()
+})
+
+test('dispatch surfaces validation errors and shields internal submission details', async () => {
+  const invalid = await dispatch({
+    body: JSON.stringify({ ...payload, scan_mode: 'incremental' }),
+    submit: async () => {
       throw new RepositoryReviewDispatchValidationError(
         'manual incremental scan requires base_sha.'
       )
     }
   })
+  expect(invalid.status).toBe(400)
+  expect(invalid.body).toEqual({ ok: false, error: 'manual incremental scan requires base_sha.' })
 
-  expect(response.statusCodeValue).toBe(400)
-  expect(String(response.body)).toMatch(/manual incremental scan requires base_sha/)
-})
-
-test('repository dispatch does not echo internal submission errors', async () => {
-  const { handleRepositoryReviewDispatch } =
-    await import('../../../../src/ingress/github/actions/repository-review-http-handler.ts')
-  const response = captureResponse()
-
-  await handleRepositoryReviewDispatch({
-    app: fakeApp(),
-    request: oidcRequest({
-      repo_full_name: 'octo/example',
-      target_branch: 'main',
-      correlation_id: 'actions-run-1',
-      scan_mode: 'full',
-      event_type: 'manual'
-    }),
-    response,
-    oidcVerifier: oidcVerifier(),
-    dispatchReview: async () => {
-      throw new Error('sensitive execution failure detail')
+  const internal = await dispatch({
+    submit: async () => {
+      throw new Error('internal detail')
     }
   })
-
-  expect(response.statusCodeValue).toBe(500)
-  expect(String(response.body)).toMatch(/Repository review dispatch failed/)
-  expect(String(response.body)).not.toMatch(/sensitive execution failure detail/)
-})
-
-test('repository dispatch rejects oversized request bodies before authentication', async () => {
-  const { handleRepositoryReviewDispatch } =
-    await import('../../../../src/ingress/github/actions/repository-review-http-handler.ts')
-  const body = Buffer.alloc(1_048_577, 'x')
-  const request = Readable.from([body]) as IncomingMessage
-  request.method = 'POST'
-  request.headers = {
-    'x-sec-review-bot-oidc-token': 'test-oidc-token'
-  }
-  const response = captureResponse()
-
-  await handleRepositoryReviewDispatch({
-    app: fakeApp(),
-    request,
-    response,
-    oidcVerifier: oidcVerifier(),
-    dispatchReview: async () => {
-      throw new Error('dispatchReview should not be called')
-    }
-  })
-
-  expect(response.statusCodeValue).toBe(413)
-  expect(String(response.body)).toMatch(/too large/)
-})
-
-test('repository dispatch rejects missing OIDC token', async () => {
-  const { handleRepositoryReviewDispatch } =
-    await import('../../../../src/ingress/github/actions/repository-review-http-handler.ts')
-  const request = oidcRequest({
-    repo_full_name: 'octo/example',
-    target_branch: 'main',
-    correlation_id: 'actions-run-1',
-    scan_mode: 'full',
-    event_type: 'manual'
-  })
-  request.headers = {}
-  const response = captureResponse()
-
-  await handleRepositoryReviewDispatch({
-    app: fakeApp(),
-    request,
-    response,
-    oidcVerifier: oidcVerifier(),
-    dispatchReview: async () => {
-      throw new Error('dispatchReview should not be called')
-    }
-  })
-
-  expect(response.statusCodeValue).toBe(401)
-  expect(String(response.body)).toMatch(/Missing GitHub Actions OIDC token/)
-})
-
-test('repository dispatch rejects OIDC repository mismatch', async () => {
-  const { handleRepositoryReviewDispatch } =
-    await import('../../../../src/ingress/github/actions/repository-review-http-handler.ts')
-  const response = captureResponse()
-
-  await handleRepositoryReviewDispatch({
-    app: fakeApp(),
-    request: oidcRequest({
-      repo_full_name: 'octo/example',
-      target_branch: 'main',
-      correlation_id: 'actions-run-1',
-      scan_mode: 'full',
-      event_type: 'manual'
-    }),
-    response,
-    oidcVerifier: oidcVerifier({
-      repository: 'octo/other'
-    }),
-    dispatchReview: async () => {
-      throw new Error('dispatchReview should not be called')
-    }
-  })
-
-  expect(response.statusCodeValue).toBe(403)
-  expect(String(response.body)).toMatch(/repository does not match/)
-})
-
-test('repository dispatch passes the canonical OIDC repository to admission', async () => {
-  const { handleRepositoryReviewDispatch } =
-    await import('../../../../src/ingress/github/actions/repository-review-http-handler.ts')
-  const response = captureResponse()
-  let verifiedRepository: string | undefined
-
-  await handleRepositoryReviewDispatch({
-    app: fakeApp(),
-    request: oidcRequest({
-      repo_full_name: 'Octo/Example',
-      target_branch: 'main',
-      correlation_id: 'actions-canonical-1'
-    }),
-    response,
-    oidcVerifier: oidcVerifier({
-      repository: 'OCTO/EXAMPLE',
-      workflow_ref: 'OCTO/EXAMPLE/.github/workflows/sec-review-bot.yml@refs/heads/main'
-    }),
-    dispatchReview: async ({ verified_repository: repository }) => {
-      verifiedRepository = repository
-      return { run_id: 'run-canonical', replayed: false }
-    }
-  })
-
-  expect(response.statusCodeValue).toBe(202)
-  expect(verifiedRepository).toBe('octo/example')
-})
-
-test('repository dispatch rejects disallowed OIDC event', async () => {
-  const { handleRepositoryReviewDispatch } =
-    await import('../../../../src/ingress/github/actions/repository-review-http-handler.ts')
-  const response = captureResponse()
-
-  await handleRepositoryReviewDispatch({
-    app: fakeApp(),
-    request: oidcRequest({
-      repo_full_name: 'octo/example',
-      target_branch: 'main',
-      correlation_id: 'actions-run-1',
-      scan_mode: 'full',
-      event_type: 'manual'
-    }),
-    response,
-    oidcVerifier: oidcVerifier({
-      event_name: 'pull_request'
-    }),
-    dispatchReview: async () => {
-      throw new Error('dispatchReview should not be called')
-    }
-  })
-
-  expect(response.statusCodeValue).toBe(403)
-  expect(String(response.body)).toMatch(/event is not allowed/)
-})
-
-test('repository dispatch rejects OIDC ref mismatch', async () => {
-  const { handleRepositoryReviewDispatch } =
-    await import('../../../../src/ingress/github/actions/repository-review-http-handler.ts')
-  const response = captureResponse()
-
-  await handleRepositoryReviewDispatch({
-    app: fakeApp(),
-    request: oidcRequest({
-      repo_full_name: 'octo/example',
-      target_branch: 'main',
-      correlation_id: 'actions-run-1',
-      scan_mode: 'full',
-      event_type: 'manual'
-    }),
-    response,
-    oidcVerifier: oidcVerifier({
-      ref: 'refs/heads/dev'
-    }),
-    dispatchReview: async () => {
-      throw new Error('dispatchReview should not be called')
-    }
-  })
-
-  expect(response.statusCodeValue).toBe(403)
-  expect(String(response.body)).toMatch(/ref does not match/)
-})
-
-test('repository dispatch rejects disallowed OIDC workflow', async () => {
-  const { handleRepositoryReviewDispatch } =
-    await import('../../../../src/ingress/github/actions/repository-review-http-handler.ts')
-  const response = captureResponse()
-
-  await handleRepositoryReviewDispatch({
-    app: fakeApp(),
-    request: oidcRequest({
-      repo_full_name: 'octo/example',
-      target_branch: 'main',
-      correlation_id: 'actions-run-1',
-      scan_mode: 'full',
-      event_type: 'manual'
-    }),
-    response,
-    oidcVerifier: oidcVerifier({
-      workflow_ref: 'octo/example/.github/workflows/other.yml@refs/heads/main'
-    }),
-    dispatchReview: async () => {
-      throw new Error('dispatchReview should not be called')
-    }
-  })
-
-  expect(response.statusCodeValue).toBe(403)
-  expect(String(response.body)).toMatch(/workflow is not allowed/)
-})
-
-test('repository dispatch does not accept job_workflow_ref as the dispatch workflow', async () => {
-  const { handleRepositoryReviewDispatch } =
-    await import('../../../../src/ingress/github/actions/repository-review-http-handler.ts')
-  const response = captureResponse()
-
-  await handleRepositoryReviewDispatch({
-    app: fakeApp(),
-    request: oidcRequest({
-      repo_full_name: 'octo/example',
-      target_branch: 'main',
-      correlation_id: 'actions-run-1',
-      scan_mode: 'full',
-      event_type: 'manual'
-    }),
-    response,
-    oidcVerifier: oidcVerifier({
-      workflow_ref: 'octo/example/.github/workflows/other.yml@refs/heads/main',
-      job_workflow_ref: 'octo/example/.github/workflows/sec-review-bot.yml@refs/heads/main'
-    }),
-    dispatchReview: async () => {
-      throw new Error('dispatchReview should not be called')
-    }
-  })
-
-  expect(response.statusCodeValue).toBe(403)
-  expect(String(response.body)).toMatch(/workflow is not allowed/)
-})
-
-test('repository dispatch rejects OIDC workflow from a different branch', async () => {
-  const { handleRepositoryReviewDispatch } =
-    await import('../../../../src/ingress/github/actions/repository-review-http-handler.ts')
-  const response = captureResponse()
-
-  await handleRepositoryReviewDispatch({
-    app: fakeApp(),
-    request: oidcRequest({
-      repo_full_name: 'octo/example',
-      target_branch: 'main',
-      correlation_id: 'actions-run-1',
-      scan_mode: 'full',
-      event_type: 'manual'
-    }),
-    response,
-    oidcVerifier: oidcVerifier({
-      workflow_ref: 'octo/example/.github/workflows/sec-review-bot.yml@refs/heads/dev'
-    }),
-    dispatchReview: async () => {
-      throw new Error('dispatchReview should not be called')
-    }
-  })
-
-  expect(response.statusCodeValue).toBe(403)
-  expect(String(response.body)).toMatch(/workflow is not allowed/)
+  expect(internal.status).toBe(500)
+  expect(internal.body).toEqual({ ok: false, error: 'Repository review dispatch failed.' })
 })

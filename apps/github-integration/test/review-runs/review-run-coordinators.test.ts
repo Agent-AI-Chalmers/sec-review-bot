@@ -1,786 +1,437 @@
-// Verifies durable run notices and recovered preparations through their separate coordinators.
-import { expect, test } from 'vitest'
+import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 
 import type {
   PreparationCoordinatorStore,
-  RunNoticeCoordinatorStore
+  RunNoticeCoordinatorStore,
+  RunNoticeWork
 } from '../../src/review-runs/client.ts'
 import {
   prepareReviewRunsOnce,
   startPreparationCoordinator
 } from '../../src/review-runs/preparation-coordinator.ts'
 import { parsePullRequestPreparationInput } from '../../src/review-runs/preparation-input.ts'
+import type { PreparationWork } from '../../src/review-runs/review-runs-api.generated.ts'
 import {
   deliverRunNoticeOnce,
   startRunNoticeCoordinator
 } from '../../src/review-runs/run-notice-coordinator.ts'
+import * as issues from '../../src/reviews/issues/prepare-review.ts'
+import * as pullRequests from '../../src/reviews/pull-requests/prepare-review.ts'
+import * as repositories from '../../src/reviews/repositories/prepare-review.ts'
 import { fakeApp } from '../github-app-stubs.ts'
-import { fakeGitHub, githubJson } from '../github-client.ts'
+import { fakeGitHub, githubJson, type RecordedRequest } from '../github-client.ts'
 import { inputBundlePublicationStore } from '../input-bundle-publication-store.ts'
+import { issueInput, prInput, trusted_default_branch } from './preparation-fixtures.ts'
 
-/** Preparation command dependencies that input-validation tests never reach. */
-function unreachedPreparationMembers(): Pick<
-  PreparationCoordinatorStore,
-  | 'reserveInputBundleCandidate'
-  | 'listInputBundleCandidates'
-  | 'settleInputBundleCandidate'
-  | 'admitReviewRun'
-  | 'checkpointPreparationInput'
-  | 'submitPreparedRun'
-  | 'renewPreparationClaim'
-  | 'preparationHeartbeatIntervalMs'
-> {
-  const unreached = (name: string): never => {
-    throw new Error(`the ${name} branch should not be reached in this test`)
-  }
-  return {
-    ...inputBundlePublicationStore(),
-    checkpointPreparationInput: async () => unreached('checkpointPreparationInput'),
-    admitReviewRun: async () => unreached('admitReviewRun'),
-    submitPreparedRun: async () => unreached('submitPreparedRun'),
-    renewPreparationClaim: async () => unreached('renewPreparationClaim'),
-    preparationHeartbeatIntervalMs: () => unreached('preparationHeartbeatIntervalMs')
-  }
+// Both coordinators cancel global intervals via node:timers.
+vi.mock(import('node:timers'), async (original) => ({
+  ...(await original()),
+  clearInterval: (timer) => globalThis.clearInterval(timer)
+}))
+
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
+})
+afterEach(() => {
+  vi.useRealTimers()
+})
+
+const reference = { owner_login: 'octo', repo_name: 'example', pr_number: 7 }
+const scan = { kind: 'github_repository_review', verified_repository: 'octo/example' }
+const notice: RunNoticeWork = {
+  run_id: 'run-1',
+  notice_id: 'notice-2',
+  claim_token: 'notice-token',
+  input: scan,
+  axis: 'preparation',
+  reason_code: 'PREPARATION_RETRY_EXHAUSTED',
+  kind: 'failure'
 }
 
-/** A live notice lease for tests whose behavior is unrelated to lease loss. */
-function liveRunNoticeClaim(): Pick<
-  RunNoticeCoordinatorStore,
-  'renewRunNoticeClaim' | 'runNoticeHeartbeatIntervalMs'
-> {
+function noticeStore(input: RunNoticeWork['input']) {
   return {
-    renewRunNoticeClaim: async () => true,
-    runNoticeHeartbeatIntervalMs: async () => 60_000
-  }
+    claimNextRunNotice: vi
+      .fn<RunNoticeCoordinatorStore['claimNextRunNotice']>()
+      .mockResolvedValue(null)
+      .mockResolvedValueOnce({ ...notice, input }),
+    renewRunNoticeClaim: vi
+      .fn<RunNoticeCoordinatorStore['renewRunNoticeClaim']>()
+      .mockResolvedValue(true),
+    runNoticeHeartbeatIntervalMs: async () => 100,
+    completeRunNotice: vi
+      .fn<(id: string, token: string, ...result: [false] | [true, string]) => Promise<boolean>>()
+      .mockResolvedValue(true)
+  } satisfies RunNoticeCoordinatorStore
 }
 
-test('terminal preparation notice reaches a pull request reconstructed from pr_reference', async () => {
-  // A real App whose transport answers the installation lookup; the installation client it
-  // hands back is a real Octokit over a second fake transport, so every GitHub call below is a
-  // real request this test can assert on.
-  const client = fakeGitHub(({ method, url }) => {
-    const pathname = new URL(url).pathname
-    if (pathname.endsWith('/comments') && method === 'GET') {
-      return githubJson([])
-    }
-    if (pathname.endsWith('/comments')) {
-      return githubJson({ id: 9, html_url: 'https://example.test/comment/9' })
-    }
-    return githubJson({ full_name: 'octo/example' })
-  })
+const comment = { id: 9, html_url: 'https://example.test/comment/9' }
+
+function reply({ method, url }: RecordedRequest) {
+  const path = new URL(url).pathname
+  if (path.endsWith('/comments')) {
+    return githubJson(method === 'GET' ? [] : comment)
+  }
+  if (path.endsWith('/issues')) {
+    return githubJson([
+      { number: 77, title: '[sec-review-bot] Repository Security Review Summary' }
+    ])
+  }
+  return githubJson({ full_name: 'octo/example' })
+}
+
+function installed(respond: Parameters<typeof fakeGitHub>[0] = reply) {
+  const client = fakeGitHub(respond)
   const { app, requests } = fakeApp({
     respond: () => githubJson({ id: 42 }),
     installationOctokit: client.octokit
   })
-  const completed: unknown[] = []
-  const store = {
-    ...liveRunNoticeClaim(),
-    claimNextRunNotice: async () => ({
-      run_id: 'run-pr-reference',
-      notice_id: 'notice-test',
-      input: {
-        kind: 'github_pull_request_review',
-        pr_reference: {
-          owner_login: 'octo',
-          repo_name: 'example',
-          pr_number: 7
-        }
-      },
-      axis: 'preparation' as const,
-      reason_code: 'PREPARATION_RETRY_EXHAUSTED',
-      kind: 'failure' as const,
-      claim_token: 'notice-token'
-    }),
-    completeRunNotice: async (...args: unknown[]) => {
-      completed.push(args)
-      return true
-    }
-  }
-
-  expect(await deliverRunNoticeOnce({ app, store })).toBe(true)
-  // The installation lookup is the only request the App itself makes.
-  expect(requests).toHaveLength(1)
-  expect(requests[0]!.url).toMatch(/\/repos\/octo\/example\/installation$/)
-  // The reply path then verifies the repository and posts the notice through the client.
-  expect(
-    client.requests.map((request) => `${request.method} ${new URL(request.url).pathname}`)
-  ).toStrictEqual([
-    'GET /repos/octo/example',
-    'GET /repos/octo/example/issues/7/comments',
-    'POST /repos/octo/example/issues/7/comments'
-  ])
-  const posted = client.requests[2]!.body as { body: string }
-  expect(posted.body).toMatch(/run-pr-reference/)
-  expect(completed).toStrictEqual([
-    // The comment that was posted, so the console can link the requester to it.
-    ['notice-test', 'notice-token', true, 'https://example.test/comment/9']
-  ])
-})
-
-test('a repository scan failure reports into the repository summary issue', async () => {
-  // A repository scan has no conversation to reply in: it is dispatched from GitHub Actions or
-  // a schedule. Its success path reports into the repository's summary issue, so a failure has
-  // to be readable in the same place; otherwise whoever started the scan sees nothing, and the
-  // outcome exists only inside Review Runs.
-  const client = fakeGitHub(({ method, url }) => {
-    const pathname = new URL(url).pathname
-    // The summary issue already exists: the reply must comment on it, not create a new one.
-    if (pathname.endsWith('/issues') && method === 'GET') {
-      return githubJson([
-        {
-          number: 77,
-          title: '[sec-review-bot] Repository Security Review Summary'
-        }
-      ])
-    }
-    if (pathname.endsWith('/comments') && method === 'GET') {
-      return githubJson([])
-    }
-    if (pathname.endsWith('/comments') && method === 'POST') {
-      return githubJson({ id: 5, html_url: 'https://example.test/comment/5' })
-    }
-    return githubJson({ full_name: 'octo/example' })
-  })
-  const { app } = fakeApp({
-    respond: () => githubJson({ id: 42 }),
-    installationOctokit: client.octokit
-  })
-  const completed: unknown[] = []
-  const store = {
-    ...liveRunNoticeClaim(),
-    claimNextRunNotice: async () => ({
-      run_id: 'run-repository',
-      notice_id: 'notice-test',
-      input: {
-        kind: 'github_repository_review',
-        payload: { repo_full_name: 'octo/example' },
-        verified_repository: 'octo/example'
-      },
-      axis: 'preparation' as const,
-      reason_code: 'PREPARATION_RETRY_EXHAUSTED',
-      kind: 'failure' as const,
-      claim_token: 'notice-token'
-    }),
-    completeRunNotice: async (...args: unknown[]) => {
-      completed.push(args)
-      return true
-    }
-  }
-
-  expect(await deliverRunNoticeOnce({ app, store })).toBe(true)
-  const created = client.requests.find(
-    (request) => request.method === 'POST' && new URL(request.url).pathname.endsWith('/comments')
-  )
-  expect.assert(created, 'the failure must be posted as a comment')
-  const body = created.body as { body: string }
-  expect(
-    new URL(created.url).pathname,
-    'it reports into the existing summary issue, not a new one'
-  ).toContain('/issues/77/')
-  expect(body.body).toMatch(/run-repository/)
-  expect(body.body).toMatch(/PREPARATION_RETRY_EXHAUSTED/)
-  expect(completed).toStrictEqual([
-    ['notice-test', 'notice-token', true, 'https://example.test/comment/5']
-  ])
-})
-
-test('an unrecoverable notice concludes instead of being retried forever', async () => {
-  // A notice is re-claimed whenever its delivery lease expires, so a fault that retrying cannot
-  // repair would otherwise be attempted again on every lease period, forever, while the
-  // requester is never told and the run never settles. A 404 for the repository's installation is
-  // exactly that: the App will never gain access by waiting. It must be concluded as undelivered
-  // so the record reflects what happened.
-  const completed: unknown[] = []
-  const store = {
-    ...liveRunNoticeClaim(),
-    claimNextRunNotice: async () => ({
-      run_id: 'run-unreachable-repository',
-      notice_id: 'notice-test',
-      input: {
-        kind: 'github_repository_review',
-        verified_repository: 'octo/example'
-      },
-      axis: 'preparation' as const,
-      reason_code: 'PREPARATION_RETRY_EXHAUSTED',
-      kind: 'failure' as const,
-      claim_token: 'notice-token'
-    }),
-    completeRunNotice: async (...args: unknown[]) => {
-      completed.push(args)
-      return true
-    }
-  }
-  // A 404 from the installation lookup is what GitHub answers for "this app is not installed";
-  // retrying can never change it, so the notice must be concluded as undelivered.
-  const { app } = fakeApp({
-    respond: () => githubJson({ message: 'Not Found' }, 404)
-  })
-
-  expect(await deliverRunNoticeOnce({ app, store })).toBe(true)
-  expect(completed, 'an unrecoverable notice is concluded, not left claimable').toStrictEqual([
-    // No comment URL: nothing was posted, and the notice says so instead of staying open.
-    ['notice-test', 'notice-token', false]
-  ])
-})
-
-test('a process without the GitHub installation concludes the notice, which the single-role assumption forbids', async () => {
-  // The notice claim is per connector, not per capability: every process running this coordinator
-  // shares one outbox, and the oldest pending notice is what any of them takes next. That is only
-  // safe because the deployment runs one coordinator role per connector, each holding the App
-  // credentials a reply needs.
-  //
-  // This test pins the consequence of breaking that assumption, so the cost of a future
-  // publisher-only deployment is visible instead of discovered in production: a process that
-  // cannot reach the installation takes the notice, fails deterministically, and the outbox
-  // records "the requester was not told" even though another process could have told them. No
-  // claim-side gate exists to prevent it; if such a deployment ever exists, the claim needs a
-  // role or capability rather than a second queue.
-  const completed: unknown[] = []
-  let claimed = 0
-  const store = {
-    ...liveRunNoticeClaim(),
-    claimNextRunNotice: async () => {
-      claimed += 1
-      return {
-        run_id: 'run-wrong-role',
-        notice_id: 'notice-test',
-        input: {
-          kind: 'github_repository_review',
-          verified_repository: 'octo/example'
-        },
-        axis: 'preparation' as const,
-        reason_code: 'PREPARATION_RETRY_EXHAUSTED',
-        kind: 'failure' as const,
-        claim_token: 'notice-token'
-      }
-    },
-    completeRunNotice: async (...args: unknown[]) => {
-      completed.push(args)
-      return true
-    }
-  }
-  // No installation is visible to this process: the App answers 404 for the scanned repository.
-  const { app } = fakeApp({
-    respond: () => githubJson({ message: 'Not Found' }, 404)
-  })
-
-  expect(await deliverRunNoticeOnce({ app, store })).toBe(true)
-  expect(claimed, 'the claim is per connector, so this process takes it').toBe(1)
-  expect(
-    completed,
-    'the notice is concluded as undelivered, not left for a process that could deliver it'
-  ).toStrictEqual([['notice-test', 'notice-token', false]])
-})
-
-test('a transient notice failure stays claimable for another attempt', async () => {
-  // The opposite case: a 5xx or a dropped connection is worth retrying, so the notice must keep
-  // its claim and be picked up again when the lease expires. Concluding it here would lose the
-  // outcome the requester still has no way to read.
-  const completed: unknown[] = []
-  const store = {
-    ...liveRunNoticeClaim(),
-    claimNextRunNotice: async () => ({
-      run_id: 'run-transient',
-      notice_id: 'notice-test',
-      input: {
-        kind: 'github_repository_review',
-        verified_repository: 'octo/example'
-      },
-      axis: 'preparation' as const,
-      reason_code: 'PREPARATION_RETRY_EXHAUSTED',
-      kind: 'failure' as const,
-      claim_token: 'notice-token'
-    }),
-    completeRunNotice: async (...args: unknown[]) => {
-      completed.push(args)
-      return true
-    }
-  }
-  // A 5xx is transient: the notice must stay claimed so the next lease retries it.
-  const { app } = fakeApp({
-    respond: () => githubJson({ message: 'Server Error' }, 503)
-  })
-
-  expect(await deliverRunNoticeOnce({ app, store })).toBe(true)
-  expect(
-    completed,
-    'a transient failure leaves the notice claimed for the next lease'
-  ).toStrictEqual([])
-})
-
-test('a notice whose claim was superseded never reaches GitHub', async () => {
-  let completed = false
-  const store: RunNoticeCoordinatorStore = {
-    claimNextRunNotice: async () => ({
-      run_id: 'run-resumed',
-      notice_id: 'notice-superseded',
-      input: {
-        kind: 'github_repository_review',
-        verified_repository: 'octo/example'
-      },
-      axis: 'execution',
-      reason_code: 'SUBMISSION_RECOVERY_EXHAUSTED',
-      kind: 'attention',
-      claim_token: 'stale-token'
-    }),
-    renewRunNoticeClaim: async () => false,
-    runNoticeHeartbeatIntervalMs: async () => 60_000,
-    completeRunNotice: async () => {
-      completed = true
-      return false
-    }
-  }
-  const { app, requests } = fakeApp({
-    respond: () => githubJson({ id: 42 })
-  })
-
-  expect(await deliverRunNoticeOnce({ app, store })).toBe(true)
-  expect(
-    requests,
-    'losing the durable claim must stop before even resolving a GitHub installation'
-  ).toStrictEqual([])
-  expect(
-    completed,
-    'the stale owner cannot conclude a notice the operator already superseded'
-  ).toBe(false)
-})
-
-test('a recovered preparation with a malformed persisted issue is rejected, not cast', async () => {
-  // The issue record is replayed from storage, so it is untyped JSON. A missing field must fail as
-  // invalid preparation input rather than produce a context whose fields are `undefined`.
-  const store = {
-    claimNextPreparation: async () => ({
-      run_id: 'run-malformed-issue',
-      workflow: 'issue-review' as const,
-      input_version: 'v1',
-      attempt_count: 1,
-      claim_token: 'token',
-      input: {
-        kind: 'github_issue_review',
-        // `repo_full_name` and the rest are missing.
-        issue: { issue_number: 1 },
-        trusted_default_branch: { default_branch: 'main', head_sha: 'sha' },
-        event_type: 'opened',
-        review_objective: null,
-        test_changes: null,
-        open_pr: null
-      }
-    }),
-    ...unreachedPreparationMembers()
-  }
-
-  // The coordinator concludes the failed attempt through `failPreparation` rather than throwing:
-  // one bad record must not abort the whole pass.
-  const failures: Array<{ message: string }> = []
-  const failing = {
-    ...store,
-    failPreparation: async (_runId: string, _token: string, failure: { message: string }) => {
-      failures.push(failure)
-      return { retry_scheduled: false }
-    }
-  }
-
-  await prepareReviewRunsOnce({
-    app: fakeApp().app,
-    store: failing
-  })
-
-  expect(failures).toHaveLength(1)
-  expect(failures[0]!.message).toMatch(/Preparation input .*issue\./)
-})
-
-test('a recovered preparation with a malformed trusted default branch is rejected', async () => {
-  const store = {
-    claimNextPreparation: async () => ({
-      run_id: 'run-malformed-branch',
-      workflow: 'issue-review' as const,
-      input_version: 'v1',
-      attempt_count: 1,
-      claim_token: 'token',
-      input: {
-        kind: 'github_issue_review',
-        issue: {
-          action: 'opened',
-          repo_name: 'example',
-          repo_full_name: 'octo/example',
-          owner_login: 'octo',
-          sender_login: 'commenter',
-          default_branch: 'main',
-          issue_number: 1,
-          issue_title: 'title',
-          issue_body: null,
-          issue_author: 'author',
-          issue_state: 'open',
-          labels: [],
-          html_url: 'https://example.test/issues/1',
-          api_url: 'https://api.example.test/issues/1',
-          comments_url: 'https://api.example.test/issues/1/comments',
-          is_pull_request: false
-        },
-        // `head_sha` missing.
-        trusted_default_branch: { default_branch: 'main' },
-        event_type: 'opened',
-        review_objective: null,
-        test_changes: null,
-        open_pr: null
-      }
-    }),
-    ...unreachedPreparationMembers()
-  }
-
-  const failures: Array<{ message: string }> = []
-  const failing = {
-    ...store,
-    failPreparation: async (_runId: string, _token: string, failure: { message: string }) => {
-      failures.push(failure)
-      return { retry_scheduled: false }
-    }
-  }
-
-  await prepareReviewRunsOnce({
-    // The installation lookup must succeed: the issue is validated first, then the installation
-    // is resolved, and only then is the trusted branch read.
-    app: fakeApp({ respond: () => githubJson({ id: 1 }) }).app,
-    store: failing
-  })
-
-  expect(failures).toHaveLength(1)
-  expect(failures[0]!.message).toMatch(/trusted_default_branch\.head_sha/)
-})
-
-test('a recovered issue carrying a non-string author is rejected', async () => {
-  // A wrong type is rejected too: the field must be a string, and `null`/numbers are not.
-  for (const bad of [null, 123, {}]) {
-    const failures: Array<{ message: string }> = []
-    const store = {
-      claimNextPreparation: async () => ({
-        run_id: 'run-bad-author',
-        workflow: 'issue-review' as const,
-        input_version: 'v1',
-        attempt_count: 1,
-        claim_token: 'token',
-        input: {
-          kind: 'github_issue_review',
-          issue: {
-            action: 'opened',
-            repo_name: 'example',
-            repo_full_name: 'octo/example',
-            owner_login: 'octo',
-            sender_login: 'commenter',
-            default_branch: 'main',
-            issue_number: 1,
-            issue_title: 'title',
-            issue_body: null,
-            issue_author: bad,
-            issue_state: 'open',
-            labels: [],
-            html_url: 'https://example.test/issues/1',
-            api_url: 'https://api.example.test/issues/1',
-            comments_url: 'https://api.example.test/issues/1/comments',
-            is_pull_request: false
-          },
-          trusted_default_branch: { default_branch: 'main', head_sha: 'sha' },
-          event_type: 'opened',
-          review_objective: null,
-          test_changes: null,
-          open_pr: null
-        }
-      }),
-      failPreparation: async (_runId: string, _token: string, failure: { message: string }) => {
-        failures.push(failure)
-        return { retry_scheduled: false }
-      },
-      ...unreachedPreparationMembers()
-    }
-
-    await prepareReviewRunsOnce({
-      app: fakeApp().app,
-      store
-    })
-
-    expect(failures, `${JSON.stringify(bad)} must be rejected`).toHaveLength(1)
-    expect(failures[0]!.message).toMatch(/issue\.issue_author/)
-  }
-})
-
-/** A pull request payload shaped like the one admission persists. */
-function admittedPullRequestPayload(): Record<string, unknown> {
-  return {
-    action: 'synchronize',
-    previous_head_sha: 'prev1111',
-    repo_name: 'demo',
-    repo_full_name: 'octo/demo',
-    owner_login: 'octo',
-    sender_login: 'alice',
-    pr_number: 7,
-    pr_title: 'Update app',
-    pr_body: 'body',
-    pr_author: 'alice',
-    is_draft: false,
-    base_ref: 'main',
-    base_sha: 'base0000',
-    head_ref: 'feature',
-    head_sha: 'head0000',
-    commits: 2,
-    changed_files: 1,
-    additions: 1,
-    deletions: 1,
-    html_url: 'https://example.test/octo/demo/pull/7',
-    api_url: 'https://api.test/repos/octo/demo/pulls/7',
-    commits_url: 'https://api.test/repos/octo/demo/pulls/7/commits',
-    review_comments_url: 'https://api.test/repos/octo/demo/pulls/7/comments',
-    comments_url: 'https://api.test/repos/octo/demo/pulls/7/comments',
-    issue_url: 'https://api.test/repos/octo/demo/issues/7',
-    head_repo_full_name: 'octo/demo',
-    base_repo_full_name: 'octo/demo',
-    from_fork: false
-  }
+  return { app, requests, client }
 }
 
-test('a claimed synchronize preparation recovers from the payload admission persisted', async () => {
-  // Admission persists the parsed webhook payload, before any preparation has run,
-  // so the stored subject has no window and no commit list yet. The recovery path
-  // must accept that shape: rejecting it fails every pull request recovery between
-  // admission and a completed preparation. It must also keep the synchronize
-  // window: re-reading the pull request loses the webhook `before` commit and
-  // silently widens the run to the whole pull request.
-  const client = fakeGitHub(({ url }) => {
-    const pathname = new URL(url).pathname
-    if (pathname.endsWith('/comments')) {
-      return githubJson([])
+test.each([
+  ['reference', { kind: 'github_pull_request_review', pr_reference: reference }, 7],
+  ['snapshot', prInput(), 7],
+  ['issue', issueInput(), 1],
+  ['repository summary', scan, 77]
+] as const)(
+  'routes a failure to the %s with its durable notice marker',
+  async (_, input, number) => {
+    const { app, requests, client } = installed()
+    const store = noticeStore(input)
+    expect(await deliverRunNoticeOnce({ app, store })).toBe(true)
+    expect(requests.map((r) => new URL(r.url).pathname)).toEqual([
+      '/repos/octo/example/installation'
+    ])
+    const path = '/repos/octo/example/issues/' + number + '/comments'
+    expect(client.requests.map((r) => [r.method, new URL(r.url).pathname])).toEqual([
+      ['GET', '/repos/octo/example'],
+      ...(number === 77 ? [['GET', '/repos/octo/example/issues']] : []),
+      ['GET', path],
+      ['POST', path]
+    ])
+    const posted = client.requests.at(-1)?.body
+    expect.assert(typeof posted === 'object' && posted !== null && 'body' in posted)
+    for (const value of [
+      '<!-- sec-review-notice:notice-2 -->',
+      'run-1',
+      'PREPARATION_RETRY_EXHAUSTED'
+    ]) {
+      expect(posted.body).toContain(value)
     }
-    return githubJson({
-      id: 7,
-      number: 7,
-      title: 'Update app',
-      body: 'body',
-      draft: false,
-      html_url: 'https://example.test/octo/demo/pull/7',
-      user: { login: 'alice' },
-      base: {
-        ref: 'main',
-        sha: 'newbase0',
-        repo: { full_name: 'octo/demo', owner: { login: 'octo' } }
-      },
-      head: {
-        ref: 'feature',
-        sha: 'newhead0',
-        repo: { full_name: 'octo/demo' }
-      }
-    })
-  })
-  const { app } = fakeApp({
-    respond: () => githubJson({ id: 1 }),
-    installationOctokit: client.octokit
-  })
-  const failures: string[] = []
-  let claimed = false
-  const store = {
-    claimNextPreparation: async () => {
-      if (claimed) {
-        return null
-      }
-      claimed = true
-      return {
-        run_id: 'run-recover',
-        claim_token: 'claim-token',
-        attempt_count: 1,
-        workflow: 'pull-request-review' as const,
-        input_version: 'v1' as const,
-        input: {
-          kind: 'github_pull_request_review',
-          pr: admittedPullRequestPayload(),
-          trusted_default_branch: {
-            default_branch: 'main',
-            head_sha: 'base0000'
-          },
-          event_type: 'synchronize',
-          test_changes: null
-        }
-      } as never
-    },
-    failPreparation: async (_run: string, _token: string, error: unknown) => {
-      failures.push(String((error as { message?: string })?.message ?? error))
-      return true
-    },
-    ...inputBundlePublicationStore(),
-    renewPreparationClaim: async () => true,
-    preparationHeartbeatIntervalMs: () => 60_000,
-    ...(() => {
-      const unreached = (name: string): never => {
-        throw new Error(`the ${name} branch should not be reached in this test`)
-      }
-      return {
-        admitReviewRun: async () => unreached('admitReviewRun'),
-        submitPreparedRun: async () => unreached('submitPreparedRun')
-      }
-    })()
+    expect(store.completeRunNotice.mock.calls).toEqual([
+      ['notice-2', 'notice-token', true, comment.html_url]
+    ])
+    expect(vi.getTimerCount()).toBe(0)
   }
+)
 
-  await prepareReviewRunsOnce({
-    app,
-    store: store as never
+// Claims are per connector. A worker without the installation would conclude another
+// worker's notice, so every replica polling this outbox needs installation access.
+test.each([404, 503])(
+  'installation failure %i leaves only transient errors for redelivery',
+  async (status) => {
+    const { app, requests } = fakeApp({
+      respond: () => githubJson({ message: 'unavailable' }, status)
+    })
+    const store = noticeStore(scan)
+    expect(await deliverRunNoticeOnce({ app, store })).toBe(true)
+    expect(store.claimNextRunNotice).toHaveBeenCalledOnce()
+    expect(requests).toHaveLength(1)
+    expect(store.completeRunNotice.mock.calls).toEqual(
+      status === 404 ? [['notice-2', 'notice-token', false]] : []
+    )
+    expect(vi.getTimerCount()).toBe(0)
+  }
+)
+
+test.each([{}, { pr_reference: { ...reference, owner_login: ' ' } }])(
+  'undeliverable notice %o concludes before installation lookup',
+  async (input) => {
+    const { app, requests } = fakeApp()
+    const store = noticeStore(input)
+    expect(await deliverRunNoticeOnce({ app, store })).toBe(true)
+    expect(requests).toEqual([])
+    expect(store.completeRunNotice.mock.calls).toEqual([['notice-2', 'notice-token', false]])
+  }
+)
+
+test.each(['initial', 'before write'])(
+  'claim loss at %s prevents both posting and completion',
+  async (step) => {
+    const { app, requests, client } = installed()
+    const store = noticeStore(issueInput())
+    if (step === 'before write') {
+      store.renewRunNoticeClaim.mockResolvedValueOnce(true)
+    }
+    store.renewRunNoticeClaim.mockResolvedValue(false)
+    expect(await deliverRunNoticeOnce({ app, store })).toBe(true)
+    expect(store.renewRunNoticeClaim).toHaveBeenCalledWith('notice-2', 'notice-token')
+    expect(requests).toHaveLength(step === 'initial' ? 0 : 1)
+    expect(client.requests.map((r) => r.method)).toEqual(step === 'initial' ? [] : ['GET', 'GET'])
+    expect(store.completeRunNotice).not.toHaveBeenCalled()
+    expect(vi.getTimerCount()).toBe(0)
+  }
+)
+
+test('a heartbeat lost during the write prevents a stale completion', async () => {
+  const store = noticeStore(issueInput())
+  const { app, client } = installed(async (request) => {
+    if (request.method === 'POST') {
+      store.renewRunNoticeClaim.mockResolvedValue(false)
+      await vi.advanceTimersByTimeAsync(100)
+    }
+    return reply(request)
   })
-
-  // Preparation itself is exercised elsewhere; this test is about whether the
-  // recovery path accepts the admitted payload at all. A validation rejection
-  // names the missing field, so only that is treated as a failure here.
-  const validation_failures = failures.filter((message) =>
-    /^Preparation input is missing /.test(message)
-  )
-  expect(
-    validation_failures,
-    `recovery rejected the admitted payload: ${validation_failures.join('; ')}`
-  ).toStrictEqual([])
-  // The recovered run must not narrow to a freshly fetched pull request: the
-  // webhook `before` commit only exists in the persisted payload.
-  expect(
-    client.requests.some(
-      (request) => request.method === 'GET' && /\/pulls\/7$/.test(new URL(request.url).pathname)
-    ),
-    'recovery must not re-read the pull request'
-  ).toBe(false)
+  expect(await deliverRunNoticeOnce({ app, store })).toBe(true)
+  expect(client.requests.map((r) => r.method)).toEqual(['GET', 'GET', 'POST'])
+  expect(store.completeRunNotice).not.toHaveBeenCalled()
+  expect(vi.getTimerCount()).toBe(0)
 })
 
-test('reference recovery renews its claim and checkpoints the resolved PR before preparation', async () => {
-  // Stop at the checkpoint so this probe covers the recovery protocol without
-  // downloading repositories or invoking unrelated preparation dependencies.
-  const events: string[] = []
-  const checkpoints: unknown[][] = []
-  const failures: string[] = []
-  const client = fakeGitHub(({ url }) => {
-    expect(new URL(url).pathname).toBe('/repos/octo/demo/pulls/7')
-    expect(events).toStrictEqual(['renew'])
-    events.push('resolve')
-    return githubJson({
+const work: PreparationWork = {
+  run_id: 'run-3',
+  workflow: 'issue-review',
+  input_version: 'v1',
+  input: issueInput(),
+  attempt_count: 3,
+  claim_token: 'preparation-token'
+}
+
+function preparationStore(overrides: Partial<PreparationWork> = {}) {
+  return {
+    ...inputBundlePublicationStore(),
+    claimNextPreparation: vi
+      .fn<PreparationCoordinatorStore['claimNextPreparation']>()
+      .mockResolvedValue(null)
+      .mockResolvedValueOnce({ ...work, ...overrides }),
+    admitReviewRun: vi.fn<PreparationCoordinatorStore['admitReviewRun']>(),
+    submitPreparedRun: vi.fn<PreparationCoordinatorStore['submitPreparedRun']>(),
+    checkpointPreparationInput: vi
+      .fn<PreparationCoordinatorStore['checkpointPreparationInput']>()
+      .mockResolvedValue(undefined),
+    renewPreparationClaim: vi
+      .fn<PreparationCoordinatorStore['renewPreparationClaim']>()
+      .mockResolvedValue(true),
+    preparationHeartbeatIntervalMs: async () => 60_000,
+    failPreparation: vi
+      .fn<PreparationCoordinatorStore['failPreparation']>()
+      .mockResolvedValue({ retry_scheduled: false })
+  } satisfies PreparationCoordinatorStore
+}
+
+test.each([
+  ['missing issue', { input: { ...issueInput(), issue: { issue_number: 1 } } }],
+  [
+    'malformed author',
+    { input: { ...issueInput(), issue: { ...issueInput().issue, issue_author: 12 } } }
+  ],
+  [
+    'missing trusted SHA',
+    { input: { ...issueInput(), trusted_default_branch: { default_branch: 'main' } } }
+  ],
+  ['unknown version', { input_version: 'v2' }],
+  ['wrong workflow', { workflow: 'pull-request-review' }]
+] as const)('rejects %s before GitHub work without scheduling a retry', async (_, changes) => {
+  const { app, requests } = fakeApp()
+  const store = preparationStore(changes)
+  expect(await prepareReviewRunsOnce({ app, store })).toBe(true)
+  expect(requests).toEqual([])
+  expect(store.renewPreparationClaim).not.toHaveBeenCalled()
+  expect(store.failPreparation.mock.calls).toMatchObject([
+    ['run-3', 'preparation-token', { code: 'PREPARATION_RECOVERY_FAILED' }, { retry: false }]
+  ])
+})
+
+test.each([false, true])(
+  'a transient installation failure uses the stored attempt, claim fenced %s',
+  async (fenced) => {
+    const { app, requests } = fakeApp({
+      respond: () => githubJson({ message: 'unavailable' }, 503)
+    })
+    const store = preparationStore()
+    if (fenced) {
+      store.failPreparation.mockRejectedValue(new Error('another owner'))
+    }
+    expect(await prepareReviewRunsOnce({ app, store })).toBe(true)
+    expect(requests).toHaveLength(1)
+    expect(store.failPreparation.mock.calls).toMatchObject([
+      [
+        'run-3',
+        'preparation-token',
+        { code: 'PREPARATION_RECOVERY_FAILED' },
+        { retry: true, retryAfterMs: 20_000 }
+      ]
+    ])
+    expect(await prepareReviewRunsOnce({ app, store })).toBe(false)
+  }
+)
+
+test('issue recovery forwards the captured manual policy under the original claim', async () => {
+  const { app, client } = installed()
+  const store = preparationStore()
+  const prepare = vi
+    .spyOn(issues, 'prepareIssueReview')
+    .mockRejectedValue(new Error('preparation interrupted'))
+  expect(await prepareReviewRunsOnce({ app, store })).toBe(true)
+  expect(prepare).toHaveBeenCalledExactlyOnceWith({
+    octokit: client.octokit,
+    run_id: 'run-3',
+    issue: issueInput().issue,
+    trusted_default_branch,
+    event_type: 'manual_review',
+    review_objective: 'repair',
+    test_changes: 'deny',
+    open_pr: true
+  })
+  expect(store.admitReviewRun).not.toHaveBeenCalled()
+  expect(store.renewPreparationClaim).toHaveBeenCalledWith('run-3', 'preparation-token')
+  expect(store.failPreparation).toHaveBeenCalledWith(
+    'run-3',
+    'preparation-token',
+    expect.objectContaining({ code: 'REVIEW_START_FAILED' }),
+    { retry: true, retryAfterMs: 20_000 }
+  )
+})
+
+test('snapshot recovery prepares the admitted push window without re-reading the PR', async () => {
+  const { app, client } = installed()
+  const input = prInput()
+  const store = preparationStore({ workflow: 'pull-request-review', input })
+  const prepare = vi
+    .spyOn(pullRequests, 'preparePullRequestReview')
+    .mockRejectedValue(new Error('stop after resolution'))
+  expect(await prepareReviewRunsOnce({ app, store })).toBe(true)
+  expect(prepare).toHaveBeenCalledExactlyOnceWith({
+    octokit: client.octokit,
+    run_id: 'run-3',
+    pr: input.pr,
+    trusted_default_branch,
+    event_type: 'synchronize',
+    test_changes: null
+  })
+  expect(store.admitReviewRun).not.toHaveBeenCalled()
+  expect(store.checkpointPreparationInput).not.toHaveBeenCalled()
+  expect(client.requests).toEqual([])
+})
+
+test('reference recovery checkpoints the resolved PR before handing it to preparation', async () => {
+  const input = {
+    kind: 'github_pull_request_review',
+    pr_reference: reference,
+    trusted_default_branch,
+    event_type: 'manual_review',
+    test_changes: 'deny'
+  }
+  const store = preparationStore({ workflow: 'pull-request-review', input })
+  const resolve = vi.fn(() =>
+    githubJson({
       number: 7,
       title: 'Resolved PR',
       base: { ref: 'main', sha: 'base' },
       head: { ref: 'topic', sha: 'captured-head' }
     })
-  })
-  const { app } = fakeApp({
-    respond: () => githubJson({ id: 1 }),
-    installationOctokit: client.octokit
-  })
-  const store: PreparationCoordinatorStore = {
-    ...unreachedPreparationMembers(),
-    ...inputBundlePublicationStore(),
-    claimNextPreparation: async () => ({
-      run_id: 'reference-run',
-      workflow: 'pull-request-review',
-      input_version: 'v1',
-      attempt_count: 2,
-      claim_token: 'recovery-token',
-      input: {
-        kind: 'github_pull_request_review',
-        pr_reference: { owner_login: 'octo', repo_name: 'demo', pr_number: 7 },
-        trusted_default_branch: { default_branch: 'main', head_sha: 'trusted' },
-        event_type: 'manual_review',
-        test_changes: 'deny'
-      }
-    }),
-    renewPreparationClaim: async () => {
-      events.push('renew')
-      return true
-    },
-    preparationHeartbeatIntervalMs: async () => 60_000,
-    checkpointPreparationInput: async (...args) => {
-      events.push('checkpoint')
-      checkpoints.push(args)
-      throw new Error('stop at checkpoint')
-    },
-    failPreparation: async (_run, _token, failure) => {
-      failures.push(failure.message)
-      return { retry_scheduled: false }
-    }
-  }
-  await prepareReviewRunsOnce({ app, store })
-  expect(events).toStrictEqual(['renew', 'resolve', 'checkpoint'])
-  expect(checkpoints).toHaveLength(1)
-  expect(checkpoints[0]?.slice(0, 2)).toStrictEqual(['reference-run', 'recovery-token'])
-  const checkpoint = parsePullRequestPreparationInput(checkpoints[0]?.[2])
+  )
+  const { app, client } = installed(resolve)
+  const prepare = vi
+    .spyOn(pullRequests, 'preparePullRequestReview')
+    .mockRejectedValue(new Error('stop after checkpoint'))
+  expect(await prepareReviewRunsOnce({ app, store })).toBe(true)
+  expect(client.requests.map((r) => [r.method, new URL(r.url).pathname])).toEqual([
+    ['GET', '/repos/octo/example/pulls/7']
+  ])
+  expect(store.renewPreparationClaim).toHaveBeenCalledBefore(resolve)
+  expect(resolve).toHaveBeenCalledBefore(store.checkpointPreparationInput)
+  expect(store.checkpointPreparationInput).toHaveBeenCalledExactlyOnceWith(
+    'run-3',
+    'preparation-token',
+    expect.any(Object)
+  )
+  expect(store.checkpointPreparationInput).toHaveBeenCalledBefore(prepare)
+  const checkpoint = parsePullRequestPreparationInput(
+    store.checkpointPreparationInput.mock.calls[0]?.[2]
+  )
+  expect(checkpoint.pr_reference).toBeUndefined()
   expect(checkpoint.pr?.head_sha).toBe('captured-head')
   expect(checkpoint.test_changes).toBe('deny')
-  expect(checkpoint.pr_reference).toBe(undefined)
-  expect.assert(failures.length > 0)
-  expect.assert(failures.every((message) => message === 'stop at checkpoint'))
+  expect(prepare).toHaveBeenCalledExactlyOnceWith({
+    octokit: client.octokit,
+    run_id: 'run-3',
+    pr: checkpoint.pr,
+    trusted_default_branch,
+    event_type: 'manual_review',
+    test_changes: 'deny'
+  })
 })
 
-for (const kind of ['preparation', 'notice'] as const) {
-  test(`${kind} shutdown drains current work without claiming more`, async () => {
-    const { promise: entered, resolve: markEntered } = Promise.withResolvers<void>()
-    const { promise: release, resolve: releaseWork } = Promise.withResolvers<void>()
-    let claims = 0
-    let completed = false
-    const finish = async (): Promise<boolean> => {
-      markEntered()
-      await release
-      completed = true
-      return true
-    }
-    const { app } = fakeApp()
-    const coordinator =
-      kind === 'preparation'
-        ? startPreparationCoordinator({
-            app,
-            store: {
-              ...unreachedPreparationMembers(),
-              claimNextPreparation: async () => {
-                claims++
-                return claims === 1
-                  ? {
-                      run_id: 'run-stop',
-                      claim_token: 'token',
-                      attempt_count: 1,
-                      workflow: 'issue-review',
-                      input_version: 'v1',
-                      input: {}
-                    }
-                  : null
-              },
-              failPreparation: async () => {
-                await finish()
-                return { retry_scheduled: false }
-              }
-            }
-          })
-        : startRunNoticeCoordinator({
-            app,
-            store: {
-              ...liveRunNoticeClaim(),
-              claimNextRunNotice: async () => {
-                claims++
-                return claims === 1
-                  ? {
-                      run_id: 'run-stop',
-                      notice_id: 'notice-stop',
-                      claim_token: 'token',
-                      input: {},
-                      axis: 'execution',
-                      kind: 'failure',
-                      reason_code: null
-                    }
-                  : null
-              },
-              completeRunNotice: finish
-            }
-          })
-    await entered
-    let stopped = false
-    const stopping = coordinator.stop().then(() => {
-      stopped = true
+test('repository recovery retains the admitted scan target and claim', async () => {
+  const { app, client } = installed()
+  const payload = {
+    repo_full_name: 'octo/example',
+    target_branch: 'release',
+    event_type: 'manual',
+    scan_mode: 'full',
+    test_changes: 'deny',
+    correlation_id: 'request-1'
+  }
+  const store = preparationStore({ workflow: 'repository-review', input: { ...scan, payload } })
+  const prepare = vi
+    .spyOn(repositories, 'prepareRepositoryReview')
+    .mockRejectedValue(new Error('stop after resolution'))
+  expect(await prepareReviewRunsOnce({ app, store })).toBe(true)
+  expect(store.admitReviewRun).not.toHaveBeenCalled()
+  expect(store.renewPreparationClaim).toHaveBeenCalledWith('run-3', 'preparation-token')
+  expect(prepare).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({
+      octokit: client.octokit,
+      run_id: 'run-3',
+      repo_full_name: 'octo/example',
+      target_branch: 'release',
+      event_type: 'manual',
+      scan_mode: 'full',
+      test_changes: 'deny'
     })
+  )
+})
+
+test.each(['preparation', 'notice'])(
+  '%s drains queued work, serializes polls and waits for shutdown',
+  async (kind) => {
+    const { app } = fakeApp()
+    const prep = preparationStore({ input: {} })
+    const notices = noticeStore({})
+    const held = Promise.withResolvers<void>()
+    const isPreparation = kind === 'preparation'
+    const claim = isPreparation ? prep.claimNextPreparation : notices.claimNextRunNotice
+    const coordinator = isPreparation
+      ? startPreparationCoordinator({ app, store: prep, intervalMs: 10 })
+      : startRunNoticeCoordinator({ app, store: notices, intervalMs: 10 })
+
     try {
-      await Promise.resolve()
-      expect(stopped).toBe(false)
-      releaseWork()
+      await vi.advanceTimersByTimeAsync(0)
+      expect(claim).toHaveBeenCalledTimes(2)
+      prep.claimNextPreparation.mockResolvedValueOnce({ ...work, input: {} })
+      notices.claimNextRunNotice.mockResolvedValueOnce({ ...notice, input: {} })
+      prep.failPreparation.mockImplementationOnce(async () => {
+        await held.promise
+        return { retry_scheduled: false }
+      })
+      notices.completeRunNotice.mockImplementationOnce(async () => {
+        await held.promise
+        return true
+      })
+      await vi.advanceTimersByTimeAsync(30)
+      expect(claim).toHaveBeenCalledTimes(3)
+      const stopped = vi.fn()
+      const stopping = coordinator.stop().then(stopped)
+      await vi.advanceTimersByTimeAsync(0)
+      expect(stopped).not.toHaveBeenCalled()
+      held.resolve()
       await stopping
-      expect(completed).toBe(true)
-      expect(claims).toBe(1)
+      expect(vi.getTimerCount()).toBe(0)
+      expect(claim).toHaveBeenCalledTimes(3)
     } finally {
-      releaseWork()
-      await stopping
+      held.resolve()
+      await coordinator.stop()
     }
-  })
-}
+  }
+)
