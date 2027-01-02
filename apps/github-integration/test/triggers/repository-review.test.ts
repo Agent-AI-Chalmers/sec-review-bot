@@ -129,6 +129,15 @@ test.each([
   }
 )
 
+test('a dispatch without an event or scan mode defaults to a manual full scan', async () => {
+  const { client } = setup()
+  const result = await resolveRepositoryReviewDispatch({
+    octokit: client.octokit,
+    payload: { repo_full_name: 'octo/example', target_branch: 'main', correlation_id: 'actions-1' }
+  })
+  expect(result).toMatchObject({ event_type: 'manual', scan_mode: 'full', base_sha: null })
+})
+
 test('manual dispatch persists the original request and submits the fully resolved window', async () => {
   const { args, store, requests, client, on_admitted, prepare_review } = setup()
   expect(await dispatchRepositoryReview(args)).toEqual({ run_id: 'run', replayed: false })

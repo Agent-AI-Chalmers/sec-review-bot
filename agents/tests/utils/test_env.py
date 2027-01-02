@@ -83,6 +83,12 @@ def test_bounded_concurrency_rejects_non_positive_configuration(monkeypatch) -> 
         bounded_concurrency(3, "TEST_CONCURRENCY", 4)
 
 
+def test_missing_dotenv_leaves_the_environment_intact(tmp_path: Path) -> None:
+    with patch.dict(os.environ, {"EXISTING": "value"}, clear=True):
+        load_dotenv_file(tmp_path / ".env")
+        assert dict(os.environ) == {"EXISTING": "value"}
+
+
 def test_model_providers_config_path_from_dotenv_is_relative_to_dotenv_dir(
     tmp_path: Path,
 ) -> None:

@@ -45,6 +45,7 @@ test('identical bundles from different attempts publish one independent file', a
   expect(left).toStrictEqual(right)
   await fs.rm(fileURLToPath(first.uri))
   await fs.writeFile(fileURLToPath(second.uri), 'changed staging file')
+  expect(await publishInputBundle(first, run)).toStrictEqual(left)
   expect(await inputBundleExists(left)).toBe(true)
   expect(await fs.readFile(new URL(left.uri), 'utf8')).toBe('same immutable archive')
   expect(await fs.readdir(path.dirname(fileURLToPath(left.uri)))).toStrictEqual([

@@ -50,9 +50,13 @@ def test_local_execution_applies_runtime_policy_outside_prepared_input(
 
 
 def test_execution_runtime_config_requires_opt_in_for_image_overrides(monkeypatch):
+    config = {"workspace_image": "benchmark-image:latest"}
     monkeypatch.delenv("EXECUTION_ALLOW_WORKSPACE_IMAGE_OVERRIDE", raising=False)
     with pytest.raises(ValueError, match="override is disabled"):
-        runtime_context_from_config({"workspace_image": "benchmark-image:latest"})
+        runtime_context_from_config(config)
+
+    monkeypatch.setenv("EXECUTION_ALLOW_WORKSPACE_IMAGE_OVERRIDE", "true")
+    assert runtime_context_from_config(config) == config
 
 
 @pytest.mark.parametrize(

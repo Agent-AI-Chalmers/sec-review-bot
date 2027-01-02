@@ -1,6 +1,8 @@
 import { expect, test } from 'vitest'
 
 import { renderAnalysisSummaryCommentFromReviewRecord } from '../../../src/reviews/pull-requests/renderer.ts'
+import { parseReviewRecord } from '../../../src/reviews/review-record.ts'
+import { contractFixture } from '../../contract-fixtures.ts'
 
 test('pull request renderer preserves inline code in review prose', () => {
   const body = renderAnalysisSummaryCommentFromReviewRecord({
@@ -78,6 +80,24 @@ test('pull request renderer summarizes each review stage without implying PR fil
   expect(body).not.toMatch(/- Tests:/)
   expect(body).not.toMatch(/Changed files: `0`/)
   expect(body).not.toMatch(/Next step: `none`/)
+})
+
+test('a PR without verification reports missing results and omits the details section', () => {
+  const record = parseReviewRecord(contractFixture('review-record-no-actionable.json'))
+  record.verification = {
+    overview: null,
+    target_claim: null,
+    validation_level: null,
+    coverage: null,
+    regression: null,
+    next_step: null,
+    findings: [],
+    evidence: [],
+    residual_risks: []
+  }
+  const body = renderAnalysisSummaryCommentFromReviewRecord(record)
+  expect(body).toMatch(/^- Verification: .*coverage not recorded.*checks not recorded/m)
+  expect(body).not.toContain('<summary>Verification</summary>')
 })
 
 test('PR locations and mitigation refer to the same distinct Git paths', () => {

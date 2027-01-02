@@ -84,6 +84,15 @@ def test_invalid_group_is_rejected_at_tool_and_state_boundaries(invalid, hint) -
     assert state.read_groups() == {"groups": []}
 
 
+def test_keep_groups_require_an_explicit_impact() -> None:
+    group = _keep("a")
+    del group["impact"]
+    with pytest.raises(ValidationError):
+        CreateGroupArgs.model_validate(group)
+    with pytest.raises(ValidationError):
+        _tools(_workbench("a"))["create_groups"].invoke({"groups": [group]})
+
+
 def test_unknown_impact_must_be_alone_in_exported_cases() -> None:
     group = {**_keep("a"), "impact": ["unknown"]}
     args = CreateGroupArgs.model_validate(group)

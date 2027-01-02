@@ -243,34 +243,37 @@ test.each([10, 11])(
   }
 )
 
-test('posts only the anchored edit inline and identifies the other hunk in the review', async () => {
-  const { publish, submit, store } = publication('confirmed-defect', { diff: patch })
-  await publish()
-  expect(submit).toHaveBeenCalledExactlyOnceWith({
-    commit_id: 'head-sha',
-    event: 'COMMENT',
-    body: expect.stringContaining('`src/app.js` [new:23, count:1]') as unknown,
-    comments: [
+test.each(['confirmed-defect', 'confirmed-vulnerability'] as const)(
+  '%s posts only the anchored edit inline and identifies the other hunk in the review',
+  async (verdict) => {
+    const { publish, submit, store } = publication(verdict, { diff: patch })
+    await publish()
+    expect(submit).toHaveBeenCalledExactlyOnceWith({
+      commit_id: 'head-sha',
+      event: 'COMMENT',
+      body: expect.stringContaining('`src/app.js` [new:23, count:1]') as unknown,
+      comments: [
+        {
+          path: 'src/app.js',
+          side: 'RIGHT',
+          line: 5,
+          start_side: 'RIGHT',
+          start_line: 4,
+          body: '```suggestion\nconst total = 3\n```'
+        }
+      ]
+    })
+    expect(store.completePublicationStep).toHaveBeenCalledExactlyOnceWith(
+      'run-1',
+      'claim-1',
+      stepKey,
       {
-        path: 'src/app.js',
-        side: 'RIGHT',
-        line: 5,
-        start_side: 'RIGHT',
-        start_line: 4,
-        body: '```suggestion\nconst total = 3\n```'
+        id: 2,
+        url: 'https://example.test/review/2'
       }
-    ]
-  })
-  expect(store.completePublicationStep).toHaveBeenCalledExactlyOnceWith(
-    'run-1',
-    'claim-1',
-    stepKey,
-    {
-      id: 2,
-      url: 'https://example.test/review/2'
-    }
-  )
-})
+    )
+  }
+)
 
 test.each([
   ['plain', null],

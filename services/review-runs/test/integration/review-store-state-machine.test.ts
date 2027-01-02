@@ -235,6 +235,12 @@ test('touchObservation advances the last observation only for polled executions'
 
   expect(await observationDelta('pending')).toBe(0)
   await store.submissionTransitions.markQueued(runId, admission.preparation_token, {})
+  // The pending observation is still a minute old. Queueing must refresh it before any poll.
+  const queued = await store.queries.getRun(runId)
+  expect.assert(queued?.execution.started_at)
+  expect(Date.parse(queued.execution.updated_at)).toBeGreaterThanOrEqual(
+    Date.parse(queued.execution.started_at)
+  )
   expect(await observationDelta('queued')).toBeGreaterThan(0)
   expect(await store.executions.markRunning(runId)).toBe(true)
   expect(await observationDelta('running')).toBeGreaterThan(0)

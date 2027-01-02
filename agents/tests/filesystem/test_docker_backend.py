@@ -37,6 +37,17 @@ from sec_review_agents.filesystem.limits import (
 from sec_review_agents.runtime.backend_cleanup import aclose_backend
 
 
+def test_docker_probe_detects_a_daemon_restart() -> None:
+    """A stale negative probe would silently skip the sandbox and tool suites."""
+    results = [SimpleNamespace(returncode=code) for code in (1, 0)]
+    with (
+        patch.object(docker_runtime.shutil, "which", return_value="/usr/bin/docker"),
+        patch.object(docker_runtime.subprocess, "run", side_effect=results),
+    ):
+        assert not is_docker_runtime_available("docker")
+        assert is_docker_runtime_available("docker")
+
+
 @pytest.mark.parametrize(
     "error", [OSError("unavailable"), subprocess.TimeoutExpired("docker", 2)]
 )

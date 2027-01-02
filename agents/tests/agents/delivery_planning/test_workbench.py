@@ -274,14 +274,17 @@ def test_only_the_workbench_can_assign_new_group_ids() -> None:
     assert state.read_groups() == {"groups": []}
 
 
-def test_invalid_updates_do_not_erase_existing_membership() -> None:
+def test_failed_updates_preserve_membership_across_groups() -> None:
     state = DeliveryWorkbenchState.initial(["a", "b"])
-    state.create_group(item_ids=["a", "b"])
+    state.create_groups(groups=[{"item_ids": ["a"]}])
+    created = state.create_group(item_ids=["b"])
+    assert created["created_group_ids"] == ["group-2"]
     before = state.read_groups()
     with pytest.raises(ValidationError, match="item_ids"):
         state.update_group(group_id="group-1", item_ids=[])
     with pytest.raises(ToolException, match="missing"):
         state.update_group(group_id="missing")
+    # Moving b also changes group-2, even though it is not named in the batch.
     with pytest.raises(ToolException, match="missing"):
         state.update_groups(
             groups=[

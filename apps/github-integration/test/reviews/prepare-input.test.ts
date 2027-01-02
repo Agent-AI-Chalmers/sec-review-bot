@@ -60,8 +60,13 @@ afterAll(async () => {
 // default branch commit. It can differ from both the PR repository and the checkout.
 function github({
   setupRepo = 'octo/demo',
-  pages = []
-}: { setupRepo?: string | null; pages?: string[][] } = {}) {
+  pages = [],
+  compare = { base, behind: 0 }
+}: {
+  setupRepo?: string | null
+  pages?: string[][]
+  compare?: { base: string; behind: number }
+} = {}) {
   const subtree = '1'.repeat(40)
   let page = 0
   let contentReads = 0
@@ -104,11 +109,15 @@ function github({
       const sha = ref === 'main' ? head : ref === 'release' ? previous : ref
       return githubJson({ commit: { sha } })
     }
+    if (pathname === '/repos/octo/demo/pulls/7/files') {
+      return githubJson([{ filename: 'src/app.ts', status: 'modified' }])
+    }
     if (pathname.includes('/compare/')) {
       // GitHub's compare response may be truncated. Only ancestry comes from it.
-      expect(pathname).toBe('/repos/octo/demo/compare/' + base + '...' + head)
+      expect(pathname).toBe('/repos/octo/demo/compare/' + compare.base + '...' + head)
       return githubJson({
-        status: 'ahead',
+        status: compare.behind ? 'diverged' : 'ahead',
+        behind_by: compare.behind,
         files: [{ filename: 'api-only.ts', status: 'modified' }],
         commits: [{ sha: head }]
       })
@@ -214,42 +223,46 @@ test.each(['audit', 'repair'] as const)(
   }
 )
 
+function pullRequest(previousHead: string | null): PullRequestContext {
+  return {
+    action: previousHead ? 'synchronize' : 'opened',
+    previous_head_sha: previousHead,
+    repo_name: 'demo',
+    repo_full_name: 'octo/demo',
+    owner_login: 'octo',
+    sender_login: 'alice',
+    pr_number: 7,
+    pr_title: 'Update app',
+    pr_body: 'Details',
+    pr_author: 'alice',
+    is_draft: false,
+    base_ref: 'main',
+    base_sha: base,
+    head_ref: 'feature',
+    head_sha: head,
+    commits: 2,
+    changed_files: 1,
+    additions: 1,
+    deletions: 1,
+    html_url: '',
+    api_url: '',
+    commits_url: '',
+    review_comments_url: '',
+    comments_url: '',
+    issue_url: '',
+    head_repo_full_name: 'octo/demo',
+    base_repo_full_name: 'mirror/upstream',
+    from_fork: false
+  }
+}
+
 test.each(['full', 'push'] as const)(
   'PR %s keeps the review range, anchors and archived base in sync',
   async (kind) => {
     const { preparePullRequestReviewInput } =
       await import('../../src/reviews/pull-requests/prepare-input.ts')
     const push = kind === 'push'
-    const pr: PullRequestContext = {
-      action: push ? 'synchronize' : 'opened',
-      previous_head_sha: push ? previous : null,
-      repo_name: 'demo',
-      repo_full_name: 'octo/demo',
-      owner_login: 'octo',
-      sender_login: 'alice',
-      pr_number: 7,
-      pr_title: 'Update app',
-      pr_body: 'Details',
-      pr_author: 'alice',
-      is_draft: false,
-      base_ref: 'main',
-      base_sha: base,
-      head_ref: 'feature',
-      head_sha: head,
-      commits: 2,
-      changed_files: 1,
-      additions: 1,
-      deletions: 1,
-      html_url: '',
-      api_url: '',
-      commits_url: '',
-      review_comments_url: '',
-      comments_url: '',
-      issue_url: '',
-      head_repo_full_name: 'octo/demo',
-      base_repo_full_name: 'mirror/upstream',
-      from_fork: false
-    }
+    const pr = pullRequest(push ? previous : null)
     // The previous head is deliberately absent from the push commit list.
     // The full review also exercises overlapping pages from the GitHub API.
     const prepared = await preparePullRequestReviewInput({
@@ -300,6 +313,42 @@ test.each(['full', 'push'] as const)(
   }
 )
 
+test.each(['push', 'full'] as const)(
+  'synchronize selects the %s window from ancestry and anchors suggestions from Git',
+  async (kind) => {
+    const { preparePullRequestReview } =
+      await import('../../src/reviews/pull-requests/prepare-review.ts')
+    const push = kind === 'push'
+    // A force-push can discard the previous head entirely from the fetched history.
+    const before = push ? previous : 'f'.repeat(40)
+    const { input, review } = await preparePullRequestReview({
+      run_id: 'sync-' + kind,
+      octokit: github({
+        pages: [[previous, head]],
+        setupRepo: null,
+        compare: { base: before, behind: push ? 0 : 1 }
+      }),
+      pr: pullRequest(before),
+      event_type: 'synchronize',
+      trusted_default_branch: { default_branch: 'main', head_sha: base }
+    })
+    expect(input.pr.review_window).toStrictEqual({
+      kind,
+      base_sha: push ? previous : base,
+      head_sha: head,
+      reason: push ? 'synchronize-scope' : 'synchronize-previous-head-not-ancestor'
+    })
+    expect(review.files).toMatchObject([
+      {
+        filename: 'src/app.ts',
+        patch: expect.stringContaining('-export const value = ' + (push ? 2 : 1)) as unknown
+      }
+    ])
+    expect(input.review_intent).toStrictEqual({ objective: 'audit' })
+    expect(input).not.toHaveProperty('setup_declaration')
+  }
+)
+
 test('full repository retries isolate the previous attempt and its files', async () => {
   const { prepareRepositoryReviewInput } =
     await import('../../src/reviews/repositories/prepare-input.ts')
@@ -339,41 +388,44 @@ test('full repository retries isolate the previous attempt and its files', async
   await checkBundle(retry, 'repo-full', 'repository', head)
 })
 
-test('incremental review takes both commits and paths from the pinned Git range', async () => {
-  const { prepareRepositoryReviewInput } =
-    await import('../../src/reviews/repositories/prepare-input.ts')
-  const prepared = await prepareRepositoryReviewInput({
-    run_id: 'repo-incremental',
-    octokit: github(),
-    repo_full_name: 'octo/demo',
-    trusted_default_branch: { default_branch: 'main', head_sha: base },
-    target_branch: 'release',
-    scan_mode: 'incremental',
-    base_sha: base,
-    head_sha: head,
-    event_type: 'scheduled',
-    test_changes: 'deny',
-    paths_ignore: ['docs/**']
-  })
-  expect(prepared.workspace_ref).toBe(head)
-  expect(prepared.input).toStrictEqual({
-    api_version: 'v1',
-    review_intent: { objective: 'audit', test_changes: 'deny' },
-    setup_declaration: declaration,
-    scan_target: {
+test.each([true, false])(
+  'incremental review uses the pinned Git range with setup file present=%s',
+  async (hasSetup) => {
+    const { prepareRepositoryReviewInput } =
+      await import('../../src/reviews/repositories/prepare-input.ts')
+    const prepared = await prepareRepositoryReviewInput({
+      run_id: 'repo-incremental',
+      octokit: github({ setupRepo: hasSetup ? 'octo/demo' : null }),
+      repo_full_name: 'octo/demo',
+      trusted_default_branch: { default_branch: 'main', head_sha: base },
       target_branch: 'release',
-      default_branch: 'main',
-      event_type: 'scheduled',
       scan_mode: 'incremental',
       base_sha: base,
       head_sha: head,
-      commit_shas: [previous, head]
-    },
-    scan_scope: {
-      paths_ignore: ['docs/**'],
-      incremental_changed_files: [{ path: 'src/app.ts', status: 'modified', previous_path: null }]
-    },
-    input_bundle: prepared.input.input_bundle
-  })
-  await checkBundle(prepared, 'repo-incremental', 'repository', head, base)
-})
+      event_type: 'scheduled',
+      test_changes: 'deny',
+      paths_ignore: ['docs/**']
+    })
+    expect(prepared.workspace_ref).toBe(head)
+    expect(prepared.input).toStrictEqual({
+      api_version: 'v1',
+      review_intent: { objective: 'audit', test_changes: 'deny' },
+      ...(hasSetup ? { setup_declaration: declaration } : {}),
+      scan_target: {
+        target_branch: 'release',
+        default_branch: 'main',
+        event_type: 'scheduled',
+        scan_mode: 'incremental',
+        base_sha: base,
+        head_sha: head,
+        commit_shas: [previous, head]
+      },
+      scan_scope: {
+        paths_ignore: ['docs/**'],
+        incremental_changed_files: [{ path: 'src/app.ts', status: 'modified', previous_path: null }]
+      },
+      input_bundle: prepared.input.input_bundle
+    })
+    await checkBundle(prepared, 'repo-incremental', 'repository', head, base)
+  }
+)
