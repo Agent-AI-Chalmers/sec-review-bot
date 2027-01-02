@@ -14,7 +14,7 @@ from langchain_core.messages import AIMessage, AIMessageChunk, HumanMessage, Too
 from langchain_core.outputs import ChatGeneration, ChatGenerationChunk, ChatResult
 from langgraph.graph import END, START, StateGraph
 from langgraph.types import Command, RetryPolicy
-from pydantic import BaseModel
+from pydantic import BaseModel, PrivateAttr
 from structlog.testing import capture_logs
 
 from sec_review_agents.runtime.agent_runtime_graph import invoke_agent_runtime_graph
@@ -48,6 +48,7 @@ def debug_execution_logs(monkeypatch):
 class Model(BaseChatModel):
     role: str = "parent"
     behavior: str = "normal"
+    _blocked: asyncio.Event = PrivateAttr(default_factory=asyncio.Event)
 
     @property
     def _llm_type(self) -> str:
@@ -99,7 +100,8 @@ class Model(BaseChatModel):
             if self.behavior == "failure":
                 raise RuntimeError("model failed")
             if self.behavior == "cancel":
-                await asyncio.sleep(30)
+                self._blocked.set()
+                await asyncio.Event().wait()
 
 
 async def invoke(node, path):
@@ -200,19 +202,26 @@ async def test_unfinished_or_usage_less_calls_are_preserved(tmp_path, behavior):
         with pytest.raises(RuntimeError, match="model failed"):
             await invoke(work, path)
     elif behavior == "cancel":
-        with pytest.raises(TimeoutError):
-            await asyncio.wait_for(invoke(work, path), timeout=0.2)
+        async with asyncio.TaskGroup() as group:
+            task = group.create_task(invoke(work, path))
+            await asyncio.wait_for(model._blocked.wait(), timeout=5)
+            task.cancel()
+        assert task.cancelled()
     else:
         await invoke(work, path)
     events = read_trajectory_events(path)
-    assert len([e for e in events if e["event"] == "model_call_start"]) == 1
+    (start,) = [e for e in events if e["event"] == "model_call_start"]
     ends = [e for e in events if e["event"] == "model_call_end"]
-    assert len(ends) == (1 if behavior == "missing" else 0)
-    if ends:
-        response = next(
-            e["message"] for e in events if e["event"] == "message" and e.get("call_id")
-        )
-        assert response["usage_metadata"] is None
+    responses = [e for e in events if e["event"] == "message" and e.get("call_id")]
+    if behavior == "missing":
+        (response,) = responses
+        (end,) = ends
+        assert end["message_id"] == response["message"]["id"]
+        assert end["call_id"] == response["call_id"] == start["call_id"]
+        assert response["message"]["usage_metadata"] is None
+    else:
+        assert not ends and not responses
+    assert events[-1]["event"] == "model_calls_end"
     assert (
         events[-1]["status"]
         == {"failure": "failed", "cancel": "interrupted", "missing": "completed"}[
