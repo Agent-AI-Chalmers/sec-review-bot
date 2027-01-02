@@ -10,6 +10,7 @@ import type {
   RunResponse,
   RunStatusToken
 } from './execution-api-types.generated.ts'
+import { isArtifactStorageStatus } from './shapes.ts'
 
 type JsonObject = Record<string, unknown>
 
@@ -162,13 +163,13 @@ function isWorkflow(value: unknown): value is ReviewRunWorkflow {
 }
 
 function parseArtifactStorage(value: unknown, runId: string): ExecutionArtifactStorage {
-  if (!isRecord(value) || !['available', 'unavailable', 'failed'].includes(String(value.status))) {
+  if (!isRecord(value) || !isArtifactStorageStatus(value.status)) {
     throw new ExecutionProtocolError(
       'EXECUTION_INVALID_ARTIFACT_STORAGE',
       `Execution returned invalid artifact storage metadata for ${runId}.`
     )
   }
-  const status = value.status as ExecutionArtifactStorage['status']
+  const { status } = value
   if (status !== 'available') {
     if (
       Object.hasOwn(value, 'artifact') ||

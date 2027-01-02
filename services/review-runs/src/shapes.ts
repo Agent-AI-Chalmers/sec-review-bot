@@ -45,6 +45,12 @@ export type JsonObject = Record<string, unknown>
 /** The durable record's artifact storage, narrowed from the Execution API's loose type. */
 export type ArtifactStorage = ReviewRunRecord['artifact_storage']
 
+export function isArtifactStorageStatus(
+  value: unknown
+): value is ExecutionArtifactStorage['status'] {
+  return value === 'available' || value === 'unavailable' || value === 'failed'
+}
+
 /** The observed step summary is the step record minus the reconciliation id, the timing of the
  * latest attempt, and the reconciliation-failure count a connector uses to report each failure
  * once. `attempt_count` is deliberately kept: it is the step's budget, so a
@@ -90,6 +96,9 @@ export function normalizeArtifactStorage(
 ): ArtifactStorage {
   if (storage === null) {
     return null
+  }
+  if (!isArtifactStorageStatus(storage.status)) {
+    throw new Error(`${context} has an invalid artifact storage status.`)
   }
   if (storage.status === 'available') {
     const artifact = storage.artifact
