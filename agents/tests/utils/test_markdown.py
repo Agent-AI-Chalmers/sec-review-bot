@@ -1,8 +1,16 @@
 from sec_review_agents.utils.markdown import (
+    code_block,
     inline_code,
+    inline_literal,
     md,
     render_template,
 )
+
+
+def test_code_block_keeps_nested_fences_and_trailing_patch_context() -> None:
+    patch = "+```\n+`````\n+````\n "
+    assert code_block("diff", patch) == f"``````diff\n{patch}\n``````"
+    assert code_block("diff", "") == "```diff\n\n```"
 
 
 def test_render_template_preserves_static_text_and_interpolations() -> None:
@@ -69,6 +77,11 @@ def test_inline_code_escapes_backticks() -> None:
     assert inline_code("user`name") == "``user`name``"
     assert inline_code("user``name") == "```user``name```"
     assert inline_code("`quoted`") == "`` `quoted` ``"
+
+
+def test_inline_literal_keeps_path_breaks_and_edge_backticks_in_one_span() -> None:
+    assert inline_literal("`a  b\rc") == r"`` `a  b\rc ``"
+    assert inline_literal("a\nb`") == r"`` a\nb` ``"
 
 
 def test_inline_code_compacts_whitespace() -> None:

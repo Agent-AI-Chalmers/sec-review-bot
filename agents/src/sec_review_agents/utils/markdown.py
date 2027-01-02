@@ -12,11 +12,16 @@ def heading(title: str, *, level: int = 1) -> str:
     return f"{marker} {escape_backticks(resolved_title)}"
 
 
+def _backtick_fence(text: str, *, minimum: int) -> str:
+    length = minimum
+    for run in re.finditer(r"`+", text):
+        length = max(length, run.end() - run.start() + 1)
+    return "`" * length
+
+
 def code_block(language: str, content: str) -> str:
-    fence = "```"
     text = str(content)
-    while fence in text:
-        fence += "`"
+    fence = _backtick_fence(text, minimum=3)
     return "\n".join([f"{fence}{language}", text, fence])
 
 
@@ -47,14 +52,18 @@ def compact_plain_text(value: Any, fallback: str = "") -> str:
 
 
 def inline_code(value: Any, fallback: str = "") -> str:
-    """Format a short token/path/status as markdown inline code."""
-    normalized = compact_plain_text(value, fallback)
-    if not normalized:
+    """Format a short token or status as Markdown inline code."""
+    return inline_literal(compact_plain_text(value, fallback))
+
+
+def inline_literal(text: str) -> str:
+    """Preserve spaces in a literal such as a Git path while keeping it on one line."""
+    if not text:
         return ""
-    longest_run = max((len(run) for run in re.findall(r"`+", normalized)), default=0)
-    fence = "`" * (longest_run + 1)
-    padding = " " if normalized.startswith("`") or normalized.endswith("`") else ""
-    return f"{fence}{padding}{normalized}{padding}{fence}"
+    text = text.replace("\r", r"\r").replace("\n", r"\n")
+    fence = _backtick_fence(text, minimum=1)
+    padding = " " if text.startswith("`") or text.endswith("`") else ""
+    return f"{fence}{padding}{text}{padding}{fence}"
 
 
 def escape_backticks(value: Any) -> str:
@@ -83,21 +92,6 @@ def render_template(
 def md(template: Template) -> str:
     """Render a Markdown template with interpolated backticks escaped."""
     return render_template(template, formatter=escape_backticks)
-
-
-def dedupe_text_items(items: list[Any], limit: int | None = None) -> list[str]:
-    seen: set[str] = set()
-    result: list[str] = []
-    for item in items:
-        normalized = compact_plain_text(item)
-        key = normalized.lower()
-        if not normalized or key in seen:
-            continue
-        seen.add(key)
-        result.append(normalized)
-        if limit is not None and len(result) >= limit:
-            break
-    return result
 
 
 def folded_block(summary: str, lines: list[str]) -> list[str]:

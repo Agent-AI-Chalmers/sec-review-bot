@@ -3,6 +3,7 @@ from typing import Any
 
 from sec_review_agents.cli.local_previewing.shared import (
     as_dict,
+    changed_file_lines,
     patch_block,
     render_analysis_narratives,
     render_mitigation_preview_lines,
@@ -11,7 +12,6 @@ from sec_review_agents.cli.local_previewing.shared import (
 )
 from sec_review_agents.utils.markdown import (
     compact_plain_text,
-    dedupe_text_items,
     folded_block,
     inline_code,
     md,
@@ -85,9 +85,9 @@ def _render_issue_draft_pr(
     *,
     issue_number: Any,
     review_record: dict[str, Any],
+    changed_files: list[str],
 ) -> list[str]:
     analysis, mitigation, verification = _fix_sections(review_record)
-    changed_files = dedupe_text_items(file_change_paths(mitigation.get("file_changes")))
     return [
         f"Refs #{issue_number}",
         "",
@@ -120,13 +120,7 @@ def _render_issue_draft_pr(
         *folded_block(
             "Code Changes",
             [
-                "Changed files:",
-                "",
-                *(
-                    [f"- {inline_code(path)}" for path in changed_files]
-                    if changed_files
-                    else ["- No changed files were recorded."]
-                ),
+                *changed_file_lines(changed_files),
                 "",
                 "Exact code changes are available in the PR Files changed view.",
             ],
@@ -164,7 +158,7 @@ def write_issue_previews(
     )
     review_record = as_dict(workflow_result.get("review_record"))
     mitigation = as_dict(review_record.get("mitigation"))
-    draft_pr_ready = bool(file_change_paths(mitigation.get("file_changes")))
+    changed_files = file_change_paths(mitigation.get("file_changes"))
     output_dir = local_root_path / "artifacts" / "previews"
     items: list[dict[str, Any]] = []
 
@@ -175,7 +169,7 @@ def write_issue_previews(
         _render_issue_comment(
             issue_number=issue_number,
             review_record=review_record,
-            draft_pr_ready=draft_pr_ready,
+            draft_pr_ready=bool(changed_files),
         ),
     )
     items.append(
@@ -185,7 +179,7 @@ def write_issue_previews(
         }
     )
 
-    if draft_pr_ready:
+    if changed_files:
         draft_path = output_dir / "draft-pr.md"
         write_markdown(
             draft_path,
@@ -193,6 +187,7 @@ def write_issue_previews(
             _render_issue_draft_pr(
                 issue_number=issue_number,
                 review_record=review_record,
+                changed_files=changed_files,
             ),
         )
         items.append(

@@ -5,248 +5,235 @@ from sec_review_agents.cli.local_previewing.pull_request import (
     write_pull_request_previews,
 )
 from sec_review_agents.cli.local_previewing.shared import render_analysis_narratives
+from tests.contract_fixtures import contract_fixture
 
 
-def _materialized_input() -> dict:
-    return {
-        "issue": {
-            "owner": "octo",
-            "repo": "demo",
-            "repo_full_name": "octo/demo",
-            "number": 7,
-            "title": "Dangerous preview endpoint",
-            "body": None,
-        },
-        "pr": {"number": 11},
-    }
+def _section(body: str, title: str) -> str:
+    return body.partition(f"<summary>{title}</summary>")[2].partition("</details>")[0]
 
 
-def _workflow_result() -> dict:
-    return {
-        "review_record": {
-            "analysis": {
-                "verdict": "confirmed-vulnerability",
-                "overview": (
-                    "The endpoint in `agents/src/example.py` exposed sensitive files."
-                ),
-                "narratives": [
-                    {
-                        "priority": 2,
-                        "title": "Unsafe preview endpoint",
-                        "verdict": "confirmed-vulnerability",
-                        "vulnerability_type": "Path traversal",
-                        "validation_level": "static",
-                        "description": "User input reaches `open_file()`.",
-                        "locations": [
-                            {
-                                "file": "src/server.js",
-                                "line": 12,
-                                "label": "file read",
-                            }
-                        ],
-                        "flow_review": {
-                            "source_facts": ["Preview path comes from request input."],
-                            "sink_facts": ["The endpoint reads from disk."],
-                        },
-                        "control_review": {
-                            "reachable_assets": ["Files below the preview root."],
-                            "security_controls": ["Root containment check."],
-                            "control_limits": ["Runtime exploit was not exercised."],
-                        },
-                        "support_review": {
-                            "proof_gaps": ["Runtime exploit was not exercised."],
-                        },
-                    }
-                ],
-                "residual_risks": [],
-            },
-            "mitigation": {
-                "overview": "Restricted the endpoint to a safe root.",
-                "file_changes": [{"path": "src/server.js", "status": "deleted"}],
-                "patch_diff": "--- a/src/server.js\n+++ b/src/server.js\n@@\n-old\n+new\n",
-                "residual_risks": [],
-            },
-            "verification": {
-                "target_claim": ("`MemoryObservationOutput` remains unchanged."),
-                "coverage": "full",
-                "next_step": "none",
-                "findings": [],
-                "evidence": [],
-                "residual_risks": [],
-            },
-        }
-    }
-
-
-def test_writes_issue_comment_and_draft_pr_previews(tmp_path: Path) -> None:
-    local_root = tmp_path / "run-1"
-    run_artifacts = local_root / "artifacts"
+def test_issue_with_changes_keeps_the_details_in_the_draft_pr(
+    tmp_path: Path, preview_record: dict
+) -> None:
+    paths = ["src/webhook.ts", "src/Webhook.ts", "src/a  b.ts"]
+    preview_record["mitigation"]["file_changes"].extend(
+        {"path": path, "status": "deleted"} for path in paths[1:]
+    )
     result = write_issue_previews(
-        local_root_path=local_root,
-        materialized_input=_materialized_input(),
-        workflow_result=_workflow_result(),
+        local_root_path=tmp_path,
+        materialized_input={"issue": {"number": 7, "title": "Webhook retries"}},
+        workflow_result={"review_record": preview_record},
     )
+    directory = tmp_path / "artifacts/previews"
+    assert result == {
+        "kind": "issue-preview",
+        "directory_relative_path": "previews",
+        "directory_path": str(directory),
+        "readme_relative_path": "previews/README.md",
+        "item_count": 2,
+        "items": [
+            {
+                "kind": "issue-comment",
+                "preview_relative_path": "previews/issue-comment.md",
+            },
+            {"kind": "issue-draft-pr", "preview_relative_path": "previews/draft-pr.md"},
+        ],
+    }
+    index = (directory / "README.md").read_text()
+    assert index.startswith("# Issue Previews")
+    assert "Local-only preview files" in index
+    assert "`issue-comment`: [issue-comment.md](./issue-comment.md)" in index
+    assert "`issue-draft-pr`: [draft-pr.md](./draft-pr.md)" in index
+    comment = (directory / "issue-comment.md").read_text()
+    assert comment.startswith("# Issue Comment Preview\n\n## Security Review")
+    assert "- Patch ready: `yes`" in comment
+    assert "coverage=`full`" in comment
+    assert "<details>" not in comment
 
-    assert result["directory_relative_path"] == "previews"
-    assert result["item_count"] == 2
-    comment = run_artifacts / "previews" / "issue-comment.md"
-    draft_pr = run_artifacts / "previews" / "draft-pr.md"
-    assert comment.is_file()
-    assert draft_pr.is_file()
-    readme_content = (run_artifacts / "previews" / "README.md").read_text(
-        encoding="utf-8"
+    draft = (directory / "draft-pr.md").read_text()
+    assert draft.startswith("# [sec] Webhook retries\n\nRefs #7\n")
+    assert "## Summary" in draft
+    assert "- Mitigation: `patch proposed, 3 files changed`" in draft
+    assert preview_record["mitigation"]["overview"] in draft
+    analysis = _section(draft, "Analysis")
+    assert (
+        "Narratives:" in analysis
+        and "**Retry payload signature metadata is stale**" in analysis
     )
-    assert "Local-only preview files" in readme_content
-    assert "not part of the execution or application contract" in readme_content
-    assert "## Security Review" in comment.read_text(encoding="utf-8")
-    draft_content = draft_pr.read_text(encoding="utf-8")
-    assert "Narratives:" in draft_content
-    assert "**Unsafe preview endpoint**" in draft_content
-    assert "- Vulnerability type: `Path traversal`" in draft_content
-    assert "Control review:" in draft_content
-    assert "Reachable assets:" in draft_content
-    assert "- Files below the preview root." in draft_content
-    assert "Security controls:" in draft_content
-    assert "- Root containment check." in draft_content
-    assert "Control limits:" in draft_content
-    assert "- Priority:" not in draft_content
-    assert "## Final Patch Preview" in draft_content
-    assert "-old" in draft_content
-    assert "+new" in draft_content
-
-
-def test_writes_pull_request_review_body_preview(tmp_path: Path) -> None:
-    local_root = tmp_path / "run-1"
-    run_artifacts = local_root / "artifacts"
-    result = write_pull_request_previews(
-        local_root_path=local_root,
-        materialized_input=_materialized_input(),
-        workflow_result=_workflow_result(),
-    )
-
-    assert result["directory_relative_path"] == "previews"
-    review_body = run_artifacts / "previews" / "review-body.md"
-    assert review_body.is_file()
-    review_content = review_body.read_text(encoding="utf-8")
-    assert "<summary>Analysis</summary>" in review_content
-    assert "<summary>Analysis narratives</summary>" not in review_content
-    assert "**Unsafe preview endpoint**" in review_content
-    assert "`agents/src/example.py`" in review_content
-    assert "`open_file()`" in review_content
-    assert "`MemoryObservationOutput` remains unchanged." in review_content
-    assert "Control review:" in review_content
-    assert "- Files below the preview root." in review_content
-    assert "- Priority:" not in review_content
-    readme_content = (run_artifacts / "previews" / "README.md").read_text(
-        encoding="utf-8"
-    )
-    assert "Local-only preview files" in readme_content
-    assert "not part of the execution or application contract" in readme_content
-    content = review_body.read_text(encoding="utf-8")
-    assert "## PR Security Review" in content
-    assert "## Final Patch Preview" in content
-
-
-def test_pull_request_preview_summarizes_review_stages(tmp_path: Path) -> None:
-    local_root = tmp_path / "run-1"
-    workflow_result = _workflow_result()
-    review_record = workflow_result["review_record"]
-    review_record["analysis"]["verdict"] = "no-actionable-finding"
-    review_record["mitigation"]["file_changes"] = []
-    review_record["mitigation"]["patch_diff"] = None
-    review_record["verification"].update(
-        {
-            "validation_level": "static",
-            "coverage": "full",
-            "regression": "not-run",
-            "next_step": "none",
-        }
-    )
-
-    write_pull_request_previews(
-        local_root_path=local_root,
-        materialized_input=_materialized_input(),
-        workflow_result=workflow_result,
-    )
-
-    content = (local_root / "artifacts" / "previews" / "review-body.md").read_text(
-        encoding="utf-8"
-    )
-    assert "- Analysis: `no actionable security finding`" in content
-    assert "- Mitigation: `not needed`" in content
-    assert "- Verification: `full coverage; static review; checks not run`" in content
-    assert "- Tests:" not in content
-    assert "Changed files: `0`" not in content
-    assert "Next step: `none`" not in content
-
-
-def test_pull_request_preview_reports_patch_and_manual_review(tmp_path: Path) -> None:
-    local_root = tmp_path / "run-1"
-    workflow_result = _workflow_result()
-    review_record = workflow_result["review_record"]
-    review_record["analysis"]["verdict"] = "confirmed-vulnerability"
-    review_record["mitigation"]["file_changes"] = [
-        {"path": "src/a.py", "status": "deleted"},
-        {"path": "src/b.py", "status": "deleted"},
+    assert "- Vulnerability type: `Webhook signature bypass`" in analysis
+    assert "Control review:" in analysis
+    assert "Reachable assets:\n\n- Queued retries" in analysis
+    assert "Security controls:\n\n- Signature check" in analysis
+    assert "Control limits:\n\n- No retry validation" in analysis
+    assert "- Priority:" not in draft
+    changes = _section(draft, "Code Changes")
+    assert [line for line in changes.splitlines() if line.startswith("- ")] == [
+        f"- `{path}`" for path in paths
     ]
-    review_record["verification"].update(
-        {
-            "validation_level": "runtime-partial",
-            "regression": "failed",
-            "next_step": "manual-review",
-        }
+    assert preview_record["verification"]["evidence"][0] in _section(
+        draft, "Verification"
+    )
+    assert (
+        preview_record["mitigation"]["patch_diff"]
+        in draft.split("## Final Patch Preview")[1]
     )
 
-    write_pull_request_previews(
-        local_root_path=local_root,
-        materialized_input=_materialized_input(),
-        workflow_result=workflow_result,
-    )
 
-    content = (local_root / "artifacts" / "previews" / "review-body.md").read_text(
-        encoding="utf-8"
+def test_issue_with_only_a_reference_diff_keeps_details_in_the_comment(
+    tmp_path: Path, preview_record: dict
+) -> None:
+    preview_record["mitigation"]["file_changes"] = []
+    result = write_issue_previews(
+        local_root_path=tmp_path,
+        materialized_input={"issue": {"number": 7}},
+        workflow_result={"review_record": preview_record},
     )
-    assert "- Analysis: `confirmed security vulnerability`" in content
-    assert "- Mitigation: `patch proposed, 2 files changed`" in content
+    directory = tmp_path / "artifacts/previews"
+    assert result["item_count"] == 1
+    assert [item["kind"] for item in result["items"]] == ["issue-comment"]
+    assert not (directory / "draft-pr.md").exists()
+    assert "draft-pr.md" not in (directory / "README.md").read_text()
+    body = (directory / "issue-comment.md").read_text()
+    assert "- Patch ready: `no`" in body
+    assert "- Mitigation: `no patch proposed`" in body
+    assert "**Verdict:** `confirmed-vulnerability`" in body
+    assert preview_record["analysis"]["overview"] in _section(body, "Analysis")
+    assert "**Retry payload signature metadata is stale**" in body
+    assert preview_record["mitigation"]["overview"] in _section(body, "Mitigation")
+    assert preview_record["mitigation"]["patch_diff"] not in body
+
+
+def test_pull_request_preview_preserves_review_markdown_and_manual_next_step(
+    tmp_path: Path, preview_record: dict
+) -> None:
+    analysis = preview_record["analysis"]
+    analysis["overview"] = "The `retry` path reuses metadata."
+    analysis["narratives"][0]["description"] = "The handler calls `enqueue()`."
+    analysis["narratives"][0]["locations"][0]["file"] = "src/a  b.ts"
+    preview_record["mitigation"]["file_changes"].append(
+        {"path": "src/a  b.ts", "status": "deleted"}
+    )
+    verification = preview_record["verification"]
+    verification.update(
+        target_claim="`enqueue()` uses current metadata.",
+        validation_level="runtime-partial",
+        regression="failed",
+        next_step="manual-review",
+    )
+    result = write_pull_request_previews(
+        local_root_path=tmp_path,
+        materialized_input={"pr": {"number": 11}},
+        workflow_result={"review_record": preview_record},
+    )
+    directory = tmp_path / "artifacts/previews"
+    assert result == {
+        "kind": "pull-request-preview",
+        "directory_relative_path": "previews",
+        "directory_path": str(directory),
+        "readme_relative_path": "previews/README.md",
+        "item_count": 1,
+        "items": [
+            {"kind": "review-body", "preview_relative_path": "previews/review-body.md"}
+        ],
+    }
+    index = (directory / "README.md").read_text()
+    assert index.startswith("# Pull Request Preview")
+    assert "Local-only preview files" in index
+    assert "`review-body`: [review-body.md](./review-body.md)" in index
+    body = (directory / "review-body.md").read_text()
+    assert body.startswith(
+        "# Pull Request #11 Review Body Preview\n\n## PR Security Review"
+    )
+    summary, details = body.split("<summary>Analysis</summary>")
+    assert "- Analysis: `confirmed security vulnerability`" in summary
+    assert "- Mitigation: `patch proposed, 2 files changed`" in summary
     assert (
         "- Verification: `full coverage; partial runtime validation; checks failed`"
-        in content
+        in summary
     )
-    assert "- Tests:" not in content
-    assert "- Next step: `manual-review`" in content
+    assert "- Next step: `manual-review`" in summary
+    assert analysis["overview"] in summary and analysis["overview"] in details
+    assert "<summary>Analysis narratives</summary>" not in body
+    assert "**Retry payload signature metadata is stale**" in details
+    assert analysis["narratives"][0]["description"] in details
+    assert "Control review:" in details and "- Queued retries" in details
+    assert "- Priority:" not in body and "- Tests:" not in body
+    assert "- `src/a  b.ts`" in _section(details, "Mitigation")
+    assert "- `src/a  b.ts:42`: retry enqueue" in details
+    assert verification["target_claim"] in _section(details, "Verification")
+    assert (
+        preview_record["mitigation"]["patch_diff"]
+        in details.split("## Final Patch Preview")[1]
+    )
 
 
-def test_analysis_narrative_rendering_keeps_scope_decisions_visible() -> None:
-    """Scope data must reach the reader; the narrative layout is an explicit allow-list.
+def test_no_actionable_finding_omits_empty_mitigation_and_next_step(
+    tmp_path: Path,
+) -> None:
+    record = contract_fixture("review-record-no-actionable.json")
+    record["verification"]["regression"] = "not-run"
+    write_pull_request_previews(
+        local_root_path=tmp_path,
+        materialized_input={"pr": {"number": 11}},
+        workflow_result={"review_record": record},
+    )
+    body = (tmp_path / "artifacts/previews/review-body.md").read_text()
+    assert "- Analysis: `no actionable security finding`" in body
+    assert "- Mitigation: `not needed`" in body
+    assert "- Verification: `full coverage; static review; checks not run`" in body
+    assert "<summary>Mitigation</summary>" not in body
+    assert "Changed files:" not in body
+    assert "- Tests:" not in body and "Next step:" not in body
+    assert "Narratives:" not in body
+    assert "```diff" not in body
 
-    The narrative body is rendered field by field, so a renamed or added scope field
-    silently disappears from the preview and the review bodies unless the layout and
-    this assertion follow it.
-    """
-    lines = render_analysis_narratives(
-        [
-            {
-                "title": "Path traversal in the export endpoint",
-                "verdict": "confirmed-vulnerability",
-                "vulnerability_type": "path-traversal",
-                "validation_level": "logic-simulated",
-                "description": "The export route joins request input onto the export root.",
-                "scope_review": {
-                    "scope_shape": "local-defect",
-                    "outcome_deciding_control_point": "path.join(EXPORT_ROOT, file)",
-                    "scope_analysis": "Only this route builds an export path.",
-                    "related_paths": [
-                        {
-                            "label": "src/server.ts route mounting",
-                            "relationship": "different-semantics",
-                        }
-                    ],
+
+def test_narratives_show_scope_and_evidence_in_priority_order() -> None:
+    """The renderer selects each field explicitly, so checking the title alone can hide lost evidence."""
+    item = {
+        "priority": 1,
+        "title": "Unsafe export",
+        "flow_review": {"source_facts": ["Request path"], "sink_facts": ["Disk read"]},
+        "support_review": {
+            "supported_inferences": ["Local access"],
+            "proof_gaps": ["Runtime unknown"],
+        },
+        "scope_review": {
+            "scope_shape": "local-defect",
+            "outcome_deciding_control_point": "path.join(EXPORT_ROOT, file)",
+            "scope_analysis": "Only this route builds an export path.",
+            "related_paths": [
+                {
+                    "label": "Route mounting",
+                    "relationship": "different-semantics",
+                    "note": "Fixed root",
                 },
-            }
-        ]
+                {"label": "Retry export", "relationship": "unresolved"},
+            ],
+        },
+        "cwe_mapping": {
+            "cwe_id": "CWE-22",
+            "cwe_name": "Path Traversal",
+            "cwe_rationale": "No containment check",
+        },
+    }
+    lines = render_analysis_narratives(
+        [{"title": "Unranked"}, {"title": "Other", "priority": 2}, item]
     )
-    rendered = "\n".join(lines)
-
-    assert "path.join(EXPORT_ROOT, file)" in rendered
-    assert "Only this route builds an export path." in rendered
-    assert "src/server.ts route mounting" in rendered
+    assert [line for line in lines if line.startswith("**")] == [
+        "**Unsafe export**",
+        "**Other**",
+        "**Unranked**",
+    ]
+    body = "\n".join(lines)
+    assert "- Scope shape: `local-defect`" in lines
+    assert "- Outcome control point: `path.join(EXPORT_ROOT, file)`" in lines
+    assert "Only this route builds an export path." in lines
+    assert "- `Route mounting`: `different-semantics` - Fixed root" in lines
+    assert "- `Retry export`: `unresolved`" in lines
+    assert "- CWE: `CWE-22 - Path Traversal`" in lines
+    assert "CWE rationale:\n\nNo containment check" in body
+    assert "Source facts:\n\n- Request path" in body
+    assert "Sink facts:\n\n- Disk read" in body
+    assert "Supported inferences:\n\n- Local access" in body
+    assert "Proof gaps:\n\n- Runtime unknown" in body
