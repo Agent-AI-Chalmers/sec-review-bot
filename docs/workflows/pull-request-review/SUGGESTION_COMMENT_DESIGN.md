@@ -37,7 +37,7 @@ Emit suggestion candidates when a mitigation patch exists and at least one patch
 
 This is a partial-admission pipeline:
 
-- Non-anchorable files/hunks are skipped, and anchorable ones are still emitted.
+- Each edit is evaluated independently, even when several edits share a hunk.
 - Skipped entries are reported in the suggestion manifest under `unmapped_changes`.
 
 ### Mapping Pipeline
@@ -56,12 +56,14 @@ Split each patch hunk into suggestion blocks of consecutive added and removed li
 
 - Replacements use the added lines as replacement text.
 - Deletions use empty replacement text.
-- Pure insertions anchor to a neighboring context line and preserve that line in the replacement.
-- Put the replacement text in a `suggestion` code block as the comment body.
+- Pure insertions and replacements with a single blank line include a neighboring context line. Preserving that line distinguishes a blank line from a deletion in both LF and CRLF files.
+- Put the replacement text in a `suggestion` code block. Use a fence longer than any run of backticks in the text.
 
 #### 4. Build review anchors from overlapping PR patch hunks
 
-For each suggestion block, anchor it to the intersection of its line range with an overlapping PR patch hunk in the same file, on the right (current-version) side. Skip blocks with no overlap; an overlap of one line becomes a single-line anchor, a longer one a multi-line anchor.
+<!-- doc-default: github-integration.suggestion-anchor; source=apps/github-integration/src/reviews/pull-requests/suggestion-service.ts -->
+
+Use the right side of the PR diff, which represents the current file. A replacement must fit entirely within one visible hunk, including any required context. Applying the full replacement to only the visible lines would leave part of the original text behind. An insertion needs a visible neighbor. A pure deletion can target just the intersection with the first overlapping hunk. Report edits without a valid anchor in `unmapped_changes`.
 
 #### 5. Publish one review with all inline suggestions
 
@@ -79,7 +81,8 @@ When no candidate is emitted:
 
 This keeps behavior deterministic and avoids weakly anchored or misleading inline edits.
 
-When some candidates are emitted but some hunks are not anchorable:
+<!-- doc-default: github-integration.unmapped-ranges; source=apps/github-integration/src/reviews/pull-requests/publish.ts -->
 
-1. Publish inline suggestions for anchorable candidates.
-2. Append an `Unmapped Mitigation Changes` section to the review body for non-anchorable hunks.
+When only some edits can be anchored, publish those suggestions inline. The `Unmapped Mitigation Changes` section of the review body lists the first 10 missed edits and gives the number of any remaining edits.
+
+Each range covers just the missed edit, excluding surrounding context. `new` refers to the proposed file after applying the patch. For a pure deletion, `old` points to the removed lines in the PR head.

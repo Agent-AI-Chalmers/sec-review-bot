@@ -39,7 +39,7 @@ GitHub suggestion 是锚定在 PR diff 上的审查评论，因此不能承载�
 
 这是 partial-admission pipeline：
 
-- 无法定位的文件或 diff hunk 会被跳过，能够定位的仍会生成。
+- 每处修改独立判断，即使多处修改属于同一个 diff hunk。
 - 跳过项记录在 suggestion manifest 的 `unmapped_changes` 中。
 
 ### 映射流程
@@ -56,14 +56,16 @@ GitHub suggestion 是锚定在 PR diff 上的审查评论，因此不能承载�
 
 将 diff hunk 中连续的增删行拆成 suggestion block：
 
-- 替换操作使用新增行作为替换文本；
-- 删除操作使用空替换文本；
-- 纯插入操作使用相邻上下文行定位，并把该行保留在替换文本中；
-- 将替换文本放入 `suggestion` 代码块，作为评论正文。
+- 替换操作使用新增行作为替换文本。
+- 删除操作使用空替换文本。
+- 纯插入或将原文替换为单个空行时，在替换文本中保留一行相邻的上下文。这样在 LF 和 CRLF 文件中都能区分空行和删除操作。
+- 将替换文本放入 `suggestion` 代码块。围栏的反引号数量要超过正文中最长的连续反引号串。
 
 #### 4. 根据重叠的 PR diff hunk 计算行位置
 
-对每个 suggestion block，在同一文件中寻找与其重叠的 PR diff hunk，取两者在 PR 当前版本（右侧）中的重叠行区间作为锚点。没有重叠时跳过；重叠一行时提交单行建议，多行时提交多行建议。
+<!-- doc-default: github-integration.suggestion-anchor; source=apps/github-integration/src/reviews/pull-requests/suggestion-service.ts -->
+
+使用 PR diff 右侧的当前文件行号。替换范围和所需的上下文必须完整落在同一个可见的 diff hunk 内。把完整的替换文本套用到部分可见行上，会留下本应被替换的原文。插入操作需要一行可见的相邻上下文。纯删除操作可以只删除与首个重叠 hunk 相交的部分。无法定位的修改记入 `unmapped_changes`。
 
 #### 5. 在一次 Review 中发布 inline suggestion
 
@@ -81,7 +83,8 @@ GitHub suggestion 是锚定在 PR diff 上的审查评论，因此不能承载�
 
 这样可以保持行为确定，并避免位置不准确或容易误导的 inline edits。
 
-部分 candidate 已生成，但部分 diff hunk 无法 anchor 时：
+<!-- doc-default: github-integration.unmapped-ranges; source=apps/github-integration/src/reviews/pull-requests/publish.ts -->
 
-1. 为能够 anchor 的 candidate 发布 inline suggestions。
-2. 在 review body 中追加 `Unmapped Mitigation Changes` section，说明无法 anchor 的 diff hunk。
+如果只有部分修改可以定位，就为这些修改发布行内建议。审查正文的 `Unmapped Mitigation Changes` 一节最多列出前 10 项未定位的修改，超出部分只显示数量。
+
+每个行号范围只包含对应的未定位修改，不含周围的上下文。`new` 表示应用补丁后的文件行号。对于纯删除操作，`old` 表示被删行在 PR 当前版本中的位置。

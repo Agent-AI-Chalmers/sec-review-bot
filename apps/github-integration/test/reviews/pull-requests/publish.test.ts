@@ -18,10 +18,9 @@ afterEach(() => {
 
 const marker = '<!-- sec-review-bot:pull-request-review-run:run-1 -->'
 const stepKey = 'pull-request:review'
+const header = ['diff --git a/src/app.js b/src/app.js', '--- a/src/app.js', '+++ b/src/app.js']
 const visible = [
-  'diff --git a/src/app.js b/src/app.js',
-  '--- a/src/app.js',
-  '+++ b/src/app.js',
+  ...header,
   '@@ -4,2 +4 @@',
   '-const limit = 2',
   '-const total = limit',
@@ -176,10 +175,41 @@ test.each([
   expect(review.comments).toHaveLength(count)
 })
 
+test('reports each missed edit at its own position after an inline edit shifts the lines', async () => {
+  const diff = [
+    ...header,
+    '@@ -4,7 +4,8 @@',
+    '-one',
+    '+ONE',
+    '+extra',
+    ' two',
+    '-three',
+    '+THREE',
+    ' four',
+    '-five',
+    ' six',
+    '-seven',
+    '+SEVEN',
+    '+more'
+  ].join('\n')
+  const { publish, submit } = publication('confirmed-defect', { diff })
+  await publish()
+  const review = submit.mock.calls[0]?.[0] as { body: string; comments: unknown[] }
+  expect(review.comments).toMatchObject([{ line: 4 }])
+  const section = review.body.split('### Unmapped Mitigation Changes')[1]
+  expect.assert(section)
+  expect(section.match(/\[(?:new|old):\d+, count:\d+\]/g)).toStrictEqual([
+    '[new:7, count:1]',
+    '[old:8, count:1]',
+    '[new:10, count:2]'
+  ])
+})
+
 test.each([10, 11])(
   'lists at most ten of %i unmapped changes after the inline edit',
   async (count) => {
     const files = Array.from({ length: count - 1 }, (_, index) => `extra-${index}.js`)
+    files[0] = 'extra`file.js'
     const diff = [
       visible,
       '@@ -24 +22,0 @@',
@@ -192,14 +222,16 @@ test.each([10, 11])(
     expect(review.comments).toHaveLength(1)
     const section = review.body.split('### Unmapped Mitigation Changes')[1]
     expect.assert(section)
-    // A deletion has no new-side range. Its explanation differs from an absent file.
+    // A deletion can still point to the PR head, unlike an absent file.
     const entries = section
       .split('\n')
       .filter((line) => line.startsWith('- `'))
       .map((line) => line.split(': '))
-    expect(entries.map(([path]) => path)).toStrictEqual(
-      ['src/app.js', ...files.slice(0, 9)].map((path) => '- `' + path + '`')
-    )
+    expect(entries.map(([path]) => path)).toStrictEqual([
+      '- `src/app.js` [old:24, count:1]',
+      '- ``extra`file.js``',
+      ...files.slice(1, 9).map((path) => '- `' + path + '`')
+    ])
     const reasons = entries.map(([, reason]) => reason)
     expect(reasons.every(Boolean)).toBe(true)
     expect(reasons[0]).not.toBe(reasons[1])

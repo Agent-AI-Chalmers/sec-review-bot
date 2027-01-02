@@ -23,41 +23,18 @@ import { asErrorWithResponse, asErrorMessage } from '../../utils/error-utils.ts'
 import { logError, logInfo } from '../../utils/logger.ts'
 import { parseReviewRecord, type ReviewRecord } from '../review-record.ts'
 import { runPublicationStep } from '../shared/publication-step.ts'
+import { inlineCode } from '../view-utils.ts'
 import { renderAnalysisSummaryCommentFromReviewRecord } from './renderer.ts'
 import {
   generateSuggestionCandidatesFromReviewRecord,
-  publishSuggestionReview
+  publishSuggestionReview,
+  type SuggestionManifest,
+  type SuggestionPublishedResult
 } from './suggestion-service.ts'
-
-interface SuggestionReviewResult {
-  review_id: number | string
-  html_url: string
-  state: string
-  count: number
-  reused: boolean
-  comments: Array<{
-    path: string
-    line: number
-    start_line: number
-  }>
-}
 
 interface PublishedReviewRef {
   id: number | string
   url: string
-}
-
-interface SuggestionManifestLike {
-  candidates: Array<unknown>
-  skipped_reason?: string | null
-  unmapped_changes?: Array<{
-    path?: string
-    reason?: string
-    hunk?: {
-      new_start?: number
-      new_count?: number
-    }
-  }>
 }
 
 export interface PullRequestReviewWorkflowResult {
@@ -74,7 +51,7 @@ type CompletedExecutionRun = {
 
 function pullRequestReviewResultFromWorkflowResult(
   result: unknown
-): PullRequestReviewWorkflowResult | null {
+): PullRequestReviewWorkflowResult {
   try {
     assertWorkflowResult('pull-request-review', result)
     const rawResult = result as {
@@ -113,9 +90,6 @@ export async function handlePullRequestReviewRun({
 }): Promise<void> {
   const context = parsePullRequestReviewPublishContext(run.publish_context)
   const workflow_result = pullRequestReviewResultFromWorkflowResult(result)
-  if (workflow_result === null) {
-    throw new Error(`Pull request review run ${run.run_id} is not ready to publish.`)
-  }
   const octokit = await installation_octokit_for_repo(context.pr.repo_full_name)
   await publishPullRequestReviewResult({
     octokit,
@@ -128,13 +102,6 @@ export async function handlePullRequestReviewRun({
     claim_token,
     assert_publication_claim
   })
-}
-
-function shouldPublishSuggestions(review_record: ReviewRecord | null | undefined) {
-  return (
-    typeof review_record?.mitigation?.patch_diff === 'string' &&
-    review_record.mitigation.patch_diff.trim() !== ''
-  )
 }
 
 function pullRequestReviewRunMarker(run_id: string) {
@@ -181,9 +148,9 @@ function reviewEventForRecord(
 
 function appendUnmappedSuggestionSection(
   review_body: string,
-  manifest: SuggestionManifestLike
+  manifest: SuggestionManifest
 ): string {
-  const unmapped = Array.isArray(manifest.unmapped_changes) ? manifest.unmapped_changes : []
+  const unmapped = manifest.unmapped_changes
   if (unmapped.length === 0) {
     return review_body
   }
@@ -196,14 +163,14 @@ function appendUnmappedSuggestionSection(
     ''
   ]
 
-  for (const item of unmapped.slice(0, 10)) {
-    const path = String(item.path ?? '').trim() || '(unknown path)'
-    const reason = String(item.reason ?? '').trim() || 'Not anchorable to PR diff.'
-    const hunk = item.hunk ?? {}
-    const new_start = Number(hunk.new_start ?? 0)
-    const new_count = Number(hunk.new_count ?? 0)
-    const range = new_start > 0 && new_count > 0 ? ` [new:${new_start}, count:${new_count}]` : ''
-    lines.push(`- \`${path}\`${range}: ${reason}`)
+  for (const { path, reason, hunk } of unmapped.slice(0, 10)) {
+    let range = ''
+    if (hunk && hunk.new_start > 0 && hunk.new_count > 0) {
+      range = ` [new:${hunk.new_start}, count:${hunk.new_count}]`
+    } else if (hunk && hunk.new_count === 0 && hunk.old_count > 0) {
+      range = ` [old:${hunk.old_start}, count:${hunk.old_count}]`
+    }
+    lines.push(`- ${inlineCode(path || '(unknown path)')}${range}: ${reason}`)
   }
 
   if (unmapped.length > 10) {
@@ -285,7 +252,7 @@ async function publishPullRequestReviewSideEffect({
   run_id: string
   assert_publication_claim: () => Promise<void>
 }): Promise<PublishedReviewRef> {
-  let review: SuggestionReviewResult | null = null
+  let review: SuggestionPublishedResult | null = null
   const review_record = workflow_result.review_record
   const marker = pullRequestReviewRunMarker(run_id)
   const commentBody = [marker, renderAnalysisSummaryCommentFromReviewRecord(review_record)].join(
@@ -293,10 +260,8 @@ async function publishPullRequestReviewSideEffect({
   )
   const reviewEvent = reviewEventForRecord(review_record, pr)
 
-  if (shouldPublishSuggestions(review_record)) {
-    let suggestionManifest: Awaited<
-      ReturnType<typeof generateSuggestionCandidatesFromReviewRecord>
-    > | null = null
+  if (review_record.mitigation.patch_diff?.trim()) {
+    let suggestionManifest: SuggestionManifest | null = null
     try {
       suggestionManifest = await generateSuggestionCandidatesFromReviewRecord({
         files: reviewFiles,
@@ -330,11 +295,7 @@ async function publishPullRequestReviewSideEffect({
         logInfo('suggestion_review_completed', {
           comment_count: review.count,
           event_type,
-          unmapped_count: Array.isArray(
-            (suggestionManifest as SuggestionManifestLike).unmapped_changes
-          )
-            ? ((suggestionManifest as SuggestionManifestLike).unmapped_changes?.length ?? 0)
-            : 0,
+          unmapped_count: suggestionManifest.unmapped_changes.length,
           pr: pr.pr_number,
           review_id: review.review_id,
           review_url: review.html_url,
@@ -348,7 +309,7 @@ async function publishPullRequestReviewSideEffect({
         })
       }
     }
-  } else if (review_record?.mitigation) {
+  } else {
     logInfo('suggestion_pipeline_skipped', {
       event_type,
       pr: pr.pr_number,

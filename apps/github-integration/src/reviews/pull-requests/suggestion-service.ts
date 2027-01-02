@@ -5,6 +5,7 @@ import type { Octokit } from 'octokit'
 import type { PullRequestReviewEvent } from '../../github/comment-service.ts'
 import type { PersistedPullRequest } from '../../review-runs/publish-context.ts'
 import type { ReviewRecord } from '../review-record.ts'
+import { codeBlock } from '../view-utils.ts'
 import { publishPullRequestSuggestionReview } from './suggestion-comments.ts'
 
 // This file is the pull-request suggestion pipeline.
@@ -20,7 +21,8 @@ interface HunkHeader {
   new_count: number
 }
 
-interface WorkspaceHunk extends HunkHeader {
+interface WorkspaceHunk {
+  header: HunkHeader
   lines: string[]
 }
 
@@ -47,13 +49,10 @@ interface SuggestionCandidate {
 interface UnmappedSuggestionChange {
   path: string
   reason: string
-  hunk?: {
-    new_start: number
-    new_count: number
-  }
+  hunk?: HunkHeader
 }
 
-interface SuggestionManifest {
+export interface SuggestionManifest {
   generated_at: string
   strategy: 'multi-file-multi-hunk'
   candidates: SuggestionCandidate[]
@@ -61,7 +60,7 @@ interface SuggestionManifest {
   skipped_reason: string | null
 }
 
-interface SuggestionPublishedResult {
+export interface SuggestionPublishedResult {
   published_at: string
   review_id: number | string
   html_url: string
@@ -97,7 +96,9 @@ function parseHunkHeader(headerLine: string): HunkHeader | null {
 }
 
 function parseWorkspacePatch(patch_content: string): WorkspacePatchFile[] {
-  const lines = patch_content.split('\n')
+  // Git keeps CRLF from file contents. Markdown treats the CR as part of the
+  // line ending, so it cannot distinguish a blank replacement from deletion.
+  const lines = patch_content.split(/\r?\n/)
   const files: WorkspacePatchFile[] = []
   let current_file: WorkspacePatchFile | null = null
   let current_hunk: WorkspaceHunk | null = null
@@ -114,9 +115,7 @@ function parseWorkspacePatch(patch_content: string): WorkspacePatchFile[] {
 
       current_hunk = null
 
-      if (current_file) {
-        files.push(current_file)
-      }
+      files.push(current_file)
 
       continue
     }
@@ -148,7 +147,7 @@ function parseWorkspacePatch(patch_content: string): WorkspacePatchFile[] {
       }
 
       current_hunk = {
-        ...header,
+        header,
         lines: []
       }
       current_file.hunks.push(current_hunk)
@@ -167,11 +166,12 @@ function parseWorkspacePatch(patch_content: string): WorkspacePatchFile[] {
 // The closing quote is not an octal digit, so a match never reaches past the quoted body.
 const OCTAL_ESCAPE = /[0-3][0-7]{2}/y
 
-function decodeGitPatchPath(value: string): string {
-  // Git terminates unquoted headers containing spaces with a tab. Literal
-  // tabs in filenames are quoted and escaped instead.
+function decodeGitPatchPath(header: string): string {
+  // Git can append a tab even after a closing quote. Tabs inside a filename
+  // are escaped, so only an actual tab separates the path from the suffix.
+  const value = header.split('\t', 1)[0]!
   if (!value.startsWith('"')) {
-    return value.split('\t', 1)[0]!
+    return value
   }
   if (!value.endsWith('"')) {
     throw new Error('Unterminated quoted Git path.')
@@ -218,10 +218,6 @@ function decodeGitPatchPath(value: string): string {
 }
 
 function parsePatchHunks(patch_content: string): HunkHeader[] {
-  if (typeof patch_content !== 'string' || patch_content.trim() === '') {
-    return []
-  }
-
   return patch_content
     .split('\n')
     .filter((line) => line.startsWith('@@ '))
@@ -229,181 +225,108 @@ function parsePatchHunks(patch_content: string): HunkHeader[] {
     .filter((item): item is HunkHeader => item !== null)
 }
 
-function buildSuggestionBody(replacement: string) {
-  return ['```suggestion', replacement, '```'].join('\n')
-}
-
-function toLineRange(start: number, count: number): { start: number; end: number } | null {
-  if (start <= 0 || count <= 0) {
-    return null
-  }
-  return {
-    start,
-    end: start + count - 1
-  }
-}
-
-function rangesOverlap(
-  left: { start: number; end: number },
-  right: { start: number; end: number }
+function visibleAnchor(
+  first: number,
+  last: number,
+  hunks: HunkHeader[],
+  range: 'complete' | 'overlap' = 'complete'
 ) {
-  return left.start <= right.end && right.start <= left.end
-}
-
-function findAnchoringHunkForBlock(
-  block: WorkspaceSuggestionBlock,
-  prHunks: HunkHeader[]
-): HunkHeader | null {
-  const blockRange = toLineRange(block.start_line, block.line - block.start_line + 1)
-  if (!blockRange) {
+  if (first <= 0) {
     return null
   }
-
-  for (const prHunk of prHunks) {
-    const prRange = toLineRange(prHunk.new_start, prHunk.new_count)
-    if (!prRange) {
+  for (const { new_start, new_count } of hunks) {
+    if (new_start <= 0 || new_count <= 0) {
       continue
     }
-    if (rangesOverlap(blockRange, prRange)) {
-      return prHunk
+    const start_line = Math.max(first, new_start)
+    const line = Math.min(last, new_start + new_count - 1)
+    if (start_line <= line && (range === 'overlap' || (start_line === first && line === last))) {
+      return { start_line, line }
     }
   }
-
   return null
 }
 
-function splitWorkspaceHunkIntoSuggestionBlocks(
-  workspaceHunk: WorkspaceHunk
-): WorkspaceSuggestionBlock[] {
-  const blocks: WorkspaceSuggestionBlock[] = []
-  const lines = workspaceHunk.lines
-  if (lines.length === 0) {
-    return blocks
-  }
-
-  const old_line_at_index: number[] = []
-  let oldLineCursor = workspaceHunk.old_start
-  for (const line of lines) {
-    old_line_at_index.push(oldLineCursor)
-    const marker = line[0]
-    if (marker === ' ' || marker === '-') {
-      oldLineCursor += 1
-    }
-  }
-
+function anchorWorkspaceHunk(
+  { lines, header }: WorkspaceHunk,
+  prHunks: HunkHeader[]
+): (WorkspaceSuggestionBlock | HunkHeader)[] {
+  // Each unanchorable block must still appear in the summary, even if a
+  // different edit in this same hunk was eligible for an inline suggestion.
+  const blocks: (WorkspaceSuggestionBlock | HunkHeader)[] = []
+  // Track the PR head and the proposed file separately. A zero-length range
+  // in a unified diff names the line before the edit.
+  let oldCursor = header.old_start + (header.old_count === 0 ? 1 : 0)
+  let newCursor = header.new_start + (header.new_count === 0 ? 1 : 0)
   let index = 0
   while (index < lines.length) {
-    const marker = lines[index]?.[0]
-    if (marker !== '+' && marker !== '-') {
-      index += 1
+    if (lines[index]!.startsWith(' ')) {
+      index++
+      oldCursor++
+      newCursor++
       continue
     }
 
-    const runStart = index
-    while (index < lines.length) {
-      const runMarker = lines[index]?.[0]
-      if (runMarker !== '+' && runMarker !== '-') {
-        break
-      }
-      index += 1
-    }
-    const runEnd = index - 1
-
-    const plus_lines: string[] = []
-    const minus_line_numbers: number[] = []
-    for (let i = runStart; i <= runEnd; i += 1) {
-      const runLine = lines[i] ?? ''
-      const runLineMarker = runLine[0]
-      if (runLineMarker === '+') {
-        plus_lines.push(runLine.slice(1))
-      } else if (runLineMarker === '-') {
-        minus_line_numbers.push(old_line_at_index[i] ?? 0)
+    const first = index
+    const start_line = oldCursor
+    const additions: string[] = []
+    while (index < lines.length && !lines[index]!.startsWith(' ')) {
+      const change = lines[index++]!
+      if (change.startsWith('-')) {
+        oldCursor++
+      } else {
+        additions.push(change.slice(1))
       }
     }
-
-    if (plus_lines.length === 0 && minus_line_numbers.length > 0) {
-      const start_line = minus_line_numbers[0] ?? 0
-      const line = minus_line_numbers.at(-1) ?? 0
-      if (start_line > 0 && line >= start_line) {
-        blocks.push({
-          start_line,
-          line,
-          replacement: ''
-        })
-      }
+    const edit = {
+      old_start: oldCursor === start_line ? start_line - 1 : start_line,
+      old_count: oldCursor - start_line,
+      new_start: additions.length === 0 ? newCursor - 1 : newCursor,
+      new_count: additions.length
+    }
+    newCursor += additions.length
+    const replacement = additions.join('\n')
+    const singleBlank = additions.length === 1 && replacement === ''
+    if (oldCursor > start_line && !singleBlank) {
+      // Only deletions can be clipped. Replacing a subset with all added lines
+      // would leave part of the original text in the file.
+      const range = additions.length === 0 ? 'overlap' : 'complete'
+      const anchor = visibleAnchor(start_line, oldCursor - 1, prHunks, range)
+      blocks.push(anchor ? { ...anchor, replacement } : edit)
       continue
     }
 
-    if (plus_lines.length === 0) {
+    // Inserting text requires an existing line. Replacing text with one blank
+    // line needs context too, since an empty replacement denotes deletion.
+    // Only include that context when the entire edit fits the same PR hunk.
+    const next = lines[index]
+    const following = visibleAnchor(start_line, oldCursor, prHunks)
+    if (next !== undefined && following) {
+      blocks.push({ ...following, replacement: replacement + '\n' + next.slice(1) })
       continue
     }
-
-    const replacementCore = plus_lines.join('\n').trimEnd()
-    if (!replacementCore) {
+    const previous = lines[first - 1]
+    const preceding = visibleAnchor(start_line - 1, oldCursor - 1, prHunks)
+    if (previous === undefined || !preceding) {
+      blocks.push(edit)
       continue
     }
-
-    if (minus_line_numbers.length > 0) {
-      const start_line = minus_line_numbers[0] ?? 0
-      const line = minus_line_numbers.at(-1) ?? 0
-      if (start_line > 0 && line >= start_line) {
-        blocks.push({
-          start_line,
-          line,
-          replacement: replacementCore
-        })
-      }
-      continue
+    const last = blocks.at(-1)
+    // Edits on both sides of a shared context line must not replace it twice.
+    if (last && 'line' in last && last.line === preceding.start_line) {
+      last.replacement += '\n' + replacement
+      last.line = preceding.line
+    } else {
+      blocks.push({ ...preceding, replacement: previous.slice(1) + '\n' + replacement })
     }
-
-    const insertionLine = old_line_at_index[runStart] ?? 0
-    if (insertionLine <= 0) {
-      continue
-    }
-
-    let anchored_replacement: string | null = null
-    for (let i = runEnd + 1; i < lines.length; i += 1) {
-      const contextLine = lines[i] ?? ''
-      if (contextLine[0] === ' ') {
-        anchored_replacement = `${replacementCore}\n${contextLine.slice(1)}`
-        break
-      }
-    }
-
-    if (!anchored_replacement) {
-      for (let i = runStart - 1; i >= 0; i -= 1) {
-        const contextLine = lines[i] ?? ''
-        if (contextLine[0] === ' ') {
-          anchored_replacement = `${contextLine.slice(1)}\n${replacementCore}`
-          break
-        }
-      }
-    }
-
-    if (!anchored_replacement) {
-      continue
-    }
-
-    blocks.push({
-      start_line: insertionLine,
-      line: insertionLine,
-      replacement: anchored_replacement
-    })
   }
-
   return blocks
 }
 
-function buildSuggestionManifest({
-  patch_content,
-  files,
-  review_record
-}: {
-  patch_content: string
+function buildSuggestionManifest(
+  patch_content: string,
   files: PullRequestFile[]
-  review_record: ReviewRecord | null | undefined
-}): SuggestionManifest {
-  const mitigation = review_record?.mitigation
+): SuggestionManifest {
   const workspacePatchFiles = parseWorkspacePatch(patch_content)
   const manifest: SuggestionManifest = {
     generated_at: new Date().toISOString(),
@@ -414,7 +337,7 @@ function buildSuggestionManifest({
   }
   const skipReasons = new Set<string>()
 
-  if (!mitigation || workspacePatchFiles.length === 0) {
+  if (workspacePatchFiles.length === 0) {
     manifest.skipped_reason = 'Workspace patch contains no suggestible file entries.'
     return manifest
   }
@@ -451,70 +374,35 @@ function buildSuggestionManifest({
     }
 
     for (const workspaceHunk of workspacePatchFile.hunks) {
-      const suggestionBlocks = splitWorkspaceHunkIntoSuggestionBlocks(workspaceHunk)
+      const suggestionBlocks = anchorWorkspaceHunk(workspaceHunk, prHunks)
       if (suggestionBlocks.length === 0) {
         const reason = 'Workspace hunk produced an empty suggestion replacement.'
         skipReasons.add(`File ${workspacePatchFile.path} produced an empty suggestion replacement.`)
         manifest.unmapped_changes.push({
           path: workspacePatchFile.path,
           reason,
-          hunk: {
-            new_start: workspaceHunk.new_start,
-            new_count: workspaceHunk.new_count
-          }
+          hunk: workspaceHunk.header
         })
         continue
       }
 
       for (const block of suggestionBlocks) {
-        const anchoringHunk = findAnchoringHunkForBlock(block, prHunks)
-        if (!anchoringHunk) {
-          const reason = 'Workspace hunk has no overlapping PR hunk.'
-          skipReasons.add(
-            `File ${workspacePatchFile.path} has no overlapping PR hunk for a workspace hunk.`
-          )
+        if ('new_start' in block) {
+          const reason = 'No visible PR range can anchor this edit.'
+          skipReasons.add('File ' + workspacePatchFile.path + ': ' + reason)
           manifest.unmapped_changes.push({
             path: workspacePatchFile.path,
             reason,
-            hunk: {
-              new_start: workspaceHunk.new_start,
-              new_count: workspaceHunk.new_count
-            }
+            hunk: block
           })
-          continue
-        }
-
-        const anchoringRange = toLineRange(anchoringHunk.new_start, anchoringHunk.new_count)
-        if (!anchoringRange) {
-          const reason =
-            'Workspace hunk has no right-side line range for inline suggestion anchoring.'
-          skipReasons.add(
-            `File ${workspacePatchFile.path} has no right-side line range for inline suggestion anchoring.`
-          )
-          manifest.unmapped_changes.push({
-            path: workspacePatchFile.path,
-            reason,
-            hunk: {
-              new_start: workspaceHunk.new_start,
-              new_count: workspaceHunk.new_count
-            }
-          })
-          continue
-        }
-
-        const start_line = Math.max(block.start_line, anchoringRange.start)
-        const line = Math.min(block.line, anchoringRange.end)
-        if (start_line > line) {
           continue
         }
 
         manifest.candidates.push({
           path: workspacePatchFile.path,
           side: 'RIGHT',
-          start_line,
-          line,
-          replacement: block.replacement,
-          body: buildSuggestionBody(block.replacement)
+          ...block,
+          body: codeBlock('suggestion', block.replacement)
         })
       }
     }
@@ -546,13 +434,7 @@ export async function generateSuggestionCandidatesFromReviewRecord({
       'Pull request suggestion generation requires review_record.mitigation.patch_diff.'
     )
   }
-  const manifest = buildSuggestionManifest({
-    patch_content,
-    files,
-    review_record
-  })
-
-  return manifest
+  return buildSuggestionManifest(patch_content, files)
 }
 
 export async function publishSuggestionReview(
