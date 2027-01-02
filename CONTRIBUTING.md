@@ -20,7 +20,11 @@ Use the documented responsibilities and actual callers to determine who owns a c
 
 - Prefer changing the code that implements the behavior.
 
-  For example, suppose an HTTP endpoint and a CLI command use the same input-validation function. If that function accepts invalid input, fix the shared function so both entry points benefit, rather than adding a check only to the HTTP endpoint.
+  For example, suppose an HTTP endpoint and a CLI command use the same input-validation function. If that function accepts invalid input, fix the shared function and test the validation rules there. At the entry points, check the HTTP response and the CLI exit status for invalid input.
+
+- Before adding a test, check which failures the existing tests would miss. When combining cases, share the setup and keep the operations and assertions that distinguish them.
+
+  For example, if creating a single group can reuse an ID assigned by a previous batch, a test that only creates batches will miss the collision. Create a batch, then a single group, and check that its ID differs from every ID in the batch.
 
 - Prefer removing an unnecessary intermediate layer over adding another wrapper.
 
@@ -54,7 +58,13 @@ List the commands you ran to check the change and report the results. Also note 
 
 ### Optional Mutation Testing
 
-Before refactoring or pruning tests, use mutation testing to see which behavior changes your tests catch. Start each example at the repository root.
+Passing tests and higher coverage alone cannot show whether a rewrite preserves regression protection. If in doubt, run the old and new tests against the same production code. Include any integration tests that took over checks from unit tests.
+
+Once both versions pass, introduce one plausible fault in a temporary copy and rerun both. Check which assertions fail and why.
+
+If only the old tests catch a fault that still matters to callers, restore the missing scenario or assertion. Verify that the revised tests fail for that fault and pass once you remove it.
+
+You can also use mutation testing tools to generate faults. Start each example at the repository root.
 
 Check `trajectory_path` with mutmut. This test file runs without repository-level contract fixtures. You can remove `agents/mutants/` after reviewing the results.
 
