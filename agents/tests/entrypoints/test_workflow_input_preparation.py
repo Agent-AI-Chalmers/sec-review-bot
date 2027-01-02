@@ -1,14 +1,12 @@
-import hashlib
-import json
-import tarfile
+import io
+from copy import deepcopy
 from pathlib import Path
-from typing import Any
-from urllib.parse import unquote, urlparse
+from unittest.mock import Mock
 
 import pytest
 
-from sec_review_agents.artifacts.tar_zstd import canonical_tar_info
-from sec_review_agents.contract_versions import EXECUTION_API_VERSION
+from sec_review_agents.artifacts.reference import local_artifact_reference
+from sec_review_agents.contract_versions import INPUT_BUNDLE_ARTIFACT_VERSION
 from sec_review_agents.entrypoints import input_preparation
 from sec_review_agents.entrypoints.input_preparation import (
     prepare_run_input,
@@ -20,875 +18,421 @@ from sec_review_agents.workflows.prepared_input import (
     PreparedRepositoryInput,
 )
 from tests.contract_fixtures import contract_fixture
+from tests.input_bundle import write_test_input_bundle
+from tests.project_paths import CONTRACTS_ROOT
+
+CORPUS = (
+    CONTRACTS_ROOT
+    / "tar-zstd-artifact"
+    / "profiles"
+    / "input-bundle"
+    / INPUT_BUNDLE_ARTIFACT_VERSION
+    / "corpus"
+)
 
 
-def _write_bundle_manifest(local_root: str) -> dict[str, object]:
-    root = Path(local_root)
-    root.mkdir(parents=True, exist_ok=True)
-    manifest = {
-        "api_version": EXECUTION_API_VERSION,
-        "workspace": {"snapshot": "workspace.snapshot.tar"},
-    }
-    (root / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
-    (root / "workspace.snapshot.tar").touch()
-    archive_path = root.with_suffix(".tar.zst")
-    with tarfile.open(archive_path, mode="w:zst", format=tarfile.PAX_FORMAT) as archive:
-        archive.add(
-            root / "manifest.json",
-            arcname="manifest.json",
-            filter=canonical_tar_info,
-        )
-        archive.add(
-            root / "workspace.snapshot.tar",
-            arcname="workspace.snapshot.tar",
-            filter=canonical_tar_info,
-        )
-    content = archive_path.read_bytes()
-    return {
-        "uri": archive_path.as_uri(),
-        "digest": f"sha256:{hashlib.sha256(content).hexdigest()}",
-        "media_type": "application/tar+zstd",
-        "size_bytes": len(content),
-    }
-
-
-def _bundle_root_from_ref(reference: dict[str, object]) -> Path:
-    uri = reference["uri"]
-    assert isinstance(uri, str)
-    return Path(unquote(urlparse(uri).path)).with_suffix("").with_suffix("")
-
-
-def test_prepare_run_input_derives_bundle_and_artifact_paths(tmp_path: Path) -> None:
-    bundle_root = tmp_path / "bundle"
-    input_bundle = _write_bundle_manifest(str(bundle_root))
-    artifact_root = tmp_path / "artifacts" / "run-input-preparation"
-    run_input_root = tmp_path / "run-inputs" / "run-input-preparation"
-    monkeypatch = pytest.MonkeyPatch()
+@pytest.fixture(autouse=True)
+def isolated_roots(monkeypatch, tmp_path):
     monkeypatch.setenv(input_preparation.ARTIFACT_ROOT_ENV, str(tmp_path / "artifacts"))
-    monkeypatch.setenv(
-        input_preparation.RUN_INPUT_ROOT_ENV, str(tmp_path / "run-inputs")
+    monkeypatch.setenv(input_preparation.RUN_INPUT_ROOT_ENV, str(tmp_path / "inputs"))
+    monkeypatch.delenv(input_preparation.INPUT_BUNDLE_ROOT_ENV, raising=False)
+    monkeypatch.delenv("SEC_REVIEW_ARTIFACT_S3_BUCKET", raising=False)
+
+
+@pytest.fixture
+def bundle(tmp_path):
+    root = tmp_path / "source"
+    root.mkdir()
+    (root / "workspace.snapshot.tar").write_bytes(b"workspace snapshot")
+    return write_test_input_bundle(root)
+
+
+@pytest.fixture
+def issue(bundle):
+    return contract_fixture("issue-review-input.json") | {"input_bundle": bundle}
+
+
+@pytest.mark.parametrize("setup", [None, "setup:\n  - run: echo hi\n"])
+def test_run_keeps_setup_inline_and_input_outside_publishable_artifacts(
+    issue, setup, tmp_path
+):
+    if setup is not None:
+        issue["setup_declaration"] = setup
+    prepared = prepare_run_input(issue, run_id="run-1", workflow="issue-review")
+    assert isinstance(prepared, PreparedIssueInput)
+    assert prepared.setup_declaration == setup
+    assert "setup_declaration_content" not in prepared.model_dump()
+    assert prepared.artifact_root_path == str(tmp_path / "artifacts/run-1")
+    assert prepared.analyzer_artifacts_path == str(
+        tmp_path / "artifacts/run-1/analyzer"
     )
+    snapshot = Path(prepared.workspace_snapshot_tar_path)
+    assert snapshot == tmp_path / "inputs/run-1/workspace.snapshot.tar"
+    assert snapshot.read_bytes() == b"workspace snapshot"
 
-    try:
-        prepared = prepare_run_input(
-            {
-                "api_version": EXECUTION_API_VERSION,
-                "input_bundle": input_bundle,
-                "review_intent": {"objective": "audit"},
-                "issue": {
-                    "owner": "octo",
-                    "repo": "demo",
-                    "repo_full_name": "octo/demo",
-                    "number": 1,
-                    "title": "Issue",
-                    "body": None,
-                },
-            },
-            run_id="run-input-preparation",
-            workflow="issue-review",
-        )
-        assert isinstance(prepared, PreparedIssueInput)
-    finally:
-        monkeypatch.undo()
 
-    assert prepared.artifact_root_path == str(artifact_root)
-    assert prepared.analyzer_artifacts_path == str(artifact_root / "analyzer")
-    assert prepared.mitigator_artifacts_path == str(artifact_root / "mitigator")
-    assert prepared.verifier_artifacts_path == str(artifact_root / "verifier")
+def test_preparing_a_retry_replaces_stale_files_and_preserves_caller_input(issue):
+    before = deepcopy(issue)
+    first = prepare_run_input(issue, run_id="run-1", workflow="issue-review")
+    snapshot = Path(first.workspace_snapshot_tar_path)
+    stale = snapshot.with_name("stale")
+    stale.write_bytes(b"from earlier attempt")
+    snapshot.write_bytes(b"stale snapshot")
+    assert prepare_run_input(issue, run_id="run-1", workflow="issue-review") == first
+    assert snapshot.read_bytes() == b"workspace snapshot"
+    assert not stale.exists()
+    assert issue == before
+
+
+def test_default_roots_separate_inputs_from_artifacts(monkeypatch, tmp_path, issue):
+    monkeypatch.setenv("SEC_REVIEW_CONTRACTS_ROOT", str(CONTRACTS_ROOT))
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv(input_preparation.ARTIFACT_ROOT_ENV)
+    monkeypatch.delenv(input_preparation.RUN_INPUT_ROOT_ENV)
+    prepared = prepare_run_input(issue, run_id="run-1", workflow="issue-review")
+    assert prepared.artifact_root_path == str(tmp_path / ".agent-artifacts/run-1")
     assert prepared.workspace_snapshot_tar_path == str(
-        run_input_root / "workspace.snapshot.tar"
+        tmp_path / ".agent-run-inputs/run-1/workspace.snapshot.tar"
     )
-
-
-def test_prepare_run_input_keeps_inline_setup_declaration(tmp_path: Path) -> None:
-    bundle_root = tmp_path / "bundle-setup"
-    input_bundle = _write_bundle_manifest(str(bundle_root))
-    monkeypatch = pytest.MonkeyPatch()
-    monkeypatch.setenv(input_preparation.ARTIFACT_ROOT_ENV, str(tmp_path / "artifacts"))
-    monkeypatch.setenv(
-        input_preparation.RUN_INPUT_ROOT_ENV, str(tmp_path / "run-inputs")
-    )
-    try:
-        prepared = prepare_run_input(
-            {
-                "api_version": EXECUTION_API_VERSION,
-                "input_bundle": input_bundle,
-                "review_intent": {"objective": "audit"},
-                "issue": {
-                    "owner": "octo",
-                    "repo": "demo",
-                    "repo_full_name": "octo/demo",
-                    "number": 1,
-                    "title": "Issue",
-                    "body": None,
-                },
-                "setup_declaration": "setup:\n  - run: echo hi\n",
-            },
-            run_id="run-input-setup",
-            workflow="issue-review",
-        )
-        assert isinstance(prepared, PreparedIssueInput)
-    finally:
-        monkeypatch.undo()
-
-    # The declaration travels inline in the workflow input, not via bundle_paths.
-    assert prepared.setup_declaration == "setup:\n  - run: echo hi\n"
-    assert not hasattr(prepared, "setup_declaration_content")
-
-
-def test_prepare_run_input_omits_setup_declaration_when_absent(tmp_path: Path) -> None:
-    bundle_root = tmp_path / "bundle-no-setup"
-    input_bundle = _write_bundle_manifest(str(bundle_root))
-    monkeypatch = pytest.MonkeyPatch()
-    monkeypatch.setenv(input_preparation.ARTIFACT_ROOT_ENV, str(tmp_path / "artifacts"))
-    monkeypatch.setenv(
-        input_preparation.RUN_INPUT_ROOT_ENV, str(tmp_path / "run-inputs")
-    )
-    try:
-        prepared = prepare_run_input(
-            {
-                "api_version": EXECUTION_API_VERSION,
-                "input_bundle": input_bundle,
-                "review_intent": {"objective": "audit"},
-                "issue": {
-                    "owner": "octo",
-                    "repo": "demo",
-                    "repo_full_name": "octo/demo",
-                    "number": 1,
-                    "title": "Issue",
-                    "body": None,
-                },
-            },
-            run_id="run-input-no-setup",
-            workflow="issue-review",
-        )
-        assert isinstance(prepared, PreparedIssueInput)
-    finally:
-        monkeypatch.undo()
-
-    assert prepared.setup_declaration is None
-    assert not hasattr(prepared, "setup_declaration_content")
 
 
 @pytest.mark.parametrize(
     "workflow", ["issue-review-single-agent", "issue-review-two-stage"]
 )
-def test_prepare_run_input_rejects_unsupported_workflow(workflow: str) -> None:
-    """Retained issue variants stay local-only and are not public Execution workflows."""
+def test_local_issue_variants_are_not_public_workflows(issue, workflow):
     with pytest.raises(ValueError, match="Unsupported workflow"):
-        prepare_run_input(
-            {
-                "api_version": EXECUTION_API_VERSION,
-                "input_bundle": {},
-            },
-            run_id="run-input-preparation",
-            workflow=workflow,
-        )
+        prepare_run_input(issue, run_id="run-1", workflow=workflow)
 
 
-def _repository_scan_target(overrides: dict[str, Any] | None = None) -> dict[str, Any]:
-    scan_target: dict[str, Any] = {
-        "target_branch": "main",
-        "default_branch": "main",
-        "event_type": "manual",
-        "scan_mode": "full",
-        "base_sha": None,
-        "head_sha": "abc123",
-        "commit_shas": [],
-    }
-    scan_target.update(overrides or {})
-    return scan_target
+def test_run_id_validation_precedes_materialization(issue, tmp_path):
+    with pytest.raises(ValueError, match="run_id"):
+        prepare_run_input(issue, run_id="not valid", workflow="issue-review")
+    assert not (tmp_path / "inputs").exists()
 
 
-def _repository_scan_scope(overrides: dict[str, Any] | None = None) -> dict[str, Any]:
-    scan_scope: dict[str, Any] = {
-        "paths_ignore": [],
-        "incremental_changed_files": [],
-    }
-    scan_scope.update(overrides or {})
-    return scan_scope
+@pytest.mark.parametrize("root", [".agent-artifacts", "inputs"])
+def test_run_directory_must_resolve_inside_its_root(monkeypatch, tmp_path, root, issue):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv(input_preparation.ARTIFACT_ROOT_ENV)
+    directory = tmp_path / root
+    directory.mkdir()
+    (directory / "run-1").symlink_to(tmp_path / "elsewhere", target_is_directory=True)
+    with pytest.raises(ValueError, match="resolves outside"):
+        prepare_run_input(issue, run_id="run-1", workflow="issue-review")
+    assert not (tmp_path / "elsewhere").exists()
 
 
-def _issue_input(local_root: str = "/tmp/local-issue") -> dict:
-    return {
-        "api_version": EXECUTION_API_VERSION,
-        "input_bundle": _write_bundle_manifest(local_root),
-        "review_intent": {"objective": "audit"},
-        "issue": {
-            "owner": "octo",
-            "repo": "demo",
-            "repo_full_name": "octo/demo",
-            "number": 1,
-            "title": "Issue",
-            "body": None,
-        },
-    }
+def test_explicit_artifact_root_rejects_parent_escape():
+    with pytest.raises(ValueError, match="resolves outside"):
+        input_preparation.workflow_artifact_root(run_id="../outside")
 
 
-def _pull_request_input(local_root: str = "/tmp/local-pr") -> dict:
-    return {
-        "api_version": EXECUTION_API_VERSION,
-        "input_bundle": _write_bundle_manifest(local_root),
-        "review_intent": {"objective": "audit"},
-        "pr": {
-            "owner": "owner",
-            "repo": "repo",
-            "repo_full_name": "owner/repo",
-            "number": 7,
-            "title": "PR",
-            "body": None,
-            "base_ref": "main",
-            "base_sha": "a" * 40,
-            "head_ref": "feature",
-            "head_sha": "b" * 40,
-            "commit_shas": ["b" * 40],
-            "review_window": {
-                "kind": "full",
-                "base_sha": "a" * 40,
-                "head_sha": "b" * 40,
-                "reason": "pull-request-scope",
-            },
-        },
-    }
-
-
-def _repository_input(local_root: str = "/tmp/local-repository") -> dict:
-    return {
-        "api_version": EXECUTION_API_VERSION,
-        "input_bundle": _write_bundle_manifest(local_root),
-        "review_intent": {"objective": "audit"},
-        "scan_target": _repository_scan_target(),
-        "scan_scope": _repository_scan_scope(),
-    }
-
-
-def test_issue_workflow_input_preparation_derives_stage_artifacts() -> None:
-    _write_bundle_manifest("/tmp/local-issue")
-    prepared = prepare_workflow_input(
-        _issue_input(),
-        "issue-review",
-        artifact_root_path="/tmp/local-issue/artifacts",
-    )
-    assert isinstance(prepared, PreparedIssueInput)
-
-    assert not hasattr(prepared, "run_id")
-    assert prepared.artifact_root_path == "/tmp/local-issue/artifacts"
-    assert prepared.analyzer_artifacts_path == "/tmp/local-issue/artifacts/analyzer"
-    assert prepared.mitigator_artifacts_path == "/tmp/local-issue/artifacts/mitigator"
-    assert prepared.verifier_artifacts_path == "/tmp/local-issue/artifacts/verifier"
-    assert (
-        prepared.workspace_snapshot_tar_path
-        == "/tmp/local-issue/artifacts/input-bundle/workspace.snapshot.tar"
-    )
-
-
-def test_shared_issue_input_fixture_prepares() -> None:
-    payload = contract_fixture("issue-review-input.json")
-    payload["input_bundle"] = _write_bundle_manifest(
-        "/tmp/sec-review-fixtures/issue-review"
-    )
-
-    prepared = prepare_workflow_input(
-        payload,
-        "issue-review",
-        artifact_root_path="/tmp/sec-review-fixtures/issue-review-artifacts",
-    )
-    assert isinstance(prepared, PreparedIssueInput)
-
-    assert prepared.workflow == "issue-review"
+@pytest.mark.parametrize("workflow", ["issue-review", "pull-request-review"])
+def test_direct_review_prepares_stage_directories_and_owns_its_metadata(
+    tmp_path, bundle, workflow
+):
+    payload = contract_fixture(f"{workflow}-input.json") | {"input_bundle": bundle}
+    root = tmp_path / "output"
+    prepared = prepare_workflow_input(payload, workflow, artifact_root_path=root)
+    assert isinstance(prepared, (PreparedIssueInput, PreparedPullRequestInput))
+    assert prepared.workflow == workflow
     assert prepared.review_intent.objective == "audit"
-
-
-def test_shared_pull_request_input_fixture_prepares() -> None:
-    payload = contract_fixture("pull-request-review-input.json")
-    payload["input_bundle"] = _write_bundle_manifest(
-        "/tmp/sec-review-fixtures/pull-request-review"
+    assert prepared.review_intent.test_changes == "allow"
+    assert prepared.artifact_root_path == str(root)
+    assert prepared.workspace_snapshot_tar_path == str(
+        root / "input-bundle/workspace.snapshot.tar"
     )
+    assert prepared.analyzer_artifacts_path == str(root / "analyzer")
+    assert prepared.mitigator_artifacts_path == str(root / "mitigator")
+    assert prepared.verifier_artifacts_path == str(root / "verifier")
+    if isinstance(prepared, PreparedIssueInput):
+        assert prepared.issue == payload["issue"]
+        prepared.issue["title"] = "worker change"
+        assert payload["issue"]["title"] != "worker change"
+    else:
+        assert prepared.pr == payload["pr"]
+        commits = list(payload["pr"]["commit_shas"])
+        prepared.pr["commit_shas"].append("worker-change")
+        assert payload["pr"]["commit_shas"] == commits
+        payload["pr"]["review_window"]["reason"] = "caller-change"
+        assert prepared.pr["review_window"]["reason"] == "pull-request-scope"
 
+
+@pytest.mark.parametrize("mode", ["full", "incremental"])
+def test_repository_preparation_owns_the_requested_window_and_scan_scope(
+    tmp_path, bundle, mode
+):
+    payload = contract_fixture(f"repository-review-input-{mode}.json") | {
+        "input_bundle": bundle
+    }
+    root = tmp_path / "output"
     prepared = prepare_workflow_input(
-        payload,
-        "pull-request-review",
-        artifact_root_path="/tmp/sec-review-fixtures/pull-request-review-artifacts",
+        payload, "repository-review", artifact_root_path=root
     )
-    assert isinstance(prepared, PreparedPullRequestInput)
-
-    assert prepared.workflow == "pull-request-review"
-    assert prepared.pr["number"] == 42
-
-
-def test_shared_repository_input_fixtures_prepare() -> None:
-    full_payload = contract_fixture("repository-review-input-full.json")
-    full_payload["input_bundle"] = _write_bundle_manifest(
-        "/tmp/sec-review-fixtures/repository-review-full"
-    )
-    full_prepared = prepare_workflow_input(
-        full_payload,
-        "repository-review",
-        artifact_root_path="/tmp/sec-review-fixtures/repository-review-full-artifacts",
-    )
-    assert isinstance(full_prepared, PreparedRepositoryInput)
-
-    incremental_payload = contract_fixture("repository-review-input-incremental.json")
-    incremental_payload["input_bundle"] = _write_bundle_manifest(
-        "/tmp/sec-review-fixtures/repository-review-incremental"
-    )
-    incremental_prepared = prepare_workflow_input(
-        incremental_payload,
-        "repository-review",
-        artifact_root_path="/tmp/sec-review-fixtures/repository-review-incremental-artifacts",
-    )
-    assert isinstance(incremental_prepared, PreparedRepositoryInput)
-
-    assert full_prepared.scan_mode == "full"
-    assert incremental_prepared.scan_mode == "incremental"
-
-
-def test_workflow_input_preparation_rejects_bundle_root_outside_configured_root(
-    monkeypatch, tmp_path
-) -> None:
-    allowed_root = tmp_path / "allowed"
-    outside_root = tmp_path / "outside"
-    _write_bundle_manifest(str(outside_root))
-    monkeypatch.setenv(input_preparation.INPUT_BUNDLE_ROOT_ENV, str(allowed_root))
-
-    with pytest.raises(ValueError, match="input_bundle.uri must resolve under"):
-        prepare_workflow_input(
-            _issue_input(str(outside_root)),
-            "issue-review",
-            artifact_root_path=outside_root / "artifacts",
-        )
-
-
-def test_workflow_input_preparation_rejects_symlink_bundle_root_escape(
-    monkeypatch, tmp_path
-) -> None:
-    allowed_root = tmp_path / "allowed"
-    outside_root = tmp_path / "outside"
-    symlink_root = allowed_root / "linked"
-    outside_ref = _write_bundle_manifest(str(outside_root))
-    outside_uri = outside_ref["uri"]
-    assert isinstance(outside_uri, str)
-    allowed_root.mkdir()
-    symlink_archive = symlink_root.with_suffix(".tar.zst")
-    symlink_archive.symlink_to(Path(unquote(urlparse(outside_uri).path)))
-    monkeypatch.setenv(input_preparation.INPUT_BUNDLE_ROOT_ENV, str(allowed_root))
-
-    payload = _issue_input(str(outside_root))
-    payload["input_bundle"] = outside_ref | {"uri": symlink_archive.as_uri()}
-    with pytest.raises(ValueError, match="input_bundle.uri must resolve under"):
-        prepare_workflow_input(
-            payload,
-            "issue-review",
-            artifact_root_path=outside_root / "artifacts",
-        )
-
-
-def test_workflow_input_preparation_rejects_manifest_symlink_escape(
-    monkeypatch, tmp_path
-) -> None:
-    allowed_root = tmp_path / "allowed"
-    bundle_root = allowed_root / "bundle"
-    outside_root = tmp_path / "outside"
-    outside_root.mkdir()
-    outside_tar = outside_root / "workspace.snapshot.tar"
-    outside_tar.write_text("not a real tar\n", encoding="utf-8")
-    _write_bundle_manifest(str(bundle_root))
-    (bundle_root / "workspace.snapshot.tar").unlink(missing_ok=True)
-    (bundle_root / "workspace.snapshot.tar").symlink_to(outside_tar)
-    monkeypatch.setenv(input_preparation.INPUT_BUNDLE_ROOT_ENV, str(allowed_root))
-
-    with pytest.raises(ValueError):
-        prepare_workflow_input(
-            _issue_input(str(bundle_root)),
-            "issue-review",
-            artifact_root_path=bundle_root / "artifacts",
-        )
-
-
-def test_workflow_input_preparation_rejects_nonlocal_file_uri() -> None:
-    payload = _issue_input()
-    payload["input_bundle"] = payload["input_bundle"] | {
-        "uri": "file://bundle-host/tmp/local-issue.tar.zst"
-    }
-    with pytest.raises(ValueError, match="input_bundle.uri"):
-        prepare_workflow_input(
-            payload,
-            "issue-review",
-            artifact_root_path="/tmp/local-issue/artifacts",
-        )
-
-
-def test_workflow_input_preparation_materializes_s3_archive(
-    monkeypatch, tmp_path: Path
-) -> None:
-    reference = _write_bundle_manifest(str(tmp_path / "source"))
-    source_uri = reference["uri"]
-    assert isinstance(source_uri, str)
-    source_archive = Path(unquote(urlparse(source_uri).path))
-    payload = _issue_input(str(tmp_path / "unused"))
-    payload["input_bundle"] = reference | {
-        "uri": "s3://sec-review/runs/run-1/input/input-bundle.v1.tar.zst"
-    }
-
-    def download(_uri, destination, *, expected_size, maximum_size, expected_key=None):
-        assert expected_size == reference["size_bytes"]
-        assert maximum_size == input_preparation.MAX_INPUT_BUNDLE_BYTES
-        assert expected_key is None
-        destination.parent.mkdir(parents=True, exist_ok=True)
-        destination.write_bytes(source_archive.read_bytes())
-        return destination
-
-    monkeypatch.setattr(input_preparation, "download_s3_object", download)
-    prepared = prepare_workflow_input(
-        payload,
-        "issue-review",
-        artifact_root_path=tmp_path / "artifacts",
-    )
-    assert isinstance(prepared, PreparedIssueInput)
-
-    assert Path(prepared.workspace_snapshot_tar_path).is_file()
-
-
-def test_prepare_run_input_binds_s3_bundle_to_run_and_digest(
-    monkeypatch, tmp_path: Path
-) -> None:
-    reference = _write_bundle_manifest(str(tmp_path / "source"))
-    source_uri = reference["uri"]
-    source_digest = reference["digest"]
-    assert isinstance(source_uri, str)
-    assert isinstance(source_digest, str)
-    source_archive = Path(unquote(urlparse(source_uri).path))
-    digest = source_digest.removeprefix("sha256:")
-    key = f"runs/run-1/input/{digest}/input-bundle.v1.tar.zst"
-    payload = _issue_input(str(tmp_path / "unused"))
-    payload["input_bundle"] = reference | {"uri": f"s3://sec-review/{key}"}
-    monkeypatch.setenv("SEC_REVIEW_ARTIFACT_S3_BUCKET", "sec-review")
-    monkeypatch.setenv(input_preparation.ARTIFACT_ROOT_ENV, str(tmp_path / "artifacts"))
-    monkeypatch.setenv(input_preparation.RUN_INPUT_ROOT_ENV, str(tmp_path / "inputs"))
-
-    def download(_uri, destination, *, expected_size, maximum_size, expected_key):
-        assert expected_key == key
-        destination.parent.mkdir(parents=True, exist_ok=True)
-        destination.write_bytes(source_archive.read_bytes())
-        return destination
-
-    monkeypatch.setattr(input_preparation, "download_s3_object", download)
-    prepared = prepare_run_input(payload, run_id="run-1", workflow="issue-review")
-    assert isinstance(prepared, PreparedIssueInput)
-    assert Path(prepared.workspace_snapshot_tar_path).is_file()
-
-
-def test_prepare_run_input_rejects_digest_key_for_other_content(
-    monkeypatch, tmp_path: Path
-) -> None:
-    key = f"runs/run-1/input/{'0' * 64}/input-bundle.v1.tar.zst"
-    payload = _issue_input(str(tmp_path / "bundle"))
-    payload["input_bundle"] = payload["input_bundle"] | {
-        "uri": f"s3://sec-review/{key}"
-    }
-    monkeypatch.setenv("SEC_REVIEW_ARTIFACT_S3_BUCKET", "sec-review")
-    monkeypatch.setenv(input_preparation.ARTIFACT_ROOT_ENV, str(tmp_path / "artifacts"))
-    monkeypatch.setenv(input_preparation.RUN_INPUT_ROOT_ENV, str(tmp_path / "inputs"))
-    with pytest.raises(ValueError, match="does not match"):
-        prepare_run_input(payload, run_id="run-1", workflow="issue-review")
-
-
-def test_prepare_run_input_rejects_file_bundle_in_s3_mode(
-    monkeypatch, tmp_path: Path
-) -> None:
-    payload = _issue_input(str(tmp_path / "bundle"))
-    monkeypatch.setenv("SEC_REVIEW_ARTIFACT_S3_BUCKET", "sec-review")
-    monkeypatch.setenv(input_preparation.ARTIFACT_ROOT_ENV, str(tmp_path / "artifacts"))
-    monkeypatch.setenv(input_preparation.RUN_INPUT_ROOT_ENV, str(tmp_path / "inputs"))
-
-    with pytest.raises(ValueError, match="must use s3 in S3 mode"):
-        prepare_run_input(payload, run_id="run-1", workflow="issue-review")
-
-
-def test_prepare_run_input_rejects_s3_bundle_from_another_run(
-    monkeypatch, tmp_path: Path
-) -> None:
-    payload = _issue_input(str(tmp_path / "bundle"))
-    digest = payload["input_bundle"]["digest"].removeprefix("sha256:")
-    payload["input_bundle"] = payload["input_bundle"] | {
-        "uri": f"s3://sec-review/runs/run-other/input/{digest}/input-bundle.v1.tar.zst"
-    }
-    monkeypatch.setenv("SEC_REVIEW_ARTIFACT_S3_BUCKET", "sec-review")
-    monkeypatch.setenv(input_preparation.ARTIFACT_ROOT_ENV, str(tmp_path / "artifacts"))
-    monkeypatch.setenv(input_preparation.RUN_INPUT_ROOT_ENV, str(tmp_path / "inputs"))
-
-    with pytest.raises(ValueError, match="does not match"):
-        prepare_run_input(payload, run_id="run-1", workflow="issue-review")
-
-
-def test_workflow_input_preparation_rejects_oversized_archive(
-    monkeypatch, tmp_path: Path
-) -> None:
-    payload = _issue_input(str(tmp_path / "bundle"))
-    monkeypatch.setattr(input_preparation, "MAX_INPUT_BUNDLE_BYTES", 0)
-
-    with pytest.raises(ValueError, match="compressed size limit"):
-        prepare_workflow_input(
-            payload, "issue-review", artifact_root_path=tmp_path / "artifacts"
-        )
-
-
-def test_workflow_input_preparation_rejects_too_many_archive_entries(
-    monkeypatch, tmp_path: Path
-) -> None:
-    payload = _issue_input(str(tmp_path / "bundle"))
-    monkeypatch.setattr(input_preparation, "MAX_INPUT_BUNDLE_ENTRIES", 1)
-
-    with pytest.raises(ValueError, match="entry count limit"):
-        prepare_workflow_input(
-            payload, "issue-review", artifact_root_path=tmp_path / "artifacts"
-        )
-
-
-def test_workflow_input_preparation_rejects_extracted_size_limit(
-    monkeypatch, tmp_path: Path
-) -> None:
-    payload = _issue_input(str(tmp_path / "bundle"))
-    monkeypatch.setattr(input_preparation, "MAX_EXTRACTED_INPUT_BUNDLE_BYTES", 0)
-
-    with pytest.raises(ValueError, match="extracted size limit"):
-        prepare_workflow_input(
-            payload, "issue-review", artifact_root_path=tmp_path / "artifacts"
-        )
-
-
-def test_pull_request_workflow_input_preparation_derives_stage_artifacts() -> None:
-    _write_bundle_manifest("/tmp/local-pr")
-    prepared = prepare_workflow_input(
-        _pull_request_input(),
-        "pull-request-review",
-        artifact_root_path="/tmp/local-pr/artifacts",
-    )
-    assert isinstance(prepared, PreparedPullRequestInput)
-
-    assert prepared.analyzer_artifacts_path == "/tmp/local-pr/artifacts/analyzer"
-    assert prepared.mitigator_artifacts_path == "/tmp/local-pr/artifacts/mitigator"
-    assert prepared.verifier_artifacts_path == "/tmp/local-pr/artifacts/verifier"
+    assert isinstance(prepared, PreparedRepositoryInput)
+    assert prepared.scan_mode == mode
+    assert prepared.base_sha == payload["scan_target"]["base_sha"]
+    assert prepared.head_sha == payload["scan_target"]["head_sha"]
+    assert prepared.scan_scope.model_dump() == payload["scan_scope"]
+    assert prepared.discovery_artifacts_path == str(root / "discovery")
+    assert prepared.triage_artifacts_path == str(root / "triage")
+    assert prepared.cases_artifacts_path == str(root / "cases")
+    prepared.scan_scope.paths_ignore.append("worker-change")
+    assert "worker-change" not in payload["scan_scope"]["paths_ignore"]
+    if mode == "incremental":
+        payload["scan_scope"]["incremental_changed_files"][0]["path"] = "caller-change"
+        assert prepared.scan_scope.incremental_changed_files[0].path == "src/webhook.ts"
 
 
 @pytest.mark.parametrize(
-    ("payload", "workflow"),
+    ("workflow", "objective"),
     [
-        (
-            _issue_input("/tmp/local-issue-test-changes")
-            | {
-                "review_intent": {
-                    "objective": "repair",
-                    "test_changes": "deny",
-                }
-            },
-            "issue-review",
-        ),
-        (
-            _pull_request_input("/tmp/local-pr-test-changes")
-            | {
-                "review_intent": {
-                    "objective": "audit",
-                    "test_changes": "deny",
-                }
-            },
-            "pull-request-review",
-        ),
-        (
-            _repository_input("/tmp/local-repository-test-changes")
-            | {
-                "review_intent": {
-                    "objective": "audit",
-                    "test_changes": "deny",
-                }
-            },
-            "repository-review",
-        ),
+        ("issue-review", "repair"),
+        ("pull-request-review", "audit"),
+        ("repository-review", "audit"),
     ],
 )
-def test_workflow_input_preparation_accepts_common_test_changes(
-    payload: dict,
-    workflow: str,
-) -> None:
+def test_review_intent_preserves_the_callers_test_changes_policy(
+    bundle, workflow, objective, tmp_path
+):
+    suffix = "-full" if workflow == "repository-review" else ""
+    payload = contract_fixture(f"{workflow}-input{suffix}.json") | {
+        "input_bundle": bundle,
+        "review_intent": {"objective": objective, "test_changes": "deny"},
+    }
     prepared = prepare_workflow_input(
-        payload,
-        workflow,
-        artifact_root_path=_bundle_root_from_ref(payload["input_bundle"]) / "artifacts",
+        payload, workflow, artifact_root_path=tmp_path / "output"
     )
-
+    assert prepared.review_intent.objective == objective
     assert prepared.review_intent.test_changes == "deny"
 
 
-def test_repository_workflow_input_preparation_derives_stage_artifacts() -> None:
-    _write_bundle_manifest("/tmp/local-repository")
-    prepared = prepare_workflow_input(
-        _repository_input(),
-        "repository-review",
-        artifact_root_path="/tmp/local-repository/artifacts",
-    )
-    assert isinstance(prepared, PreparedRepositoryInput)
-
-    assert not hasattr(prepared, "manifest_artifacts_path")
-    assert (
-        prepared.discovery_artifacts_path == "/tmp/local-repository/artifacts/discovery"
-    )
-    assert prepared.triage_artifacts_path == "/tmp/local-repository/artifacts/triage"
-    assert prepared.cases_artifacts_path == "/tmp/local-repository/artifacts/cases"
+@pytest.mark.parametrize("link", [False, True])
+def test_local_bundle_must_resolve_under_the_configured_root(
+    issue, tmp_path, monkeypatch, link
+):
+    allowed = tmp_path / "allowed"
+    allowed.mkdir()
+    monkeypatch.setenv(input_preparation.INPUT_BUNDLE_ROOT_ENV, str(allowed))
+    if link:
+        archive = allowed / "linked.tar.zst"
+        archive.symlink_to(tmp_path / "source.tar.zst")
+        issue["input_bundle"]["uri"] = archive.as_uri()
+    with pytest.raises(ValueError, match="input_bundle.uri must resolve under"):
+        prepare_run_input(issue, run_id="run-1", workflow="issue-review")
 
 
-def test_workflow_input_preparation_uses_configured_artifact_root(
-    monkeypatch, tmp_path: Path
-) -> None:
-    _write_bundle_manifest("/tmp/local-configured-artifacts")
-    monkeypatch.setenv(
-        input_preparation.ARTIFACT_ROOT_ENV,
-        str(tmp_path / "artifacts"),
-    )
+def test_local_file_uri_requires_local_authority(issue):
+    issue["input_bundle"]["uri"] = "file://bundle-host/source.tar.zst"
+    with pytest.raises(ValueError, match="input_bundle.uri"):
+        prepare_run_input(issue, run_id="run-1", workflow="issue-review")
 
-    payload = _issue_input("/tmp/local-configured-artifacts")
-    prepared = prepare_workflow_input(
-        payload,
-        "issue-review",
-        artifact_root_path=input_preparation.workflow_artifact_root(
-            run_id="run-issue",
-        ),
+
+@pytest.mark.parametrize(
+    ("name", "reason"),
+    [
+        ("invalid-symlink.tar.zst", "unsupported entry type"),
+        ("invalid-unexpected-path.tar.zst", "path is not allowed"),
+    ],
+)
+def test_input_profile_is_checked_before_extraction(issue, tmp_path, name, reason):
+    issue["input_bundle"] = local_artifact_reference(CORPUS / name).as_dict()
+    with pytest.raises(ValueError, match=reason):
+        prepare_run_input(issue, run_id="run-1", workflow="issue-review")
+    assert not (tmp_path / "inputs/run-1").exists()
+
+
+def test_materialized_manifest_must_match_the_public_schema(tmp_path):
+    manifest = contract_fixture("invalid-input-bundle-manifest-extra-property.json")
+    payload = contract_fixture("issue-review-input.json")
+    payload["input_bundle"] = write_test_input_bundle(
+        tmp_path / "source", manifest=manifest
     )
+    with pytest.raises(ValueError, match="unexpected"):
+        prepare_run_input(payload, run_id="run-1", workflow="issue-review")
+
+
+@pytest.fixture
+def storage(monkeypatch, bundle):
+    monkeypatch.setenv("SEC_REVIEW_ARTIFACT_S3_BUCKET", "sec-review")
+    client = Mock()
+    content = Path.from_uri(bundle["uri"]).read_bytes()
+    client.get_object.return_value = {
+        "ContentLength": len(content),
+        "Body": io.BytesIO(content),
+    }
+    monkeypatch.setattr(
+        "sec_review_agents.artifacts.s3_adapter.boto3.client", Mock(return_value=client)
+    )
+    return client
+
+
+@pytest.mark.parametrize("worker", [False, True])
+def test_s3_bundle_uses_the_requested_key_and_exact_byte_budget(
+    issue, tmp_path, storage, worker, monkeypatch
+):
+    reference = issue["input_bundle"]
+    digest = reference["digest"].removeprefix("sha256:")
+    key = (
+        f"runs/run-1/input/{digest}/input-bundle.v1.tar.zst"
+        if worker
+        else "local/input-bundle.v1.tar.zst"
+    )
+    reference["uri"] = f"s3://sec-review/{key}"
+    monkeypatch.setattr(
+        input_preparation, "MAX_INPUT_BUNDLE_BYTES", reference["size_bytes"]
+    )
+    if worker:
+        prepared = prepare_run_input(issue, run_id="run-1", workflow="issue-review")
+    else:
+        prepared = prepare_workflow_input(
+            issue, "issue-review", artifact_root_path=tmp_path / "output"
+        )
+    storage.get_object.assert_called_once_with(Bucket="sec-review", Key=key)
     assert isinstance(prepared, PreparedIssueInput)
-
-    assert prepared.analyzer_artifacts_path == str(
-        tmp_path / "artifacts" / "run-issue" / "analyzer"
+    assert (
+        Path(prepared.workspace_snapshot_tar_path).read_bytes() == b"workspace snapshot"
     )
 
 
-def test_workflow_artifact_root_rejects_configured_root_escape(monkeypatch) -> None:
-    monkeypatch.setenv(
-        input_preparation.ARTIFACT_ROOT_ENV,
-        "/var/sec-bot/artifacts",
+def test_s3_size_budget_rejects_before_download(issue, storage, monkeypatch):
+    reference = issue["input_bundle"]
+    reference["uri"] = (
+        f"s3://sec-review/runs/run-1/input/{reference['digest'][7:]}/input-bundle.v1.tar.zst"
     )
-
-    with pytest.raises(ValueError, match="resolves outside"):
-        input_preparation.workflow_artifact_root(
-            run_id="../outside",
-        )
-
-
-def test_default_artifact_root_rejects_run_symlink_outside_root(
-    monkeypatch, tmp_path: Path
-) -> None:
-    monkeypatch.chdir(tmp_path)
-    monkeypatch.delenv(input_preparation.ARTIFACT_ROOT_ENV, raising=False)
-    root = tmp_path / ".agent-artifacts"
-    root.mkdir()
-    (root / "run-issue").symlink_to(tmp_path, target_is_directory=True)
-
-    with pytest.raises(ValueError, match="resolves outside"):
-        input_preparation.workflow_artifact_root(run_id="run-issue")
+    monkeypatch.setattr(
+        input_preparation, "MAX_INPUT_BUNDLE_BYTES", reference["size_bytes"] - 1
+    )
+    with pytest.raises(ValueError, match="compressed size limit"):
+        prepare_run_input(issue, run_id="run-1", workflow="issue-review")
+    storage.get_object.assert_not_called()
 
 
 @pytest.mark.parametrize(
-    ("payload", "workflow", "message"),
+    ("run", "other_digest"), [("run-other", False), ("run-1", True)]
+)
+def test_worker_rejects_an_unrelated_s3_key_before_download(
+    issue, storage, run, other_digest
+):
+    digest = "0" * 64 if other_digest else issue["input_bundle"]["digest"][7:]
+    issue["input_bundle"]["uri"] = (
+        f"s3://sec-review/runs/{run}/input/{digest}/input-bundle.v1.tar.zst"
+    )
+    with pytest.raises(ValueError, match="expected object key"):
+        prepare_run_input(issue, run_id="run-1", workflow="issue-review")
+    storage.get_object.assert_not_called()
+
+
+def test_worker_rejects_local_input_in_s3_mode(issue, storage):
+    with pytest.raises(ValueError, match="must use s3 in S3 mode"):
+        prepare_run_input(issue, run_id="run-1", workflow="issue-review")
+    storage.get_object.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    ("field", "reason"), [("digest", "archive digest"), ("size_bytes", "archive size")]
+)
+def test_materialization_checks_the_actual_archive_before_extracting(
+    issue, tmp_path, field, reason
+):
+    reference = issue["input_bundle"]
+    reference[field] = (
+        ("sha256:" + "0" * 64) if field == "digest" else reference["size_bytes"] + 1
+    )
+    with pytest.raises(ValueError, match=reason):
+        prepare_run_input(issue, run_id="run-1", workflow="issue-review")
+    assert not (tmp_path / "inputs/run-1").exists()
+
+
+@pytest.mark.parametrize(
+    ("budget", "limit", "reason"),
     [
-        (
-            _issue_input() | {"unexpected_option": True},
-            "issue-review",
-            "unexpected_option",
-        ),
-        (
-            {
-                key: value
-                for key, value in _issue_input().items()
-                if key != "input_bundle"
-            },
-            "issue-review",
-            "input_bundle",
-        ),
+        ("MAX_INPUT_BUNDLE_BYTES", 0, "compressed size limit"),
+        ("MAX_INPUT_BUNDLE_ENTRIES", 1, "entry count limit"),
+        ("MAX_EXTRACTED_INPUT_BUNDLE_BYTES", 0, "extracted size limit"),
     ],
 )
-def test_workflow_input_preparation_rejects_bad_common_shape(
-    payload: dict,
-    workflow: str,
-    message: str,
-) -> None:
-    with pytest.raises(ValueError, match=message):
-        prepare_workflow_input(
-            payload,
-            workflow,
-            artifact_root_path="/tmp/artifacts",
-        )
+def test_archive_budgets_are_independent(issue, monkeypatch, budget, limit, reason):
+    monkeypatch.setattr(input_preparation, budget, limit)
+    with pytest.raises(ValueError, match=reason):
+        prepare_run_input(issue, run_id="run-1", workflow="issue-review")
 
 
 @pytest.mark.parametrize(
-    ("payload", "workflow", "message"),
+    ("workflow", "field"),
     [
-        (
-            _issue_input() | {"workspace_ref": "abc123"},
-            "issue-review",
-            "workspace_ref",
-        ),
-        (
-            _repository_input() | {"generated_at": "2026-05-13T00:00:00Z"},
-            "repository-review",
-            "generated_at",
-        ),
-        (
-            _repository_input() | {"workspace_ref": "abc123"},
-            "repository-review",
-            "workspace_ref",
-        ),
+        ("issue-review", "unexpected_option"),
+        ("issue-review", "runtime_context"),
+        ("issue-review", "run_id"),
+        ("issue-review", "input_bundle"),
+        ("issue-review", "workspace_ref"),
+        ("repository-review", "generated_at"),
+        ("repository-review", "workspace_ref"),
     ],
 )
-def test_workflow_input_preparation_rejects_bad_workspace_fields(
-    payload: dict,
-    workflow: str,
-    message: str,
-) -> None:
-    with pytest.raises(ValueError, match=message):
-        prepare_workflow_input(
-            payload,
-            workflow,
-            artifact_root_path="/tmp/artifacts",
-        )
+def test_public_input_validation_precedes_materialization(
+    workflow, field, bundle, tmp_path
+):
+    filename = (
+        "issue-review-input.json"
+        if workflow == "issue-review"
+        else "repository-review-input-full.json"
+    )
+    payload = contract_fixture(filename) | {"input_bundle": bundle}
+    if field == "input_bundle":
+        del payload[field]
+    else:
+        payload[field] = "unexpected"
+    with pytest.raises(ValueError, match=field):
+        prepare_run_input(payload, run_id="run-1", workflow=workflow)
+    assert not (tmp_path / "inputs/run-1").exists()
 
 
 @pytest.mark.parametrize(
-    ("scan_target_patch", "message"),
+    ("patch", "reason"),
     [
         ({"base_sha": None}, "base_sha"),
-        ({"base_sha": "abc123"}, "base_sha must differ from head_sha"),
         ({"commit_shas": []}, "commit_shas"),
+        ({"base_sha": "abc", "head_sha": "abc"}, "base_sha must differ from head_sha"),
+        (
+            {"base_sha": " abc ", "head_sha": "abc"},
+            "base_sha must differ from head_sha",
+        ),
+        (
+            {"base_sha": "abc", "head_sha": " abc "},
+            "base_sha must differ from head_sha",
+        ),
     ],
 )
-def test_repository_incremental_input_rejects_missing_window_fields(
-    scan_target_patch: dict[str, Any],
-    message: str,
-) -> None:
-    _write_bundle_manifest("/tmp/local-repository-incremental")
-    payload = _repository_input("/tmp/local-repository-incremental")
-    payload["scan_target"] = _repository_scan_target(
-        {
-            "scan_mode": "incremental",
-            "base_sha": "base123",
-            "commit_shas": ["abc123"],
-        }
-        | scan_target_patch
-    )
-
-    with pytest.raises(ValueError, match=message):
-        prepare_workflow_input(
-            payload,
-            "repository-review",
-            artifact_root_path="/tmp/local-repository-incremental/artifacts",
-        )
-
-
-def test_repository_incremental_input_compares_trimmed_shas() -> None:
-    payload = _repository_input("/tmp/local-repository-incremental")
-    payload["scan_target"] = _repository_scan_target(
-        {
-            "scan_mode": "incremental",
-            "base_sha": " abc123 ",
-            "head_sha": "abc123",
-            "commit_shas": ["abc123"],
-        }
-    )
-
-    with pytest.raises(ValueError, match="base_sha must differ from head_sha"):
-        prepare_workflow_input(
-            payload,
-            "repository-review",
-            artifact_root_path="/tmp/local-repository-incremental/artifacts",
-        )
+def test_incremental_scan_requires_a_distinct_window(bundle, patch, reason):
+    payload = contract_fixture("repository-review-input-incremental.json") | {
+        "input_bundle": bundle
+    }
+    payload["scan_target"].update(patch)
+    with pytest.raises(ValueError, match=reason):
+        prepare_run_input(payload, run_id="run-1", workflow="repository-review")
 
 
 @pytest.mark.parametrize(
-    ("field", "value", "message"),
+    ("section", "field", "value"),
     [
-        (
-            "scan_target",
-            _repository_scan_target({"base_sha": "base123"}),
-            "base_sha",
-        ),
-        (
-            "scan_target",
-            _repository_scan_target({"commit_shas": ["abc123"]}),
-            "commit_shas",
-        ),
+        ("scan_target", "base_sha", "abc"),
+        ("scan_target", "commit_shas", ["abc"]),
+        ("scan_target", "scan_mode", "wide"),
+        ("scan_target", "event_type", "workflow_dispatch"),
         (
             "scan_scope",
-            _repository_scan_scope(
-                {
-                    "incremental_changed_files": [
-                        {
-                            "path": "src/app.py",
-                            "status": "modified",
-                            "previous_path": None,
-                        }
-                    ]
-                }
-            ),
             "incremental_changed_files",
+            [{"path": "src/app.py", "status": "modified", "previous_path": None}],
         ),
     ],
 )
-def test_repository_full_scan_rejects_incremental_inputs(
-    field: str,
-    value: object,
-    message: str,
-) -> None:
-    payload = _repository_input()
-    payload[field] = value
-    with pytest.raises(ValueError, match=message):
-        prepare_workflow_input(
-            payload,
-            "repository-review",
-            artifact_root_path="/tmp/local-repository/artifacts",
-        )
-
-
-def test_repository_workflow_input_preparation_rejects_bad_scan_target() -> None:
-    payload = _repository_input()
-    payload["scan_target"] = _repository_scan_target({"scan_mode": "wide"})
-    with pytest.raises(ValueError, match="scan_target.scan_mode"):
-        prepare_workflow_input(
-            payload,
-            "repository-review",
-            artifact_root_path="/tmp/local-repository/artifacts",
-        )
-
-
-def test_repository_workflow_input_preparation_rejects_bad_event_type() -> None:
-    payload = _repository_input()
-    payload["scan_target"] = _repository_scan_target(
-        {"event_type": "workflow_dispatch"}
-    )
-    with pytest.raises(ValueError, match="scan_target.event_type"):
-        prepare_workflow_input(
-            payload,
-            "repository-review",
-            artifact_root_path="/tmp/local-repository/artifacts",
-        )
-
-
-def test_preparation_isolates_nested_public_pr_metadata(tmp_path: Path) -> None:
-    """Direct execution must not share mutable metadata with its caller."""
-    payload = _pull_request_input(str(tmp_path / "pr-bundle"))
-    prepared = prepare_workflow_input(
-        payload, "pull-request-review", artifact_root_path=tmp_path / "artifacts"
-    )
-    assert isinstance(prepared, PreparedPullRequestInput)
-    prepared.pr["commit_shas"].append("worker-change")
-    assert payload["pr"]["commit_shas"] == ["b" * 40]
-    payload["pr"]["review_window"]["reason"] = "caller-change"
-    assert prepared.pr["review_window"]["reason"] == "pull-request-scope"
-
-
-def test_preparation_isolates_nested_public_scan_scope(tmp_path: Path) -> None:
-    payload = _repository_input(str(tmp_path / "repo-bundle"))
-    prepared = prepare_workflow_input(
-        payload, "repository-review", artifact_root_path=tmp_path / "artifacts"
-    )
-    assert isinstance(prepared, PreparedRepositoryInput)
-    prepared.scan_scope.paths_ignore.append("worker-change")
-    assert payload["scan_scope"]["paths_ignore"] == []
-    payload["scan_scope"]["incremental_changed_files"].append({"path": "caller-change"})
-    assert prepared.scan_scope.incremental_changed_files == []
+def test_full_scan_rejects_invalid_target_and_incremental_fields(
+    bundle, section, field, value
+):
+    payload = contract_fixture("repository-review-input-full.json") | {
+        "input_bundle": bundle
+    }
+    payload[section][field] = value
+    with pytest.raises(ValueError, match=field):
+        prepare_run_input(payload, run_id="run-1", workflow="repository-review")

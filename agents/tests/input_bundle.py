@@ -1,37 +1,22 @@
-import hashlib
 import json
 import tarfile
 from pathlib import Path
 
+from sec_review_agents.artifacts.reference import local_artifact_reference
 from sec_review_agents.artifacts.tar_zstd import canonical_tar_info
-from sec_review_agents.contract_versions import EXECUTION_API_VERSION
+from tests.contract_fixtures import contract_fixture
 
 
 def write_test_input_bundle(
-    root: Path, *, include_manifest: bool = True
+    root: Path, *, manifest: dict[str, object] | None = None
 ) -> dict[str, object]:
     root.mkdir(parents=True, exist_ok=True)
-    if include_manifest:
-        (root / "manifest.json").write_text(
-            json.dumps(
-                {
-                    "api_version": EXECUTION_API_VERSION,
-                    "workspace": {"snapshot": "workspace.snapshot.tar"},
-                }
-            ),
-            encoding="utf-8",
-        )
+    if manifest is None:
+        manifest = contract_fixture("input-bundle-manifest.json")
+    (root / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
     (root / "workspace.snapshot.tar").touch()
     archive_path = Path(f"{root}.tar.zst")
     with tarfile.open(archive_path, mode="w:zst", format=tarfile.PAX_FORMAT) as archive:
         for name in ["manifest.json", "workspace.snapshot.tar"]:
-            entry = root / name
-            if entry.exists():
-                archive.add(entry, arcname=name, filter=canonical_tar_info)
-    content = archive_path.read_bytes()
-    return {
-        "uri": archive_path.as_uri(),
-        "digest": f"sha256:{hashlib.sha256(content).hexdigest()}",
-        "media_type": "application/tar+zstd",
-        "size_bytes": len(content),
-    }
+            archive.add(root / name, arcname=name, filter=canonical_tar_info)
+    return local_artifact_reference(archive_path).as_dict()

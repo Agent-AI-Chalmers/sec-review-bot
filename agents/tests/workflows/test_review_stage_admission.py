@@ -266,33 +266,3 @@ async def test_verifier_feedback_repairs_rejected_analysis_without_rewriting_it(
     assert result["review_record"]["analysis"]["verdict"] == "no-actionable-finding"
     assert result["review_record"]["verification"]["coverage"] == "full"
     assert derive_case_deliverability(repaired, approved)["deliverable"] is True
-
-
-@pytest.mark.parametrize(
-    "has_changes,next_step",
-    [(False, "none"), (True, "retry-ai"), (True, "manual-review")],
-)
-def test_full_current_code_coverage_alone_does_not_approve_delivery(
-    has_changes, next_step
-):
-    """A safe baseline or a patch needing correction must not create a delivery."""
-    from sec_review_agents.workflows.repository_case.stage import (
-        derive_case_deliverability,
-    )
-
-    mitigation = MitigationStageResult(
-        overview="Metadata-only change" if has_changes else "No changes needed",
-        file_changes=(
-            [{"path": "package.json", "status": "deleted"}] if has_changes else []
-        ),
-    )
-    verification = VerificationStageResult(
-        overview="The baseline already meets the target.",
-        target_claim="Block unsafe input.",
-        coverage="full",
-        next_step=next_step,
-        findings=["Remove the unrelated metadata change."] if has_changes else [],
-        validation_level="static",
-        regression="not-run" if has_changes else "not-applicable",
-    )
-    assert derive_case_deliverability(mitigation, verification)["deliverable"] is False

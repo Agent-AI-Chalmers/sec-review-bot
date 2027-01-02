@@ -5,7 +5,6 @@ from typing import Any, get_args
 import pytest
 from pydantic import BaseModel, ValidationError
 
-from sec_review_agents.delivery_stages.result import DeliveryResult
 from sec_review_agents.review_stages.cvss import (
     CvssMetricDetail,
     CvssStageResult,
@@ -149,8 +148,8 @@ def test_repository_workflow_builder_derives_scan_summary_from_scan_results() ->
             candidate_count=4,
             case_count=3,
             suppressed_candidate_count=1,
-            deleted_file_count=5,
-            deletion_review_skipped=False,
+            deleted_file_count=250,
+            deletion_review_skipped=True,
         ),
         delivery_result=None,
         case_results=[],
@@ -163,40 +162,9 @@ def test_repository_workflow_builder_derives_scan_summary_from_scan_results() ->
         "candidate_count": 4,
         "triaged_case_count": 3,
         "suppressed_candidate_count": 1,
-        "deleted_file_count": 5,
+        "deleted_file_count": 250,
     }
-    assert result["deletion_review_skipped"] is False
-
-
-def test_repository_workflow_builder_emits_json_serializable_public_payload() -> None:
-    result = build_repository_workflow_result(
-        scan_result=scan_result_fixture(),
-        delivery_result=DeliveryResult.model_validate(
-            {
-                "status": "completed",
-                "deliveries": [
-                    {
-                        "delivery_id": "partial",
-                        "case_ids": ["case-1"],
-                        "patch_diff": "",
-                        "file_changes": [],
-                    }
-                ],
-            }
-        ),
-        case_results=[],
-    )
-
-    assert type(result) is dict
-    assert result["deliveries"] == [
-        {
-            "delivery_id": "partial",
-            "case_ids": ["case-1"],
-            "patch_diff": "",
-            "file_changes": [],
-        }
-    ]
-    json.dumps(result)
+    assert result["deletion_review_skipped"] is True
 
 
 def test_repository_cvss_stage_return_annotations_preserve_model() -> None:

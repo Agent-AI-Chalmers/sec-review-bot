@@ -1,32 +1,76 @@
 import json
 from pathlib import Path
 
+import pytest
+from pydantic import ValidationError
+
+from sec_review_agents.agents.cvss.model import CvssV4ScoringOutput
 from sec_review_agents.review_stages.cvss.result import build_skipped_cvss_v4_result
 from sec_review_agents.review_stages.cvss.stage import (
+    build_cvss_stage_result_from_agent_output,
+    is_cvss_v4_scoring_target,
     persist_cvss_failure,
     persist_cvss_stage_result,
 )
 from sec_review_agents.workflows.repository_case.input import PreparedRepositoryCase
-from tests.analysis_fixtures import analysis_fixture
+from tests.analysis_fixtures import analysis_fixture, narrative_fixture
 
 
-def test_cvss_result_does_not_duplicate_repository_case_id() -> None:
-    result = build_skipped_cvss_v4_result(reason="not scoreable")
-
-    assert result.overview == "not scoreable"
-    assert "summary" not in result.model_dump()
-    assert "assessment" not in result.model_dump()
-
-
-def test_cvss_result_persistence_writes_stage_artifact(tmp_path: Path) -> None:
-    result = build_skipped_cvss_v4_result(reason="not scoreable")
-
-    persist_cvss_stage_result(cvss_artifacts_path=tmp_path, result=result)
-
-    result_path = tmp_path / "cvss-v4-result.json"
-    assert json.loads(result_path.read_text(encoding="utf-8")) == result.model_dump(
-        exclude={"not_scored_reason"}
+@pytest.mark.parametrize(
+    ("verdict", "narratives", "eligible"),
+    [
+        ("confirmed-vulnerability", ["confirmed-vulnerability"], True),
+        (
+            "confirmed-vulnerability",
+            ["confirmed-defect", "confirmed-vulnerability"],
+            True,
+        ),
+        ("confirmed-vulnerability", ["confirmed-defect"], False),
+        ("confirmed-vulnerability", [], False),
+        ("confirmed-defect", ["confirmed-vulnerability"], False),
+        ("confirmed-defect", ["confirmed-defect"], False),
+        ("no-actionable-finding", [], False),
+    ],
+)
+def test_scoring_requires_confirmation_in_the_overall_verdict_and_at_least_one_narrative(
+    verdict, narratives, eligible
+) -> None:
+    analysis = analysis_fixture(
+        verdict=verdict,
+        narratives=[
+            narrative_fixture(verdict=value, priority=index)
+            for index, value in enumerate(narratives, start=1)
+        ],
     )
+    assert is_cvss_v4_scoring_target(analysis) is eligible
+
+
+@pytest.mark.parametrize(
+    ("fields", "error"),
+    [
+        ({"scoring_status": "scored", "AV": "N"}, "every base metric"),
+        ({"scoring_status": "not-scored"}, "not_scored_reason"),
+        (
+            {
+                "scoring_status": "not-scored",
+                "not_scored_reason": "No impact",
+                "AV": "N",
+            },
+            "metric values",
+        ),
+        (
+            {
+                "scoring_status": "not-scored",
+                "not_scored_reason": "No impact",
+                "metric_rationales": [{"metric": "AV", "rationale": "Example"}],
+            },
+            "metric_rationales",
+        ),
+    ],
+)
+def test_scoring_status_rejects_inconsistent_metrics(fields, error) -> None:
+    with pytest.raises(ValidationError, match=error):
+        CvssV4ScoringOutput.model_validate({"overview": "Assessment", **fields})
 
 
 def test_cvss_result_and_failure_artifacts_are_mutually_exclusive(
@@ -49,16 +93,17 @@ def test_cvss_result_and_failure_artifacts_are_mutually_exclusive(
         exclude={"not_scored_reason"}
     )
     assert not failure_path.exists()
+    assert result.overview == "not scoreable"
+    assert "summary" not in result.model_dump()
+    assert "assessment" not in result.model_dump()
+    persist_cvss_failure(cvss_artifacts_path=tmp_path, error="retry failed")
+    assert not result_path.exists()
+    assert json.loads(failure_path.read_text()) == {"error": "retry failed"}
 
 
 def test_scored_metrics_retain_values_and_rationales_in_artifact(
     tmp_path: Path,
 ) -> None:
-    from sec_review_agents.agents.cvss.model import CvssV4ScoringOutput
-    from sec_review_agents.review_stages.cvss.stage import (
-        build_cvss_stage_result_from_agent_output,
-    )
-
     metrics = {
         "AV": "N",
         "AC": "L",
@@ -83,17 +128,18 @@ def test_scored_metrics_retain_values_and_rationales_in_artifact(
         }
     )
     result = build_cvss_stage_result_from_agent_output(output)
-    assert result.metrics["AV"].value == "N"
-    assert result.metrics["AV"].rationale == "Reason for AV"
+    assert result.outcome == "scored"
     assert result.base_score is not None
     persist_cvss_stage_result(cvss_artifacts_path=tmp_path, result=result)
     artifact = json.loads((tmp_path / "cvss-v4-result.json").read_text())
-    assert artifact["metrics"]["AV"] == {"value": "N", "rationale": "Reason for AV"}
+    assert artifact["metrics"] == {
+        metric: {"value": value, "rationale": f"Reason for {metric}"}
+        for metric, value in metrics.items()
+    }
     assert "not_scored_reason" not in artifact
 
 
 def test_unscored_reason_survives_artifact_and_case_record(tmp_path: Path) -> None:
-    from sec_review_agents.review_stages.cvss.result import build_cvss_v4_stage_result
     from sec_review_agents.workflows.repository_case.workflow import (
         build_repository_case_result_activity,
     )
@@ -101,11 +147,13 @@ def test_unscored_reason_survives_artifact_and_case_record(tmp_path: Path) -> No
         repository_case_execution_input,
     )
 
-    result = build_cvss_v4_stage_result(
-        outcome="not-scored",
+    output = CvssV4ScoringOutput(
+        scoring_status="not-scored",
         overview="No independent impact",
         not_scored_reason="Defense in depth",
     )
+    result = build_cvss_stage_result_from_agent_output(output)
+    assert not result.metrics
     persist_cvss_stage_result(cvss_artifacts_path=tmp_path, result=result)
     artifact = json.loads((tmp_path / "cvss-v4-result.json").read_text())
     assert artifact["not_scored_reason"] == "Defense in depth"
