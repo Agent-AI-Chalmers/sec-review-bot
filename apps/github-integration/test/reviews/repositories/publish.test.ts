@@ -1,23 +1,36 @@
-import { expect, test } from 'vitest'
+import { expect, test, vi } from 'vitest'
 
-import type {
-  PublicationStepRecord,
-  PublicationStepStore
-} from '../../../src/review-runs/client.ts'
+import { PublicationClaimLostError } from '../../../src/review-runs/publication-claim.ts'
 import { classifyPublicationFailure } from '../../../src/review-runs/publication-failure.ts'
+import {
+  buildRepositoryDeliveryBranchName,
+  type createRepositoryDeliveryDraftPr
+} from '../../../src/reviews/repositories/delivery-draft-pr.ts'
 import {
   ensureSummaryIssueNumber,
   publishDeliveryDraftPrs
 } from '../../../src/reviews/repositories/publish.ts'
 import { REPOSITORY_SECURITY_SUMMARY_ISSUE_TITLE } from '../../../src/reviews/repositories/renderer.ts'
 import type { RepositoryDelivery } from '../../../src/reviews/repositories/result.ts'
+import { parseReviewRecord } from '../../../src/reviews/review-record.ts'
+import { contractFixture } from '../../contract-fixtures.ts'
 import { fakeGitHub, githubJson, unusedGitHub } from '../../github-client.ts'
+import { publicationStep, publicationStepStore } from '../publication-step-store.ts'
 
-function delivery(delivery_id: string): RepositoryDelivery {
+const repo = {
+  owner_login: 'octo',
+  repo_name: 'example',
+  repo_full_name: 'octo/example',
+  default_branch: 'main'
+}
+const keyA = 'repository:delivery:a'
+const keyB = 'repository:delivery:b'
+
+function delivery(delivery_id: string, case_ids: string[]): RepositoryDelivery {
   return {
     delivery_id,
-    case_count: 0,
-    case_ids: [],
+    case_count: case_ids.length,
+    case_ids,
     file_changes: [
       {
         path: `src/${delivery_id}.ts`,
@@ -29,148 +42,203 @@ function delivery(delivery_id: string): RepositoryDelivery {
   }
 }
 
-function step(
-  step_key: string,
-  overrides: Partial<PublicationStepRecord> = {}
-): PublicationStepRecord {
+function publication() {
+  const store = publicationStepStore([publicationStep(keyA), publicationStep(keyB)])
+  const create = vi.fn<typeof createRepositoryDeliveryDraftPr>(async ({ delivery }) => {
+    const number = delivery.delivery_id === 'a' ? 11 : 12
+    return {
+      title: `Fix ${delivery.delivery_id}`,
+      number,
+      html_url: `https://example.test/pull/${number}`,
+      branch_name: buildRepositoryDeliveryBranchName('run-1', delivery),
+      body: 'Delivery body',
+      reused: false
+    }
+  })
   return {
-    step_key,
-    status: 'pending',
-    attempt_count: 1,
-    last_attempt_at: '2026-01-01T00:00:00.000Z',
-    unresolved_recovery_count: 0,
-    remote_object_id: null,
-    remote_object_url: null,
-    failure_code: null,
-    failure_message: null,
-    ...overrides
-  }
-}
-
-test('repository delivery recovery skips succeeded steps and resumes the failed delivery', async () => {
-  const steps = [
-    step('repository:delivery:delivery-a', {
-      status: 'succeeded',
-      remote_object_id: '11',
-      remote_object_url: 'https://example.test/pull/11'
-    }),
-    step('repository:delivery:delivery-b', {
-      status: 'failed'
-    })
-  ]
-  const claimed: string[] = []
-  const completed: string[] = []
-  const store = {
-    initializePublicationSteps: async () => {},
-    listPublicationSteps: async () => steps,
-    requirePublicationStepClaim: async (_runId: string, _token: string, stepKey: string) => {
-      claimed.push(stepKey)
-    },
-    completePublicationStep: async (_runId: string, _token: string, stepKey: string) => {
-      completed.push(stepKey)
-      return true
-    },
-    settleExhaustedPublicationStep: async () => true,
-    failPublicationStep: async () => true
-  } satisfies PublicationStepStore
-
-  const published = await publishDeliveryDraftPrs({
     octokit: unusedGitHub().octokit,
-    repo: {
-      owner_login: 'octo',
-      repo_name: 'example',
-      repo_full_name: 'octo/example',
-      default_branch: 'main'
-    },
+    repo,
     run_id: 'run-1',
-    workspace_ref: 'main',
-    deliveries: [delivery('delivery-a'), delivery('delivery-b')],
+    workspace_ref: 'workspace-sha',
+    scan_target: {
+      target_branch: 'release',
+      scan_mode: 'full',
+      base_sha: null,
+      head_sha: 'head-sha'
+    },
+    deliveries: [delivery('a', ['first', 'second']), delivery('b', ['third'])],
     case_results: [],
     event_type: 'manual',
     store,
     claim_token: 'claim-1',
-    assert_publication_claim: async () => {},
-    create_delivery_draft_pr: async ({ delivery }) => ({
-      title: `Fix ${delivery.delivery_id}`,
-      number: 12,
-      html_url: 'https://example.test/pull/12',
-      branch_name: 'sec-review-bot/repo-scan/run-1/delivery-b',
-      body: 'Delivery body',
-      reused: false
-    })
-  })
+    assert_publication_claim: vi.fn<() => Promise<void>>().mockResolvedValue(undefined),
+    create_delivery_draft_pr: create
+  } satisfies Parameters<typeof publishDeliveryDraftPrs>[0]
+}
 
-  expect(claimed).toStrictEqual(['repository:delivery:delivery-b'])
-  expect(completed).toStrictEqual(['repository:delivery:delivery-b'])
-  expect(published.map((item) => item.html_url)).toStrictEqual([
-    'https://example.test/pull/11',
-    'https://example.test/pull/12'
+test.each(['77', null])('reuses a draft with id %s on delivery retry', async (id) => {
+  const args = publication()
+  const { store, create_delivery_draft_pr: create } = args
+  store.listPublicationSteps.mockResolvedValue([
+    publicationStep(keyB, { status: 'failed', attempt_count: 1 }),
+    publicationStep(keyA, {
+      status: 'succeeded',
+      remote_object_id: id,
+      remote_object_url: 'https://example.test/pull/77'
+    })
+  ])
+  const published = await publishDeliveryDraftPrs(args)
+
+  expect(store.requirePublicationStepClaim).toHaveBeenCalledExactlyOnceWith(
+    'run-1',
+    'claim-1',
+    keyB
+  )
+  expect(create).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({
+      delivery: args.deliveries[1],
+      input: { workspace_ref: 'workspace-sha', scan_target: { target_branch: 'release' } },
+      assert_publication_claim: args.assert_publication_claim
+    })
+  )
+  expect(store.completePublicationStep).toHaveBeenCalledExactlyOnceWith('run-1', 'claim-1', keyB, {
+    id: 12,
+    url: 'https://example.test/pull/12'
+  })
+  expect(published.map(({ delivery_id, html_url }) => [delivery_id, html_url])).toStrictEqual([
+    ['a', 'https://example.test/pull/77'],
+    ['b', 'https://example.test/pull/12']
   ])
 })
 
-test('repository delivery continues after a deterministic failure', async () => {
-  const steps = [step('repository:delivery:delivery-a'), step('repository:delivery:delivery-b')]
-  const failures: Array<{ stepKey: string; retry: boolean | undefined }> = []
-  const attempted: string[] = []
-  const store = {
-    initializePublicationSteps: async () => {},
-    listPublicationSteps: async () => steps,
-    requirePublicationStepClaim: async () => {},
-    completePublicationStep: async () => true,
-    settleExhaustedPublicationStep: async () => true,
-    failPublicationStep: async (
-      _runId: string,
-      _token: string,
-      stepKey: string,
-      _error: unknown,
-      options: { retry?: boolean }
-    ) => {
-      failures.push({ stepKey, retry: options.retry })
-      return true
-    }
-  } satisfies PublicationStepStore
-
+test('each published entry carries its own files and the highest score of its cases', async () => {
+  const args = publication()
+  const first = parseReviewRecord(contractFixture('review-record.json'))
+  const unscored = parseReviewRecord(contractFixture('review-record-deleted-file.json'))
+  expect.assert(first.cvss)
+  const higher = { ...first, cvss: { ...first.cvss, base_score: 8, severity: 'high' as const } }
   const published = await publishDeliveryDraftPrs({
-    octokit: unusedGitHub().octokit,
-    repo: {
-      owner_login: 'octo',
-      repo_name: 'example',
-      repo_full_name: 'octo/example',
-      default_branch: 'main'
-    },
-    run_id: 'run-1',
-    workspace_ref: 'main',
-    deliveries: [delivery('delivery-a'), delivery('delivery-b')],
-    case_results: [],
-    event_type: 'manual',
-    store,
-    claim_token: 'claim-1',
-    assert_publication_claim: async () => {},
-    create_delivery_draft_pr: async ({ delivery }) => {
-      attempted.push(delivery.delivery_id)
-      if (delivery.delivery_id === 'delivery-a') {
-        throw Object.assign(new Error('Validation failed.'), {
-          response: {
-            status: 422,
-            headers: {},
-            data: { message: 'Validation failed.' }
-          }
-        })
-      }
-      return {
-        title: 'Fix B',
-        number: 12,
-        html_url: 'https://example.test/pull/12',
-        branch_name: 'sec-review-bot/repo-scan/run-1/delivery-b',
-        body: 'Delivery body',
-        reused: false
-      }
-    }
+    ...args,
+    case_results: [
+      { case_id: 'first', review_record: first, deliverable: true, reason: null },
+      { case_id: 'third', review_record: unscored, deliverable: true, reason: null },
+      { case_id: 'second', review_record: higher, deliverable: true, reason: null }
+    ]
   })
+  expect(published).toStrictEqual([
+    {
+      delivery_id: 'a',
+      title: 'Fix a',
+      case_count: 2,
+      cvss_outcome: 'scored',
+      cvss_base_score: 8,
+      cvss_severity: 'high',
+      html_url: 'https://example.test/pull/11',
+      file_changes: args.deliveries[0]?.file_changes
+    },
+    {
+      delivery_id: 'b',
+      title: 'Fix b',
+      case_count: 1,
+      cvss_outcome: 'not-scored',
+      cvss_base_score: null,
+      cvss_severity: null,
+      html_url: 'https://example.test/pull/12',
+      file_changes: args.deliveries[1]?.file_changes
+    }
+  ])
+})
 
-  expect(attempted).toStrictEqual(['delivery-a', 'delivery-b'])
-  expect(failures).toStrictEqual([{ stepKey: 'repository:delivery:delivery-a', retry: false }])
-  expect(published.map((item) => item.html_url)).toStrictEqual(['https://example.test/pull/12'])
+test('delivery scoring distinguishes an advisory failure from an explicit skip', async () => {
+  const record = parseReviewRecord(contractFixture('review-record-deleted-file.json'))
+  expect.assert(record.cvss)
+  const skipped = { ...record, cvss: { ...record.cvss, outcome: 'skipped' as const } }
+  const published = await publishDeliveryDraftPrs({
+    ...publication(),
+    case_results: [
+      { case_id: 'first', review_record: record, deliverable: true, reason: null },
+      { case_id: 'second', review_record: skipped, deliverable: true, reason: null },
+      {
+        case_id: 'third',
+        review_record: { ...record, cvss: null },
+        deliverable: true,
+        reason: null
+      }
+    ]
+  })
+  expect(published).toMatchObject([
+    { delivery_id: 'a', cvss_outcome: 'skipped', cvss_base_score: null, cvss_severity: null },
+    { delivery_id: 'b', cvss_outcome: null, cvss_base_score: null, cvss_severity: null }
+  ])
+})
+
+test('a blank workspace ref stops delivery before a branch can be claimed', async () => {
+  const args = publication()
+  await expect(publishDeliveryDraftPrs({ ...args, workspace_ref: '  ' })).rejects.toThrow(
+    /workspace_ref/
+  )
+  expect(args.store.requirePublicationStepClaim).not.toHaveBeenCalled()
+  expect(args.create_delivery_draft_pr).not.toHaveBeenCalled()
+})
+
+test('a refused delivery claim cannot be turned into a failed GitHub write', async () => {
+  const args = publication()
+  const denied = Object.assign(new Error('Step not claimable'), {
+    status: 409,
+    code: 'PUBLICATION_STEP_NOT_CLAIMABLE'
+  })
+  args.store.requirePublicationStepClaim.mockRejectedValueOnce(denied)
+  await expect(publishDeliveryDraftPrs(args)).rejects.toBe(denied)
+  expect(args.store.failPublicationStep).not.toHaveBeenCalled()
+  expect(args.create_delivery_draft_pr).not.toHaveBeenCalled()
+})
+
+test('a rejected patch cannot be skipped until its failure is recorded', async () => {
+  const args = publication()
+  const rejected = Object.assign(new Error('Validation failed'), { status: 422 })
+  args.create_delivery_draft_pr.mockRejectedValueOnce(rejected)
+  args.store.failPublicationStep.mockResolvedValueOnce(false)
+  await expect(publishDeliveryDraftPrs(args)).rejects.toThrow(PublicationClaimLostError)
+  expect(args.store.failPublicationStep).toHaveBeenCalledOnce()
+  expect(args.store.requirePublicationStepClaim).toHaveBeenCalledExactlyOnceWith(
+    'run-1',
+    'claim-1',
+    keyA
+  )
+  expect(args.create_delivery_draft_pr).toHaveBeenCalledOnce()
+})
+
+test('a rejected patch ends only that delivery and a retry skips the terminal failure', async () => {
+  const args = publication()
+  const { store, create_delivery_draft_pr: create } = args
+  create.mockRejectedValueOnce(
+    Object.assign(new Error('Validation failed'), { response: { status: 422, headers: {} } })
+  )
+  const published = await publishDeliveryDraftPrs(args)
+  expect(create.mock.calls.map(([{ delivery }]) => delivery.delivery_id)).toStrictEqual(['a', 'b'])
+  expect(store.failPublicationStep).toHaveBeenCalledExactlyOnceWith(
+    'run-1',
+    'claim-1',
+    keyA,
+    { code: 'GITHUB_VALIDATION_REJECTED', message: 'Validation failed' },
+    { retry: false }
+  )
+  expect(published.map((item) => item.delivery_id)).toStrictEqual(['b'])
+
+  store.listPublicationSteps.mockResolvedValue([
+    publicationStep(keyA, {
+      status: 'terminal_failed',
+      failure_code: 'GITHUB_VALIDATION_REJECTED'
+    }),
+    publicationStep(keyB)
+  ])
+  store.requirePublicationStepClaim.mockClear()
+  expect(await publishDeliveryDraftPrs(args)).toStrictEqual(published)
+  expect(store.requirePublicationStepClaim).toHaveBeenCalledExactlyOnceWith(
+    'run-1',
+    'claim-1',
+    keyB
+  )
 })
 
 test.each([
@@ -178,466 +246,240 @@ test.each([
   { status: 403, limited: false },
   { status: 403, limited: true }
 ])('delivery preserves GitHub $status (rate limited=$limited)', async ({ status, limited }) => {
-  const steps = [step('repository:delivery:delivery-a'), step('repository:delivery:delivery-b')]
-  const attempted: string[] = []
-  const failures: Array<{ stepKey: string; retry: boolean | undefined }> = []
-  const store = {
-    initializePublicationSteps: async () => {},
-    listPublicationSteps: async () => steps,
-    requirePublicationStepClaim: async () => {},
-    completePublicationStep: async () => true,
-    settleExhaustedPublicationStep: async () => true,
-    failPublicationStep: async (
-      _runId: string,
-      _token: string,
-      stepKey: string,
-      _error: unknown,
-      options: { retry?: boolean }
-    ) => {
-      failures.push({ stepKey, retry: options.retry })
-      return true
-    }
-  } satisfies PublicationStepStore
-
-  await expect(
-    publishDeliveryDraftPrs({
-      octokit: unusedGitHub().octokit,
-      repo: {
-        owner_login: 'octo',
-        repo_name: 'example',
-        repo_full_name: 'octo/example',
-        default_branch: 'main'
-      },
-      run_id: 'run-1',
-      workspace_ref: 'main',
-      deliveries: [delivery('delivery-a'), delivery('delivery-b')],
-      case_results: [],
-      event_type: 'manual',
-      store,
-      claim_token: 'claim-1',
-      assert_publication_claim: async () => {},
-      create_delivery_draft_pr: async ({ delivery }) => {
-        attempted.push(delivery.delivery_id)
-        throw Object.assign(new Error('Request refused'), {
-          response: { status, headers: limited ? { 'retry-after': '60' } : {} }
-        })
-      }
-    })
-  ).rejects.toSatisfy((error: unknown) => {
-    expect(classifyPublicationFailure(error)).toMatchObject({
-      retry: limited,
-      code: limited ? null : 'GITHUB_AUTH_REJECTED',
-      reason: limited ? 'github-rate-limited' : 'github-auth-rejected'
-    })
-    return true
+  const args = publication()
+  const error = Object.assign(new Error('Request refused'), {
+    response: { status, headers: limited ? { 'retry-after': '60' } : {} }
   })
-
-  expect(attempted).toStrictEqual(['delivery-a'])
-  expect(failures).toStrictEqual([{ stepKey: 'repository:delivery:delivery-a', retry: limited }])
-})
-
-test('repository delivery recovery skips terminal failures and reaches later work', async () => {
-  const steps = [
-    step('repository:delivery:delivery-a', {
-      status: 'terminal_failed',
-      failure_code: 'GITHUB_VALIDATION_REJECTED'
-    }),
-    step('repository:delivery:delivery-b')
-  ]
-  const claimed: string[] = []
-  const store = {
-    initializePublicationSteps: async () => {},
-    listPublicationSteps: async () => steps,
-    requirePublicationStepClaim: async (_runId: string, _token: string, stepKey: string) => {
-      claimed.push(stepKey)
-    },
-    completePublicationStep: async () => true,
-    settleExhaustedPublicationStep: async () => true,
-    failPublicationStep: async () => true
-  } satisfies PublicationStepStore
-
-  const published = await publishDeliveryDraftPrs({
-    octokit: unusedGitHub().octokit,
-    repo: {
-      owner_login: 'octo',
-      repo_name: 'example',
-      repo_full_name: 'octo/example',
-      default_branch: 'main'
-    },
-    run_id: 'run-1',
-    workspace_ref: 'main',
-    deliveries: [delivery('delivery-a'), delivery('delivery-b')],
-    case_results: [],
-    event_type: 'manual',
-    store,
-    claim_token: 'claim-2',
-    assert_publication_claim: async () => {},
-    create_delivery_draft_pr: async () => ({
-      title: 'Fix B',
-      number: 12,
-      html_url: 'https://example.test/pull/12',
-      branch_name: 'sec-review-bot/repo-scan/run-1/delivery-b',
-      body: 'Delivery body',
-      reused: false
-    })
+  args.create_delivery_draft_pr.mockRejectedValueOnce(error)
+  await expect(publishDeliveryDraftPrs(args)).rejects.toBe(error)
+  expect(classifyPublicationFailure(error)).toMatchObject({
+    retry: limited,
+    reason: limited ? 'github-rate-limited' : 'github-auth-rejected'
   })
-
-  expect(claimed).toStrictEqual(['repository:delivery:delivery-b'])
-  expect(published.map((item) => item.html_url)).toStrictEqual(['https://example.test/pull/12'])
-})
-test('summary issue lookup reuses an issue when the create response is lost', async () => {
-  let created = false
-  let createAttempts = 0
-  const { octokit } = fakeGitHub(({ method, url }) => {
-    const pathname = new URL(url).pathname
-    if (method === 'GET' && /\/issues$/.test(pathname)) {
-      return githubJson(
-        created
-          ? [
-              {
-                number: 17,
-                title: REPOSITORY_SECURITY_SUMMARY_ISSUE_TITLE,
-                pull_request: undefined
-              }
-            ]
-          : []
-      )
-    }
-    if (method === 'POST' && /\/issues$/.test(pathname)) {
-      createAttempts += 1
-      created = true
-      // The response is lost after GitHub created the issue: a transport-level failure.
-      throw new Error('response lost after issue creation')
-    }
-    return githubJson({})
-  })
-  const repo = {
-    owner_login: 'octo',
-    repo_name: 'example',
-    default_branch: 'main'
-  }
-  const ensure = () =>
-    ensureSummaryIssueNumber(
-      octokit,
-      { ...repo, repo_full_name: `${repo.owner_login}/${repo.repo_name}` },
-      async () => {}
-    )
-  await expect(ensure()).rejects.toThrow(/response lost/)
-  expect(await ensure()).toBe(17)
-  expect(createAttempts).toBe(1)
-})
-
-test('an exhausted delivery step is concluded from the draft PR a previous owner opened', async () => {
-  // The failure this prevents: a publisher opened the delivery's draft PR and died before
-  // recording it. The step then runs out of attempts, and concluding it as a failure would
-  // report a PR that is on GitHub as missing. The head branch embeds the run and delivery ids,
-  // so an open PR from it is this step's side effect.
-  const steps = [step('repository:delivery:delivery-a')]
-  const settles: Array<{ stepKey: string; found: unknown }> = []
-  const store = {
-    initializePublicationSteps: async () => {},
-    listPublicationSteps: async () => steps,
-    requirePublicationStepClaim: async () => {
-      throw Object.assign(new Error('no attempts left'), {
-        code: 'PUBLICATION_STEP_RETRY_EXHAUSTED'
-      })
-    },
-    completePublicationStep: async () => true,
-    settleExhaustedPublicationStep: async (
-      _runId: string,
-      _token: string,
-      stepKey: string,
-      found: unknown
-    ) => {
-      settles.push({ stepKey, found })
-      return true
-    },
-    failPublicationStep: async () => true
-  } satisfies PublicationStepStore
-
-  const { octokit } = fakeGitHub(({ method, url }) => {
-    if (new URL(url).pathname.endsWith('/pulls') && method === 'GET') {
-      return githubJson([{ number: 77, html_url: 'https://example.test/pull/77' }])
-    }
-    return githubJson({})
-  })
-
-  const published = await publishDeliveryDraftPrs({
-    octokit,
-    repo: {
-      owner_login: 'octo',
-      repo_name: 'example',
-      repo_full_name: 'octo/example',
-      default_branch: 'main'
-    },
-    run_id: 'run-1',
-    workspace_ref: 'main',
-    deliveries: [delivery('delivery-a')],
-    case_results: [],
-    event_type: 'manual',
-    store,
-    claim_token: 'claim-1',
-    assert_publication_claim: async () => {},
-    create_delivery_draft_pr: async () => {
-      throw new Error('a settled step must not create another pull request')
-    }
-  })
-
-  expect(settles).toStrictEqual([
-    {
-      stepKey: 'repository:delivery:delivery-a',
-      found: { remote: { id: 77, url: 'https://example.test/pull/77' } }
-    }
-  ])
-  expect(published.map((item) => item.html_url)).toStrictEqual(['https://example.test/pull/77'])
-})
-
-test('a delivery reconciliation that cannot reach GitHub is recorded once and settles nothing', async () => {
-  // Settling a failed lookup would claim the PR is absent, so nothing is settled. The failure is
-  // recorded on the step exactly once, retryable, which spends its reconciliation budget, and the
-  // GitHub error propagates so the publication retries.
-  const steps = [step('repository:delivery:delivery-a')]
-  const writes: string[] = []
-  const store = {
-    initializePublicationSteps: async () => {},
-    listPublicationSteps: async () => steps,
-    requirePublicationStepClaim: async () => {
-      throw Object.assign(new Error('no attempts left'), {
-        code: 'PUBLICATION_STEP_RETRY_EXHAUSTED'
-      })
-    },
-    completePublicationStep: async () => {
-      writes.push('complete')
-      return true
-    },
-    settleExhaustedPublicationStep: async () => {
-      writes.push('settle')
-      return true
-    },
-    failPublicationStep: async (
-      _runId: string,
-      _token: string,
-      _stepKey: string,
-      _error: unknown,
-      options: { retry?: boolean } = {}
-    ) => {
-      writes.push(`fail retry=${String(options.retry)}`)
-      return true
-    }
-  } satisfies PublicationStepStore
-
-  const { octokit } = fakeGitHub(({ method, url }) => {
-    if (new URL(url).pathname.endsWith('/pulls') && method === 'GET') {
-      return githubJson({ message: 'Bad Gateway' }, 502)
-    }
-    return githubJson({})
-  })
-
-  const errors: string[] = []
-  const restore = console.error
-  console.error = (line: unknown) => {
-    errors.push(String(line))
-  }
-  try {
-    await expect(
-      publishDeliveryDraftPrs({
-        octokit,
-        repo: {
-          owner_login: 'octo',
-          repo_name: 'example',
-          repo_full_name: 'octo/example',
-          default_branch: 'main'
-        },
-        run_id: 'run-1',
-        workspace_ref: 'main',
-        deliveries: [delivery('delivery-a')],
-        case_results: [],
-        event_type: 'manual',
-        store,
-        claim_token: 'claim-1',
-        assert_publication_claim: async () => {},
-        create_delivery_draft_pr: async () => {
-          throw new Error('an unreconciled step must not create a pull request')
-        }
-      })
-    ).rejects.toThrow(/Bad Gateway/)
-  } finally {
-    console.error = restore
-  }
-  expect(writes).toStrictEqual(['fail retry=true'])
-  expect.assert(
-    errors.some((line) => line.includes('delivery_draft_pr_failed') && line.includes('delivery-a')),
-    'the reconciliation failure is logged with its delivery id'
+  expect(args.create_delivery_draft_pr).toHaveBeenCalledTimes(1)
+  expect(args.store.failPublicationStep).toHaveBeenCalledExactlyOnceWith(
+    'run-1',
+    'claim-1',
+    keyA,
+    { code: limited ? null : 'GITHUB_AUTH_REJECTED', message: 'Request refused' },
+    { retry: limited }
   )
 })
 
-test('a deterministic reconciliation failure skips only its delivery', async () => {
-  // A 404 on the lookup (the repository or branch is gone) will not change on retry, so it must
-  // not stop the publication: the other deliveries still publish. The failed lookup is recorded on
-  // its step as a non-retryable failure, once, and the step is not settled as absent.
-  const steps = [step('repository:delivery:delivery-a'), step('repository:delivery:delivery-b')]
-  const writes: string[] = []
-  const store = {
-    initializePublicationSteps: async () => {},
-    listPublicationSteps: async () => steps,
-    requirePublicationStepClaim: async (_runId: string, _token: string, stepKey: string) => {
-      if (stepKey === 'repository:delivery:delivery-a') {
-        throw Object.assign(new Error('no attempts left'), {
-          code: 'PUBLICATION_STEP_RETRY_EXHAUSTED'
-        })
-      }
-    },
-    completePublicationStep: async (_runId: string, _token: string, stepKey: string) => {
-      writes.push(`complete ${stepKey}`)
-      return true
-    },
-    settleExhaustedPublicationStep: async () => {
-      writes.push('settle')
-      return true
-    },
-    failPublicationStep: async (
-      _runId: string,
-      _token: string,
-      stepKey: string,
-      _error: unknown,
-      options: { retry?: boolean } = {}
-    ) => {
-      writes.push(`fail ${stepKey} retry=${String(options.retry)}`)
-      return true
+test.each(['before creation', 'during completion'])(
+  'losing ownership %s stops the batch without recording a failure',
+  async (when) => {
+    const args = publication()
+    const before = when === 'before creation'
+    if (before) {
+      args.assert_publication_claim.mockRejectedValueOnce(new PublicationClaimLostError('run-1'))
+    } else {
+      args.store.completePublicationStep.mockResolvedValueOnce(false)
     }
-  } satisfies PublicationStepStore
-
-  const { octokit } = fakeGitHub(({ method, url }) => {
-    if (new URL(url).pathname.endsWith('/pulls') && method === 'GET') {
-      return githubJson({ message: 'Not Found' }, 404)
-    }
-    return githubJson({})
-  })
-
-  const restore = console.error
-  console.error = () => {}
-  try {
-    const published = await publishDeliveryDraftPrs({
-      octokit,
-      repo: {
-        owner_login: 'octo',
-        repo_name: 'example',
-        repo_full_name: 'octo/example',
-        default_branch: 'main'
-      },
-      run_id: 'run-1',
-      workspace_ref: 'main',
-      deliveries: [delivery('delivery-a'), delivery('delivery-b')],
-      case_results: [],
-      event_type: 'manual',
-      store,
-      claim_token: 'claim-1',
-      assert_publication_claim: async () => {},
-      create_delivery_draft_pr: async () => ({
-        title: 'b',
-        number: 2,
-        html_url: 'https://example.test/pull/2',
-        branch_name: 'sec-review-bot/repo-scan/run-1/delivery-b',
-        body: 'Delivery body',
-        reused: false
-      })
-    })
-    expect(published.map((item) => item.html_url)).toStrictEqual(['https://example.test/pull/2'])
-  } finally {
-    console.error = restore
+    await expect(publishDeliveryDraftPrs(args)).rejects.toThrow(PublicationClaimLostError)
+    expect(args.create_delivery_draft_pr).toHaveBeenCalledTimes(before ? 0 : 1)
+    expect(args.store.requirePublicationStepClaim).toHaveBeenCalledExactlyOnceWith(
+      'run-1',
+      'claim-1',
+      keyA
+    )
+    expect(args.store.failPublicationStep).not.toHaveBeenCalled()
   }
-  expect(writes).toStrictEqual([
-    'fail repository:delivery:delivery-a retry=false',
-    'complete repository:delivery:delivery-b'
+)
+
+test('recovery finds the summary issue created before the response was lost', async () => {
+  const issues: unknown[] = []
+  const claim = vi.fn<() => Promise<void>>().mockResolvedValue(undefined)
+  const { octokit } = fakeGitHub(({ method, url, body }) => {
+    expect(new URL(url).pathname).toBe('/repos/octo/example/issues')
+    if (method === 'GET') {
+      return githubJson(issues)
+    }
+    expect(method).toBe('POST')
+    expect(claim).toHaveBeenCalledTimes(1)
+    expect(body).toMatchObject({ title: REPOSITORY_SECURITY_SUMMARY_ISSUE_TITLE })
+    issues.push({ number: 17, title: REPOSITORY_SECURITY_SUMMARY_ISSUE_TITLE })
+    throw new Error('response lost after issue creation')
+  })
+  await expect(ensureSummaryIssueNumber(octokit, repo, claim)).rejects.toThrow(/response lost/)
+  expect(await ensureSummaryIssueNumber(octokit, repo, claim)).toBe(17)
+  expect(issues).toHaveLength(1)
+})
+
+function exhausted() {
+  return Object.assign(new Error('no attempts left'), {
+    status: 409,
+    code: 'PUBLICATION_STEP_RETRY_EXHAUSTED'
+  })
+}
+
+function reconciliation() {
+  const args = publication()
+  const { store } = args
+  store.listPublicationSteps.mockResolvedValue([
+    publicationStep(keyB),
+    publicationStep(keyA, { status: 'uncertain', attempt_count: 3, unresolved_recovery_count: 2 })
+  ])
+  const refusal = exhausted()
+  store.requirePublicationStepClaim.mockRejectedValueOnce(refusal)
+  const lookup = vi.fn<() => Response>()
+  const { octokit, requests } = fakeGitHub(({ method, url }) => {
+    if (method !== 'GET' || new URL(url).pathname !== '/repos/octo/example/pulls') {
+      throw new Error(`Unexpected ${method} ${url}`)
+    }
+    return lookup()
+  })
+  return { args: { ...args, octokit }, store, lookup, requests, refusal }
+}
+
+test('an exhausted delivery recovers the PR for this run and delivery without recreating it', async () => {
+  const { args, store, lookup, requests } = reconciliation()
+  lookup.mockReturnValueOnce(githubJson([{ number: 77, html_url: 'https://example.test/pull/77' }]))
+  const published = await publishDeliveryDraftPrs(args)
+  expect(requests).toHaveLength(1)
+  const params = new URL(requests[0]!.url).searchParams
+  expect(params.get('state')).toBe('open')
+  expect(params.get('head')).toBe(
+    `octo:${buildRepositoryDeliveryBranchName('run-1', args.deliveries[0]!)}`
+  )
+  expect(store.settleExhaustedPublicationStep).toHaveBeenCalledExactlyOnceWith(
+    'run-1',
+    'claim-1',
+    keyA,
+    { remote: { id: 77, url: 'https://example.test/pull/77' } }
+  )
+  expect(
+    args.create_delivery_draft_pr.mock.calls.map(([{ delivery }]) => delivery.delivery_id)
+  ).toStrictEqual(['b'])
+  expect(published.map((item) => item.html_url)).toStrictEqual([
+    'https://example.test/pull/77',
+    'https://example.test/pull/12'
   ])
 })
 
 test.each([
-  { status: 401, retry: false },
-  { status: 403, retry: false },
-  { status: 502, retry: true }
-])('reconciliation defers only retryable errors ($status)', async ({ status, retry }) => {
-  const steps = [step('repository:delivery:delivery-a'), step('repository:delivery:delivery-b')]
-  const writes: string[] = []
-  const store = {
-    initializePublicationSteps: async () => {},
-    listPublicationSteps: async () => steps,
-    requirePublicationStepClaim: async (_runId: string, _token: string, stepKey: string) => {
-      if (stepKey === 'repository:delivery:delivery-a') {
-        throw Object.assign(new Error('no attempts left'), {
-          code: 'PUBLICATION_STEP_RETRY_EXHAUSTED'
+  { status: 401, retry: false, proceed: false },
+  { status: 403, retry: false, proceed: false },
+  { status: 404, retry: false, proceed: true },
+  { status: 502, retry: true, proceed: true }
+])(
+  'GitHub $status during lookup is recorded once (retry=$retry, next delivery=$proceed)',
+  async ({ status, retry, proceed }) => {
+    const { args, store, lookup } = reconciliation()
+    using log = vi.spyOn(console, 'error').mockImplementation(() => {})
+    lookup.mockReturnValueOnce(githubJson({ message: 'Lookup failed' }, status))
+    const result = publishDeliveryDraftPrs(args)
+    if (status === 404) {
+      expect((await result).map((item) => item.delivery_id)).toStrictEqual(['b'])
+    } else {
+      await expect(result).rejects.toSatisfy((error: unknown) => {
+        expect(error).toMatchObject({ status })
+        expect(classifyPublicationFailure(error)).toMatchObject({
+          retry,
+          scope: 'publication',
+          code: retry ? null : 'GITHUB_AUTH_REJECTED'
         })
-      }
-    },
-    completePublicationStep: async (_runId: string, _token: string, stepKey: string) => {
-      writes.push(`complete ${stepKey}`)
-      return true
-    },
-    settleExhaustedPublicationStep: async () => {
-      writes.push('settle')
-      return true
-    },
-    failPublicationStep: async (
-      _runId: string,
-      _token: string,
-      stepKey: string,
-      _error: unknown,
-      options: { retry?: boolean } = {}
-    ) => {
-      writes.push(`fail ${stepKey} retry=${String(options.retry)}`)
-      return true
-    }
-  } satisfies PublicationStepStore
-
-  const { octokit } = fakeGitHub(({ method, url }) => {
-    if (new URL(url).pathname.endsWith('/pulls') && method === 'GET') {
-      return githubJson({ message: 'Lookup failed' }, status)
-    }
-    return githubJson({})
-  })
-
-  const restore = console.error
-  console.error = () => {}
-  try {
-    await expect(
-      publishDeliveryDraftPrs({
-        octokit,
-        repo: {
-          owner_login: 'octo',
-          repo_name: 'example',
-          repo_full_name: 'octo/example',
-          default_branch: 'main'
-        },
-        run_id: 'run-1',
-        workspace_ref: 'main',
-        deliveries: [delivery('delivery-a'), delivery('delivery-b')],
-        case_results: [],
-        event_type: 'manual',
-        store,
-        claim_token: 'claim-1',
-        assert_publication_claim: async () => {},
-        create_delivery_draft_pr: async () => ({
-          title: 'b',
-          number: 2,
-          html_url: 'https://example.test/pull/2',
-          branch_name: 'sec-review-bot/repo-scan/run-1/delivery-b',
-          body: 'Delivery body',
-          reused: false
-        })
+        return true
       })
-    ).rejects.toSatisfy((error: unknown) => {
-      expect(classifyPublicationFailure(error)).toMatchObject({
-        retry,
-        scope: 'publication',
-        code: retry ? null : 'GITHUB_AUTH_REJECTED'
-      })
-      return true
-    })
-  } finally {
-    console.error = restore
+    }
+    expect(log).toHaveBeenCalledWith(
+      expect.stringMatching(/delivery_draft_pr_failed.*delivery_id=a/)
+    )
+    expect(store.settleExhaustedPublicationStep).not.toHaveBeenCalled()
+    expect(store.failPublicationStep).toHaveBeenCalledExactlyOnceWith(
+      'run-1',
+      'claim-1',
+      keyA,
+      expect.anything(),
+      { retry, expectedUnresolvedRecoveryCount: 2 }
+    )
+    expect(store.completePublicationStep.mock.calls.map(([, , key]) => key)).toStrictEqual(
+      proceed ? [keyB] : []
+    )
+    if (proceed) {
+      expect(store.failPublicationStep).toHaveBeenCalledBefore(store.completePublicationStep)
+    }
   }
-  expect(writes).toStrictEqual([
-    `fail repository:delivery:delivery-a retry=${String(retry)}`,
-    ...(retry ? ['complete repository:delivery:delivery-b'] : [])
-  ])
+)
+
+test('two deferred lookups propagate the first error after recording both failures', async () => {
+  const { args, store, lookup } = reconciliation()
+  store.requirePublicationStepClaim.mockRejectedValueOnce(exhausted())
+  lookup
+    .mockReturnValueOnce(githubJson({ message: 'First' }, 502))
+    .mockReturnValueOnce(githubJson({ message: 'Second' }, 503))
+  await expect(publishDeliveryDraftPrs(args)).rejects.toMatchObject({ status: 502 })
+  expect(store.failPublicationStep.mock.calls.map(([, , key]) => key)).toStrictEqual([keyA, keyB])
+})
+
+test('a refused lookup failure report stops delivery under the lost claim', async () => {
+  const { args, store, lookup } = reconciliation()
+  lookup.mockReturnValueOnce(githubJson({ message: 'Unavailable' }, 502))
+  store.failPublicationStep.mockResolvedValue(false)
+  await expect(publishDeliveryDraftPrs(args)).rejects.toThrow(PublicationClaimLostError)
+  expect(store.failPublicationStep).toHaveBeenCalledOnce()
+  expect(args.create_delivery_draft_pr).not.toHaveBeenCalled()
+})
+
+test.each([true, false])(
+  'an uncertain report retains the recovery count across retries (accepted=%s)',
+  async (accepted) => {
+    const { args, store, lookup } = reconciliation()
+    lookup.mockReturnValueOnce(githubJson({ message: 'Unavailable' }, 502))
+    store.failPublicationStep
+      .mockRejectedValueOnce(new Error('lost response'))
+      .mockRejectedValueOnce(new Error('lost retry'))
+      .mockResolvedValueOnce(accepted)
+    if (accepted) {
+      await expect(publishDeliveryDraftPrs(args)).rejects.toMatchObject({ status: 502 })
+    } else {
+      await expect(publishDeliveryDraftPrs(args)).rejects.toThrow(PublicationClaimLostError)
+    }
+    const reports = store.failPublicationStep.mock.calls
+    expect(reports).toHaveLength(3)
+    for (const report of reports) {
+      expect(report).toStrictEqual([
+        'run-1',
+        'claim-1',
+        keyA,
+        expect.anything(),
+        { retry: true, expectedUnresolvedRecoveryCount: 2 }
+      ])
+    }
+    expect(args.create_delivery_draft_pr).not.toHaveBeenCalled()
+  }
+)
+
+test.each([true, false])(
+  'a refused settlement stops the batch and preserves the claim error (PR exists=%s)',
+  async (found) => {
+    const { args, store, lookup, refusal } = reconciliation()
+    lookup.mockReturnValueOnce(
+      githubJson(found ? [{ number: 77, html_url: 'https://example.test/pull/77' }] : [])
+    )
+    store.settleExhaustedPublicationStep.mockResolvedValue(false)
+
+    await expect(publishDeliveryDraftPrs(args)).rejects.toBe(refusal)
+    expect(store.requirePublicationStepClaim).toHaveBeenCalledExactlyOnceWith(
+      'run-1',
+      'claim-1',
+      keyA
+    )
+    expect(store.failPublicationStep).not.toHaveBeenCalled()
+    expect(args.create_delivery_draft_pr).not.toHaveBeenCalled()
+  }
+)
+
+test('a recorded absence already ends the step and permits later deliveries', async () => {
+  const { args, store, lookup } = reconciliation()
+  lookup.mockReturnValueOnce(githubJson([]))
+  const published = await publishDeliveryDraftPrs(args)
+  expect(store.settleExhaustedPublicationStep).toHaveBeenCalledExactlyOnceWith(
+    'run-1',
+    'claim-1',
+    keyA,
+    null
+  )
+  expect(store.failPublicationStep).not.toHaveBeenCalled()
+  expect(published.map((entry) => entry.delivery_id)).toStrictEqual(['b'])
 })

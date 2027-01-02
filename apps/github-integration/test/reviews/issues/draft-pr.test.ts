@@ -1,42 +1,45 @@
-import { expect, test } from 'vitest'
+import { expect, test, vi } from 'vitest'
 
 import { PublicationClaimLostError } from '../../../src/review-runs/publication-claim.ts'
-import type { FileMode } from '../../../src/reviews/file-change.ts'
 import {
   buildDraftBranchName,
-  createDraftPullRequestFromIssueReviewRecord as createDraftPullRequestWithClaim
+  createDraftPullRequestFromIssueReviewRecord
 } from '../../../src/reviews/issues/draft-pr.ts'
 import { buildSuggestedDraftPrPlanFromReviewRecord } from '../../../src/reviews/issues/renderer.ts'
 import type { ReviewRecord } from '../../../src/reviews/review-record.ts'
-import { fakeGitHub, githubJson } from '../../github-client.ts'
+import { githubJson, unusedGitHub } from '../../github-client.ts'
+import { draftGitHub } from '../draft-github.ts'
 
-type CreateDraftPrParams = Parameters<typeof createDraftPullRequestWithClaim>[0]
-type CreateDraftPrIssue = CreateDraftPrParams['issue']
-type TestMitigation = Omit<Partial<ReviewRecord['mitigation']>, 'file_changes'> & {
-  file_changes?: unknown[]
+const issue = {
+  issue_number: 42,
+  issue_title: 'Fix the calculation',
+  owner_login: 'octo',
+  repo_name: 'example'
 }
-
-async function createDraftPullRequestFromIssueReviewRecord(
-  args: Omit<CreateDraftPrParams, 'assert_publication_claim'>
-): ReturnType<typeof createDraftPullRequestWithClaim> {
-  return await createDraftPullRequestWithClaim({
-    ...args,
-    assert_publication_claim: async () => {}
-  })
-}
-
-function reviewRecordWithMitigation(mitigation: TestMitigation): ReviewRecord {
-  return {
-    analysis: {
-      verdict: null,
-      overview: null,
-      narratives: []
-    },
+function draft() {
+  const review_record: ReviewRecord = {
+    analysis: { verdict: null, overview: null, narratives: [] },
     mitigation: {
       overview: null,
-      file_changes: [],
       patch_diff: null,
-      ...mitigation
+      file_changes: [
+        {
+          path: 'workspace/src/app.txt',
+          status: 'upsert',
+          content: 'fixed\n',
+          content_encoding: 'utf-8',
+          mode: '100755'
+        },
+        {
+          path: '/workspace/src/link',
+          status: 'upsert',
+          content: 'dGFyZ2V0Lf8=',
+          content_encoding: 'base64',
+          mode: '120000'
+        },
+        { path: 'src/plain.txt', status: 'upsert', content: '', content_encoding: 'utf-8' },
+        { path: 'src/remove.txt', status: 'deleted' }
+      ]
     },
     verification: {
       overview: null,
@@ -50,564 +53,116 @@ function reviewRecordWithMitigation(mitigation: TestMitigation): ReviewRecord {
       residual_risks: []
     },
     cvss: null
-  } as ReviewRecord
-}
-
-/**
- * A real GitHub client whose transport answers the git/pulls endpoints the issue draft-PR path
- * uses, recording the same call shapes the assertions below read.
- *
- * Running the real client means the request bodies are built by the SDK, so each recorded call is
- * what would actually go over the wire rather than what a hand-written mock was told to return.
- */
-function createOctokitMock({
-  existingPullRequests = [],
-  branchAlreadyExists = false,
-  existingCommitTreeSha = 'tree-sha'
-}: {
-  existingPullRequests?: Array<{
-    title: string
-    body: string | null
-    html_url: string
-    number: number
-  }>
-  /** Answer `git.createRef` with the real 422 "Reference already exists". */
-  branchAlreadyExists?: boolean
-  /** Tree sha the already-existing branch commit points at. */
-  existingCommitTreeSha?: string
-} = {}) {
-  const calls = {
-    blobs: [] as Array<{ content: string; encoding: 'utf-8' | 'base64' }>,
-    trees: [] as Array<Array<{ path: string; mode: FileMode; type: 'blob'; sha: string | null }>>,
-    commits: [] as Array<{ message: string; tree: string; parents: string[] }>,
-    refs: [] as Array<{ ref: string; sha: string }>,
-    readRefs: [] as string[],
-    updatedRefs: [] as Array<{ ref: string; sha: string; force: boolean }>,
-    pulls: [] as Array<{
-      title: string
-      head: string
-      base: string
-      body: string
-      draft: boolean
-    }>
   }
-
-  const { octokit } = fakeGitHub(({ method, url, body }) => {
-    const pathname = new URL(url).pathname
-    const payload = (body ?? {}) as Record<string, unknown>
-
-    if (pathname.endsWith('/git/blobs')) {
-      calls.blobs.push({
-        content: String(payload.content),
-        encoding: payload.encoding as 'utf-8' | 'base64'
-      })
-      return githubJson({ sha: `blob-${calls.blobs.length}` })
-    }
-    if (pathname.endsWith('/git/trees')) {
-      calls.trees.push(
-        (payload.tree ?? []) as Array<{
-          path: string
-          mode: FileMode
-          type: 'blob'
-          sha: string | null
-        }>
-      )
-      return githubJson({ sha: 'tree-sha' })
-    }
-    if (pathname.endsWith('/git/commits')) {
-      calls.commits.push({
-        message: String(payload.message),
-        tree: String(payload.tree),
-        parents: (payload.parents ?? []) as string[]
-      })
-      return githubJson({ sha: 'commit-sha' })
-    }
-    // `git.getRef`/`git.updateRef` use `/git/ref/{ref}` (singular); `git.createRef` uses
-    // `/git/refs`. The ref segment is percent-encoded, so it is decoded before recording.
-    const refMatch = /\/git\/ref\/(.+)$/.exec(pathname)
-    if (refMatch) {
-      const ref = decodeURIComponent(refMatch[1] ?? '')
-      if (method === 'GET') {
-        calls.readRefs.push(ref)
-        return githubJson({ object: { sha: 'existing-commit-sha' } })
-      }
-      calls.updatedRefs.push({
-        ref,
-        sha: String(payload.sha),
-        force: Boolean(payload.force)
-      })
-      return githubJson({})
-    }
-    if (pathname.endsWith('/git/refs')) {
-      calls.refs.push({
-        ref: `refs/${String(payload.ref)}`,
-        sha: String(payload.sha)
-      })
-      // A 422 "Reference already exists" is what GitHub answers for a duplicate branch.
-      // A real duplicate-ref reply: `isBranchAlreadyExists` reads `response.data.message`.
-      if (branchAlreadyExists) {
-        return githubJson({ message: 'Reference already exists' }, 422)
-      }
-      return githubJson({})
-    }
-    if (pathname.includes('/git/commits/')) {
-      const sha = decodeURIComponent(pathname.split('/git/commits/')[1] ?? '')
-      return githubJson(
-        sha === 'existing-commit-sha'
-          ? {
-              tree: { sha: existingCommitTreeSha },
-              parents: [{ sha: 'base-sha' }]
-            }
-          : { tree: { sha: 'base-tree-sha' } }
-      )
-    }
-    if (pathname.endsWith('/pulls') && method === 'GET') {
-      return githubJson(existingPullRequests)
-    }
-    if (pathname.endsWith('/pulls') && method === 'POST') {
-      calls.pulls.push({
-        title: String(payload.title),
-        head: String(payload.head),
-        base: String(payload.base),
-        body: typeof payload.body === 'string' ? payload.body : '',
-        draft: Boolean(payload.draft)
-      })
-      return githubJson({ html_url: 'https://example.test/pull/1', number: 1 })
-    }
-    if (pathname.includes('/branches/')) {
-      return githubJson({ commit: { sha: 'resolved-default-sha' } })
-    }
-    return githubJson({ default_branch: 'main' })
-  })
-
-  return { octokit, calls }
-}
-
-test('issue draft PR reuses an existing run branch PR without creating git objects', async () => {
-  const { octokit, calls: harness } = createOctokitMock({
-    existingPullRequests: [
-      {
-        title: 'Existing fix',
-        body: 'Existing body',
-        html_url: 'https://example.test/pull/9',
-        number: 9
-      }
-    ]
-  })
-  const result = await createDraftPullRequestFromIssueReviewRecord({
-    octokit,
-    issue: {
-      issue_number: 42,
-      owner_login: 'octo-org',
-      repo_name: 'example-repo'
-    },
+  return {
+    issue,
+    review_record,
     run_id: 'run-12345678',
     workspace_ref: 'base-sha',
-    review_record: reviewRecordWithMitigation({
-      file_changes: [
-        {
-          path: 'src/app.txt',
-          status: 'upsert',
-          content: 'fixed\n',
-          content_encoding: 'utf-8'
-        }
-      ]
-    })
-  })
-
-  expect(result?.number).toBe(9)
-  expect(harness.blobs).toHaveLength(0)
-  expect(harness.commits).toHaveLength(0)
-})
-
-test('issue draft PR retry reuses a branch left by a partial prior attempt without overwriting it', async () => {
-  const { octokit, calls: harness } = createOctokitMock({
-    branchAlreadyExists: true
-  })
-  const review_record = reviewRecordWithMitigation({
-    file_changes: [
-      {
-        path: 'src/app.txt',
-        status: 'upsert',
-        content: 'fixed\n',
-        content_encoding: 'utf-8'
-      }
-    ]
-  })
-  review_record.verification.coverage = 'full'
-
-  const result = await createDraftPullRequestFromIssueReviewRecord({
-    octokit,
-    issue: {
-      issue_number: 42,
-      owner_login: 'octo-org',
-      repo_name: 'example-repo'
-    },
-    run_id: 'run-12345678',
-    workspace_ref: 'base-sha',
-    review_record
-  })
-
-  expect(result?.number).toBe(1)
-  // The whole run id names the branch. A shorter segment (the last 8 characters) is what two
-  // runs can share, and this branch is the publication's idempotency key.
-  expect(harness.readRefs).toStrictEqual(['heads/sec-review-bot/issue-42-run-12345678'])
-  expect(harness.updatedRefs).toStrictEqual([])
-})
-
-test('two runs of the same issue never share a draft branch', () => {
-  // The branch is verified and reused on a retry, so a shared name makes one run adopt the
-  // other's branch. Run ids that agree on their last 8 characters are exactly the case a slice
-  // produced, and Review Runs hands out enough of them for that to happen in a busy deployment.
-  const issue = {
-    issue_number: 42,
-    owner_login: 'octo-org',
-    repo_name: 'example'
+    assert_publication_claim: vi.fn<() => Promise<void>>().mockResolvedValue(undefined)
   }
+}
+
+test('two runs of the same issue with identical ID suffixes use distinct branches', () => {
   const first = buildDraftBranchName(issue, 'aaaaaaaa-1111-4111-8111-00000000c0de')
-  const second = buildDraftBranchName(issue, 'bbbbbbbb-2222-4222-8222-00000000c0de')
-  expect(first).not.toBe(second)
-  expect(buildDraftBranchName(issue, undefined)).not.toBe(
-    buildDraftBranchName(issue, 'aaaaaaaa-1111-4111-8111-00000000c0de')
-  )
+  expect(first).not.toBe(buildDraftBranchName(issue, 'bbbbbbbb-2222-4222-8222-00000000c0de'))
+  expect(first).not.toBe(buildDraftBranchName(issue, undefined))
 })
 
-test('issue draft PR does not create a PR from an existing branch with a different tree', async () => {
-  // The existing branch commit has different contents from this run's tree, so recovery must
-  // refuse to reuse it.
-  const { octokit, calls: harness } = createOctokitMock({
-    branchAlreadyExists: true,
-    existingCommitTreeSha: 'different-tree-sha'
+test('publishes the recorded files on the reviewed commit against the API default branch', async () => {
+  const { octokit, writes } = draftGitHub()
+  const result = await createDraftPullRequestFromIssueReviewRecord({ ...draft(), octokit })
+  expect.assert(result)
+  expect(result).toMatchObject({
+    branch_name: 'sec-review-bot/issue-42-run-12345678',
+    number: 1,
+    html_url: 'https://example.test/pull/1'
   })
-
-  await expect(
-    createDraftPullRequestFromIssueReviewRecord({
-      octokit,
-      issue: {
-        issue_number: 42,
-        owner_login: 'octo-org',
-        repo_name: 'example-repo'
-      },
-      run_id: 'run-12345678',
-      workspace_ref: 'base-sha',
-      review_record: reviewRecordWithMitigation({
-        file_changes: [
-          {
-            path: 'src/app.txt',
-            status: 'upsert',
-            content: 'fixed\n',
-            content_encoding: 'utf-8'
-          }
-        ]
-      })
-    })
-  ).rejects.toThrow(/Existing draft PR branch does not match/)
-  expect(harness.pulls).toHaveLength(0)
-})
-
-test('issue draft PR stops before the next GitHub write after claim loss', async () => {
-  const { octokit, calls: harness } = createOctokitMock()
-  let ownershipChecks = 0
-
-  await expect(
-    createDraftPullRequestWithClaim({
-      octokit,
-      issue: {
-        issue_number: 42,
-        owner_login: 'octo-org',
-        repo_name: 'example-repo'
-      },
-      run_id: 'run-12345678',
-      workspace_ref: 'base-sha',
-      review_record: reviewRecordWithMitigation({
-        file_changes: [
-          {
-            path: 'src/app.txt',
-            status: 'upsert',
-            content: 'fixed\n',
-            content_encoding: 'utf-8'
-          }
-        ]
-      }),
-      assert_publication_claim: async () => {
-        ownershipChecks += 1
-        if (ownershipChecks === 2) {
-          throw new PublicationClaimLostError('run-12345678')
-        }
-      }
-    })
-  ).rejects.toThrow(PublicationClaimLostError)
-
-  expect(harness.blobs).toHaveLength(1)
-  expect(harness.trees).toHaveLength(0)
-  expect(harness.commits).toHaveLength(0)
-  expect(harness.refs).toHaveLength(0)
-  expect(harness.pulls).toHaveLength(0)
-})
-
-test('issue draft PR publishes from review_record file_changes without workspace reads', async () => {
-  const { octokit, calls: harness } = createOctokitMock()
-  const issue: CreateDraftPrIssue = {
-    issue_number: 42,
-    issue_title: 'Fix unsafe path',
-    owner_login: 'octo-org',
-    repo_name: 'example-repo'
-  }
-  const review_record = reviewRecordWithMitigation({
-    file_changes: [
-      {
-        path: 'workspace/src/app.txt',
-        status: 'upsert',
-        content: 'fixed\n',
-        content_encoding: 'utf-8',
-        mode: '100755'
-      },
-      {
-        path: 'src/remove.txt',
-        status: 'deleted'
-      }
-    ]
-  })
-  review_record.verification.coverage = 'full'
-  review_record.verification.regression = 'not-run'
-  const result = await createDraftPullRequestFromIssueReviewRecord({
-    octokit,
-    issue,
-    run_id: 'run-12345678',
-    workspace_ref: 'base-sha',
-    review_record
-  })
-
-  expect(result?.html_url).toBe('https://example.test/pull/1')
-  expect(harness.blobs).toStrictEqual([
+  expect(writes().map(({ body }) => body)).toStrictEqual([
+    { content: 'fixed\n', encoding: 'utf-8' },
+    { content: 'dGFyZ2V0Lf8=', encoding: 'base64' },
+    { content: '', encoding: 'utf-8' },
     {
-      content: 'fixed\n',
-      encoding: 'utf-8'
-    }
-  ])
-  expect(harness.trees[0]).toStrictEqual([
-    {
-      path: 'workspace/src/app.txt',
-      mode: '100755',
-      type: 'blob',
-      sha: 'blob-1'
-    },
-    {
-      path: 'src/remove.txt',
-      mode: '100644',
-      type: 'blob',
-      sha: null
-    }
-  ])
-  expect(harness.commits).toStrictEqual([
-    {
-      message: 'Mitigate issue #42',
-      tree: 'tree-sha',
-      parents: ['base-sha']
-    }
-  ])
-  expect(harness.pulls[0]?.draft).toBe(true)
-  // The PR base is the API-resolved default branch, not the webhook payload's
-  // repository.default_branch (which the trusted flow refuses elsewhere too).
-  expect(harness.pulls[0]?.base).toBe('main')
-  // The opening status lines come from the shared vocabulary, so this body stays
-  // comparable with the PR review comment and the repository delivery bodies.
-  expect(harness.pulls[0]?.body ?? '').toMatch(/- Analysis: `unknown`/)
-  expect(harness.pulls[0]?.body ?? '').toMatch(
-    /- Verification: `full coverage; not recorded; checks not run`/
-  )
-  expect(harness.pulls[0]?.body ?? '').toMatch(/Verifier assessed coverage=/)
-})
-
-test('issue draft PR is not promoted when file_changes are absent', async () => {
-  const { octokit, calls: harness } = createOctokitMock()
-  const result = await createDraftPullRequestFromIssueReviewRecord({
-    octokit,
-    issue: {
-      issue_number: 42,
-      owner_login: 'octo-org',
-      repo_name: 'example-repo'
-    },
-    run_id: 'run-12345678',
-    workspace_ref: 'base-sha',
-    review_record: reviewRecordWithMitigation({})
-  })
-
-  expect(result).toBe(null)
-  expect(harness.blobs).toHaveLength(0)
-  expect(harness.trees).toHaveLength(0)
-})
-
-test('issue draft PR rejects unsupported file modes', async () => {
-  const { octokit, calls: harness } = createOctokitMock()
-  const review_record = reviewRecordWithMitigation({
-    file_changes: [
-      {
-        path: 'src/app.txt',
-        status: 'upsert',
-        content: 'fixed\n',
-        content_encoding: 'utf-8',
-        mode: '100600'
-      }
-    ]
-  })
-  review_record.verification.coverage = 'full'
-
-  await expect(
-    createDraftPullRequestFromIssueReviewRecord({
-      octokit,
-      issue: {
-        issue_number: 42,
-        owner_login: 'octo-org',
-        repo_name: 'example-repo'
-      },
-      run_id: 'run-12345678',
-      workspace_ref: 'base-sha',
-      review_record
-    })
-  ).rejects.toThrow(/unsupported file mode/)
-  expect(harness.blobs).toHaveLength(0)
-  expect(harness.trees).toHaveLength(0)
-})
-
-test('issue draft PR rejects deleted file changes with mode', async () => {
-  const { octokit, calls: harness } = createOctokitMock()
-  const review_record = reviewRecordWithMitigation({
-    file_changes: [
-      {
-        path: 'src/remove.txt',
-        status: 'deleted',
-        mode: '100755'
-      }
-    ]
-  })
-  review_record.verification.coverage = 'full'
-
-  await expect(
-    createDraftPullRequestFromIssueReviewRecord({
-      octokit,
-      issue: {
-        issue_number: 42,
-        owner_login: 'octo-org',
-        repo_name: 'example-repo'
-      },
-      run_id: 'run-12345678',
-      workspace_ref: 'base-sha',
-      review_record
-    })
-  ).rejects.toThrow(/deleted but also included a mode/)
-  expect(harness.blobs).toHaveLength(0)
-  expect(harness.trees).toHaveLength(0)
-})
-
-for (const [path, message] of [
-  ['workspace/../x', /Unsafe repository file path/],
-  ['.github/workflows/pwn.yml', /Sensitive repository file path/]
-] as const) {
-  test(`issue draft PR rejects unsafe repository path ${path}`, async () => {
-    const { octokit, calls: harness } = createOctokitMock()
-    const review_record = reviewRecordWithMitigation({
-      file_changes: [
-        {
-          path,
-          status: 'upsert',
-          content: 'name: pwn\n',
-          content_encoding: 'utf-8'
-        }
+      base_tree: 'base-tree',
+      tree: [
+        { path: 'workspace/src/app.txt', mode: '100755', type: 'blob', sha: 'blob-1' },
+        { path: 'src/link', mode: '120000', type: 'blob', sha: 'blob-2' },
+        { path: 'src/plain.txt', mode: '100644', type: 'blob', sha: 'blob-3' },
+        { path: 'src/remove.txt', mode: '100644', type: 'blob', sha: null }
       ]
-    })
-    review_record.verification.coverage = 'full'
-
-    await expect(
-      createDraftPullRequestFromIssueReviewRecord({
-        octokit,
-        issue: {
-          issue_number: 42,
-          owner_login: 'octo-org',
-          repo_name: 'example-repo'
-        },
-        run_id: 'run-12345678',
-        workspace_ref: 'base-sha',
-        review_record
-      })
-    ).rejects.toThrow(message)
-    expect(harness.blobs).toHaveLength(0)
-    expect(harness.trees).toHaveLength(0)
-  })
-}
-
-test('issue draft PR publishes symbolic link targets and deletions without workspace reads', async () => {
-  const { octokit, calls: harness } = createOctokitMock()
-  const issue: CreateDraftPrIssue = {
-    issue_number: 42,
-    issue_title: 'Fix unsafe path',
-    owner_login: 'octo-org',
-    repo_name: 'example-repo'
-  }
-  const review_record = reviewRecordWithMitigation({
-    file_changes: [
-      {
-        path: '/workspace/src/app.txt',
-        status: 'upsert',
-        content: 'dGFyZ2V0Lf8=',
-        content_encoding: 'base64',
-        mode: '120000'
-      },
-      {
-        path: 'src/remove.txt',
-        status: 'deleted'
-      }
-    ]
-  })
-  review_record.verification.coverage = 'full'
-  review_record.verification.regression = 'not-run'
-  const result = await createDraftPullRequestFromIssueReviewRecord({
-    octokit,
-    issue,
-    run_id: 'run-12345678',
-    workspace_ref: 'base-sha',
-    review_record
-  })
-
-  expect(result?.html_url).toBe('https://example.test/pull/1')
-  expect(harness.blobs).toStrictEqual([
-    {
-      content: 'dGFyZ2V0Lf8=',
-      encoding: 'base64'
-    }
+    },
+    { message: 'Mitigate issue #42', tree: 'new-tree', parents: ['base-sha'] },
+    { ref: `refs/heads/${result.branch_name}`, sha: 'new-commit' },
+    { head: result.branch_name, base: 'trunk', draft: true, title: result.title, body: result.body }
   ])
-  expect(harness.trees[0]).toStrictEqual([
+  expect(result.body).toContain('- Analysis: `unknown`')
+  expect(result.body).toContain('- Verification: `full coverage; not recorded; checks not run`')
+  expect(result.body).toContain('Verifier assessed coverage=')
+})
+
+test('a branch conflict identifies the issue run when the existing branch has different contents', async () => {
+  const { octokit, existingBranch, create } = draftGitHub()
+  existingBranch('other-tree', 'base-sha')
+  const args = draft()
+  await expect(createDraftPullRequestFromIssueReviewRecord({ ...args, octokit })).rejects.toThrow(
+    args.run_id
+  )
+  expect(create).not.toHaveBeenCalled()
+})
+
+test('the run branch reuses the existing issue PR without uploading its blobs', async () => {
+  const { octokit, list, writes } = draftGitHub()
+  const existing = {
+    title: 'Already open',
+    body: 'Existing body',
+    html_url: 'https://example.test/pull/9',
+    number: 9
+  }
+  list.mockReturnValueOnce(githubJson([existing]))
+  expect(await createDraftPullRequestFromIssueReviewRecord({ ...draft(), octokit })).toStrictEqual({
+    ...existing,
+    branch_name: 'sec-review-bot/issue-42-run-12345678'
+  })
+  expect(writes()).toStrictEqual([])
+})
+
+test('loss of ownership after uploading one blob prevents a second upload', async () => {
+  const { octokit, writes } = draftGitHub()
+  const args = draft()
+  const lost = new PublicationClaimLostError(args.run_id)
+  args.assert_publication_claim.mockResolvedValueOnce(undefined).mockRejectedValue(lost)
+  await expect(createDraftPullRequestFromIssueReviewRecord({ ...args, octokit })).rejects.toBe(lost)
+  expect(writes().map(({ body }) => body)).toStrictEqual([
+    { content: 'fixed\n', encoding: 'utf-8' }
+  ])
+})
+
+test.each([
+  [
     {
       path: 'src/app.txt',
-      mode: '120000',
-      type: 'blob',
-      sha: 'blob-1'
+      status: 'upsert',
+      content: 'fixed',
+      content_encoding: 'utf-8',
+      mode: '100600'
     },
-    {
-      path: 'src/remove.txt',
-      mode: '100644',
-      type: 'blob',
-      sha: null
-    }
-  ])
-  expect(harness.commits).toStrictEqual([
-    {
-      message: 'Mitigate issue #42',
-      tree: 'tree-sha',
-      parents: ['base-sha']
-    }
-  ])
-  expect(harness.pulls[0]?.draft).toBe(true)
-  // The PR base is the API-resolved default branch, not the webhook payload's
-  // repository.default_branch (which the trusted flow refuses elsewhere too).
-  expect(harness.pulls[0]?.base).toBe('main')
-  // The opening status lines come from the shared vocabulary, so this body stays
-  // comparable with the PR review comment and the repository delivery bodies.
-  expect(harness.pulls[0]?.body ?? '').toMatch(/- Analysis: `unknown`/)
-  expect(harness.pulls[0]?.body ?? '').toMatch(
-    /- Verification: `full coverage; not recorded; checks not run`/
+    /unsupported file mode/
+  ],
+  [
+    { path: 'src/remove.txt', status: 'deleted', mode: '100755' },
+    /deleted but also included a mode/
+  ],
+  [{ path: 'workspace/../x', status: 'deleted' }, /Unsafe repository file path/],
+  [{ path: '.github/workflows/pwn.yml', status: 'deleted' }, /Sensitive repository file path/]
+] as const)('rejects a malformed change %j before accessing GitHub', async (change, message) => {
+  const { octokit, requests } = unusedGitHub()
+  const args = draft()
+  // Exercise runtime validation with a malformed record from storage.
+  Object.assign(args.review_record.mitigation, { file_changes: [change] })
+  await expect(createDraftPullRequestFromIssueReviewRecord({ ...args, octokit })).rejects.toThrow(
+    message
   )
-  expect(harness.pulls[0]?.body ?? '').toMatch(/Verifier assessed coverage=/)
+  expect(requests).toStrictEqual([])
 })
 
 const blockedVerificationCases: Array<{
@@ -636,59 +191,34 @@ const blockedVerificationCases: Array<{
     verification: { coverage: null, next_step: 'manual-review' }
   }
 ]
-for (const { name, verification } of blockedVerificationCases) {
-  test(`issue draft PR refuses unapproved changes: ${name}`, async () => {
-    const review_record = reviewRecordWithMitigation({
-      file_changes: [{ path: 'package.json', status: 'deleted' }]
-    })
-    Object.assign(review_record.verification, verification)
-    const issue = {
-      issue_number: 42,
-      owner_login: 'octo-org',
-      repo_name: 'example-repo'
-    }
-    const plan = await buildSuggestedDraftPrPlanFromReviewRecord({
-      issue,
-      review_record
-    })
-    expect(plan.patch_ready).toBe(false)
-    const { octokit, requests } = fakeGitHub(() => {
-      throw new Error('Unapproved changes must not reach GitHub.')
-    })
-    const result = await createDraftPullRequestFromIssueReviewRecord({
-      octokit,
-      issue,
-      run_id: 'blocked-run',
-      workspace_ref: 'base-sha',
-      review_record
-    })
-    expect(result).toBe(null)
+test.each(blockedVerificationCases)(
+  'both plan and publisher reject $name',
+  async ({ verification }) => {
+    const args = draft()
+    Object.assign(args.review_record.verification, verification)
+    const { octokit, requests } = unusedGitHub()
+    expect((await buildSuggestedDraftPrPlanFromReviewRecord(args)).patch_ready).toBe(false)
+    expect(await createDraftPullRequestFromIssueReviewRecord({ ...args, octokit })).toBeNull()
     expect(requests).toStrictEqual([])
-  })
-}
-for (const regression of ['passed', 'not-run', 'not-applicable'] as const) {
-  test(`issue draft PR plan accepts full coverage with cleared regression ${regression}`, async () => {
-    const review_record = reviewRecordWithMitigation({
-      file_changes: [{ path: 'src/unsafe.js', status: 'deleted' }]
-    })
-    review_record.verification.regression = regression
-    const issue = { issue_number: 42 }
+  }
+)
+
+test.each(['passed', 'not-run', 'not-applicable'] as const)(
+  'full coverage and %s allow promotion only with changes',
+  async (regression) => {
+    const args = draft()
+    args.review_record.verification.regression = regression
+    expect((await buildSuggestedDraftPrPlanFromReviewRecord(args)).patch_ready).toBe(true)
+    const { octokit, create } = draftGitHub()
+    await createDraftPullRequestFromIssueReviewRecord({ ...args, octokit })
+    expect(create).toHaveBeenCalledOnce()
+
+    args.review_record.mitigation.file_changes = []
+    expect((await buildSuggestedDraftPrPlanFromReviewRecord(args)).patch_ready).toBe(false)
+    const unused = unusedGitHub()
     expect(
-      (
-        await buildSuggestedDraftPrPlanFromReviewRecord({
-          issue,
-          review_record
-        })
-      ).patch_ready
-    ).toBe(true)
-    review_record.mitigation.file_changes = []
-    expect(
-      (
-        await buildSuggestedDraftPrPlanFromReviewRecord({
-          issue,
-          review_record
-        })
-      ).patch_ready
-    ).toBe(false)
-  })
-}
+      await createDraftPullRequestFromIssueReviewRecord({ ...args, octokit: unused.octokit })
+    ).toBeNull()
+    expect(unused.requests).toStrictEqual([])
+  }
+)

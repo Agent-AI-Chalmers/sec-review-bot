@@ -16,7 +16,7 @@ interface IssueLike {
 }
 
 interface DraftPullRequestLike {
-  number?: number
+  number?: number | null
   html_url?: string
 }
 
@@ -423,7 +423,9 @@ export function renderIssueReviewCommentFromReviewRecord({
         '',
         String(analysis.overview ?? 'Issue review completed.'),
         '',
-        `PR: #${draftPullRequest.number} (${draftPullRequest.html_url})`,
+        draftPullRequest.number
+          ? `PR: #${draftPullRequest.number} (${draftPullRequest.html_url})`
+          : `PR: ${draftPullRequest.html_url}`,
         '',
         'The issue comment stays short on purpose. The full analysis, patch summary, verification notes, and residual risks now live in the draft PR body.'
       ].join('\n')

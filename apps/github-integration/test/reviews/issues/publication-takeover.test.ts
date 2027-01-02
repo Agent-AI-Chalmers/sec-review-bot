@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 
-import { expect, test } from 'vitest'
+import { afterEach, expect, test } from 'vitest'
 
 import { setGitHubAppMetadata } from '../../../src/github/github-app-metadata-service.ts'
 import type {
@@ -11,6 +11,12 @@ import { PublicationClaimLostError } from '../../../src/review-runs/publication-
 import { handleIssueReviewRun } from '../../../src/reviews/issues/publish.ts'
 import { contractFixture } from '../../contract-fixtures.ts'
 import { fakeGitHub, githubJson } from '../../github-client.ts'
+import { publishContextForWorkflow } from '../../publish-context-fixtures.ts'
+import { publicationStep } from '../publication-step-store.ts'
+
+afterEach(() => {
+  setGitHubAppMetadata()
+})
 
 for (const pauseAt of ['comment lookup', 'accepted comment'] as const) {
   test(`publication takeover recovers while the old owner is paused at ${pauseAt}`, async () => {
@@ -25,17 +31,7 @@ for (const pauseAt of ['comment lookup', 'accepted comment'] as const) {
           throw new PublicationClaimLostError('run')
         }
         expect(keys).toStrictEqual(['issue:summary-comment'])
-        step ??= {
-          step_key: keys[0]!,
-          status: 'pending',
-          attempt_count: 0,
-          last_attempt_at: null,
-          unresolved_recovery_count: 0,
-          remote_object_id: null,
-          remote_object_url: null,
-          failure_code: null,
-          failure_message: null
-        }
+        step ??= publicationStep(keys[0]!)
       },
       listPublicationSteps: async () => (step ? [step] : []),
       requirePublicationStepClaim: async (_runId, token) => {
@@ -72,19 +68,7 @@ for (const pauseAt of ['comment lookup', 'accepted comment'] as const) {
       name: 'Sec Review Bot'
     })
     const runId = randomUUID()
-    const context = {
-      issue: {
-        owner_login: 'octo',
-        repo_name: 'example',
-        repo_full_name: 'octo/example',
-        default_branch: 'main',
-        issue_number: 7,
-        issue_title: 'Example'
-      },
-      workspace_ref: 'workspace-sha',
-      event_type: 'manual_review',
-      open_pr: false
-    }
+    const context = publishContextForWorkflow('issue-review')
     const result = contractFixture('issue-review-result.json')
     const firstToken = owner
 
@@ -146,9 +130,7 @@ for (const pauseAt of ['comment lookup', 'accepted comment'] as const) {
         installation_octokit_for_repo: async () => octokit
       })
     const oldAttempt = publish(firstToken)
-    const oldRejected = expect(oldAttempt).rejects.toThrow(
-      pauseAt === 'comment lookup' ? PublicationClaimLostError : /response lost/
-    )
+    const oldRejected = expect(oldAttempt).rejects.toThrow(PublicationClaimLostError)
     try {
       await Promise.race([
         paused.promise,
@@ -161,6 +143,12 @@ for (const pauseAt of ['comment lookup', 'accepted comment'] as const) {
       await publish(nextToken)
       release.resolve()
       await oldRejected
+      if (pauseAt === 'accepted comment') {
+        await expect(oldAttempt).rejects.toHaveProperty(
+          'cause.message',
+          expect.stringContaining('response lost')
+        )
+      }
       expect(await reviewRunsClient.renewPublicationClaim(runId, firstToken)).toBe(false)
       expect(posts).toBe(1)
       expect(comments).toHaveLength(1)

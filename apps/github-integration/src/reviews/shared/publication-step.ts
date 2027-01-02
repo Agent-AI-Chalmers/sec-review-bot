@@ -47,6 +47,12 @@ function recordedRemote(step: {
   }
 }
 
+/** Stored IDs are strings. Reject coercions such as "0x1f" that would target issue #31. */
+export function recordedGitHubNumber(id: ReconciledRemote['id']): number | null {
+  const number = Number(id)
+  return Number.isSafeInteger(number) && number > 0 && String(number) === String(id) ? number : null
+}
+
 /**
  * Run one publication step: short-circuit, claim, effect, complete, or record the failure.
  *
@@ -59,7 +65,7 @@ function recordedRemote(step: {
  * asked again immediately before it: a lease is permission to start a side effect, not merely
  * permission to record one afterwards.
  *
- * A failure while performing or completing is classified and recorded on the step, then rethrown.
+ * A failure is rethrown after recording. A refused write leaves the caller without a confirmed claim.
  * A lost claim is rethrown untouched, because another owner is now responsible for the step and a
  * failure record from this one would be a lie about who acted.
  */
@@ -140,13 +146,16 @@ export async function runPublicationStep({
       throw error
     }
     const failure = classifyPublicationFailure(error)
-    await store.failPublicationStep(
+    const recorded = await store.failPublicationStep(
       runId,
       token,
       stepKey,
       { code: failure.code, message: asErrorMessage(error) },
       { retry: failure.retry }
     )
+    if (!recorded) {
+      throw new PublicationClaimLostError(runId, { cause: error })
+    }
     throw error
   }
 }
