@@ -4,7 +4,7 @@ Use this inventory to choose an explicit probe; ordinary test commands and owner
 
 ## Model Setup
 
-Real LLM probes are skipped by default and must be enabled one at a time with an explicit environment variable. There is intentionally no "run every LLM probe" switch because some probes use Docker, clone public repositories, or run full workflow agents.
+Real LLM probes are skipped by default and must be enabled one at a time with an explicit environment variable. Pytest checks external prerequisites such as Docker images only after you enable the probe and select any required deployment. Some probes use Docker, clone public repositories, or run full workflow agents, so there is no switch to enable them all.
 
 LLM probes intentionally do not load the full application `.env`. They only pick up `LANGFUSE_*` tracing settings and `MODEL_PROVIDERS_CONFIG_TOML` from `agents/.env`; values passed in the shell still take precedence. Probe enable flags such as `RUN_LLM_SKILL_CASES=1` should be set explicitly in the command that runs the probe.
 

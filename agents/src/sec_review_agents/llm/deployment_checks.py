@@ -155,10 +155,12 @@ def check_deployment(
             structured_prompt=structured_prompt,
             timeout_seconds=effective_timeout_seconds,
         )
-        if parsed.status == "ok":
+        if parsed.status == "ok" and parsed.deployment == deployment.deployment_name:
             structured_ok = True
         else:
-            structured_error = "agent returned without structured_response"
+            structured_error = (
+                "Structured response did not confirm the requested deployment."
+            )
     # Provider failures belong in the probe result.
     except Exception as error:  # noqa: BLE001
         structured_error = normalize_error(error)
