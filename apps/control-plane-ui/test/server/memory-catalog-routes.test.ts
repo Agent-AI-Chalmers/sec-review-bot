@@ -1,408 +1,176 @@
-import { createServer } from 'node:http'
+import { createHash } from 'node:crypto'
+import { createServer, type RequestListener } from 'node:http'
+import { json } from 'node:stream/consumers'
 
-import { expect, test, type TestContext } from 'vitest'
+import { expect, test, vi, type TestContext } from 'vitest'
 
-import { createControlPlaneUiBffServer } from '../../server/create-bff.ts'
-import { loginCookie } from './support.ts'
-
-test('memory writes require configured catalog access', async () => {
-  const reviewRuns = createServer((_request, response) => response.end('{}'))
-  await new Promise<void>((resolve) => reviewRuns.listen(0, '127.0.0.1', resolve))
-  const reviewAddress = reviewRuns.address()
-  expect.assert(reviewAddress && typeof reviewAddress === 'object')
-  const ui = createControlPlaneUiBffServer({
-    reviewRunsUrl: `http://127.0.0.1:${reviewAddress.port}`,
-    reviewRunsToken: 'read-secret',
-    accessToken: 'login-secret'
-  })
-  await new Promise<void>((resolve) => ui.listen(0, '127.0.0.1', resolve))
-  const address = ui.address()
-  expect.assert(address && typeof address === 'object')
-  const base = `http://127.0.0.1:${address.port}`
-  try {
-    const cookie = await loginCookie(base)
-    const response = await fetch(`${base}/api/memory/tree/automation/pause`, {
-      method: 'POST',
-      headers: { cookie, origin: base, 'content-type': 'application/json' },
-      body: JSON.stringify({
-        operation_id: 'op-1',
-        expected_version: 1
-      })
-    })
-    for (const [method, path] of [
-      ['GET', '/api/memory/maintenance-control'],
-      ['POST', '/api/memory/pause'],
-      ['POST', '/api/memory/resume']
-    ] as const) {
-      const obsolete = await fetch(`${base}${path}`, {
-        method,
-        headers: { cookie, origin: base }
-      })
-      expect(obsolete.status).toBe(404)
-    }
-    expect(response.status).toBe(503)
-    expect(await response.json()).toStrictEqual({
-      error: 'memory_catalog_unavailable'
-    })
-  } finally {
-    await Promise.all([
-      new Promise<void>((resolve) => ui.close(() => resolve())),
-      new Promise<void>((resolve) => reviewRuns.close(() => resolve()))
-    ])
-  }
-})
-
-test('BFF maps memory tree reads to the catalog memory-tree resource', async () => {
-  const paths: string[] = []
-  const catalog = createServer((request, response) => {
-    paths.push(request.url ?? '')
-    response.writeHead(200, { 'content-type': 'application/json' })
-    response.end('{}')
-  })
-  await new Promise<void>((resolve) => catalog.listen(0, '127.0.0.1', resolve))
-  const catalogAddress = catalog.address()
-  expect.assert(catalogAddress && typeof catalogAddress === 'object')
-  const ui = createControlPlaneUiBffServer({
-    reviewRunsUrl: 'http://127.0.0.1:1',
-    reviewRunsToken: 'read-secret',
-    accessToken: 'login-secret',
-    memoryCatalogUrl: `http://127.0.0.1:${catalogAddress.port}`,
-    memoryCatalogOperatorToken: 'catalog-secret'
-  })
-  await new Promise<void>((resolve) => ui.listen(0, '127.0.0.1', resolve))
-  const address = ui.address()
-  expect.assert(address && typeof address === 'object')
-  const base = `http://127.0.0.1:${address.port}`
-  try {
-    const cookie = await loginCookie(base)
-    for (const path of [
-      '/api/memory/tree',
-      '/api/memory/overview?range=90d',
-      '/api/memory/versions?limit=50',
-      '/api/memory/versions/2'
-    ]) {
-      expect((await fetch(`${base}${path}`, { headers: { cookie } })).status).toBe(200)
-    }
-    expect(paths).toStrictEqual([
-      '/v1/memory-tree',
-      '/v1/overview?range=90d',
-      '/v1/memory-tree/versions?limit=50',
-      '/v1/memory-tree/versions/2'
-    ])
-  } finally {
-    await Promise.all([
-      new Promise<void>((resolve) => ui.close(() => resolve())),
-      new Promise<void>((resolve) => catalog.close(() => resolve()))
-    ])
-  }
-})
-
-test('memory edit creates a version while restore only moves the pointer', async () => {
-  const requests: Array<{ path: string; body: Record<string, unknown> }> = []
-  const catalog = createServer((request, response) => {
-    void (async () => {
-      const chunks: Buffer[] = []
-      for await (const chunk of request as AsyncIterable<Buffer>) {
-        chunks.push(Buffer.from(chunk))
-      }
-      requests.push({
-        path: request.url ?? '',
-        body: JSON.parse(Buffer.concat(chunks).toString('utf8')) as Record<string, unknown>
-      })
-      response.writeHead(201, { 'content-type': 'application/json' })
-      response.end('{"version":3}')
-    })().catch((error: unknown) => {
-      response.destroy(
-        error instanceof Error ? error : new Error('Test server failed', { cause: error })
-      )
-    })
-  })
-  await new Promise<void>((resolve) => catalog.listen(0, '127.0.0.1', resolve))
-  const catalogAddress = catalog.address()
-  expect.assert(catalogAddress && typeof catalogAddress === 'object')
-  const reviewRuns = createServer((_request, response) => response.end('{}'))
-  await new Promise<void>((resolve) => reviewRuns.listen(0, '127.0.0.1', resolve))
-  const reviewAddress = reviewRuns.address()
-  expect.assert(reviewAddress && typeof reviewAddress === 'object')
-  let uploads = 0
-  const ui = createControlPlaneUiBffServer({
-    reviewRunsUrl: `http://127.0.0.1:${reviewAddress.port}`,
-    reviewRunsToken: 'read-secret',
-    accessToken: 'login-secret',
-    memoryCatalogUrl: `http://127.0.0.1:${catalogAddress.port}`,
-    memoryCatalogOperatorToken: 'catalog-secret',
-    artifactStore: {
-      getObject: () => Promise.reject(new Error('not used')),
-      putMemoryArtifact: async () => {
-        uploads += 1
-      }
-    }
-  })
-  await new Promise<void>((resolve) => ui.listen(0, '127.0.0.1', resolve))
-  const address = ui.address()
-  expect.assert(address && typeof address === 'object')
-  const base = `http://127.0.0.1:${address.port}`
-  try {
-    const cookie = await loginCookie(base)
-    const headers = { cookie, origin: base, 'content-type': 'application/json' }
-    expect(
-      (
-        await fetch(`${base}/api/memory/edit`, {
-          method: 'POST',
-          headers,
-          body: JSON.stringify({
-            operation_id: 'edit-1',
-            expected_active_version: 2,
-            files: { 'MEMORY.md': '# Memory\n' }
-          })
-        })
-      ).status
-    ).toBe(201)
-    expect(uploads).toBe(1)
-    expect(requests.map(({ path }) => path)).toStrictEqual([
-      '/v1/memory-tree/versions/publications/reserve',
-      '/v1/memory-tree/versions/publications/confirm',
-      '/v1/memory-tree/versions'
-    ])
-    const [reserve, confirm, commit] = requests
-    expect.assert(reserve && confirm && commit)
-    expect(reserve.body).toStrictEqual(confirm.body)
-    expect(reserve.body).toStrictEqual(commit.body)
-    const editSource = reserve.body.source as Record<string, unknown>
-    expect(editSource.actor).toBe(undefined)
-    expect(editSource.operation_id).toBe('edit-1')
-
-    expect(
-      (
-        await fetch(`${base}/api/memory/restore`, {
-          method: 'POST',
-          headers,
-          body: JSON.stringify({
-            operation_id: 'restore-1',
-            expected_active_version: 3,
-            restored_version: 1
-          })
-        })
-      ).status
-    ).toBe(201)
-    expect(uploads, 'restore must not publish another object').toBe(1)
-    expect(requests[3]?.path).toBe('/v1/memory-tree/restore')
-    expect(requests[3]?.body).toStrictEqual({
-      operation_id: 'restore-1',
-      expected_active_version: 3,
-      restored_version: 1
-    })
-  } finally {
-    await Promise.all([
-      new Promise<void>((resolve) => ui.close(() => resolve())),
-      new Promise<void>((resolve) => reviewRuns.close(() => resolve())),
-      new Promise<void>((resolve) => catalog.close(() => resolve()))
-    ])
-  }
-})
-
-test('memory writes classify an unreachable catalog as an upstream failure', async () => {
-  const ui = createControlPlaneUiBffServer({
-    reviewRunsUrl: 'http://127.0.0.1:1',
-    reviewRunsToken: 'read-secret',
-    accessToken: 'login-secret',
-    memoryCatalogUrl: 'http://127.0.0.1:1',
-    memoryCatalogOperatorToken: 'catalog-secret'
-  })
-  await new Promise<void>((resolve) => ui.listen(0, '127.0.0.1', resolve))
-  const address = ui.address()
-  expect.assert(address && typeof address === 'object')
-  const base = `http://127.0.0.1:${address.port}`
-  try {
-    const cookie = await loginCookie(base)
-    const response = await fetch(`${base}/api/memory/tree/automation/pause`, {
-      method: 'POST',
-      headers: { cookie, origin: base, 'content-type': 'application/json' },
-      body: JSON.stringify({ operation_id: 'op-1', expected_version: 1 })
-    })
-    expect(response.status).toBe(502)
-    expect(await response.json()).toStrictEqual({
-      error: 'memory_catalog_unavailable'
-    })
-  } finally {
-    await new Promise<void>((resolve) => ui.close(() => resolve()))
-  }
-})
-
-test('memory writes classify a catalog timeout separately', async () => {
-  const catalog = createServer(() => undefined)
-  await new Promise<void>((resolve) => catalog.listen(0, '127.0.0.1', resolve))
-  const catalogAddress = catalog.address()
-  expect.assert(catalogAddress && typeof catalogAddress === 'object')
-  const ui = createControlPlaneUiBffServer({
-    reviewRunsUrl: 'http://127.0.0.1:1',
-    reviewRunsToken: 'read-secret',
-    accessToken: 'login-secret',
-    memoryCatalogUrl: `http://127.0.0.1:${catalogAddress.port}`,
-    memoryCatalogOperatorToken: 'catalog-secret',
-    memoryCatalogRequestTimeoutMs: 20
-  })
-  await new Promise<void>((resolve) => ui.listen(0, '127.0.0.1', resolve))
-  const address = ui.address()
-  expect.assert(address && typeof address === 'object')
-  const base = `http://127.0.0.1:${address.port}`
-  try {
-    const cookie = await loginCookie(base)
-    const response = await fetch(`${base}/api/memory/tree/automation/pause`, {
-      method: 'POST',
-      headers: { cookie, origin: base, 'content-type': 'application/json' },
-      body: JSON.stringify({ operation_id: 'op-1', expected_version: 1 })
-    })
-    expect(response.status).toBe(504)
-    expect(await response.json()).toStrictEqual({
-      error: 'memory_catalog_timeout'
-    })
-  } finally {
-    await Promise.all([
-      new Promise<void>((resolve) => ui.close(() => resolve())),
-      new Promise<void>((resolve) => catalog.close(() => resolve()))
-    ])
-  }
-})
-
-test('memory reads use their own timeout instead of the Review Runs timeout', async () => {
-  const catalog = createServer((_request, response) => {
-    setTimeout(() => {
-      response.writeHead(200, { 'content-type': 'application/json' })
-      response.end('{}')
-    }, 100)
-  })
-  await new Promise<void>((resolve) => catalog.listen(0, '127.0.0.1', resolve))
-  const catalogAddress = catalog.address()
-  expect.assert(catalogAddress && typeof catalogAddress === 'object')
-  const ui = createControlPlaneUiBffServer({
-    reviewRunsUrl: 'http://127.0.0.1:1',
-    reviewRunsToken: 'read-secret',
-    accessToken: 'login-secret',
-    memoryCatalogUrl: `http://127.0.0.1:${catalogAddress.port}`,
-    memoryCatalogOperatorToken: 'catalog-secret',
-    reviewRunsRequestTimeoutMs: 20,
-    memoryCatalogRequestTimeoutMs: 500
-  })
-  await new Promise<void>((resolve) => ui.listen(0, '127.0.0.1', resolve))
-  const address = ui.address()
-  expect.assert(address && typeof address === 'object')
-  const base = `http://127.0.0.1:${address.port}`
-  try {
-    const cookie = await loginCookie(base)
-    const response = await fetch(`${base}/api/memory/tree`, {
-      headers: { cookie }
-    })
-    expect(response.status).toBe(200)
-    expect(await response.json()).toStrictEqual({})
-  } finally {
-    await Promise.all([
-      new Promise<void>((resolve) => ui.close(() => resolve())),
-      new Promise<void>((resolve) => catalog.close(() => resolve()))
-    ])
-  }
-})
-
-/** Real authenticated BFF requests, with only Catalog and object storage replaced. */
-async function memoryWriteFixture(
-  t: TestContext,
-  {
-    upload = 'ok',
-    catalogStatus = 201,
-    catalogFailurePath
-  }: {
-    upload?: 'ok' | 'missing' | 'fails'
-    catalogStatus?: number
-    catalogFailurePath?: string
-  } = {}
-): Promise<{
-  post(action: string, body: string): Promise<Response>
-  writes: Array<{ path: string; body: unknown }>
-  uploads: () => number
-}> {
-  const writes: Array<{ path: string; body: unknown }> = []
-  let uploads = 0
-  const catalog = createServer((request, response) => {
-    void (async () => {
-      const chunks: Buffer[] = []
-      for await (const chunk of request as AsyncIterable<Buffer>) {
-        chunks.push(Buffer.from(chunk))
-      }
-      writes.push({
-        path: request.url ?? '',
-        body: JSON.parse(Buffer.concat(chunks).toString('utf8')) as unknown
-      })
-      const status =
-        catalogFailurePath === undefined || request.url === catalogFailurePath ? catalogStatus : 201
-      response.writeHead(status, { 'content-type': 'application/json' })
-      response.end(
-        JSON.stringify(status === 409 ? { error: 'version_conflict' } : { created: true })
-      )
-    })().catch((error: unknown) => {
-      response.destroy(
-        error instanceof Error ? error : new Error('Test server failed', { cause: error })
-      )
-    })
-  })
-  await new Promise<void>((resolve) => catalog.listen(0, '127.0.0.1', resolve))
-  t.onTestFinished(() => new Promise<void>((resolve) => catalog.close(() => resolve())))
-  const catalogAddress = catalog.address()
-  expect.assert(catalogAddress && typeof catalogAddress === 'object')
-  const ui = createControlPlaneUiBffServer({
-    reviewRunsUrl: 'http://127.0.0.1:1',
-    reviewRunsToken: 'read-secret',
-    accessToken: 'login-secret',
-    memoryCatalogUrl: `http://127.0.0.1:${catalogAddress.port}`,
-    memoryCatalogOperatorToken: 'catalog-secret',
-    ...(upload === 'missing'
-      ? {}
-      : {
-          artifactStore: {
-            getObject: async (): Promise<never> =>
-              expect.unreachable('writes must not read stored objects'),
-            putMemoryArtifact: async (): Promise<void> => {
-              expect(writes.at(-1)?.path).toBe('/v1/memory-tree/versions/publications/reserve')
-              uploads += 1
-              if (upload === 'fails') {
-                throw new Error('storage unavailable')
-              }
-            }
-          }
-        })
-  })
-  await new Promise<void>((resolve) => ui.listen(0, '127.0.0.1', resolve))
-  t.onTestFinished(() => new Promise<void>((resolve) => ui.close(() => resolve())))
-  const address = ui.address()
-  expect.assert(address && typeof address === 'object')
-  const base = `http://127.0.0.1:${address.port}`
-  const cookie = await loginCookie(base)
-  return {
-    post: (action, body) =>
-      fetch(
-        `${base}/api/memory/${action === 'pause' || action === 'resume' ? `tree/automation/${action}` : action}`,
-        {
-          method: 'POST',
-          body,
-          headers: { cookie, origin: base, 'content-type': 'application/json' }
-        }
-      ),
-    writes,
-    uploads: () => uploads
-  }
-}
+import { createControlPlaneUiBffServer, type ArtifactStore } from '../../server/create-bff.ts'
+import { MAX_REQUEST_BODY_BYTES } from '../../server/http.ts'
+import { readMemoryTreeArtifact } from '../../server/memory/memory-tree-artifact.ts'
+import { expectFailure, listen, loginCookie } from './support.ts'
 
 const validMemoryWrites = {
   pause: { operation_id: 'pause-1', expected_version: 0 },
   resume: { operation_id: 'resume-1', expected_version: 1 },
-  restore: {
-    operation_id: 'restore-1',
-    expected_active_version: 2,
-    restored_version: 1
-  },
+  restore: { operation_id: 'restore-1', expected_active_version: 3, restored_version: 1 },
   edit: {
     operation_id: 'edit-1',
     expected_active_version: 0,
     files: { 'MEMORY.md': '# Memory\n' }
+  }
+}
+const phases = [
+  '/v1/memory-tree/versions/publications/reserve',
+  '/v1/memory-tree/versions/publications/confirm',
+  '/v1/memory-tree/versions'
+] as const
+
+async function memoryClient(
+  t: TestContext,
+  options: Partial<Parameters<typeof createControlPlaneUiBffServer>[0]> = {}
+) {
+  const base = await listen(
+    t,
+    createControlPlaneUiBffServer({
+      reviewRunsUrl: 'http://127.0.0.1:1',
+      reviewRunsToken: 'read-secret',
+      accessToken: 'login-secret',
+      memoryCatalogOperatorToken: 'catalog-secret',
+      ...options
+    })
+  )
+  const cookie = await loginCookie(base)
+  const headers = { cookie, origin: base, 'content-type': 'application/json' }
+  return {
+    get: (path: string) => fetch(`${base}/api/memory/${path}`, { headers }),
+    post: (path: string, body: string) =>
+      fetch(`${base}/api/memory/${path}`, { method: 'POST', headers, body })
+  }
+}
+
+test('missing Catalog configuration leaves old endpoints unmapped', async (t) => {
+  const { get, post } = await memoryClient(t)
+  await expectFailure(
+    await post('tree/automation/pause', JSON.stringify(validMemoryWrites.pause)),
+    503,
+    'memory_catalog_unavailable'
+  )
+  await expectFailure(await get('tree'), 503, 'memory_catalog_unavailable')
+  expect((await get('maintenance-control')).status).toBe(404)
+  for (const path of ['pause', 'resume']) {
+    const response = await post(path, '{}')
+    expect(response.status).toBe(404)
+  }
+})
+
+test('memory read routes preserve query parameters and project nested artifact references', async (t) => {
+  const catalog = vi.fn<RequestListener>((_req, res) => {
+    res.end(
+      JSON.stringify({
+        versions: [{ reference: { uri: 's3://example/tree', digest: 'digest' } }],
+        source: { uri: 'https://example.test/issue' },
+        cursor: null
+      })
+    )
+  })
+  const { get } = await memoryClient(t, {
+    memoryCatalogUrl: await listen(t, createServer(catalog))
+  })
+  for (const [path, expected] of [
+    ['tree?version=2', '/v1/memory-tree?version=2'],
+    ['tree/automation', '/v1/memory-tree/automation'],
+    ['overview?range=90d', '/v1/overview?range=90d'],
+    ['versions?limit=50', '/v1/memory-tree/versions?limit=50'],
+    ['versions/2', '/v1/memory-tree/versions/2'],
+    ['extractions', '/v1/extractions'],
+    ['extractions/task-2', '/v1/extractions/task-2'],
+    ['observations?limit=1', '/v1/observations?limit=1']
+  ] as const) {
+    const response = await get(path)
+    expect(response.status, path).toBe(200)
+    expect(catalog.mock.calls.at(-1)?.[0].url).toBe(expected)
+    expect(response.headers.get('cache-control')).toBe('no-store')
+    expect(await response.json()).toStrictEqual({
+      versions: [{ reference: { digest: 'digest' } }],
+      source: { uri: 'https://example.test/issue' },
+      cursor: null
+    })
+  }
+  catalog.mockImplementationOnce((_req, res) => {
+    res.writeHead(404).end('{"error":"version_missing"}')
+  })
+  await expectFailure(await get('versions/99'), 404, 'version_missing')
+})
+
+test('reads and writes use the Catalog timeout independently of Review Runs', async (t) => {
+  const catalog = createServer((request, response) => {
+    if (request.method === 'GET') {
+      setTimeout(() => response.end('{}'), 100)
+    }
+  })
+  const { get, post } = await memoryClient(t, {
+    memoryCatalogUrl: await listen(t, catalog),
+    reviewRunsRequestTimeoutMs: 20,
+    memoryCatalogRequestTimeoutMs: 500
+  })
+  const read = await get('tree')
+  expect(read.status).toBe(200)
+  expect(await read.json()).toStrictEqual({})
+  await expectFailure(
+    await post('tree/automation/pause', JSON.stringify(validMemoryWrites.pause)),
+    504,
+    'memory_catalog_timeout'
+  )
+})
+
+test('unreachable Catalog writes are reported as upstream failures', async (t) => {
+  const { post } = await memoryClient(t, { memoryCatalogUrl: 'http://127.0.0.1:1' })
+  await expectFailure(
+    await post('tree/automation/pause', JSON.stringify(validMemoryWrites.pause)),
+    502,
+    'memory_catalog_unavailable'
+  )
+})
+
+async function memoryWriteFixture(
+  t: TestContext,
+  options: { failedPath?: string; upload?: 'missing' | 'fails' } = {}
+) {
+  const writes: Array<{ path: string; body: unknown }> = []
+  const sequence: string[] = []
+  const catalog = createServer((request, response) => {
+    void json(request)
+      .then((body: unknown) => {
+        const path = request.url ?? ''
+        writes.push({ path, body })
+        sequence.push(path)
+        if (path === options.failedPath) {
+          response.writeHead(409).end('{"error":"version_conflict"}')
+        } else {
+          response.writeHead(201).end(JSON.stringify({ resource: path }))
+        }
+      })
+      .catch((error: unknown) =>
+        response.destroy(error instanceof Error ? error : new Error('bad request'))
+      )
+  })
+  const upload = vi.fn<NonNullable<ArtifactStore['putMemoryArtifact']>>(async () => {
+    sequence.push('upload')
+    if (options.upload === 'fails') {
+      throw new Error('storage unavailable')
+    }
+  })
+  const { post } = await memoryClient(t, {
+    memoryCatalogUrl: await listen(t, catalog),
+    artifactStore:
+      options.upload === 'missing' ? undefined : { getObject: vi.fn(), putMemoryArtifact: upload }
+  })
+  return {
+    post: (action: string, body: string) =>
+      post(action === 'pause' || action === 'resume' ? `tree/automation/${action}` : action, body),
+    writes,
+    upload,
+    sequence
   }
 }
 
@@ -416,7 +184,7 @@ test('memory writes reject malformed JSON and non-object JSON without side effec
     }
   }
   expect(fixture.writes).toStrictEqual([])
-  expect(fixture.uploads()).toBe(0)
+  expect(fixture.upload).not.toHaveBeenCalled()
 })
 
 test('memory writes require valid operation IDs before any Catalog or storage mutation', async (t) => {
@@ -429,7 +197,7 @@ test('memory writes require valid operation IDs before any Catalog or storage mu
     }
   }
   expect(fixture.writes).toStrictEqual([])
-  expect(fixture.uploads()).toBe(0)
+  expect(fixture.upload).not.toHaveBeenCalled()
 })
 
 test('memory writes reject missing, coerced, fractional, negative, and unsafe counters', async (t) => {
@@ -455,7 +223,7 @@ test('memory writes reject missing, coerced, fractional, negative, and unsafe co
     }
   }
   expect(fixture.writes).toStrictEqual([])
-  expect(fixture.uploads()).toBe(0)
+  expect(fixture.upload).not.toHaveBeenCalled()
 })
 
 test('memory edits validate files before reserving or uploading artifacts', async (t) => {
@@ -490,95 +258,105 @@ test('memory edits validate files before reserving or uploading artifacts', asyn
     error: 'Invalid memory tree content path: ../MEMORY.md'
   })
   expect(fixture.writes).toStrictEqual([])
-  expect(fixture.uploads()).toBe(0)
+  expect(fixture.upload).not.toHaveBeenCalled()
 })
 
-test('valid control writes preserve zero versions and ignore client-supplied actor identity', async (t) => {
-  const fixture = await memoryWriteFixture(t)
-  for (const action of ['pause', 'resume'] as const) {
-    const body = { ...validMemoryWrites[action], expected_version: 0 }
-    const response = await fixture.post(
-      action,
-      JSON.stringify({ ...body, actor: { kind: 'manual', id: 'forged' } })
-    )
+test('the request size limit is inclusive and runs before the first write', async (t) => {
+  const { post, writes, upload } = await memoryWriteFixture(t)
+  const body = JSON.stringify(validMemoryWrites.pause).padEnd(MAX_REQUEST_BODY_BYTES)
+  await expectFailure(await post('pause', body + ' '), 413, 'request_too_large')
+  expect(writes).toHaveLength(0)
+  expect((await post('pause', body)).status).toBe(201)
+  expect(writes).toHaveLength(1)
+  expect(upload).not.toHaveBeenCalled()
+})
+
+test('control writes and restores forward only the requested counters and operation', async (t) => {
+  const { post, writes, upload } = await memoryWriteFixture(t)
+  for (const [action, body] of [
+    ['pause', validMemoryWrites.pause],
+    ['resume', { ...validMemoryWrites.resume, expected_version: 0 }],
+    ['resume', validMemoryWrites.resume],
+    ['restore', validMemoryWrites.restore]
+  ] as const) {
+    const response = await post(action, JSON.stringify({ ...body, actor: { id: 'untrusted' } }))
     expect(response.status).toBe(201)
-    expect(fixture.writes.at(-1)).toStrictEqual({
-      path: `/v1/memory-tree/automation/${action}`,
-      body
-    })
+    const path =
+      action === 'restore' ? '/v1/memory-tree/restore' : `/v1/memory-tree/automation/${action}`
+    expect(writes.at(-1)).toStrictEqual({ path, body })
   }
-  expect(fixture.uploads()).toBe(0)
+  expect(writes).toHaveLength(4)
+  expect(upload).not.toHaveBeenCalled()
 })
 
-test('an initial memory edit accepts version zero and reserves before uploading', async (t) => {
-  const fixture = await memoryWriteFixture(t)
-  const response = await fixture.post('edit', JSON.stringify(validMemoryWrites.edit))
-  expect(response.status).toBe(201)
-  expect(fixture.uploads()).toBe(1)
-  expect(fixture.writes.map(({ path }) => path)).toStrictEqual([
-    '/v1/memory-tree/versions/publications/reserve',
-    '/v1/memory-tree/versions/publications/confirm',
-    '/v1/memory-tree/versions'
-  ])
-  const body = fixture.writes[0]?.body
-  expect.assert(body && typeof body === 'object' && 'expected_active_version' in body)
-  expect(body.expected_active_version).toBe(0)
-})
-
-test('valid edits keep upload capability errors separate from malformed input', async (t) => {
-  const fixture = await memoryWriteFixture(t, { upload: 'missing' })
-  const invalid = await fixture.post('edit', 'null')
-  expect(invalid.status).toBe(400)
-  expect(await invalid.json()).toStrictEqual({ error: 'invalid_request' })
-  const response = await fixture.post('edit', JSON.stringify(validMemoryWrites.edit))
-  expect(response.status).toBe(503)
-  expect(await response.json()).toStrictEqual({
-    error: 'memory_artifact_upload_unavailable'
-  })
-  expect(fixture.writes).toStrictEqual([])
-})
-
-test('memory edits report upload failures as 502 and do not confirm or commit', async (t) => {
-  const fixture = await memoryWriteFixture(t, { upload: 'fails' })
-  const response = await fixture.post('edit', JSON.stringify(validMemoryWrites.edit))
-  expect(response.status).toBe(502)
-  expect(await response.json()).toStrictEqual({
-    error: 'memory_artifact_upload_failed'
-  })
-  expect(fixture.uploads()).toBe(1)
-  expect(fixture.writes.map(({ path }) => path)).toStrictEqual([
-    '/v1/memory-tree/versions/publications/reserve'
-  ])
-})
-
-test('valid memory edits relay Catalog conflicts before uploading', async (t) => {
-  const fixture = await memoryWriteFixture(t, { catalogStatus: 409 })
-  const response = await fixture.post('edit', JSON.stringify(validMemoryWrites.edit))
-  expect(response.status).toBe(409)
-  expect(await response.json()).toStrictEqual({ error: 'version_conflict' })
-  expect(fixture.uploads()).toBe(0)
-  expect(fixture.writes).toHaveLength(1)
-})
-
-for (const failedPhase of ['reserve', 'confirm', 'commit'] as const) {
-  test(`memory edits stop at a failed ${failedPhase} and relay its response`, async (t) => {
-    const paths = [
-      '/v1/memory-tree/versions/publications/reserve',
-      '/v1/memory-tree/versions/publications/confirm',
-      '/v1/memory-tree/versions'
-    ] as const
-    const failedIndex = ({ reserve: 0, confirm: 1, commit: 2 } as const)[failedPhase]
-    const fixture = await memoryWriteFixture(t, {
-      catalogStatus: 409,
-      catalogFailurePath: paths[failedIndex]
+test.for([0, 2])(
+  'edit at version %i binds all three writes to the uploaded tree',
+  async (expected_active_version, t) => {
+    const { post, writes, upload, sequence } = await memoryWriteFixture(t)
+    const edit = { ...validMemoryWrites.edit, expected_active_version }
+    const response = await post('edit', JSON.stringify(edit))
+    expect(response.status).toBe(201)
+    expect(await response.json()).toStrictEqual({ resource: phases[2] })
+    expect(sequence).toStrictEqual([phases[0], 'upload', phases[1], phases[2]])
+    const artifact = upload.mock.calls[0]?.[0]
+    expect.assert(artifact)
+    const { bytes } = artifact
+    const hash = createHash('sha256').update(bytes).digest('hex')
+    const key = `memory/trees/${hash}/memory-tree.v1.tar.zst`
+    expect(await readMemoryTreeArtifact(bytes)).toStrictEqual(
+      new Map([['MEMORY.md', Buffer.from(edit.files['MEMORY.md'])]])
+    )
+    expect(artifact).toMatchObject({
+      digest: `sha256:${hash}`,
+      mediaType: 'application/tar+zstd',
+      sizeBytes: bytes.length,
+      objectKey: key
     })
-    const response = await fixture.post('edit', JSON.stringify(validMemoryWrites.edit))
-    expect(response.status).toBe(409)
-    expect(await response.json()).toStrictEqual({ error: 'version_conflict' })
-    expect(fixture.uploads()).toBe(failedPhase === 'reserve' ? 0 : 1)
-    expect(fixture.writes.map(({ path }) => path)).toStrictEqual(paths.slice(0, failedIndex + 1))
-    for (const { body } of fixture.writes) {
-      expect(body).toStrictEqual(fixture.writes[0]?.body)
+    const intent = {
+      expected_active_version,
+      memory_tree_reference: {
+        uri: `s3://sec-review/${key}`,
+        digest: `sha256:${hash}`,
+        media_type: 'application/tar+zstd',
+        size_bytes: bytes.length
+      },
+      source: { kind: 'manual', operation_id: edit.operation_id }
     }
-  })
-}
+    expect(writes).toStrictEqual(phases.map((path) => ({ path, body: intent })))
+  }
+)
+
+test('invalid edits and missing upload capability stop before reservation', async (t) => {
+  const { post, writes } = await memoryWriteFixture(t, { upload: 'missing' })
+  await expectFailure(await post('edit', 'null'), 400, 'invalid_request')
+  await expectFailure(
+    await post('edit', JSON.stringify(validMemoryWrites.edit)),
+    503,
+    'memory_artifact_upload_unavailable'
+  )
+  expect(writes).toStrictEqual([])
+})
+
+test('failed uploads stop after reservation', async (t) => {
+  const { post, sequence } = await memoryWriteFixture(t, { upload: 'fails' })
+  await expectFailure(
+    await post('edit', JSON.stringify(validMemoryWrites.edit)),
+    502,
+    'memory_artifact_upload_failed'
+  )
+  expect(sequence).toStrictEqual([phases[0], 'upload'])
+})
+
+test.for(phases)('a conflict at %s stops further writes and uploads', async (failedPath, t) => {
+  const { post, writes, sequence } = await memoryWriteFixture(t, { failedPath })
+  await expectFailure(
+    await post('edit', JSON.stringify(validMemoryWrites.edit)),
+    409,
+    'version_conflict'
+  )
+  const expected = [phases[0], 'upload', phases[1], phases[2]]
+  expect(sequence).toStrictEqual(expected.slice(0, expected.indexOf(failedPath) + 1))
+  for (const { body } of writes) {
+    expect(body).toStrictEqual(writes[0]?.body)
+  }
+})

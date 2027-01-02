@@ -23,11 +23,13 @@ test('view utils handle many backtick runs without exceeding the function argume
   expect(inlineCode(text)).toBe(`\`\`\`${text}\`\`\``)
 })
 
-test('view utils render changed files with a safe inline code fence', () => {
-  expect(renderChangedFilesLines(['src/uses`tick.ts'])).toStrictEqual([
+test('changed files preserve distinct Git names and escape embedded backticks', () => {
+  expect(renderChangedFilesLines(['src/uses`tick.ts', 'a b', 'a  b'])).toStrictEqual([
     'Changed files:',
     '',
-    '- ``src/uses`tick.ts``'
+    '- ``src/uses`tick.ts``',
+    '- `a b`',
+    '- `a  b`'
   ])
 })
 

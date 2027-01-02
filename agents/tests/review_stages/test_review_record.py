@@ -5,16 +5,12 @@ from temporalio.contrib.pydantic import pydantic_data_converter
 from sec_review_agents.review_stages.cvss.result import build_cvss_v4_stage_result
 from sec_review_agents.review_stages.mitigation.result import MitigationStageResult
 from sec_review_agents.review_stages.record import ReviewRecord, build_review_record
-from sec_review_agents.review_stages.single_agent.result import SingleAgentFixOutcome
-from sec_review_agents.workflows.issue.single_agent import (
-    build_issue_single_agent_review_record,
-)
 from tests.analysis_fixtures import analysis_fixture
 from tests.contract_fixtures import contract_validator
 from tests.verification_fixtures import skipped_verification_fixture
 
 
-def test_review_record_builder_retains_model() -> None:
+def test_absent_stages_produce_empty_sections_and_no_scoring():
     record = build_review_record(
         analysis_result=None,
         mitigation_result=None,
@@ -22,183 +18,12 @@ def test_review_record_builder_retains_model() -> None:
         cvss_result=None,
     )
     assert isinstance(record, ReviewRecord)
+    assert record == ReviewRecord()
     assert record.analysis.verdict is None
     assert record.cvss is None
-
-
-def test_review_record_contract_tracks_required_top_level_sections() -> None:
-    record = ReviewRecord.model_validate({"cvss": None}).model_dump(
-        mode="json", by_alias=True
+    contract_validator("review-record.schema.json").validate(
+        record.model_dump(mode="json")
     )
-    assert set(record) == {
-        "analysis",
-        "mitigation",
-        "verification",
-        "cvss",
-    }
-
-
-def test_issue_review_record_projects_staged_result_with_patch(tmp_path) -> None:
-    workspace_root = tmp_path / "local" / "workspace"
-    workspace_root.mkdir(parents=True)
-    (workspace_root / "app.py").write_text("print('fixed')\n", encoding="utf-8")
-    analysis_result = {
-        "overview": "confirmed traversal",
-        "verdict": "confirmed-defect",
-    }
-    mitigation_result = {
-        "overview": "normalized paths",
-        "file_changes": [
-            {
-                "path": "app.py",
-                "status": "upsert",
-                "content": "print('fixed')\n",
-                "content_encoding": "utf-8",
-            }
-        ],
-        "patch_diff": "diff --git a/app.py b/app.py\n",
-    }
-    verifier_result = {
-        "coverage": "full",
-        "regression": "not-run",
-        "findings": [],
-        "evidence": ["Checked normalized path handling."],
-        "validation_level": "static",
-    }
-
-    record = ReviewRecord.model_validate(
-        {
-            "analysis": analysis_result,
-            "mitigation": mitigation_result,
-            "verification": verifier_result,
-            "cvss": None,
-        }
-    ).model_dump(mode="json", by_alias=True)
-
-    assert "target" not in record
-    assert "strategy" not in record
-    assert record["mitigation"]["patch_diff"] == "diff --git a/app.py b/app.py\n"
-    assert record["mitigation"]["file_changes"] == [
-        {
-            "path": "app.py",
-            "status": "upsert",
-            "content": "print('fixed')\n",
-            "content_encoding": "utf-8",
-        }
-    ]
-    assert record["verification"]["coverage"] == "full"
-    assert record["verification"]["regression"] == "not-run"
-    assert record["verification"]["findings"] == []
-    assert record["verification"]["evidence"] == ["Checked normalized path handling."]
-    assert "deliverable" not in record
-    assert "raw" not in record
-
-
-def test_issue_review_record_projects_deleted_and_binary_file_changes(tmp_path) -> None:
-    workspace_root = tmp_path / "local" / "workspace"
-    workspace_root.mkdir(parents=True)
-    (workspace_root / "image.bin").write_bytes(b"\x00\x01")
-    record = ReviewRecord.model_validate(
-        {
-            "analysis": {"verdict": "confirmed-defect"},
-            "mitigation": {
-                "file_changes": [
-                    {
-                        "path": "image.bin",
-                        "status": "upsert",
-                        "content": "AAE=",
-                        "content_encoding": "base64",
-                    },
-                    {"path": "deleted.txt", "status": "deleted"},
-                ],
-            },
-            "verification": {"coverage": "full"},
-            "cvss": None,
-        }
-    ).model_dump(mode="json", by_alias=True)
-
-    assert record["mitigation"]["file_changes"] == [
-        {
-            "path": "image.bin",
-            "status": "upsert",
-            "content": "AAE=",
-            "content_encoding": "base64",
-        },
-        {
-            "path": "deleted.txt",
-            "status": "deleted",
-        },
-    ]
-
-
-def test_issue_single_agent_review_record_projects_combined_result() -> None:
-    single_agent_result = {
-        "overview": "Applied escaping.",
-        "verdict": "confirmed-defect",
-        "target_claim": "Unsafe shell command composition.",
-        "file_changes": [
-            {
-                "path": "server.py",
-                "status": "upsert",
-                "content": "print('safe')\n",
-                "content_encoding": "utf-8",
-            }
-        ],
-        "patch_diff": "diff --git a/server.py b/server.py\n",
-        "residual_risks": [],
-        "self_check_notes": ["Checked command construction."],
-    }
-
-    record = build_issue_single_agent_review_record(
-        single_agent_result=SingleAgentFixOutcome.model_validate(
-            {
-                "validation_level": "static",
-                "regression": "not-run",
-                **single_agent_result,
-            }
-        ),
-    )
-
-    assert "strategy" not in record
-    assert record["mitigation"]["patch_diff"] == "diff --git a/server.py b/server.py\n"
-    assert record["mitigation"]["file_changes"] == [
-        {
-            "path": "server.py",
-            "status": "upsert",
-            "content": "print('safe')\n",
-            "content_encoding": "utf-8",
-        }
-    ]
-    assert record["verification"]["target_claim"] == "Unsafe shell command composition."
-    assert record["verification"]["coverage"] is None
-    assert record["verification"]["evidence"] == ["Checked command construction."]
-
-
-def test_issue_single_agent_skipped_mitigation_projects_not_needed() -> None:
-    single_agent_result = {
-        "overview": "No code change needed.",
-        "verdict": "no-actionable-finding",
-        "target_claim": "No actionable issue.",
-        "file_changes": [],
-        "residual_risks": ["Manual review may still be useful."],
-        "self_check_notes": ["No patch target."],
-    }
-
-    record = build_issue_single_agent_review_record(
-        single_agent_result=SingleAgentFixOutcome.model_validate(
-            {
-                "validation_level": "static",
-                "regression": "not-run",
-                **single_agent_result,
-            }
-        ),
-    )
-
-    assert record["verification"]["coverage"] is None
-    assert record["verification"]["residual_risks"] == [
-        "Manual review may still be useful."
-    ]
-    assert record["verification"]["evidence"] == ["No patch target."]
 
 
 @pytest.mark.parametrize("verdict", ["unknown-verdict", ""])
@@ -210,112 +35,32 @@ def test_review_record_analysis_projection_rejects_unrecognized_verdicts(
     assert error.value.errors()[0]["loc"] == ("analysis", "verdict")
 
 
-def test_repository_case_review_record_keeps_delivery_gate_out_of_review_record(
-    tmp_path,
-) -> None:
-    analysis_result = {
-        "overview": "confirmed SQLi",
-        "verdict": "confirmed-vulnerability",
-    }
-    mitigation_result = {
-        "overview": "parameterized query",
-        "file_changes": [{"path": "src/a.py", "status": "deleted"}],
-        "patch_diff": "diff --git a/src/a.py b/src/a.py\n",
-    }
-    verifier_result = {
-        "overview": "SQL injection coverage accepted.",
-        "target_claim": "SQL injection in src/a.py was fixed.",
-        "coverage": "full",
-        "validation_level": "static",
-    }
-    cvss_result = {
-        "outcome": "scored",
-        "base_score": 8.1,
-        "severity": "high",
-        "vector": "CVSS:4.0/...",
-    }
-
+@pytest.mark.parametrize("reason", [None, "Insufficient evidence."])
+def test_unscored_cvss_never_falls_back_to_raw_diagnostics(reason):
     record = ReviewRecord.model_validate(
         {
-            "analysis": analysis_result,
-            "mitigation": mitigation_result,
-            "verification": verifier_result,
-            "cvss": cvss_result,
+            "cvss": {
+                "outcome": "not-scored",
+                "not_scored_reason": reason,
+                "raw": {"reason": "debug-only"},
+            }
         }
-    ).model_dump(mode="json", by_alias=True)
-
-    assert "target" not in record
-    record_cvss = record["cvss"]
-    assert record_cvss is not None
-    assert record_cvss["outcome"] == "scored"
-    assert record_cvss["severity"] == "high"
-    assert record["verification"]["target_claim"] == (
-        "SQL injection in src/a.py was fixed."
     )
-    assert "deliverable" not in record
-    assert record["mitigation"]["file_changes"] == [
-        {"path": "src/a.py", "status": "deleted"}
-    ]
-    assert record["mitigation"]["patch_diff"] == "diff --git a/src/a.py b/src/a.py\n"
-    assert "raw" not in record
-
-
-def test_repository_case_review_record_preserves_not_scored_cvss_outcome():
-    cvss_result = {
-        "outcome": "not-scored",
-        "overview": "Hardening case is not independently scoreable.",
-        "base_score": None,
-        "severity": None,
-        "vector": None,
-        "not_scored_reason": "Impact amplifier only.",
-        "raw": {"reason": "debug-only reason must not drive public review record"},
-    }
-
-    record = ReviewRecord.model_validate(
-        {"analysis": {"verdict": "confirmed-defect"}, "cvss": cvss_result}
-    ).model_dump(mode="json", by_alias=True)
-
-    assert record["cvss"]["outcome"] == "not-scored"
-    assert record["cvss"]["base_score"] is None
-    assert record["cvss"]["severity"] is None
-    assert record["cvss"]["not_scored_reason"] == "Impact amplifier only."
+    cvss = record.model_dump(mode="json")["cvss"]
+    assert cvss["outcome"] == "not-scored"
+    assert cvss["not_scored_reason"] == reason
+    assert cvss["severity"] is None
+    assert cvss["base_score"] is None
+    assert "raw" not in cvss
 
 
 def test_repository_case_review_record_normalizes_integer_cvss_base_score() -> None:
     record = ReviewRecord.model_validate(
-        {
-            "analysis": {"verdict": "confirmed-defect"},
-            "cvss": {
-                "outcome": "scored",
-                "base_score": 10,
-                "severity": "critical",
-                "vector": "CVSS:4.0/...",
-            },
-        }
-    ).model_dump(mode="json", by_alias=True)
-
-    cvss = record["cvss"]
-    assert cvss is not None
-    assert cvss["base_score"] == 10.0
-
-
-def test_repository_case_review_record_does_not_read_cvss_reason_from_raw():
-    record = ReviewRecord.model_validate(
-        {
-            "analysis": {"verdict": "confirmed-defect"},
-            "cvss": {
-                "outcome": "not-scored",
-                "overview": "Hardening case is not independently scoreable.",
-                "base_score": None,
-                "severity": None,
-                "vector": None,
-                "raw": {"reason": "debug-only"},
-            },
-        }
-    ).model_dump(mode="json", by_alias=True)
-
-    assert record["cvss"]["outcome"] == "not-scored"
-    assert record["cvss"]["not_scored_reason"] is None
+        {"cvss": {"outcome": "scored", "base_score": 10}}
+    )
+    score = record.model_dump(mode="json")["cvss"]["base_score"]
+    assert isinstance(score, float)
+    assert score == 10.0
 
 
 @pytest.mark.asyncio

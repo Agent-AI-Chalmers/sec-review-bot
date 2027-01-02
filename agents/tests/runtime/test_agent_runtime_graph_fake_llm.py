@@ -1,16 +1,15 @@
-import tempfile
 from pathlib import Path
 
 import pytest
 from deepagents.middleware.patch_tool_calls import PatchToolCallsMiddleware
-from langchain.agents import create_agent
 from langchain.agents.middleware import SummarizationMiddleware
+from langchain_core.callbacks import BaseCallbackHandler
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 from pydantic import BaseModel, Field
 from structlog.testing import capture_logs
 
 from sec_review_agents.runtime.agent_runtime_graph import (
-    invoke_agent_runtime_graph,
+    build_agent_runtime_graph,
     run_agent_runtime_graph,
 )
 from sec_review_agents.runtime.trajectories import read_trajectory_messages
@@ -94,7 +93,9 @@ async def test_repeated_tool_results_warn_once_without_intervening(
 
 
 @pytest.mark.asyncio
-async def test_structured_output_agent_continues_after_prose_only_model_turn() -> None:
+async def test_structured_output_agent_continues_after_prose_only_model_turn(
+    tmp_path: Path,
+) -> None:
     model = ToolCallingFakeMessagesListChatModel(
         responses=[
             AIMessage(content="I found the answer but forgot the schema."),
@@ -108,18 +109,17 @@ async def test_structured_output_agent_continues_after_prose_only_model_turn() -
             ),
         ]
     )
-    with tempfile.TemporaryDirectory() as tempdir:
-        trajectory_path = Path(tempdir) / "trajectory.jsonl"
-        result = await run_agent_runtime_graph(
-            response_format=PatchClaimProbeOutput,
-            model=model,
-            backend=None,
-            agent_name="fake-missing-structured-response",
-            system_prompt="Return the configured structured response.",
-            user_prompt="Return a patch claim.",
-            trajectory_paths=(trajectory_path,),
-        )
-        trajectory_messages = read_trajectory_messages(trajectory_path)
+    trajectory_path = tmp_path / "trajectory.jsonl"
+    result = await run_agent_runtime_graph(
+        response_format=PatchClaimProbeOutput,
+        model=model,
+        backend=None,
+        agent_name="fake-missing-structured-response",
+        system_prompt="Return the configured structured response.",
+        user_prompt="Return a patch claim.",
+        trajectory_paths=(trajectory_path,),
+    )
+    trajectory_messages = read_trajectory_messages(trajectory_path)
 
     assert result.changed_files == ["a.txt"]
     assert [m["role"] for m in trajectory_messages[:2]] == ["system", "user"]
@@ -173,7 +173,20 @@ async def test_trajectory_preserves_messages_replaced_by_summarization(
             ),
         ]
     )
-    agent = create_agent(
+    model_calls = []
+
+    class Observer(BaseCallbackHandler):
+        def on_chat_model_start(self, serialized, messages, *, metadata=None, **kwargs):
+            model_calls.append(metadata)
+
+    trajectory_path = tmp_path / "trajectory.jsonl"
+    await run_agent_runtime_graph(
+        config={"metadata": {"scope": "unit"}, "callbacks": [Observer()]},
+        agent_name="summarized-trajectory-probe",
+        user_prompt="Inspect the redirect target.",
+        system_prompt="Verify the evidence.",
+        trajectory_paths=(trajectory_path,),
+        backend=None,
         model=model,
         tools=[lookup_evidence],
         response_format=PatchClaimProbeOutput,
@@ -188,17 +201,12 @@ async def test_trajectory_preserves_messages_replaced_by_summarization(
             )
         ],
     )
-    trajectory_path = tmp_path / "trajectory.jsonl"
-
-    await invoke_agent_runtime_graph(
-        response_format=PatchClaimProbeOutput,
-        agent=agent,
-        agent_name="summarized-trajectory-probe",
-        user_prompt="Inspect the redirect target.",
-        trajectory_paths=(trajectory_path,),
-    )
-
-    messages = read_trajectory_messages(trajectory_path)
+    assert [(call["scope"], call["sec_review_agent"]) for call in model_calls] == [
+        ("unit", "summarized-trajectory-probe")
+    ] * 2
+    system, *messages = read_trajectory_messages(trajectory_path)
+    assert system["role"] == "system"
+    assert system["content"] == "Verify the evidence."
     message_ids = [message["id"] for message in messages]
     assert len(message_ids) == len(set(message_ids))
     assert [message["role"] for message in messages] == [
@@ -214,18 +222,22 @@ async def test_trajectory_preserves_messages_replaced_by_summarization(
     assert "Earlier context" in messages[3]["content"]
 
 
-def test_patch_tool_calls_middleware_repairs_dangling_tool_call_history() -> None:
+@pytest.mark.asyncio
+async def test_patch_tool_calls_middleware_repairs_dangling_tool_call_history() -> None:
     model = RecordingToolCallingFakeMessagesListChatModel(
         responses=[AIMessage(content="done")]
     )
-    agent = create_agent(
+    agent = await build_agent_runtime_graph(
+        agent_name="patch-history",
+        backend=None,
         model=model,
         tools=[],
         system_prompt="Continue from the provided history.",
         middleware=[PatchToolCallsMiddleware()],
     )
 
-    agent.invoke(
+    assert agent.name == "patch-history"
+    await agent.ainvoke(
         {
             "messages": [
                 HumanMessage("Start the task."),

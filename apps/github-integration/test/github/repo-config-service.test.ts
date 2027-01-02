@@ -1,4 +1,3 @@
-import type { Octokit } from 'octokit'
 import { expect, test } from 'vitest'
 
 import {
@@ -7,247 +6,115 @@ import {
   isRepositoryTriggerConfigError,
   RepositoryTriggerConfigError
 } from '../../src/github/repo-config-service.ts'
-import { fakeGitHub, githubFile, githubJson, type RecordedRequest } from '../github-client.ts'
+import { fakeGitHub, githubFile, githubJson } from '../github-client.ts'
 
-type Content_by_path = Record<string, string | Error>
+const repo = { owner_login: 'octo', repo_name: 'repo' }
+const pinned = { ...repo, ref: 'release/next' }
+const path = '.sec-review/config.yml'
 
-function createOctokitWithContent(contentByPath: Content_by_path = {}): {
-  octokit: Octokit
-  requests: RecordedRequest[]
-} {
-  return fakeGitHub(({ url }) => {
-    const path = decodeURIComponent(new URL(url).pathname.split('/contents/')[1] ?? '')
-    const source = contentByPath[path]
-    // A missing entry is a real 404, which is what GitHub answers for an absent file.
-    if (source === undefined) {
-      return githubJson({ message: 'Not Found' }, 404)
-    }
-    if (source instanceof Error) {
-      return githubJson({ message: source.message }, 500)
-    }
-    return githubFile(source, path)
-  })
-}
-
-const CONFIG_PATH = '.sec-review/config.yml'
-
-test('fetchRepositoryTriggerConfig falls back to manual_only when config file is missing', async () => {
-  const { octokit } = createOctokitWithContent({})
-
-  const config = await fetchRepositoryTriggerConfig(octokit, {
-    owner_login: 'octo',
-    repo_name: 'repo',
-    ref: 'main'
-  })
-
+test.each([repo, pinned])('a missing file defaults to manual review for %o', async (target) => {
+  const { octokit } = fakeGitHub(() => githubJson({ message: 'Not Found' }, 404))
+  const config = await fetchRepositoryTriggerConfig(octokit, target)
   expect(config).toStrictEqual({
     trigger_mode: 'manual_only',
     paths_ignore: [],
     path: null,
-    ref: 'main',
+    ref: 'ref' in target ? target.ref : null,
     source: 'default'
   })
   expect(isAutomaticTriggerModeEnabled(config)).toBe(false)
 })
 
-test('fetchRepositoryTriggerConfig parses automatic trigger mode from repository config', async () => {
-  const { octokit } = createOctokitWithContent({
-    [CONFIG_PATH]: [
-      'sec_review_bot:',
-      '  trigger_mode: automatic',
-      '  paths_ignore:',
-      "    - 'frontend/src/assets'",
-      "    - '**/*.min.js'"
-    ].join('\n')
-  })
-
-  const config = await fetchRepositoryTriggerConfig(octokit, {
-    owner_login: 'octo',
-    repo_name: 'repo',
-    ref: 'main'
-  })
-
-  expect(config).toStrictEqual({
-    trigger_mode: 'automatic',
-    paths_ignore: ['frontend/src/assets', '**/*.min.js'],
-    path: CONFIG_PATH,
-    ref: 'main',
-    source: 'repository-config'
-  })
-  expect(isAutomaticTriggerModeEnabled(config)).toBe(true)
+test.each([403, 500])('propagates GitHub status %i when reading config', async (status) => {
+  const { octokit } = fakeGitHub(() => githubJson({ message: 'Unable to read config' }, status))
+  await expect(fetchRepositoryTriggerConfig(octokit, pinned)).rejects.toMatchObject({ status })
 })
 
-test('fetchRepositoryTriggerConfig parses manual_only trigger mode from repository config', async () => {
-  const { octokit } = createOctokitWithContent({
-    [CONFIG_PATH]: ['sec_review_bot:', '  trigger_mode: manual_only'].join('\n')
-  })
-
-  const config = await fetchRepositoryTriggerConfig(octokit, {
-    owner_login: 'octo',
-    repo_name: 'repo',
-    ref: 'main'
-  })
-
-  expect(config).toStrictEqual({
-    trigger_mode: 'manual_only',
-    paths_ignore: [],
-    path: CONFIG_PATH,
-    ref: 'main',
-    source: 'repository-config'
-  })
+test.each([null, undefined, {}])('absent trigger mode in %o keeps automation off', (config) => {
   expect(isAutomaticTriggerModeEnabled(config)).toBe(false)
 })
 
-test('fetchRepositoryTriggerConfig throws RepositoryTriggerConfigError for invalid YAML', async () => {
-  const { octokit } = createOctokitWithContent({
-    [CONFIG_PATH]: 'sec_review_bot: [broken'
+test.each([
+  {
+    target: pinned,
+    yaml: 'trigger_mode: " AUTOMATIC "\n  paths_ignore: [" frontend/src/assets ", "**/*.min.js", on]',
+    mode: 'automatic',
+    paths: ['frontend/src/assets', '**/*.min.js', 'on']
+  },
+  { target: repo, yaml: 'trigger_mode: manual_only', mode: 'manual_only', paths: [] },
+  {
+    target: pinned,
+    yaml: 'trigger_mode: automatic\n  paths_ignore: null',
+    mode: 'automatic',
+    paths: []
+  }
+])('reads $yaml at $target', async ({ target, yaml, mode, paths }) => {
+  const { octokit, requests } = fakeGitHub(() => githubFile(`sec_review_bot:\n  ${yaml}`))
+  const config = await fetchRepositoryTriggerConfig(octokit, target)
+  const ref = 'ref' in target ? target.ref : null
+  expect(config).toStrictEqual({
+    trigger_mode: mode,
+    paths_ignore: paths,
+    path,
+    ref,
+    source: 'repository-config'
   })
-
-  await expect(
-    fetchRepositoryTriggerConfig(octokit, {
-      owner_login: 'octo',
-      repo_name: 'repo',
-      ref: 'main'
-    })
-  ).rejects.toSatisfy((error: unknown) => {
-    if (!(error instanceof RepositoryTriggerConfigError)) {
-      return false
-    }
-    expect(isRepositoryTriggerConfigError(error)).toBe(true)
-    expect(error instanceof RepositoryTriggerConfigError).toBe(true)
-    expect(error.reason).toBe('invalid-yaml')
-    expect(error.owner_login).toBe('octo')
-    expect(error.repo_name).toBe('repo')
-    expect(error.ref).toBe('main')
-    expect(error.path).toBe(CONFIG_PATH)
-    return true
-  })
-})
-
-test('fetchRepositoryTriggerConfig throws for missing sec_review_bot.trigger_mode', async () => {
-  const { octokit } = createOctokitWithContent({
-    [CONFIG_PATH]: 'sec_review_bot: {}'
-  })
-
-  await expect(
-    fetchRepositoryTriggerConfig(octokit, {
-      owner_login: 'octo',
-      repo_name: 'repo',
-      ref: 'main'
-    })
-  ).rejects.toSatisfy((error: unknown) => {
-    if (!(error instanceof RepositoryTriggerConfigError)) {
-      return false
-    }
-    expect(isRepositoryTriggerConfigError(error)).toBe(true)
-    expect(error.reason).toBe('missing-trigger-mode')
-    return true
-  })
-})
-
-test('fetchRepositoryTriggerConfig throws for invalid trigger_mode enum value', async () => {
-  const { octokit } = createOctokitWithContent({
-    [CONFIG_PATH]: ['sec_review_bot:', '  trigger_mode: always_on'].join('\n')
-  })
-
-  await expect(
-    fetchRepositoryTriggerConfig(octokit, {
-      owner_login: 'octo',
-      repo_name: 'repo',
-      ref: 'main'
-    })
-  ).rejects.toSatisfy((error: unknown) => {
-    if (!(error instanceof RepositoryTriggerConfigError)) {
-      return false
-    }
-    expect(isRepositoryTriggerConfigError(error)).toBe(true)
-    expect(error.reason).toBe('invalid-trigger-mode')
-    return true
-  })
-})
-
-test('fetchRepositoryTriggerConfig throws for invalid paths_ignore shape', async () => {
-  const { octokit } = createOctokitWithContent({
-    [CONFIG_PATH]: ['sec_review_bot:', '  trigger_mode: automatic', '  paths_ignore: invalid'].join(
-      '\n'
-    )
-  })
-
-  await expect(
-    fetchRepositoryTriggerConfig(octokit, {
-      owner_login: 'octo',
-      repo_name: 'repo',
-      ref: 'main'
-    })
-  ).rejects.toSatisfy((error: unknown) => {
-    if (!(error instanceof RepositoryTriggerConfigError)) {
-      return false
-    }
-    expect(isRepositoryTriggerConfigError(error)).toBe(true)
-    expect(error.reason).toBe('invalid-paths-ignore')
-    return true
-  })
-})
-
-test('reads the .sec-review/config.yml path', async () => {
-  const { octokit, requests } = createOctokitWithContent({
-    [CONFIG_PATH]: ['sec_review_bot:', '  trigger_mode: automatic'].join('\n')
-  })
-
-  const config = await fetchRepositoryTriggerConfig(octokit, {
-    owner_login: 'octo',
-    repo_name: 'repo',
-    ref: 'main'
-  })
-
-  expect(config.trigger_mode).toBe('automatic')
-  expect(config.path).toBe(CONFIG_PATH)
-  // The Contents API path is part of the request URL, so the recorded request proves which file
-  // was read without replacing the client's method.
+  expect(isAutomaticTriggerModeEnabled(config)).toBe(mode === 'automatic')
   expect(requests).toHaveLength(1)
-  expect.assert(
-    decodeURIComponent(new URL(requests[0]!.url).pathname).endsWith(`/contents/${CONFIG_PATH}`),
-    requests[0]!.url
-  )
+  const url = new URL(requests[0]!.url)
+  expect(decodeURIComponent(url.pathname)).toBe(`/repos/octo/repo/contents/${path}`)
+  expect(url.searchParams.get('ref')).toBe(ref)
 })
 
-test('invalid YAML in the config path is rejected', async () => {
-  const { octokit } = createOctokitWithContent({
-    [CONFIG_PATH]: 'sec_review_bot: [broken'
+test.each([
+  ['sec_review_bot: [broken', 'invalid-yaml'],
+  ['null', 'missing-sec-review-bot'],
+  ['{}', 'missing-sec-review-bot'],
+  ['sec_review_bot: []', 'missing-sec-review-bot'],
+  ['sec_review_bot: {}', 'missing-trigger-mode'],
+  ['sec_review_bot: {trigger_mode: true}', 'missing-trigger-mode'],
+  ['sec_review_bot: {trigger_mode: always_on}', 'invalid-trigger-mode'],
+  ['sec_review_bot: {trigger_mode: automatic, paths_ignore: docs}', 'invalid-paths-ignore'],
+  ['sec_review_bot: {trigger_mode: automatic, paths_ignore: [docs, 1]}', 'invalid-paths-ignore'],
+  ['sec_review_bot: {trigger_mode: automatic, paths_ignore: ["  "]}', 'invalid-paths-ignore']
+])('reports the repository and reason for %s', async (yaml, reason) => {
+  const { octokit } = fakeGitHub(() => githubFile(yaml))
+  const result = fetchRepositoryTriggerConfig(octokit, pinned)
+  await expect(result).rejects.toBeInstanceOf(RepositoryTriggerConfigError)
+  await expect(result).rejects.toThrow(/\S/)
+  await expect(result).rejects.toMatchObject({
+    ...pinned,
+    name: 'RepositoryTriggerConfigError',
+    path,
+    reason
   })
-
-  await expect(
-    fetchRepositoryTriggerConfig(octokit, {
-      owner_login: 'octo',
-      repo_name: 'repo',
-      ref: 'main'
-    })
-  ).rejects.toSatisfy(
-    (error: unknown) => isRepositoryTriggerConfigError(error) && error.path === CONFIG_PATH
-  )
+  if (reason === 'invalid-yaml') {
+    await expect(result).rejects.toHaveProperty('cause', expect.any(Error))
+  }
 })
 
-test('fetchRepositoryTriggerConfig rejects a non-file entry instead of parsing it', async () => {
-  // A symlinked config resolves to a single object whose `content` is the
-  // target path, not the file body. It must never be parsed as YAML. The entry
-  // exists but is not a regular file, so the config read fails strictly (like a
-  // present-but-invalid config) rather than silently parsing the target path or
-  // falling back to defaults.
-  const octokit = fakeGitHub(() =>
-    githubJson({
-      type: 'symlink',
-      target: '.sec-review/other.yml',
-      content: Buffer.from('.sec-review/other.yml', 'utf-8').toString('base64')
-    })
-  ).octokit
+test.each([
+  { entry: 'directory', data: [] },
+  { entry: 'file without content', data: { type: 'file' } },
+  {
+    entry: 'symlink',
+    data: { type: 'symlink', content: Buffer.from('.sec-review/other.yml').toString('base64') }
+  }
+])('rejects a $entry without falling back to defaults', async ({ data }) => {
+  const { octokit } = fakeGitHub(() => githubJson(data))
+  const result = fetchRepositoryTriggerConfig(octokit, pinned)
+  await expect(result).rejects.toThrow(/\S/)
+  await expect(result).rejects.toMatchObject({
+    ...pinned,
+    path,
+    reason: 'invalid-content'
+  })
+})
 
-  await expect(
-    fetchRepositoryTriggerConfig(octokit, {
-      owner_login: 'octo',
-      repo_name: 'repo',
-      ref: 'main'
-    })
-  ).rejects.toSatisfy(
-    (error: unknown) => isRepositoryTriggerConfigError(error) && error.reason === 'invalid-content'
-  )
+test('identifies config errors as instances and plain records', () => {
+  const error = new RepositoryTriggerConfigError('bad config')
+  expect(isRepositoryTriggerConfigError(error)).toBe(true)
+  expect(isRepositoryTriggerConfigError({ ...error })).toBe(true)
+  expect(isRepositoryTriggerConfigError(new Error('bad config'))).toBe(false)
+  expect(isRepositoryTriggerConfigError(null)).toBe(false)
 })

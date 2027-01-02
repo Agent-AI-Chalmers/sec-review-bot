@@ -7,10 +7,6 @@ import pytest
 
 from sec_review_agents.agents.analysis.model import AnalysisOutput
 from sec_review_agents.agents.verification.model import VerificationOutput
-from sec_review_agents.filesystem.docker_runtime import (
-    default_docker_bin,
-    is_docker_runtime_available,
-)
 from sec_review_agents.review_stages.mitigation.result import MitigationStageResult
 from sec_review_agents.workflows.issue.analysis import analyze_issue
 from sec_review_agents.workflows.issue.verification import verify_issue
@@ -20,14 +16,6 @@ from tests.analysis_fixtures import analysis_fixture
 pytestmark = pytest.mark.integration
 
 
-def _docker_available() -> bool:
-    return is_docker_runtime_available(default_docker_bin())
-
-
-@pytest.mark.skipif(
-    not _docker_available(),
-    reason="Docker runtime is not available in this environment.",
-)
 @pytest.mark.asyncio
 async def test_issue_analyzer_docker_workspace_is_writable_stage_copy(
     tmp_path: Path,
@@ -85,10 +73,6 @@ async def test_issue_analyzer_docker_workspace_is_writable_stage_copy(
     assert not stage_workspaces[0].exists()
 
 
-@pytest.mark.skipif(
-    not _docker_available(),
-    reason="Docker runtime is not available in this environment.",
-)
 @pytest.mark.asyncio
 async def test_issue_verifier_docker_workspace_is_writable_stage_copy(
     tmp_path: Path,

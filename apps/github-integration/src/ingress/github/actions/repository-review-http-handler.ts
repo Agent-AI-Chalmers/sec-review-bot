@@ -70,7 +70,6 @@ async function readBody(request: IncomingMessage): Promise<Buffer> {
     let done = false
     const timer = setTimeout(() => {
       fail(new DispatchBodyReadError('Dispatch request body read timed out.', 408))
-      request.destroy()
     }, readTimeoutMs)
 
     const cleanup = (): void => {
@@ -94,7 +93,6 @@ async function readBody(request: IncomingMessage): Promise<Buffer> {
       totalBytes += buffer.byteLength
       if (totalBytes > maxBodyBytes) {
         fail(new DispatchBodyReadError('Dispatch request body is too large.', 413))
-        request.destroy()
         return
       }
       chunks.push(buffer)
@@ -139,6 +137,9 @@ export async function handleRepositoryReviewDispatch({
     raw_body = await readBody(request)
   } catch (error) {
     if (error instanceof DispatchBodyReadError) {
+      // Destroying the request also tears down the socket carrying this response.
+      request.pause()
+      response.setHeader('Connection', 'close')
       writeJson(response, error.status_code, {
         ok: false,
         error: error.message

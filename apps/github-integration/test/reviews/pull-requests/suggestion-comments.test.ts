@@ -1,16 +1,8 @@
-// Covers how a suggestion is shaped into a GitHub review comment.
-//
-// The subtle rule is the multi-line one: GitHub wants `start_line`/`start_side` only for a span
-// that covers more than one line, and rejects a review that repeats the single-line value. Getting
-// this wrong turns every single-line suggestion into a failed review.
-import { expect, test } from 'vitest'
+import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 
 import { setGitHubAppMetadata } from '../../../src/github/github-app-metadata-service.ts'
 import { publishPullRequestSuggestionReview } from '../../../src/reviews/pull-requests/suggestion-comments.ts'
 import { fakeGitHub, githubJson } from '../../github-client.ts'
-
-// Attribution requires the app to know its own bot login; without it a marker lookup fails closed.
-setGitHubAppMetadata({ slug: 'sec-review-bot' })
 
 const pr = {
   owner_login: 'octo',
@@ -20,159 +12,89 @@ const pr = {
   pr_author: 'author',
   head_sha: 'head-sha'
 }
-
-/** The JSON body of the review the client posted. */
-function postedReview(requests: Array<{ method: string; url: string; body: unknown }>) {
-  const posted = requests.find(
-    (request) =>
-      request.method === 'POST' && new URL(request.url).pathname.endsWith('/pulls/7/reviews')
-  )
-  expect.assert(posted, 'a review must be posted')
-  return posted.body as { comments: Array<Record<string, unknown>> }
+const marker = '<!-- run -->'
+const review = {
+  id: 11,
+  html_url: 'https://example.test/review/11',
+  state: 'CHANGES_REQUESTED'
 }
 
-function clients() {
-  return fakeGitHub(({ method, url, body }) => {
-    const pathname = new URL(url).pathname
-    if (pathname.endsWith('/reviews') && method === 'GET') {
+beforeEach(() => {
+  setGitHubAppMetadata({ slug: 'sec-review-bot' })
+})
+afterEach(() => {
+  setGitHubAppMetadata()
+})
+
+test('one review carries start fields only for multi-line suggestions', async () => {
+  const claim = vi.fn<() => Promise<void>>().mockResolvedValue(undefined)
+  const { octokit, requests } = fakeGitHub(({ method }) => {
+    if (method === 'GET') {
       return githubJson([])
     }
-    if (pathname.endsWith('/reviews') && method === 'POST') {
-      const payload = (body ?? {}) as { comments?: unknown }
-      expect.assert(Array.isArray(payload.comments))
-      return githubJson({
-        id: 11,
-        html_url: 'https://example.test/review/11',
-        state: 'COMMENTED'
-      })
-    }
-    return githubJson({})
+    expect(claim).toHaveBeenCalledOnce()
+    return githubJson(review)
   })
-}
-
-test('a single-line suggestion omits start_line and start_side', async () => {
-  const { octokit, requests } = clients()
-  await publishPullRequestSuggestionReview(octokit, {
+  const result = await publishPullRequestSuggestionReview(octokit, {
     pr,
-    review_body: 'body',
-    event: 'COMMENT',
-    marker: '<!-- run -->',
-    candidates: [
-      {
-        path: 'src/app.ts',
-        body: 'suggestion',
-        line: 10,
-        side: 'RIGHT',
-        start_line: 10
-      }
-    ],
-    assert_publication_claim: async () => {}
-  })
-
-  const review = postedReview(requests)
-  expect(review.comments).toStrictEqual([
-    { path: 'src/app.ts', body: 'suggestion', line: 10, side: 'RIGHT' }
-  ])
-})
-
-test('a multi-line suggestion sends start_line and a matching start_side', async () => {
-  const { octokit, requests } = clients()
-  await publishPullRequestSuggestionReview(octokit, {
-    pr,
-    review_body: 'body',
+    review_body: marker + '\nFix both files.',
     event: 'REQUEST_CHANGES',
-    marker: '<!-- run -->',
+    marker,
     candidates: [
-      {
-        path: 'src/app.ts',
-        body: 'suggestion',
-        line: 20,
-        side: 'LEFT',
-        start_line: 15
-      }
+      { path: 'a.ts', body: 'one', line: 1, side: 'RIGHT', start_line: 1 },
+      { path: 'b.ts', body: 'two', line: 5, side: 'LEFT', start_line: 3 }
     ],
-    assert_publication_claim: async () => {}
+    assert_publication_claim: claim
   })
 
-  const review = postedReview(requests)
-  expect(review.comments).toStrictEqual([
-    {
-      path: 'src/app.ts',
-      body: 'suggestion',
-      line: 20,
-      side: 'LEFT',
-      start_line: 15,
-      start_side: 'LEFT'
-    }
+  expect(requests.map(({ method, url }) => [method, new URL(url).pathname])).toStrictEqual([
+    ['GET', '/repos/octo/example/pulls/7/reviews'],
+    ['POST', '/repos/octo/example/pulls/7/reviews']
   ])
+  // GitHub rejects a start_line that repeats the single-line anchor.
+  expect(requests[1]?.body).toStrictEqual({
+    commit_id: pr.head_sha,
+    body: marker + '\nFix both files.',
+    event: 'REQUEST_CHANGES',
+    comments: [
+      { path: 'a.ts', body: 'one', line: 1, side: 'RIGHT' },
+      { path: 'b.ts', body: 'two', line: 5, side: 'LEFT', start_line: 3, start_side: 'LEFT' }
+    ]
+  })
+  expect(result).toStrictEqual({
+    review_id: review.id,
+    html_url: review.html_url,
+    state: review.state,
+    reused: false,
+    count: 2,
+    comments: [
+      { path: 'a.ts', line: 1, start_line: 1 },
+      { path: 'b.ts', line: 5, start_line: 3 }
+    ]
+  })
 })
 
-test('reports the review and one entry per candidate', async () => {
-  const { octokit } = clients()
-  const result = await publishPullRequestSuggestionReview(octokit, {
-    pr,
-    review_body: 'body',
-    event: 'COMMENT',
-    marker: '<!-- run -->',
-    candidates: [
+test('an existing marked review needs no new claim or POST', async () => {
+  const { octokit, requests } = fakeGitHub(() =>
+    githubJson([
       {
-        path: 'a.ts',
-        body: 'one',
-        line: 1,
-        side: 'RIGHT',
-        start_line: 1
-      },
-      {
-        path: 'b.ts',
-        body: 'two',
-        line: 5,
-        side: 'RIGHT',
-        start_line: 3
+        ...review,
+        body: marker + '\nold',
+        user: { login: 'sec-review-bot[bot]', type: 'Bot' }
       }
-    ],
-    assert_publication_claim: async () => {}
-  })
-
-  expect(result.review_id).toBe(11)
-  expect(result.html_url).toBe('https://example.test/review/11')
-  expect(result.state).toBe('COMMENTED')
-  expect(result.reused).toBe(false)
-  expect(result.count).toBe(2)
-  expect(result.comments).toStrictEqual([
-    { path: 'a.ts', line: 1, start_line: 1 },
-    { path: 'b.ts', line: 5, start_line: 3 }
-  ])
-})
-
-test('reuses an existing marked review instead of posting another', async () => {
-  const marker = '<!-- run -->'
-  const { octokit, requests } = fakeGitHub(({ method, url }) => {
-    const pathname = new URL(url).pathname
-    if (pathname.endsWith('/reviews') && method === 'GET') {
-      return githubJson([
-        {
-          id: 99,
-          body: `${marker}\nold`,
-          html_url: 'https://example.test/review/99',
-          state: 'COMMENTED',
-          // Attribution requires this app's bot login and a Bot entity.
-          user: { login: 'sec-review-bot[bot]', type: 'Bot' }
-        }
-      ])
-    }
-    throw new Error('no review may be posted when one already exists')
-  })
-
+    ])
+  )
+  const claim = vi.fn<() => Promise<void>>()
   const result = await publishPullRequestSuggestionReview(octokit, {
     pr,
-    review_body: 'body',
+    review_body: 'new',
     event: 'COMMENT',
     marker,
     candidates: [],
-    assert_publication_claim: async () => {}
+    assert_publication_claim: claim
   })
 
-  expect(result.reused).toBe(true)
-  expect(result.review_id).toBe(99)
-  expect.assert(requests.every((request) => request.url.includes('/reviews')))
+  expect(result).toMatchObject({ reused: true, review_id: review.id, html_url: review.html_url })
+  expect(requests.map(({ method }) => method)).toStrictEqual(['GET'])
+  expect(claim).not.toHaveBeenCalled()
 })

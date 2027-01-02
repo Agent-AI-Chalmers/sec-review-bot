@@ -10,10 +10,6 @@ from sec_review_agents.filesystem.backend_factory import (
     create_backend_with_path_views,
 )
 from sec_review_agents.filesystem.docker_backend import DockerSandboxBackend
-from sec_review_agents.filesystem.docker_runtime import (
-    default_docker_bin,
-    is_docker_runtime_available,
-)
 from sec_review_agents.filesystem.path_views import (
     PathView,
     workspace_view,
@@ -23,14 +19,6 @@ from sec_review_agents.runtime.backend_cleanup import amanaged_backend
 pytestmark = pytest.mark.integration
 
 
-def _docker_available() -> bool:
-    return is_docker_runtime_available(default_docker_bin())
-
-
-@pytest.mark.skipif(
-    not _docker_available(),
-    reason="Docker runtime is not available in this environment.",
-)
 @pytest.mark.asyncio
 async def test_docker_execute_bounds_large_init_commit_diff_output(
     tmp_path: Path,
@@ -73,10 +61,6 @@ async def test_docker_execute_bounds_large_init_commit_diff_output(
     assert result.output.startswith("commit ")
 
 
-@pytest.mark.skipif(
-    not _docker_available(),
-    reason="Docker runtime is not available in this environment.",
-)
 @pytest.mark.asyncio
 async def test_docker_transfers_reject_symlink_escape_between_routes(
     tmp_path: Path,

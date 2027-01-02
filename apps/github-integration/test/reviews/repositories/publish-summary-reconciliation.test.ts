@@ -1,197 +1,143 @@
-// The repository summary steps are reconciled too, not just the delivery draft PRs.
-//
-// The regression this protects: a publisher created the summary issue (or posted the summary
-// comment) and died before recording it. The step then runs out of attempts. Without
-// reconciliation the publication reports a failure while the issue or comment is on GitHub, so
-// the requester is told nothing was published.
-import { expect, test } from 'vitest'
+import { afterEach, beforeEach, expect, test } from 'vitest'
 
-import { EXECUTION_API_VERSION } from '../../../src/execution/execution-api-version.ts'
 import { setGitHubAppMetadata } from '../../../src/github/github-app-metadata-service.ts'
-import type { PublicationStepStore } from '../../../src/review-runs/client.ts'
 import { handleRepositoryReviewRun } from '../../../src/reviews/repositories/publish.ts'
 import { REPOSITORY_SECURITY_SUMMARY_ISSUE_TITLE } from '../../../src/reviews/repositories/renderer.ts'
-import { fakeGitHub, githubJson } from '../../github-client.ts'
+import { contractFixture } from '../../contract-fixtures.ts'
+import { fakeGitHub, githubJson, unusedGitHub, type FakeGitHub } from '../../github-client.ts'
+import { publishContextForWorkflow } from '../../publish-context-fixtures.ts'
+import { publicationStep, publicationStepStore } from '../publication-step-store.ts'
 
-// The summary comment is recognized by this app's bot, so the app identity must be set.
-setGitHubAppMetadata({ id: 1, slug: 'sec-review-bot', name: 'Sec Review Bot' })
+const issue = 'repository:summary-issue'
+const comment = 'repository:summary-comment'
+const marker = '<!-- sec-review-bot:repository-summary-run:run-1 -->'
 
-const RUN_ID = '7d2b1c44-1111-4000-8000-000000000004'
-const SUMMARY_COMMENT_MARKER = `<!-- sec-review-bot:repository-summary-run:${RUN_ID} -->`
+beforeEach(() => {
+  setGitHubAppMetadata({ slug: 'sec-review-bot' })
+})
+afterEach(() => {
+  setGitHubAppMetadata()
+})
 
-function exhaustedError(): Error {
-  return Object.assign(new Error('no attempts left'), {
-    code: 'PUBLICATION_STEP_RETRY_EXHAUSTED'
-  })
-}
-
-function buildHarness({
-  exhaustedStep,
-  summaryIssueExists,
-  summaryCommentExists
-}: {
-  exhaustedStep: 'repository:summary-issue' | 'repository:summary-comment'
-  summaryIssueExists: boolean
-  summaryCommentExists: boolean
-}) {
-  const settles: Array<{ stepKey: string; found: unknown }> = []
-  const postedIssues: unknown[] = []
-  const postedComments: unknown[] = []
-
-  const steps = ['repository:summary-issue', 'repository:summary-comment'].map((step_key) => ({
-    step_key,
-    status: 'pending' as const,
-    attempt_count: 0,
-    last_attempt_at: null,
-    unresolved_recovery_count: 0,
-    remote_object_id: null,
-    remote_object_url: null,
-    failure_code: null,
-    failure_message: null
-  }))
-
-  const store = {
-    initializePublicationSteps: async () => {},
-    listPublicationSteps: async () => steps,
-    requirePublicationStepClaim: async (_runId: string, _token: string, stepKey: string) => {
-      // Only the step under test is out of attempts; everything before it is ready.
-      if (stepKey === exhaustedStep) {
-        throw exhaustedError()
-      }
-    },
-    completePublicationStep: async () => true,
-    settleExhaustedPublicationStep: async (
-      _runId: string,
-      _token: string,
-      stepKey: string,
-      found: unknown
-    ) => {
-      settles.push({ stepKey, found })
-      return true
-    },
-    failPublicationStep: async () => true
-  } satisfies PublicationStepStore
-
-  const { octokit } = fakeGitHub(({ method, url, body }) => {
-    const pathname = new URL(url).pathname
-    if (method === 'GET' && pathname.endsWith('/issues')) {
-      return githubJson(
-        summaryIssueExists
-          ? [
-              {
-                number: 17,
-                title: REPOSITORY_SECURITY_SUMMARY_ISSUE_TITLE,
-                pull_request: undefined
-              }
-            ]
-          : []
-      )
-    }
-    if (method === 'POST' && pathname.endsWith('/issues')) {
-      postedIssues.push(body)
-      return githubJson({ number: 18 })
-    }
-    if (method === 'GET' && pathname.endsWith('/comments')) {
-      return githubJson(
-        summaryCommentExists
-          ? [
-              {
-                id: 55,
-                html_url: 'https://example.test/c/55',
-                body: `${SUMMARY_COMMENT_MARKER}\n\nSummary`,
-                user: { login: 'sec-review-bot[bot]', type: 'Bot' }
-              }
-            ]
-          : []
-      )
-    }
-    if (method === 'POST' && pathname.endsWith('/comments')) {
-      postedComments.push(body)
-      return githubJson({ id: 56, html_url: 'https://example.test/c/56' })
-    }
-    return githubJson({})
-  })
-
-  return { store, octokit, settles, postedIssues, postedComments }
-}
-
-async function runPublish(harness: ReturnType<typeof buildHarness>): Promise<void> {
-  await handleRepositoryReviewRun({
-    run: {
-      run_id: RUN_ID,
-      publish_context: {
-        repo: {
-          owner_login: 'octo',
-          repo_name: 'example',
-          repo_full_name: 'octo/example',
-          default_branch: 'main'
-        },
-        workspace_ref: 'workspace-sha',
-        scan_target: {
-          target_branch: 'main',
-          scan_mode: 'full',
-          base_sha: null,
-          head_sha: 'head-sha'
-        },
-        event_type: 'manual'
-      }
-    },
-    result: {
-      api_version: EXECUTION_API_VERSION,
-      scan_summary: {
-        scannable_file_count: 0,
-        scanned_file_count: 0,
-        skipped_file_count: 0,
-        candidate_count: 0,
-        triaged_case_count: 0,
-        suppressed_candidate_count: 0,
-        deleted_file_count: 0
-      },
-      deliveries: [],
-      case_results: [],
-      case_count: 0,
-      deletion_review_skipped: false
-    },
-    store: harness.store,
+function publish(store: ReturnType<typeof publicationStepStore>, octokit: FakeGitHub['octokit']) {
+  return handleRepositoryReviewRun({
+    run: { run_id: 'run-1', publish_context: publishContextForWorkflow('repository-review') },
+    result: contractFixture('repository-review-result-blocked.json'),
+    store,
     claim_token: 'claim',
     assert_publication_claim: async () => {},
-    installation_octokit_for_repo: async () => harness.octokit
+    installation_octokit_for_repo: async () => octokit
   })
 }
 
-test('an exhausted summary issue step is settled from the existing summary issue', async () => {
-  const harness = buildHarness({
-    exhaustedStep: 'repository:summary-issue',
-    summaryIssueExists: true,
-    summaryCommentExists: false
-  })
-  await runPublish(harness)
+test.each([null, '0', 'old-id', '0x1f', '31.00000000000000001', '9007199254740993'])(
+  'invalid saved summary issue %s stops before claiming the comment',
+  async (remote_object_id) => {
+    const store = publicationStepStore([
+      publicationStep(comment),
+      publicationStep(issue, { status: 'succeeded', remote_object_id })
+    ])
+    const { octokit, requests } = unusedGitHub()
+    await expect(publish(store, octokit)).rejects.toThrow(/issue number/)
+    expect(store.requirePublicationStepClaim).not.toHaveBeenCalled()
+    expect(requests).toStrictEqual([])
+  }
+)
 
-  expect(harness.settles).toStrictEqual([
-    { stepKey: 'repository:summary-issue', found: { remote: { id: 17 } } }
+test('a recorded issue resumes directly at its comment with no issue lookup', async () => {
+  const store = publicationStepStore([
+    publicationStep(comment),
+    publicationStep(issue, { status: 'succeeded', remote_object_id: '31' })
   ])
-  expect(
-    harness.postedIssues,
-    'a settled step must not create a second summary issue'
-  ).toStrictEqual([])
+  const { octokit, requests } = fakeGitHub(({ method }) =>
+    method === 'GET'
+      ? githubJson([])
+      : githubJson({ id: 56, html_url: 'https://example.test/c/56' })
+  )
+  await publish(store, octokit)
+  expect(requests.map(({ method, url }) => method + ' ' + new URL(url).pathname)).toStrictEqual([
+    'GET /repos/octo/example/issues/31/comments',
+    'POST /repos/octo/example/issues/31/comments'
+  ])
+  expect(store.requirePublicationStepClaim).toHaveBeenCalledExactlyOnceWith(
+    'run-1',
+    'claim',
+    comment
+  )
 })
 
-test('an exhausted summary comment step is settled from the comment already posted', async () => {
-  const harness = buildHarness({
-    exhaustedStep: 'repository:summary-comment',
-    summaryIssueExists: true,
-    summaryCommentExists: true
-  })
-  await runPublish(harness)
-
-  expect(harness.settles).toStrictEqual([
-    {
-      stepKey: 'repository:summary-comment',
-      found: { remote: { id: 55, url: 'https://example.test/c/55' } }
+test.each([issue, comment])(
+  'reconciles an exhausted %s against the matching issue and run marker',
+  async (exhausted) => {
+    const store = publicationStepStore([publicationStep(comment), publicationStep(issue)])
+    store.requirePublicationStepClaim.mockImplementation(async (_run, _token, key) => {
+      if (key === exhausted) {
+        throw Object.assign(new Error('No attempts left'), {
+          status: 409,
+          code: 'PUBLICATION_STEP_RETRY_EXHAUSTED'
+        })
+      }
+    })
+    const title = REPOSITORY_SECURITY_SUMMARY_ISSUE_TITLE
+    const existing = {
+      id: 55,
+      html_url: 'https://example.test/c/55',
+      body: marker,
+      user: { login: 'sec-review-bot[bot]', type: 'Bot' }
     }
-  ])
-  expect(
-    harness.postedComments,
-    'a settled step must not post the summary comment again'
-  ).toStrictEqual([])
-})
+    const { octokit, requests } = fakeGitHub(({ method, url }) => {
+      const path = new URL(url).pathname
+      if (method === 'GET' && path === '/repos/octo/example/issues') {
+        return githubJson([
+          { number: 16, title, pull_request: {} },
+          { number: 17, title }
+        ])
+      }
+      if (path === '/repos/octo/example/issues/17/comments') {
+        if (method === 'GET') {
+          const previous = { ...existing, id: 54, body: marker.replace('run-1', 'run-10') }
+          return githubJson(exhausted === comment ? [previous, existing] : [previous])
+        }
+        if (method === 'POST') {
+          return githubJson({ id: 56, html_url: 'https://example.test/c/56' })
+        }
+      }
+      throw new Error(`Unexpected ${method} ${path}`)
+    })
+
+    await publish(store, octokit)
+
+    const writes = requests.filter(({ method }) => method !== 'GET')
+    if (exhausted === issue) {
+      expect(store.settleExhaustedPublicationStep).toHaveBeenCalledExactlyOnceWith(
+        'run-1',
+        'claim',
+        issue,
+        { remote: { id: 17 } }
+      )
+      expect(writes.map(({ body }) => body)).toStrictEqual([
+        { body: expect.stringContaining(marker) as unknown }
+      ])
+      expect(store.completePublicationStep).toHaveBeenCalledExactlyOnceWith(
+        'run-1',
+        'claim',
+        comment,
+        { id: 56, url: 'https://example.test/c/56' }
+      )
+    } else {
+      expect(store.settleExhaustedPublicationStep).toHaveBeenCalledExactlyOnceWith(
+        'run-1',
+        'claim',
+        comment,
+        { remote: { id: 55, url: existing.html_url } }
+      )
+      expect(store.completePublicationStep).toHaveBeenCalledExactlyOnceWith(
+        'run-1',
+        'claim',
+        issue,
+        { id: 17 }
+      )
+      expect(writes).toStrictEqual([])
+    }
+  }
+)

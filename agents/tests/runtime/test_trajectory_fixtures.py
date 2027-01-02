@@ -8,6 +8,7 @@ from sec_review_agents.agents.memory_extractor.tools import build_trajectory_too
 from sec_review_agents.runtime.trajectories import (
     read_trajectory_events,
     read_trajectory_messages,
+    validate_trajectory_event,
 )
 from tests.contract_fixtures import (
     trajectory_corpus_file,
@@ -204,17 +205,57 @@ def test_fixture_seq_preserves_each_agents_conversation_order():
             assert "src/download.py" in summary[0]["message"]["content"]
 
 
-def test_trajectory_contract_corpus():
-    manifest = trajectory_corpus_manifest()
-    for name in manifest["valid"]:
+@pytest.mark.parametrize("name", trajectory_corpus_manifest()["invalid"])
+def test_rejects_invalid_trajectory(name):
+    with pytest.raises(ValueError):
         read_trajectory_events(trajectory_corpus_file(name))
-    for name in manifest["invalid"]:
+
+
+@pytest.fixture(scope="module")
+def record_schema():
+    return trajectory_record_validator()
+
+
+@pytest.mark.parametrize("name", trajectory_corpus_manifest()["valid"])
+def test_accepted_trajectory_records_match_contract_schema(name, record_schema):
+    for event in read_trajectory_events(trajectory_corpus_file(name)):
+        record_schema.validate(event)
+
+
+@pytest.mark.parametrize(
+    "fields",
+    [
+        {"seq": 0},
+        {"seq": 1.5},
+        {"seq": 2**53 - 1},
+        {"seq": 2**53},
+        {"agent": None, "source": None, "metadata": {}},
+        {"agent": ""},
+        {"agent": 1},
+        {"source": ""},
+        {"metadata": None},
+        {"parent_ids": "root"},
+        {"parent_ids": ["root", ""]},
+        {"run_id": ""},
+        {"call_id": ""},
+        {"message_id": 1},
+        {"status": []},
+        {"event": None},
+        {"event": "model_calls_end"},
+        {"event": "model_call_start"},
+        {"event": "model_call_end", "call_id": "a"},
+        {"event": "message"},
+        {"message": {"id": "m", "role": "user", "content": False}},
+        {"message": {"id": "", "role": "user", "content": "x"}},
+        {"message": {"id": "m", "role": "human", "content": "x"}},
+        {"message": {"id": "m", "role": "user", "content": "x", "type": "human"}},
+    ],
+)
+def test_record_validation_agrees_with_the_shared_schema(fields, record_schema):
+    """Optional envelope fields must be validated even on records that do not require them."""
+    record = {"seq": 1, "event": "model_calls_start", **fields}
+    if record_schema.is_valid(record):
+        assert validate_trajectory_event(record) == record
+    else:
         with pytest.raises(ValueError):
-            read_trajectory_events(trajectory_corpus_file(name))
-
-
-def test_trajectory_records_match_contract_schema():
-    validator = trajectory_record_validator()
-    for name in trajectory_corpus_manifest()["valid"]:
-        for event in read_trajectory_events(trajectory_corpus_file(name)):
-            validator.validate(event)
+            validate_trajectory_event(record)

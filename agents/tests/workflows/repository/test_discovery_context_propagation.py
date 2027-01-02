@@ -1,10 +1,12 @@
 import json
+from functools import partial
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any
-from unittest.mock import AsyncMock, patch
+from unittest.mock import Mock, patch
 
 import pytest
+from langchain_core.messages import AIMessage
+from langchain_core.messages.utils import count_tokens_approximately
 from pydantic import ValidationError
 
 import sec_review_agents.scan_stages.discovery.stage as discovery_stage
@@ -13,477 +15,367 @@ from sec_review_agents.agents.discovery.model import (
     DiscoveryLocation,
     DiscoveryOutput,
 )
+from sec_review_agents.agents.discovery.prompts import (
+    build_repository_discovery_system_prompt,
+    build_repository_discovery_user_prompt,
+)
 from sec_review_agents.runtime.trajectories import (
     TrajectoryWriter,
     read_trajectory_messages,
 )
+from sec_review_agents.scan_stages.discovery import execution
 from sec_review_agents.scan_stages.discovery.input import (
     DiscoveryChunk,
     DiscoveryEntry,
     DiscoverySkippedFile,
 )
-from sec_review_agents.scan_stages.input import RepositoryScanScope
+from sec_review_agents.scan_stages.input import (
+    RepositoryChangedFile,
+    RepositoryScanScope,
+)
 
 
-def test_discovery_location_accepts_file_level_anchor() -> None:
-    location = DiscoveryLocation(file="src/app.py", label="Relevant file")
-
-    assert location.line is None
-    assert location.file == "src/app.py"
-    assert location.label == "Relevant file"
-
-
-def test_discovery_location_label_schema_rejects_overlong_label() -> None:
+def test_discovery_location_rejects_overlong_label() -> None:
     with pytest.raises(ValidationError):
         DiscoveryLocation(file="src/app.py", line=1, label="x" * 121)
 
 
-def test_normalize_candidate_preserves_schema_valid_location_label() -> None:
-    label = "Client-side addItem passes book.price without canonical price check"
-    content = "const price = book.price;\naddItem({ price });\n"
-
-    candidate = discovery_stage._normalize_candidate(
-        {"src/components/AddToCartButton.tsx": content},
-        DiscoveryCandidate.model_validate(
-            {
-                "category": "business-logic",
-                "description": "Price flows from client-side props into cart state.",
-                "locations": [
-                    {
-                        "file": "src/components/AddToCartButton.tsx",
-                        "line": 2,
-                        "label": label,
-                    }
-                ],
-                "evidence": ["addItem({ price });"],
-            }
-        ),
-    )
-
-    assert candidate is not None
-    assert candidate.locations[0].label == label
-    assert not {
-        "fixabilityHint",
-        "mitigationHandler",
-        "priorityBoost",
-        "groundingNotes",
-        "discoverySource",
-    }.intersection(candidate.model_dump())
-
-
-def test_normalize_candidate_preserves_file_level_location() -> None:
-    content = "const price = book.price;\naddItem({ price });\n"
-
-    candidate = discovery_stage._normalize_candidate(
-        {"src/components/AddToCartButton.tsx": content},
-        DiscoveryCandidate.model_validate(
-            {
-                "category": "business-logic",
-                "description": "Price flows from client-side props into cart state.",
-                "locations": [
-                    {
-                        "file": "src/components/AddToCartButton.tsx",
-                        "label": "Cart component",
-                    }
-                ],
-                "evidence": ["addItem({ price });"],
-            }
-        ),
-    )
-
-    assert candidate is not None
-    assert candidate.locations[0].model_dump(exclude_none=True) == {
-        "file": "src/components/AddToCartButton.tsx",
-        "label": "Cart component",
-    }
-
-
-def test_normalize_candidate_preserves_full_grounded_evidence() -> None:
+@pytest.mark.parametrize("anchor", [{}, {"line": 2}], ids=["file", "line"])
+def test_normalization_preserves_the_complete_grounded_candidate(anchor) -> None:
     snippet = "const message = '" + ("x" * 450) + "';"
-    content = f"{snippet}\n"
-
+    path = "src/app.ts"
+    proposal = {
+        "category": "example",
+        "description": "Long evidence remains intact when it is grounded.",
+        "locations": [{"file": path, "label": "L" * 120, **anchor}],
+        "evidence": [snippet],
+    }
     candidate = discovery_stage._normalize_candidate(
-        {"src/app.ts": content},
-        DiscoveryCandidate.model_validate(
-            {
-                "category": "information-disclosure",
-                "description": "Long evidence remains intact when it is grounded.",
-                "locations": [
-                    {"file": "src/app.ts", "line": 1, "label": "long evidence"}
-                ],
-                "evidence": [snippet],
-            }
-        ),
+        {path: f"// message\n{snippet}\n"}, DiscoveryCandidate.model_validate(proposal)
+    )
+    assert candidate is not None
+    assert candidate.model_dump(exclude_none=True) == proposal
+    assert candidate.model_dump().keys() == proposal.keys()
+
+
+def _entry(path: str, content: str) -> DiscoveryEntry:
+    return DiscoveryEntry(
+        path=path,
+        language="python",
+        size_bytes=len(content.encode()),
+        include_reason="text-candidate",
     )
 
-    assert candidate is not None
-    assert candidate.evidence == [snippet]
+
+@pytest.mark.asyncio
+async def test_scan_persists_the_chunk_history_and_budgets_the_delivered_prompt(
+    tmp_path: Path,
+) -> None:
+    source = "print('一')\n"
+    (tmp_path / "app.py").write_text(source, encoding="utf-8")
+    entries = [_entry("app.py", source)]
+    chunks, skipped = discovery_stage._pack_discovery_chunks(
+        entries=entries, root=tmp_path, target_tokens=50_000, hard_limit_tokens=200_000
+    )
+    assert not skipped
+    (chunk,) = chunks
+    expected = build_repository_discovery_user_prompt(
+        chunk_id="discovery-chunk-0001", entries=entries, sources={"app.py": source}
+    )
+
+    async def respond(*, trajectory_paths, user_prompt, **kwargs):
+        assert user_prompt == expected
+        TrajectoryWriter(trajectory_paths).write_messages(
+            [AIMessage(content="chunk scan response")]
+        )
+        return DiscoveryOutput()
+
+    with patch.object(execution, "run_discovery_agent", side_effect=respond) as run:
+        result = await discovery_stage.scan_discovery_chunk(
+            chunk=chunk, root=tmp_path, discovery_artifacts_path=tmp_path
+        )
+    run.assert_awaited_once()
+    assert chunk.token_count == count_tokens_approximately(
+        [
+            {"role": "system", "content": build_repository_discovery_system_prompt()},
+            {"role": "user", "content": expected},
+        ]
+    )
+    assert result.chunk_id == "discovery-chunk-0001"
+    assert [(file.path, file.candidate_count) for file in result.file_results] == [
+        ("app.py", 0)
+    ]
+    messages = read_trajectory_messages(
+        tmp_path / "trajectories" / "discovery-chunk-0001.jsonl"
+    )
+    assert [message["content"] for message in messages] == ["chunk scan response"]
 
 
 @pytest.mark.asyncio
 async def test_execute_discovery_raises_agent_runtime_errors() -> None:
-    async def fake_invoke_agent_runtime_graph(**_kwargs):
-        raise RuntimeError("missing structured response")
-
+    sources = {"app.py": "pass"}
+    chunk = DiscoveryChunk(
+        chunk_id="unit-1", entries=[_entry("app.py", "pass")], token_count=1
+    )
+    failure = RuntimeError("missing structured response")
     with (
-        patch(
-            "sec_review_agents.scan_stages.discovery.execution.run_discovery_agent",
-            side_effect=fake_invoke_agent_runtime_graph,
-        ),
-        patch(
-            "sec_review_agents.scan_stages.discovery.execution.build_repository_discovery_user_prompt",
-            return_value="scan prompt",
-        ),
-        pytest.raises(RuntimeError, match="missing structured response"),
+        patch.object(execution, "run_discovery_agent", side_effect=failure),
+        pytest.raises(RuntimeError) as raised,
     ):
         await discovery_stage.run_repository_discovery_agent(
-            chunk=DiscoveryChunk.model_validate(
-                {
-                    "chunk_id": "discovery-chunk-0001",
-                    "token_count": 0,
-                    "entries": [
-                        {
-                            "path": "src/app.py",
-                            "language": "python",
-                            "size_bytes": 12,
-                            "include_reason": "text-candidate",
-                        }
-                    ],
-                }
-            ),
-            sources={"src/app.py": "print('ok')\n"},
+            chunk=chunk, sources=sources
         )
+    assert raised.value is failure
 
 
-@pytest.mark.asyncio
-async def test_execute_discovery_persists_chunk_message_history(
-    tmp_path: Path,
-) -> None:
-    class FakeMessage:
-        type = "ai"
-        id = None
-        name = None
-        content = "chunk scan response"
-        usage_metadata = None
+@pytest.fixture
+def deployment(monkeypatch: pytest.MonkeyPatch):
+    resolve = Mock(return_value=SimpleNamespace(profile={"max_input_tokens": 200_001}))
+    monkeypatch.setattr(discovery_stage, "resolve_chat_deployment_for_agent", resolve)
+    return resolve
 
-        def __init__(self) -> None:
-            self.additional_kwargs: dict[str, Any] = {}
-            self.response_metadata: dict[str, Any] = {}
-            self.tool_calls: list[dict[str, Any]] = []
-            self.invalid_tool_calls: list[dict[str, Any]] = []
-            self.tool_call_chunks: list[dict[str, Any]] = []
 
-    async def fake_invoke_agent_runtime_graph(**kwargs):
-        writer = TrajectoryWriter(kwargs["trajectory_paths"])
-        writer.write_messages([FakeMessage()])
-        return DiscoveryOutput()
+@pytest.mark.parametrize(
+    "ratio,target", [((1, 5), 40_000), ((1, 3), 66_667), ((4, 5), 160_000)]
+)
+def test_token_budgets_round_down_with_the_bound_deployment(deployment, ratio, target):
+    assert discovery_stage.discovery_chunk_token_limits(ratio) == (
+        200_001,
+        target,
+        160_000,
+    )
+    deployment.assert_called_once_with("repository-discovery")
 
-    artifact_root = tmp_path
+
+@pytest.mark.parametrize("ratio", [(0, 1), (1, 0), (-1, -2), (5, 6)])
+def test_invalid_target_ratio_prevents_packing(deployment, ratio):
+    with pytest.raises(ValueError, match="ratio"):
+        discovery_stage.discovery_chunk_token_limits(ratio)
+
+
+@pytest.mark.parametrize("system_tokens", [40_000, 40_001])
+def test_target_requires_space_for_source_after_the_system_prompt(
+    deployment, system_tokens
+):
     with (
-        patch(
-            "sec_review_agents.scan_stages.discovery.execution.run_discovery_agent",
-            side_effect=fake_invoke_agent_runtime_graph,
-        ),
-        patch(
-            "sec_review_agents.scan_stages.discovery.execution.build_repository_discovery_user_prompt",
-            return_value="scan prompt",
-        ),
-    ):
-        await discovery_stage.run_repository_discovery_agent(
-            chunk=DiscoveryChunk.model_validate(
-                {
-                    "chunk_id": "discovery-chunk-0001",
-                    "token_count": 0,
-                    "entries": [
-                        {
-                            "path": "src/app.py",
-                            "language": "python",
-                            "size_bytes": 12,
-                            "include_reason": "text-candidate",
-                        }
-                    ],
-                }
-            ),
-            sources={"src/app.py": "print('ok')\n"},
-            discovery_artifacts_path=artifact_root,
-        )
-
-    trajectory_file = artifact_root / "trajectories" / "discovery-chunk-0001.jsonl"
-    messages = read_trajectory_messages(trajectory_file)
-    assert messages[0]["content"] == "chunk scan response"
-
-
-@pytest.mark.asyncio
-async def test_scan_chunk_uses_current_trace_context(tmp_path: Path) -> None:
-    root = tmp_path
-    target = root / "src" / "app.py"
-    target.parent.mkdir(parents=True, exist_ok=True)
-    target.write_text("print('ok')\n", encoding="utf-8")
-
-    entry: DiscoveryEntry = DiscoveryEntry.model_validate(
-        {
-            "path": "src/app.py",
-            "language": "python",
-            "size_bytes": 12,
-            "include_reason": "text-candidate",
-        }
-    )
-
-    with patch(
-        "sec_review_agents.scan_stages.discovery.stage.run_repository_discovery_agent",
-        new=AsyncMock(
-            return_value=DiscoveryOutput.model_validate(
-                {
-                    "candidates": [],
-                    "tokenUsages": [],
-                }
-            )
-        ),
-    ):
-        result = await discovery_stage.scan_discovery_chunk(
-            chunk=DiscoveryChunk.model_validate(
-                {
-                    "chunk_id": "discovery-chunk-0001",
-                    "entries": [entry],
-                    "token_count": 12,
-                }
-            ),
-            root=root,
-        )
-
-    assert result.file_results[0].candidate_count == 0
-
-
-def test_discovery_chunk_token_limits_use_bound_deployment_context() -> None:
-    with patch(
-        "sec_review_agents.scan_stages.discovery.stage.resolve_chat_deployment_for_agent",
-        return_value=SimpleNamespace(profile={"max_input_tokens": 200_001}),
-    ) as resolve_limit:
-        deployment_limit_tokens, target_tokens, hard_limit_tokens = (
-            discovery_stage.discovery_chunk_token_limits()
-        )
-
-    assert deployment_limit_tokens == 200_001
-    assert target_tokens == 40_000
-    assert hard_limit_tokens == 160_000
-    resolve_limit.assert_called_once_with("repository-discovery")
-
-
-def test_discovery_artifacts_record_target_and_hard_token_limits(
-    tmp_path: Path,
-) -> None:
-    workspace = tmp_path / "workspace"
-    artifacts = tmp_path / "artifacts"
-    workspace.mkdir()
-
-    with patch.object(
-        discovery_stage,
-        "discovery_chunk_token_limits",
-        return_value=(250_000, 50_000, 200_000),
-    ):
-        manifest = discovery_stage.prepare_discovery_chunks(
-            workspace_root=workspace,
-            scan_mode="full",
-            scan_scope=RepositoryScanScope.model_validate(
-                {"incremental_changed_files": [], "paths_ignore": []}
-            ),
-            discovery_artifacts_path=artifacts,
-        )
-
-    chunks_artifact = json.loads(
-        (artifacts / "discovery-chunks.json").read_text(encoding="utf-8")
-    )
-    assert manifest.deployment_input_limit_tokens == 250_000
-    assert manifest.chunk_target_tokens == 50_000
-    assert manifest.chunk_target_ratio == "1/5"
-    assert manifest.chunk_hard_limit_tokens == 200_000
-    assert chunks_artifact["metadata"] == {
-        "deployment_input_limit_tokens": 250_000,
-        "chunk_target_tokens": 50_000,
-        "chunk_target_ratio": "1/5",
-        "chunk_hard_limit_tokens": 200_000,
-        "chunk_strategy": "single-file",
-    }
-
-    result = discovery_stage.build_discovery_result_from_chunks(
-        entries=[],
-        skipped_files=[],
-        chunks=[],
-        chunk_results=[],
-        scan_mode="full",
-        deployment_input_limit_tokens=250_000,
-        chunk_target_tokens=50_000,
-        chunk_target_ratio="1/5",
-        chunk_hard_limit_tokens=200_000,
-        discovery_concurrency=1,
-    )
-    result_path = artifacts / "discovery-result.json"
-    assert not result_path.exists()
-
-    discovery_stage.persist_discovery_result(
-        discovery_artifacts_path=artifacts,
-        result=result,
-    )
-    assert json.loads(result_path.read_text(encoding="utf-8")) == result.model_dump(
-        mode="json", exclude_none=True
-    )
-    assert result.metadata.discovery_deployment_input_limit_tokens == 250_000
-    assert result.metadata.discovery_chunk_target_tokens == 50_000
-    assert result.metadata.discovery_chunk_target_ratio == "1/5"
-    assert result.metadata.discovery_chunk_hard_limit_tokens == 200_000
-
-
-def test_discovery_chunk_token_budget_rejects_limit_below_system_prompt() -> None:
-    """Reject a deployment limit that would silently skip every source file."""
-    with (
-        patch(
-            "sec_review_agents.scan_stages.discovery.stage.resolve_chat_deployment_for_agent",
-            return_value=SimpleNamespace(profile={"max_input_tokens": 10}),
+        patch.object(
+            discovery_stage, "count_tokens_approximately", return_value=system_tokens
         ),
         pytest.raises(ValueError, match="exceed the discovery system prompt size"),
     ):
         discovery_stage.discovery_chunk_token_limits()
 
 
-def test_discovery_chunk_token_limits_accept_experiment_ratio() -> None:
-    with patch(
-        "sec_review_agents.scan_stages.discovery.stage.resolve_chat_deployment_for_agent",
-        return_value=SimpleNamespace(profile={"max_input_tokens": 300_000}),
-    ):
-        deployment_limit, target, hard_limit = (
-            discovery_stage.discovery_chunk_token_limits((1, 3))
-        )
-
-    assert (deployment_limit, target, hard_limit) == (300_000, 100_000, 240_000)
-
-
-def test_discovery_chunk_packing_stops_before_target_overflow(tmp_path: Path) -> None:
-    root = tmp_path
-    files = {
-        "src/a.py": "a" * 40,
-        "src/b.py": "b" * 40,
-        "src/c.py": "c" * 10,
-    }
-    for relative_path, content in files.items():
-        path = root / relative_path
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(content, encoding="utf-8")
-
-    entries: list[DiscoveryEntry] = [
-        DiscoveryEntry.model_validate(
-            {
-                "path": relative_path,
-                "language": "python",
-                "size_bytes": len(content),
-                "include_reason": "text-candidate",
-            }
-        )
-        for relative_path, content in files.items()
-    ]
-
-    with patch(
-        "sec_review_agents.scan_stages.discovery.stage._estimate_discovery_prompt_tokens",
-        side_effect=lambda **kwargs: sum(
-            int(entry.size_bytes) for entry in kwargs["entries"]
+@pytest.mark.parametrize(
+    "strategy,expected",
+    [
+        (
+            "batched",
+            [(["a.py"], 40), (["b.py"], 100), (["c.py", "d.py"], 50), (["f.py"], 9)],
         ),
+        (
+            "single-file",
+            [
+                (["a.py"], 40),
+                (["b.py"], 100),
+                (["c.py"], 40),
+                (["d.py"], 10),
+                (["f.py"], 9),
+            ],
+        ),
+    ],
+)
+def test_packing_accounts_for_overflow_and_resumes_after_skips(
+    tmp_path: Path, strategy, expected
+):
+    """The target splits batches. A single file may fill the hard limit exactly."""
+    sources = {
+        "a.py": "40",
+        "gone.py": "1",
+        "b.py": "100",
+        "c.py": "40",
+        "d.py": "10",
+        "e.py": "101",
+        "f.py": "9",
+    }
+    entries = [_entry(name, text) for name, text in sources.items()]
+    for name, text in sources.items():
+        if name != "gone.py":
+            (tmp_path / name).write_text(text, encoding="utf-8")
+
+    measured = {}
+
+    def estimate(*, chunk_id, entries, sources):
+        # The file content gives its cost. Bytes and tokens deliberately differ.
+        measured[chunk_id, tuple(item.path for item in entries)] = dict(sources)
+        return sum(map(int, sources.values()))
+
+    with patch.object(
+        discovery_stage, "_estimate_discovery_prompt_tokens", side_effect=estimate
     ):
         chunks, skipped = discovery_stage._pack_discovery_chunks(
             entries=entries,
-            root=root,
+            root=tmp_path,
             target_tokens=50,
-            hard_limit_tokens=250,
-            strategy="batched",
+            hard_limit_tokens=100,
+            strategy=strategy,
         )
-
-    assert skipped == []
-    assert [[entry.path for entry in chunk.entries] for chunk in chunks] == [
-        ["src/a.py"],
-        ["src/b.py", "src/c.py"],
+    assert [
+        (chunk.chunk_id, [entry.path for entry in chunk.entries], chunk.token_count)
+        for chunk in chunks
+    ] == [
+        (f"discovery-chunk-{index:04d}", paths, cost)
+        for index, (paths, cost) in enumerate(expected, 1)
     ]
-
-
-def test_discovery_chunk_packing_keeps_single_file_over_target(
-    tmp_path: Path,
-) -> None:
-    root = tmp_path
-    path = root / "src" / "large.py"
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text("x" * 100, encoding="utf-8")
-    entries: list[DiscoveryEntry] = [
-        DiscoveryEntry.model_validate(
-            {
-                "path": "src/large.py",
-                "language": "python",
-                "size_bytes": 100,
-                "include_reason": "text-candidate",
-            }
-        )
-    ]
-
-    with patch(
-        "sec_review_agents.scan_stages.discovery.stage._estimate_discovery_prompt_tokens",
-        return_value=101,
-    ):
-        chunks, skipped = discovery_stage._pack_discovery_chunks(
-            entries=entries,
-            root=root,
-            target_tokens=100,
-            hard_limit_tokens=500,
-        )
-
-    assert skipped == []
-    assert [[entry.path for entry in chunk.entries] for chunk in chunks] == [
-        ["src/large.py"]
-    ]
-
-
-def test_discovery_chunk_packing_skips_single_file_over_hard_limit(
-    tmp_path: Path,
-) -> None:
-    root = tmp_path
-    path = root / "src" / "large.py"
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text("x" * 100, encoding="utf-8")
-    entries: list[DiscoveryEntry] = [
-        DiscoveryEntry.model_validate(
-            {
-                "path": "src/large.py",
-                "language": "python",
-                "size_bytes": 100,
-                "include_reason": "text-candidate",
-            }
-        )
-    ]
-
-    with patch(
-        "sec_review_agents.scan_stages.discovery.stage._estimate_discovery_prompt_tokens",
-        return_value=501,
-    ):
-        chunks, skipped = discovery_stage._pack_discovery_chunks(
-            entries=entries,
-            root=root,
-            target_tokens=100,
-            hard_limit_tokens=500,
-        )
-
-    assert chunks == []
+    for chunk in chunks:
+        paths = tuple(entry.path for entry in chunk.entries)
+        assert measured[chunk.chunk_id, paths] == {
+            path: sources[path] for path in paths
+        }
     assert skipped == [
-        DiscoverySkippedFile.model_validate(
-            {
-                "path": "src/large.py",
-                "reason": "token-budget-exceeded",
-                "size_bytes": 100,
-                "token_count": 501,
-                "hard_limit_tokens": 500,
-            }
-        )
+        DiscoverySkippedFile(
+            path="gone.py", reason="binary-or-unreadable", size_bytes=1
+        ),
+        DiscoverySkippedFile(
+            path="e.py",
+            reason="token-budget-exceeded",
+            size_bytes=3,
+            token_count=101,
+            hard_limit_tokens=100,
+        ),
     ]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "mode,expected_files,expected_chunks",
+    [
+        ("full", ["a.py", "b.py", "c.py"], [["a.py"], ["b.py"], ["c.py"]]),
+        ("incremental", ["b.py", "c.py"], [["b.py", "c.py"]]),
+    ],
+)
+async def test_prepared_manifest_and_persisted_limits_agree(
+    tmp_path: Path, monkeypatch, deployment, mode, expected_files, expected_chunks
+):
+    workspace = tmp_path / "input"
+    workspace.mkdir()
+    artifacts = tmp_path / "artifacts"
+    artifacts.mkdir()
+    result_path = artifacts / "discovery-result.json"
+    result_path.write_text("stale", encoding="utf-8")
+    for path in ["a.py", "b.py", "c.py", "ignored.py"]:
+        (workspace / path).write_text("pass", encoding="utf-8")
+    monkeypatch.delenv("AGENT_DISCOVERY_CHUNK_STRATEGY", raising=False)
+    monkeypatch.setenv("AGENT_DISCOVERY_MAX_CONCURRENCY", "2")
+    scope = RepositoryScanScope(
+        paths_ignore=["ignored.py"],
+        incremental_changed_files=[
+            RepositoryChangedFile(path=path, status="modified", previous_path=None)
+            for path in ["c.py", "b.py", "ignored.py"]
+        ],
+    )
+    prepare = partial(
+        discovery_stage.prepare_discovery_chunks,
+        workspace_root=workspace,
+        scan_mode=mode,
+        scan_scope=scope,
+        discovery_artifacts_path=artifacts,
+    )
+    manifest = (
+        prepare()
+        if mode == "full"
+        else prepare(chunk_strategy="batched", chunk_target_ratio=(1, 3))
+    )
+    assert not result_path.exists()
+    assert (
+        manifest.workspace_root,
+        manifest.discovery_artifacts_path,
+        manifest.scan_mode,
+    ) == (str(workspace), str(artifacts), mode)
+    assert [e.path for e in manifest.entries] == expected_files
+    assert [
+        [e.path for e in chunk.entries] for chunk in manifest.chunks
+    ] == expected_chunks
+    assert manifest.skipped_files == [
+        DiscoverySkippedFile(path="ignored.py", size_bytes=4, reason="paths-ignore")
+    ]
+    assert manifest.max_concurrency == (2 if mode == "full" else 1)
+    limits = {
+        "deployment_input_limit_tokens": 200_001,
+        "chunk_target_tokens": 40_000 if mode == "full" else 66_667,
+        "chunk_target_ratio": "1/5" if mode == "full" else "1/3",
+        "chunk_hard_limit_tokens": 160_000,
+        "chunk_strategy": "single-file" if mode == "full" else "batched",
+    }
+    budgets = manifest.model_dump(include=set(limits))
+    assert budgets == limits
+    assert json.loads((artifacts / "discovery-chunks.json").read_bytes()) == {
+        "metadata": limits,
+        "counts": {
+            "chunk_count": len(expected_chunks),
+            "file_count": len(expected_files),
+        },
+        "chunks": [chunk.model_dump() for chunk in manifest.chunks],
+    }
+    with patch.object(execution, "run_discovery_agent", return_value=DiscoveryOutput()):
+        results = [
+            await discovery_stage.scan_discovery_chunk(chunk=chunk, root=workspace)
+            for chunk in manifest.chunks
+        ]
+    result = discovery_stage.build_discovery_result_from_chunks(
+        entries=manifest.entries,
+        skipped_files=manifest.skipped_files,
+        chunks=manifest.chunks,
+        chunk_results=results,
+        scan_mode=mode,
+        discovery_concurrency=manifest.max_concurrency,
+        **budgets,
+    )
+    assert not result_path.exists()
+    discovery_stage.persist_discovery_result(
+        discovery_artifacts_path=artifacts, result=result
+    )
+    stored = json.loads(result_path.read_bytes())
+    assert stored == result.model_dump(mode="json", exclude_none=True)
+    assert [file["path"] for file in stored["files"]] == expected_files
+    assert stored["counts"] == {
+        "scannable_file_count": len(expected_files),
+        "scanned_file_count": len(expected_files),
+        "skipped_file_count": 1,
+        "candidate_count": 0,
+    }
+    assert stored["metadata"] == {
+        "scan_mode": mode,
+        "discovery_concurrency": manifest.max_concurrency,
+        "discovery_chunk_count": len(expected_chunks),
+        **{"discovery_" + k: v for k, v in limits.items()},
+    }
+    assert stored["skipped_files"] == [
+        {"path": "ignored.py", "size_bytes": 4, "reason": "paths-ignore"}
+    ]
+
+
+def test_failed_preparation_clears_both_stale_artifacts(tmp_path: Path, deployment):
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    files = [tmp_path / f"discovery-{suffix}.json" for suffix in ("result", "chunks")]
+    for path in files:
+        path.write_text("stale", encoding="utf-8")
+    with pytest.raises(ValueError, match="strategy"):
+        discovery_stage.prepare_discovery_chunks(
+            workspace_root=workspace,
+            scan_mode="full",
+            scan_scope=RepositoryScanScope(
+                paths_ignore=[], incremental_changed_files=[]
+            ),
+            discovery_artifacts_path=tmp_path,
+            chunk_strategy="unknown",
+        )
+    assert not any(path.exists() for path in files)
 
 
 def test_filtering_preserves_candidate_type_and_original_evidence() -> None:
     """The model requires evidence, but triage may receive a filtered empty list."""
-    from sec_review_agents.agents.discovery.model import DiscoveryCandidate
-
     proposal = DiscoveryCandidate(
         category="example",
         description="An unverified claim",

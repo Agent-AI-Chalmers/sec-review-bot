@@ -14,44 +14,14 @@ import pytest
 from sec_review_agents.filesystem.backend_factory import (
     create_backend_with_path_views,
 )
-from sec_review_agents.filesystem.docker_backend import (
-    DockerRoute,
-    DockerSandboxBackend,
-)
-from sec_review_agents.filesystem.docker_runtime import DockerContainerResource
 from sec_review_agents.filesystem.path_views import (
     workspace_view,
 )
 from sec_review_agents.mcp.codegraph import codegraph_mcp_connections_for_backend
+from tests.mcp.docker_workspace import docker_backend
 
 
-def _docker_backend(*, writable: bool = True) -> DockerSandboxBackend:
-    container = DockerContainerResource(
-        container_name="test-container",
-        image="test-image:latest",
-        shell="/bin/sh",
-        start_command="while true; do sleep 3600; done",
-        mounts=[],
-        working_directory="/workspace",
-        environment={},
-        auto_remove=True,
-        network_mode="none",
-        user=None,
-        timeout_ms=None,
-    )
-    return DockerSandboxBackend(
-        container=container,
-        routes=[
-            DockerRoute(
-                container_path="/mnt/material/workspace",
-                agent_path="/workspace",
-                writable=writable,
-            )
-        ],
-    )
-
-
-def test_skips_non_docker_backend() -> None:
+def test_skips_unsupported_backend() -> None:
     with patch(
         "sec_review_agents.mcp.codegraph.log_diagnostic",
     ) as log_diagnostic:
@@ -65,7 +35,7 @@ def test_skips_non_docker_backend() -> None:
 
 
 def test_docker_backend_attempts_prepare() -> None:
-    backend = _docker_backend()
+    backend = docker_backend()
 
     with (
         patch.object(backend.container, "ensure_started") as ensure_started,
@@ -82,21 +52,8 @@ def test_docker_backend_attempts_prepare() -> None:
     execute.assert_called_once()
 
 
-def test_skips_non_docker_backend_when_enabled() -> None:
-    with patch(
-        "sec_review_agents.mcp.codegraph.log_diagnostic",
-    ) as log_diagnostic:
-        connections = codegraph_mcp_connections_for_backend(object())
-
-    assert connections == {}
-    log_diagnostic.assert_called_with(
-        "codegraph_mcp_skipped",
-        reason="unsupported_backend",
-    )
-
-
 def test_skips_read_only_workspace() -> None:
-    backend = _docker_backend(writable=False)
+    backend = docker_backend(writable=False)
 
     with (
         patch(
@@ -106,11 +63,13 @@ def test_skips_read_only_workspace() -> None:
             backend.container,
             "ensure_started",
         ) as ensure_started,
+        patch.object(backend, "execute") as execute,
     ):
         connections = codegraph_mcp_connections_for_backend(backend)
 
     assert connections == {}
     ensure_started.assert_called_once_with()
+    execute.assert_not_called()
     log_diagnostic.assert_called_with(
         "codegraph_mcp_skipped",
         reason="index_not_available",
@@ -118,7 +77,7 @@ def test_skips_read_only_workspace() -> None:
 
 
 def test_prepares_index_and_returns_docker_exec_mcp_connection() -> None:
-    backend = _docker_backend()
+    backend = docker_backend()
     execute_result = Mock(exit_code=0, output="")
 
     with (
@@ -156,7 +115,7 @@ def test_prepares_index_and_returns_docker_exec_mcp_connection() -> None:
 
 
 def test_does_not_close_borrowed_backend_when_codegraph_prepare_raises() -> None:
-    backend = _docker_backend()
+    backend = docker_backend()
 
     with (
         patch.object(backend.container, "ensure_started") as ensure_started,

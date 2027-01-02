@@ -6,7 +6,9 @@ files should remain thin entrypoints.
 """
 
 import ast
+from inspect import getmembers, isfunction, signature
 
+from sec_review_agents.review_stages import record
 from tests.arch.architecture_test_helpers import (
     PACKAGE_ROOT,
     assert_no_imports,
@@ -25,44 +27,23 @@ def test_runtime_package_stays_domain_neutral() -> None:
     ] == []
 
 
-def test_review_record_public_builders_are_review_record_builders() -> None:
-    record_path = PACKAGE_ROOT / "review_stages" / "record.py"
-    tree = ast.parse(record_path.read_text(encoding="utf-8"), filename=str(record_path))
-    public_functions = [
-        node.name
-        for node in tree.body
-        if isinstance(node, ast.FunctionDef) and not node.name.startswith("_")
-    ]
-
-    assert public_functions
-    assert [
+def test_shared_record_accepts_only_stage_results() -> None:
+    """Each workflow owns its disposition and the input to this shared projection."""
+    assert_no_imports(
+        "review_stages.record", "workflows", "delivery_stages", "scan_stages"
+    )
+    builders = {
         name
-        for name in public_functions
-        if not (name.startswith("build_") and name.endswith("_review_record"))
-    ] == []
-
-
-def test_review_record_does_not_own_domain_specific_builders() -> None:
-    """Keep issue, pull-request, and repository rules out of the shared record builder.
-
-    This check reads source because a domain lookup can be added without a new import
-    or public function. Remove it only after tests directly prove that each workflow
-    prepares its own data before calling the shared builder.
-    """
-    record_source = (PACKAGE_ROOT / "review_stages" / "record.py").read_text(
-        encoding="utf-8"
-    )
-    forbidden_tokens = (
-        "build_issue_review_record",
-        "build_issue_single_agent_review_record",
-        "build_pull_request_review_record",
-        "build_repository_case_review_record",
-        'input_data.get("issue")',
-        'input_data.get("pullRequest")',
-        'input_data.get("review_input")',
-    )
-
-    assert [token for token in forbidden_tokens if token in record_source] == []
+        for name, fn in getmembers(record, isfunction)
+        if fn.__module__ == record.__name__ and not name.startswith("_")
+    }
+    assert builders == {"build_review_record"}
+    assert set(signature(record.build_review_record).parameters) == {
+        "analysis_result",
+        "mitigation_result",
+        "verifier_result",
+        "cvss_result",
+    }
 
 
 def test_issue_workflow_variants_stay_in_their_own_modules() -> None:
@@ -100,16 +81,22 @@ def test_local_materialization_is_cli_only() -> None:
 
 
 def test_local_cli_entrypoints_do_not_patch_import_paths() -> None:
-    cli_root = PACKAGE_ROOT / "cli"
-    violations: list[str] = []
-
-    for path in cli_root.glob("run_local_*.py"):
-        source = path.read_text(encoding="utf-8")
-        for token in ("sys.path", "__package__"):
-            if token in source:
-                violations.append(f"{path.relative_to(PACKAGE_ROOT)} contains {token}")
-
-    assert violations == []
+    for path in (PACKAGE_ROOT / "cli").glob("run_local_*.py"):
+        tree = ast.parse(path.read_text(), filename=str(path))
+        sys_names = {
+            alias.asname or "sys"
+            for node in ast.walk(tree)
+            if isinstance(node, ast.Import)
+            for alias in node.names
+            if alias.name == "sys"
+        }
+        for node in ast.walk(tree):
+            if isinstance(node, ast.ImportFrom) and node.module == "sys":
+                assert all(alias.name != "path" for alias in node.names), path
+            if isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name):
+                assert not (node.value.id in sys_names and node.attr == "path"), path
+            if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Store):
+                assert node.id != "__package__", path
 
 
 def test_delivery_planning_agent_does_not_build_stage_result_contracts() -> None:
@@ -134,21 +121,5 @@ def test_delivery_result_module_does_not_own_execution_results() -> None:
     assert "DeliveryExecutionResult" not in definitions
 
 
-def test_delivery_planning_stage_does_not_own_input_projection() -> None:
-    """Keep case-to-planning data conversion out of the orchestration stage.
-
-    These fields identify knowledge that belongs to planning input preparation. Keep
-    this source check until an input/output test can prove that the preparation module,
-    rather than the stage coordinator, owns that conversion.
-    """
-    source = (PACKAGE_ROOT / "delivery_stages" / "planning" / "stage.py").read_text(
-        encoding="utf-8"
-    )
-    forbidden_tokens = (
-        "write_text",
-        "mitigation_overview",
-        "mitigator_file_changes",
-        "mitigator_patch_diff",
-    )
-
-    assert [token for token in forbidden_tokens if token in source] == []
+def test_delivery_planning_stage_leaves_file_changes_to_input_preparation() -> None:
+    assert_no_imports("delivery_stages.planning.stage", "workspace.file_changes")

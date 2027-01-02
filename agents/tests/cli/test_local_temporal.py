@@ -1,129 +1,125 @@
 import asyncio
 import uuid
 from dataclasses import replace
-from pathlib import Path
+from datetime import timedelta
+from unittest.mock import AsyncMock, Mock
 
 import pytest
 from temporalio import workflow
+from temporalio.exceptions import WorkflowAlreadyStartedError
 from temporalio.worker import Worker
 
 from sec_review_agents.artifacts.reference import ArtifactReference
 from sec_review_agents.cli import local_temporal
 from sec_review_agents.cli.local_execution import (
-    build_local_workflow_request,
     local_workflow_id,
     temporal_run_for_bundle,
 )
-from sec_review_agents.cli.local_materialization.common import (
-    IssueReviewStrategy,
-    ReviewBundle,
-)
-from sec_review_agents.cli.local_temporal import (
-    LocalTemporalConfig,
-)
-from sec_review_agents.contract_versions import EXECUTION_API_VERSION
 from sec_review_agents.execution_archives.models import ExecutionArchive
 from sec_review_agents.workflows.issue.single_agent import IssueSingleAgentWorkflow
 from sec_review_agents.workflows.issue.two_stage import IssueTwoStageWorkflow
 from sec_review_agents.workflows.issue.workflow import IssueReviewWorkflow
+from sec_review_agents.workflows.pull_request.workflow import PullRequestReviewWorkflow
+from sec_review_agents.workflows.repository.workflow import RepositoryReviewWorkflow
 from sec_review_agents.workflows.result import ReviewWorkflowSuccess
 from sec_review_agents.workflows.review_request import ReviewWorkflowRequest
-from tests.input_bundle import write_test_input_bundle
 from tests.temporal_test_utils import temporal_time_skipping_environment
 
 
-def _issue_bundle(strategy: IssueReviewStrategy | None) -> ReviewBundle:
-    return ReviewBundle(
-        workflow="issue-review",
-        run_id="run-1",
-        input={},
-        local_root_path=Path("/tmp/run-1"),
-        issue_strategy=strategy,
-    )
+@pytest.mark.parametrize(
+    ("name", "strategy", "target", "workflow_id"),
+    [
+        ("issue-review", "default", IssueReviewWorkflow.run, "run-1"),
+        ("issue-review", "two-stage", IssueTwoStageWorkflow.run, "run-1:two-stage"),
+        (
+            "issue-review",
+            "single-agent",
+            IssueSingleAgentWorkflow.run,
+            "run-1:single-agent",
+        ),
+        ("pull-request-review", None, PullRequestReviewWorkflow.run, "run-1"),
+        ("repository-review", None, RepositoryReviewWorkflow.run, "run-1"),
+    ],
+)
+def test_temporal_dispatch_and_workflow_identity(
+    local_issue, name, strategy, target, workflow_id
+):
+    bundle = replace(local_issue, workflow=name, issue_strategy=strategy)
+    assert temporal_run_for_bundle(bundle) is target
+    assert local_workflow_id(bundle) == workflow_id
 
 
-def _prepared_issue_bundle(tmp_path: Path) -> ReviewBundle:
-    local_root = tmp_path / "run-1"
-    local_root.mkdir()
-    return ReviewBundle(
-        workflow="issue-review",
-        run_id="run-1",
-        input={
-            "api_version": EXECUTION_API_VERSION,
-            "review_intent": {
-                "objective": "repair",
-                "test_changes": "allow",
-            },
-            "issue": {
-                "owner": "octo",
-                "repo": "demo",
-                "repo_full_name": "octo/demo",
-                "number": 7,
-                "title": "Issue",
-                "body": "Body",
-            },
-            "input_bundle": write_test_input_bundle(local_root),
-        },
-        local_root_path=local_root,
-    )
+@pytest.fixture
+def connect(monkeypatch):
+    monkeypatch.setenv("TEMPORAL_ADDRESS", "local:7233")
+    monkeypatch.setenv("TEMPORAL_NAMESPACE", "tests")
+    monkeypatch.setenv("TEMPORAL_EXECUTION_TASK_QUEUE", "probe")
+    monkeypatch.setenv("TEMPORAL_WORKFLOW_TIMEOUT_SECONDS", "123")
+    client = Mock(start_workflow=AsyncMock())
+    connect = AsyncMock(return_value=client)
+    monkeypatch.setattr(local_temporal, "connect_temporal_client", connect)
+    return connect
 
 
 def test_invalid_temporal_timeout_exits_before_connecting(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
+    local_issue, monkeypatch, connect
+):
     monkeypatch.setenv("TEMPORAL_WORKFLOW_TIMEOUT_SECONDS", "invalid")
     with pytest.raises(SystemExit, match="TEMPORAL_WORKFLOW_TIMEOUT_SECONDS"):
-        local_temporal.run_local_temporal_workflow(_issue_bundle(None))
+        local_temporal.run_local_temporal_workflow(local_issue)
+    connect.assert_not_awaited()
 
 
-def test_local_issue_strategy_routes_to_temporal_workflow() -> None:
-    assert temporal_run_for_bundle(_issue_bundle("default")) is IssueReviewWorkflow.run
-    assert (
-        temporal_run_for_bundle(_issue_bundle("two-stage")) is IssueTwoStageWorkflow.run
+def test_duplicate_submission_reattaches_to_the_strategy_specific_run(
+    local_issue, connect
+):
+    bundle = replace(local_issue, issue_strategy="single-agent")
+    client = connect.return_value
+    workflow_id = "run-1:single-agent"
+    client.start_workflow.side_effect = WorkflowAlreadyStartedError(
+        workflow_id, "IssueSingleAgentWorkflow"
     )
-    assert (
-        temporal_run_for_bundle(_issue_bundle("single-agent"))
-        is IssueSingleAgentWorkflow.run
-    )
+    result = AsyncMock(return_value={"ok": True, "result": {"id": "existing"}})
+    client.get_workflow_handle.return_value.result = result
+    assert local_temporal.run_local_temporal_workflow(bundle) == {"id": "existing"}
+    connect.assert_awaited_once_with(address="local:7233", namespace="tests")
+    client.start_workflow.assert_awaited_once()
+    args, options = client.start_workflow.await_args
+    target, request = args
+    assert target is IssueSingleAgentWorkflow.run
+    assert request.run_id == "run-1"
+    assert request.timeout_seconds == 123
+    assert options == {
+        "task_queue": "probe",
+        "id": workflow_id,
+        "execution_timeout": timedelta(seconds=123),
+        "memo": {
+            "workflow": "issue-review",
+            "local": True,
+            "issue_strategy": "single-agent",
+        },
+    }
+    client.get_workflow_handle.assert_called_once_with(workflow_id)
+    result.assert_awaited_once()
 
 
-def test_local_issue_strategy_uses_distinct_workflow_id() -> None:
-    assert local_workflow_id(_issue_bundle("default")) == "run-1"
-    assert local_workflow_id(_issue_bundle("two-stage")) == "run-1:two-stage"
-    assert local_workflow_id(_issue_bundle("single-agent")) == "run-1:single-agent"
-
-
-def test_local_temporal_request_respects_memory_processing_flag(
-    tmp_path: Path, monkeypatch
-) -> None:
-    monkeypatch.setenv("AGENT_MEMORY_PROCESSING_ENABLED", "false")
-    request = build_local_workflow_request(
-        _prepared_issue_bundle(tmp_path), timeout_seconds=30
-    )
-
-    assert request.post_processing.memory_processing_enabled is False
-    assert request.post_processing.execution_archive_scheme == "file"
-
-
-def test_local_temporal_uses_materialized_artifact_root(
-    tmp_path: Path,
-    monkeypatch,
-) -> None:
-    monkeypatch.setenv("SEC_REVIEW_AGENT_ARTIFACT_ROOT", "/tmp/from-env")
-    bundle = _prepared_issue_bundle(tmp_path)
-    config = LocalTemporalConfig(
-        address="127.0.0.1:7233",
-        namespace="default",
-        task_queue="sec-review-execution",
-        workflow_timeout_seconds=30,
-    )
-
-    request = build_local_workflow_request(
-        bundle,
-        timeout_seconds=config.workflow_timeout_seconds,
-    )
-
-    assert request.prepared_input.artifact_root_path == str(bundle.artifact_root_path)
+@pytest.mark.parametrize(
+    ("response", "reason"),
+    [
+        (None, "non-object"),
+        ({"ok": 1, "result": {}}, "invalid execution"),
+        ({"ok": True, "result": []}, "invalid execution"),
+        ({"ok": False, "error": {"code": "FAILED_RUN"}}, "FAILED_RUN"),
+    ],
+)
+def test_local_temporal_distinguishes_malformed_and_failed_results(
+    local_issue, connect, response, reason
+):
+    client = connect.return_value
+    client.start_workflow.return_value = Mock(result=AsyncMock(return_value=response))
+    with pytest.raises(RuntimeError, match=reason):
+        local_temporal.run_local_temporal_workflow(local_issue)
+    client.get_workflow_handle.assert_not_called()
 
 
 @workflow.defn(name="IssueReviewWorkflow", sandboxed=False)
@@ -149,11 +145,11 @@ class LocalRuntimeProbe:
 
 @pytest.mark.asyncio
 async def test_local_temporal_delivers_image_and_workspace_overrides(
-    tmp_path: Path, monkeypatch
+    local_issue, monkeypatch
 ) -> None:
     """Removing the public override channel must preserve local Temporal evaluation."""
     bundle = replace(
-        _prepared_issue_bundle(tmp_path),
+        local_issue,
         runtime_config={
             "workspace_image": "evaluation:latest",
             "workspace_path": "/app/evaluation",

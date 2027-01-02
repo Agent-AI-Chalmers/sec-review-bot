@@ -1,299 +1,220 @@
-import { createServer } from 'node:http'
+import { createServer, type RequestListener } from 'node:http'
+import { text } from 'node:stream/consumers'
 
-import { expect, test } from 'vitest'
+import { expect, test, vi, type TestContext } from 'vitest'
 
 import { createControlPlaneUiBffServer } from '../../server/create-bff.ts'
-import { loginCookie } from './support.ts'
+import { expectFailure, listen, loginCookie } from './support.ts'
 
-test('BFF authenticates sessions and proxies only read queries', async () => {
-  let authorization = ''
-  let upstreamPath = ''
-  const upstream = createServer((request, response) => {
-    authorization = request.headers.authorization ?? ''
-    upstreamPath = request.url ?? ''
+const runUuid = '0123abcd-4567-89ef-0123-456789abcdef'
+
+async function proxy(
+  t: TestContext,
+  handler: RequestListener = (_request, response) => {
     response.writeHead(200, { 'content-type': 'application/json' })
     response.end('{"runs":[]}')
-  })
-  await new Promise<void>((resolve) => upstream.listen(0, '127.0.0.1', resolve))
-  const upstreamAddress = upstream.address()
-  expect.assert(upstreamAddress && typeof upstreamAddress === 'object')
-  const ui = createControlPlaneUiBffServer({
-    reviewRunsUrl: `http://127.0.0.1:${upstreamAddress.port}`,
-    reviewRunsToken: 'read-secret',
-    accessToken: 'login-secret'
-  })
-  await new Promise<void>((resolve) => ui.listen(0, '127.0.0.1', resolve))
-  const uiAddress = ui.address()
-  expect.assert(uiAddress && typeof uiAddress === 'object')
-  const base = `http://127.0.0.1:${uiAddress.port}`
-  try {
-    expect((await fetch(`${base}/api/runs`)).status).toBe(401)
-    const login = await fetch(`${base}/api/session`, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json', origin: base },
-      body: '{"token":"login-secret"}'
+  },
+  options: { upstreamJsonMaxBytes?: number; reviewRunsRequestTimeoutMs?: number } = {}
+) {
+  const upstream = vi.fn(handler)
+  const reviewRunsUrl = await listen(t, createServer(upstream))
+  const base = await listen(
+    t,
+    createControlPlaneUiBffServer({
+      reviewRunsUrl,
+      reviewRunsToken: 'read-secret',
+      accessToken: 'login-secret',
+      ...options
     })
-    expect(login.status).toBe(204)
-    const cookie = login.headers.get('set-cookie')
-    expect.assert(cookie?.includes('HttpOnly'))
-    expect.assert(cookie !== null)
-    const query = await fetch(`${base}/api/runs`, { headers: { cookie } })
-    expect(query.status).toBe(200)
-    expect(authorization).toBe('Bearer read-secret')
-    expect(upstreamPath).toBe('/v1/runs')
-    // The BFF forwards only the parameters Review Runs declares: UI state (`range`) and
-    // anything else the browser adds (UTM, typos) are dropped rather than passed upstream.
-    await fetch(`${base}/api/runs?range=1h&utm_source=twitter&limit=10`, {
-      headers: { cookie }
-    })
-    expect(upstreamPath).toBe('/v1/runs?limit=10')
-    await fetch(
-      `${base}/api/runs?workflow=issue-review&source_platform=github&range=7d&cursor=abc`,
-      { headers: { cookie } }
-    )
-    expect(upstreamPath).toBe('/v1/runs?cursor=abc&source_platform=github&workflow=issue-review')
-    expect((await fetch(`${base}/api/runs`, { method: 'POST', headers: { cookie } })).status).toBe(
-      404
-    )
-    expect((await fetch(`${base}/api/store`, { headers: { cookie } })).status).toBe(404)
-    // The run-id segment must be the contract's UUID shape. A catch-all would still be safe
-    // today (Review Runs answers 400), but it would forward any future path shape upstream,
-    // so the allow-list rejects a non-UUID id here instead of relaying it.
-    const runUuid = '0123abcd-4567-89ef-0123-456789abcdef'
-    await fetch(`${base}/api/runs/${runUuid}/events`, { headers: { cookie } })
-    expect(upstreamPath).toBe(`/v1/runs/${runUuid}/events`)
-    upstreamPath = ''
-    // The allow-list matches the contract's run-id shape after percent-decoding. It is
-    // deliberately shape-only, exactly like the contract's own `runId` pattern: rejecting a
-    // version/variant nibble here would make the BFF stricter than the contract it proxies.
-    // What it must never do is let a crafted segment reach a different upstream path, which is
-    // what the traversal and encoding cases below pin.
-    for (const rejected of [
-      '/api/runs/not-a-uuid',
-      '/api/runs/not-a-uuid/events',
-      '/api/runs/%2e%2e/publication-steps',
-      '/api/runs/0123abcd-4567-89ef-0123-456789abcdef/unknown-suffix',
-      // Traversal hidden in the id segment: rejected before normalisation can reshape the path.
-      '/api/runs/0123abcd-4567-89ef-0123-456789abcdef/../..%2Fparked',
-      '/api/runs/..%2F..%2Fparked',
-      // A valid id with an encoded separator glued to it is not a sub-resource.
-      '/api/runs/0123abcd-4567-89ef-0123-456789abcdef%2Fevents'
-    ]) {
-      expect(
-        (await fetch(`${base}${rejected}`, { headers: { cookie } })).status,
-        `${rejected} must not be proxied upstream`
-      ).toBe(404)
-    }
-    expect(upstreamPath, 'a rejected path must never reach the upstream Review Runs').toBe('')
-    // The blocked-preparation queue is a fixed sub-resource of the run collection, not a run id,
-    // so it must pass the allow-list before the UUID check rejects it.
-    await fetch(`${base}/api/runs/parked`, {
-      headers: { cookie }
-    })
-    expect(upstreamPath).toBe('/v1/runs/parked')
+  )
+  const cookie = await loginCookie(base)
+  const get = (path = '/api/runs') => fetch(base + path, { headers: { cookie } })
+  return { base, cookie, get, upstream }
+}
 
-    // The one write the console may proxy. The admin credential is supplied by the operator for
-    // this request and forwarded as-is; the BFF holds no copy of its own.
-    const abandonUrl = `${base}/api/admin/runs/${runUuid}/abandon`
-    // Same origin but no operator credential: the request is well formed, it just cannot act.
-    const noToken = await fetch(abandonUrl, {
-      method: 'POST',
-      headers: { cookie, origin: base, 'content-type': 'application/json' },
-      body: '{"reason":"r"}'
-    })
-    expect(noToken.status).toBe(401)
-    const crossSite = await fetch(abandonUrl, {
-      method: 'POST',
-      headers: {
-        cookie,
-        origin: 'https://evil.example',
-        'content-type': 'application/json',
-        'x-review-runs-admin-token': 'admin-value'
-      },
-      body: '{"reason":"r"}'
-    })
-    expect(
-      crossSite.status,
-      'a cross-site POST must not carry the session into an abandonment'
-    ).toBe(403)
-    authorization = ''
-    const abandon = await fetch(abandonUrl, {
-      method: 'POST',
-      headers: {
-        cookie,
-        origin: base,
-        'content-type': 'application/json',
-        'x-review-runs-admin-token': 'admin-value'
-      },
-      body: '{"reason":"r"}'
-    })
-    expect(abandon.status).toBe(200)
-    expect(upstreamPath).toBe(`/v1/admin/runs/${runUuid}/abandon`)
-    expect(
-      authorization,
-      'the operator credential, not the read token, must authorise the abandonment'
-    ).toBe('Bearer admin-value')
-    const oversizedLogin = await fetch(`${base}/api/session`, {
-      method: 'POST',
-      headers: { origin: base },
-      body: JSON.stringify({ token: 'x'.repeat(1024 * 1024) })
-    })
-    expect(oversizedLogin.status).toBe(413)
-    const unicodeLogin = await fetch(`${base}/api/session`, {
-      method: 'POST',
-      headers: { origin: base },
-      body: JSON.stringify({ token: '\u00e9'.repeat('login-secret'.length) })
-    })
-    expect(unicodeLogin.status).toBe(401)
-    expect((await fetch(`${base}/healthz`)).status).toBe(200)
-  } finally {
-    await Promise.all([
-      new Promise<void>((resolve) => ui.close(() => resolve())),
-      new Promise<void>((resolve) => upstream.close(() => resolve()))
-    ])
+test('each supported run resource forwards its path and returns the upstream body', async (t) => {
+  const { base, get, upstream } = await proxy(t)
+  expect((await fetch(base + '/api/runs')).status).toBe(401)
+  expect(upstream).not.toHaveBeenCalled()
+  for (const suffix of [
+    '',
+    '/parked',
+    '/' + runUuid,
+    '/' + runUuid + '/events',
+    '/' + runUuid + '/publication-steps'
+  ]) {
+    const response = await get('/api/runs' + suffix)
+    expect(response.status).toBe(200)
+    expect(await response.json()).toStrictEqual({ runs: [] })
+    const request = upstream.mock.lastCall?.[0]
+    expect(request?.url).toBe('/v1/runs' + suffix)
+    expect(request?.headers.authorization).toBe('Bearer read-secret')
   }
+  expect(upstream).toHaveBeenCalledTimes(5)
 })
 
-test('BFF rejects an upstream JSON body whose declared size exceeds its budget', async () => {
-  const upstream = createServer((_request, response) => {
-    response.writeHead(200, {
+test('run filters keep the opaque cursor and omit empty values and browser state', async (t) => {
+  const { get, upstream } = await proxy(t)
+  const filters = new URLSearchParams({
+    limit: '10',
+    cursor: 'a+b/c==',
+    execution_status: 'running',
+    publication_status: 'pending',
+    preparation_status: 'prepared',
+    source_platform: 'github',
+    workflow: 'issue-review',
+    from: '2026-06-01T01:02:03Z',
+    to: '2026-06-02T01:02:03Z'
+  })
+  await get('/api/runs?range=1h&utm_source=example&limit=10&cursor=')
+  await get('/api/runs?' + filters.toString() + '&range=7d')
+  expect(upstream.mock.calls.map(([request]) => request.url)).toStrictEqual([
+    '/v1/runs?limit=10',
+    '/v1/runs?' + filters.toString()
+  ])
+})
+
+test('routes outside the declared run resources stay local', async (t) => {
+  const { base, cookie, upstream } = await proxy(t)
+  expect((await fetch(base + '/api/runs', { method: 'POST', headers: { cookie } })).status).toBe(
+    404
+  )
+  expect((await fetch(base + '/api/store', { headers: { cookie } })).status).toBe(404)
+  for (const rejected of [
+    '/api/runs/not-a-uuid',
+    '/api/runs/not-a-uuid/events',
+    '/api/runs/%2e%2e/publication-steps',
+    '/api/runs/0123abcd-4567-89ef-0123-456789abcdef/unknown-suffix',
+    // Traversal hidden in the id segment: rejected before normalisation can reshape the path.
+    '/api/runs/0123abcd-4567-89ef-0123-456789abcdef/../..%2Fparked',
+    '/api/runs/..%2F..%2Fparked',
+    // A valid id with an encoded separator glued to it is not a sub-resource.
+    '/api/runs/0123abcd-4567-89ef-0123-456789abcdef%2Fevents'
+  ]) {
+    expect(
+      (await fetch(`${base}${rejected}`, { headers: { cookie } })).status,
+      `${rejected} must not be proxied upstream`
+    ).toBe(404)
+  }
+  expect(upstream).not.toHaveBeenCalled()
+})
+
+test('an abandonment reaches Review Runs once with the supplied decision', async (t) => {
+  let decision = Promise.resolve('')
+  const { base, cookie, upstream } = await proxy(t, (request, response) => {
+    decision = text(request)
+    response.end('{}')
+  })
+  const abandonUrl = `${base}/api/admin/runs/${runUuid}/abandon`
+  const noToken = await fetch(abandonUrl, {
+    method: 'POST',
+    headers: { cookie, origin: base, 'content-type': 'application/json' },
+    body: '{"reason":"r"}'
+  })
+  expect(noToken.status).toBe(401)
+  const crossSite = await fetch(abandonUrl, {
+    method: 'POST',
+    headers: {
+      cookie,
+      origin: 'https://evil.example',
       'content-type': 'application/json',
-      'content-length': '5'
-    })
-    response.end('12345')
+      'x-review-runs-admin-token': 'admin-value'
+    },
+    body: '{"reason":"r"}'
   })
-  await new Promise<void>((resolve) => upstream.listen(0, '127.0.0.1', resolve))
-  const upstreamAddress = upstream.address()
-  expect.assert(upstreamAddress && typeof upstreamAddress === 'object')
-  const ui = createControlPlaneUiBffServer({
-    reviewRunsUrl: `http://127.0.0.1:${upstreamAddress.port}`,
-    reviewRunsToken: 'read-secret',
-    accessToken: 'login-secret',
-    upstreamJsonMaxBytes: 4
+  expect(crossSite.status, 'a cross-site POST must not carry the session into an abandonment').toBe(
+    403
+  )
+  expect(upstream).not.toHaveBeenCalled()
+  const abandon = await fetch(abandonUrl, {
+    method: 'POST',
+    headers: {
+      cookie,
+      origin: base,
+      'content-type': 'application/json',
+      'x-review-runs-admin-token': 'admin-value'
+    },
+    body: '{"reason":"r"}'
   })
-  await new Promise<void>((resolve) => ui.listen(0, '127.0.0.1', resolve))
-  const uiAddress = ui.address()
-  expect.assert(uiAddress && typeof uiAddress === 'object')
-  const base = `http://127.0.0.1:${uiAddress.port}`
-  try {
-    const cookie = await loginCookie(base)
-    const response = await fetch(`${base}/api/runs`, { headers: { cookie } })
-    expect(response.status).toBe(502)
-    expect(await response.json()).toStrictEqual({
-      error: 'upstream_response_too_large'
-    })
-  } finally {
-    await Promise.all([
-      new Promise<void>((resolve) => ui.close(() => resolve())),
-      new Promise<void>((resolve) => upstream.close(() => resolve()))
-    ])
-  }
+  expect(abandon.status).toBe(200)
+  expect(upstream).toHaveBeenCalledOnce()
+  const request = upstream.mock.lastCall?.[0]
+  expect(request?.method).toBe('POST')
+  expect(request?.url).toBe('/v1/admin/runs/' + runUuid + '/abandon')
+  expect(request?.headers.authorization).toBe('Bearer admin-value')
+  expect(await decision).toBe('{"reason":"r"}')
 })
 
-test('BFF stops buffering a chunked upstream JSON body at its budget', async () => {
-  const upstream = createServer((_request, response) => {
-    response.writeHead(200, { 'content-type': 'application/json' })
-    response.write('1234')
-    response.end('5')
-  })
-  await new Promise<void>((resolve) => upstream.listen(0, '127.0.0.1', resolve))
-  const upstreamAddress = upstream.address()
-  expect.assert(upstreamAddress && typeof upstreamAddress === 'object')
-  const ui = createControlPlaneUiBffServer({
-    reviewRunsUrl: `http://127.0.0.1:${upstreamAddress.port}`,
-    reviewRunsToken: 'read-secret',
-    accessToken: 'login-secret',
-    upstreamJsonMaxBytes: 4
-  })
-  await new Promise<void>((resolve) => ui.listen(0, '127.0.0.1', resolve))
-  const uiAddress = ui.address()
-  expect.assert(uiAddress && typeof uiAddress === 'object')
-  const base = `http://127.0.0.1:${uiAddress.port}`
-  try {
-    const cookie = await loginCookie(base)
-    const response = await fetch(`${base}/api/runs`, { headers: { cookie } })
-    expect(response.status).toBe(502)
-    expect(await response.json()).toStrictEqual({
-      error: 'upstream_response_too_large'
-    })
-  } finally {
-    await Promise.all([
-      new Promise<void>((resolve) => ui.close(() => resolve())),
-      new Promise<void>((resolve) => upstream.close(() => resolve()))
-    ])
-  }
-})
-
-test('BFF returns a gateway error when Review Runs is unavailable', async () => {
-  const ui = createControlPlaneUiBffServer({
-    reviewRunsUrl: 'http://127.0.0.1:1',
-    reviewRunsToken: 'read-secret',
-    accessToken: 'login-secret'
-  })
-  await new Promise<void>((resolve) => ui.listen(0, '127.0.0.1', resolve))
-  const address = ui.address()
-  expect.assert(address && typeof address === 'object')
-  try {
-    const base = `http://127.0.0.1:${address.port}`
-    const login = await fetch(`${base}/api/session`, {
-      method: 'POST',
-      headers: { origin: base },
-      body: JSON.stringify({ token: 'login-secret' })
-    })
-    const cookie = login.headers.get('set-cookie')
-    expect(login.status).toBe(204)
-    expect.assert(cookie)
-    const query = await fetch(`${base}/api/runs`, { headers: { cookie } })
-    expect(query.status).toBe(502)
-    expect(await query.json()).toStrictEqual({
-      error: 'review_runs_unavailable'
-    })
-  } finally {
-    await new Promise<void>((resolve) => ui.close(() => resolve()))
-  }
-})
-
-test('BFF does not echo an upstream content-type it would serve as script', async () => {
-  // The upstream `content-type` could be `text/html` if Review Runs were compromised or
-  // misconfigured. Echoing it from the console's own origin would let a browser run the body as
-  // script; the BFF must answer with a fixed JSON type instead, regardless of what it is sent.
-  const upstream = createServer((_request, response) => {
-    response.writeHead(200, { 'content-type': 'text/html' })
-    response.end('<script>alert(1)</script>')
-  })
-  await new Promise<void>((resolve) => upstream.listen(0, '127.0.0.1', resolve))
-  const upstreamAddress = upstream.address()
-  expect.assert(upstreamAddress && typeof upstreamAddress === 'object')
-  const ui = createControlPlaneUiBffServer({
-    reviewRunsUrl: `http://127.0.0.1:${upstreamAddress.port}`,
-    reviewRunsToken: 'read-secret',
-    accessToken: 'login-secret'
-  })
-  await new Promise<void>((resolve) => ui.listen(0, '127.0.0.1', resolve))
-  const uiAddress = ui.address()
-  expect.assert(uiAddress && typeof uiAddress === 'object')
-  const base = `http://127.0.0.1:${uiAddress.port}`
-  try {
-    const login = await fetch(`${base}/api/session`, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json', origin: base },
-      body: '{"token":"login-secret"}'
-    })
-    const cookie = login.headers.get('set-cookie')
-    expect.assert(cookie !== null)
-    const proxied = await fetch(`${base}/api/runs`, { headers: { cookie } })
-    expect(proxied.status).toBe(200)
-    expect(proxied.headers.get('content-type'), 'the upstream text/html must not be echoed').toBe(
-      'application/json; charset=utf-8'
+test.for(['declared', 'chunked'])(
+  'the exact JSON byte limit preserves a %s response and status',
+  async (kind, t) => {
+    const { get } = await proxy(
+      t,
+      (_request, response) => {
+        response.writeHead(409, kind === 'declared' ? { 'content-length': '4' } : {})
+        response.write('"é')
+        response.end('"')
+      },
+      { upstreamJsonMaxBytes: 4 }
     )
-    expect(
-      proxied.headers.get('x-content-type-options'),
-      'nosniff is still set so the body cannot be reinterpreted'
-    ).toBe('nosniff')
-  } finally {
-    await Promise.all([
-      new Promise<void>((resolve) => ui.close(() => resolve())),
-      new Promise<void>((resolve) => upstream.close(() => resolve()))
-    ])
+    const result = await get()
+    expect(result.status).toBe(409)
+    expect(await result.text()).toBe('"é"')
   }
+)
+
+test.for(['declared', 'chunked'])(
+  'over-budget %s responses fail without waiting for EOF',
+  async (kind, t) => {
+    const budget = 128 * 1024
+    const { get } = await proxy(
+      t,
+      (_request, response) => {
+        if (kind === 'declared') {
+          response.writeHead(200, { 'content-length': budget + 1 })
+          response.flushHeaders()
+        } else {
+          response.writeHead(200, { 'content-type': 'application/json' })
+          response.write(Buffer.alloc(budget, 'x'))
+          response.write('!')
+        }
+      },
+      { upstreamJsonMaxBytes: budget, reviewRunsRequestTimeoutMs: 500 }
+    )
+    await expectFailure(await get(), 502, 'upstream_response_too_large')
+  }
+)
+
+test('an upstream 204 has no JSON body', async (t) => {
+  const { get } = await proxy(t, (_request, response) => {
+    response.writeHead(204).end()
+  })
+  const result = await get()
+  expect(result.status).toBe(204)
+  expect(await result.text()).toBe('')
+})
+
+test('an interrupted response and a stalled upstream report distinct errors', async (t) => {
+  const { get } = await proxy(
+    t,
+    (request, response) => {
+      if (request.url === '/v1/runs') {
+        response.destroy()
+      }
+    },
+    { reviewRunsRequestTimeoutMs: 150 }
+  )
+  await expectFailure(await get(), 502, 'review_runs_unavailable')
+  await expectFailure(await get('/api/runs/parked'), 504, 'review_runs_timeout')
+})
+
+test('the browser receives a fixed JSON type regardless of upstream content type', async (t) => {
+  const { get } = await proxy(t, (_request, response) => {
+    response.writeHead(200, { 'content-type': 'text/html' })
+    response.end('Unexpected content')
+  })
+  const proxied = await get()
+  expect(proxied.status).toBe(200)
+  expect(proxied.headers.get('content-type')).toBe('application/json; charset=utf-8')
+  expect(proxied.headers.get('x-content-type-options')).toBe('nosniff')
 })

@@ -1,609 +1,379 @@
-import { expect, test } from 'vitest'
+import { afterEach, expect, test, vi } from 'vitest'
 
 import { EXECUTION_API_VERSION } from '../../src/execution/execution-api-version.ts'
-import { EXECUTION_PUBLISH_ERROR_CODES } from '../../src/execution/publish-error-code.ts'
-import type {
-  PublicationCoordinatorStore,
-  PublicationHeartbeatStore,
-  PublicationWork
-} from '../../src/review-runs/client.ts'
+import type { PublicationCoordinatorStore, PublicationWork } from '../../src/review-runs/client.ts'
 import { PublicationClaimLostError } from '../../src/review-runs/publication-claim.ts'
 import {
   publishReviewRunsOnce,
+  startPublicationCoordinator,
   withPublicationHeartbeat
 } from '../../src/review-runs/publication-coordinator.ts'
-import { settleExhaustedStep } from '../../src/reviews/shared/settle-exhausted-step.ts'
+import { contractFixture } from '../contract-fixtures.ts'
 import { fakeApp } from '../github-app-stubs.ts'
 import { fakeGitHub, githubJson } from '../github-client.ts'
+import { publishContextForWorkflow } from '../publish-context-fixtures.ts'
+import { publicationStep, publicationStepStore } from '../reviews/publication-step-store.ts'
 
 const RUN_ID = '6f1c2f9e-0000-4000-8000-000000000001'
+const summary = 'repository:summary-issue'
+const comment = 'repository:summary-comment'
 
-/** The publish context a repository scan persists; the publish path parses it before any
- * GitHub call, so a test that reaches reconciliation has to supply a valid one. */
-const REPOSITORY_CONTEXT = {
-  repo: {
-    owner_login: 'octo',
-    repo_name: 'example',
-    repo_full_name: 'octo/example',
-    default_branch: 'main'
+const work = {
+  run_id: RUN_ID,
+  workflow: 'repository-review',
+  source_platform: 'github',
+  connector_id: 'github-integration:test',
+  publish_context: publishContextForWorkflow('repository-review'),
+  preparation: {
+    status: 'submitted',
+    attempt_count: 1,
+    started_at: '2026-01-01T00:00:01.000Z',
+    finished_at: '2026-01-01T00:00:02.000Z',
+    updated_at: '2026-01-01T00:00:03.000Z',
+    failure_code: null,
+    disconnect_reason: null
   },
-  workspace_ref: 'workspace-sha',
-  scan_target: {
-    target_branch: 'main',
-    scan_mode: 'full',
-    base_sha: null,
-    head_sha: 'head-sha'
+  execution: {
+    status: 'succeeded',
+    started_at: null,
+    finished_at: null,
+    updated_at: '2026-01-01T00:00:00.000Z'
   },
-  event_type: 'manual'
-}
+  publication: {
+    status: 'publishing',
+    started_at: null,
+    finished_at: null,
+    updated_at: '2026-01-01T00:00:00.000Z'
+  },
+  created_at: '2026-10-07T00:00:00.000Z',
+  failure_code: null,
+  failure_message: null,
+  artifact_storage: null,
+  notices: [],
+  workflow_result: contractFixture('repository-review-result-blocked.json'),
+  claim_token: 'claim-1'
+} satisfies PublicationWork
 
-/** An installation-scoped client whose transport answers nothing but empty lists.
- *
- * The repository publish path only reaches reconciliation once its GitHub lookups succeed, so a
- * test of that path needs a client rather than a missing installation.
- */
-function fakeInstallationOctokit() {
-  const { octokit } = fakeGitHub(({ method, url }) => {
-    const pathname = new URL(url).pathname
+afterEach(() => {
+  vi.useRealTimers()
+  vi.unstubAllEnvs()
+})
+
+// Vitest replaces the global setInterval. Route its node:timers cancellation
+// through the same clock so a finished heartbeat cannot leak into later ticks.
+vi.mock(import('node:timers'), async (original) => ({
+  ...(await original()),
+  clearInterval: (timer) => globalThis.clearInterval(timer)
+}))
+
+function coordinator() {
+  const store = {
+    ...publicationStepStore([publicationStep(summary), publicationStep(comment)]),
+    connectorId: work.connector_id,
+    claimNextPublication: vi
+      .fn<PublicationCoordinatorStore['claimNextPublication']>()
+      .mockResolvedValue(work),
+    renewPublicationClaim: vi
+      .fn<PublicationCoordinatorStore['renewPublicationClaim']>()
+      .mockResolvedValue(true),
+    publicationHeartbeatIntervalMs: async () => 60_000,
+    completePublication: vi
+      .fn<PublicationCoordinatorStore['completePublication']>()
+      .mockResolvedValue(true),
+    failPublication: vi.fn<PublicationCoordinatorStore['failPublication']>().mockResolvedValue(true)
+  } satisfies PublicationCoordinatorStore
+  const installation = fakeGitHub(({ method, url }) => {
     if (method === 'GET') {
       return githubJson([])
     }
-    if (pathname.endsWith('/issues')) {
+    if (new URL(url).pathname.endsWith('/issues')) {
       return githubJson({ number: 11, html_url: 'https://example.test/i/11' })
     }
-    return githubJson({})
+    return githubJson({ id: 12, html_url: 'https://example.test/comment/12' })
   })
-  return octokit
-}
-
-/** A scan with no deliveries or cases: enough to publish the summary issue and comment. */
-const EMPTY_REPOSITORY_RESULT = {
-  api_version: EXECUTION_API_VERSION,
-  scan_summary: {
-    scannable_file_count: 0,
-    scanned_file_count: 0,
-    skipped_file_count: 0,
-    candidate_count: 0,
-    triaged_case_count: 0,
-    suppressed_candidate_count: 0,
-    deleted_file_count: 0
-  },
-  deliveries: [],
-  case_results: [],
-  case_count: 0,
-  deletion_review_skipped: false
-}
-
-/**
- * The publication-step members `publishReviewRunsOnce` may reach but a lease-failure test never
- * triggers. They fail loudly if that path is entered, which is clearer than a silent stub.
- */
-function unreachedPublicationSteps(): Pick<
-  PublicationCoordinatorStore,
-  | 'initializePublicationSteps'
-  | 'listPublicationSteps'
-  | 'requirePublicationStepClaim'
-  | 'completePublicationStep'
-  | 'settleExhaustedPublicationStep'
-  | 'failPublicationStep'
-> {
-  const unreached = (name: string): never => {
-    throw new Error(`the ${name} step should not be reached in this test`)
-  }
-  return {
-    initializePublicationSteps: async () => unreached('initializePublicationSteps'),
-    listPublicationSteps: async () => unreached('listPublicationSteps'),
-    requirePublicationStepClaim: async () => unreached('requirePublicationStepClaim'),
-    completePublicationStep: async () => unreached('completePublicationStep'),
-    settleExhaustedPublicationStep: async () => unreached('settleExhaustedPublicationStep'),
-    failPublicationStep: async () => unreached('failPublicationStep')
-  }
-}
-
-test('publisher starts no GitHub work when its initial lease renewal fails', async () => {
-  let installationLookups = 0
-  let completionAttempts = 0
-  const work = {
-    run_id: 'run-1',
-    workflow: 'issue-review',
-    source_platform: 'github',
-    connector_id: 'github-integration:test',
-    publish_context: {},
-    preparation: {
-      status: 'submitted',
-      attempt_count: 1,
-      started_at: '2026-01-01T00:00:01.000Z',
-      finished_at: '2026-01-01T00:00:02.000Z',
-      updated_at: '2026-01-01T00:00:03.000Z',
-      failure_code: null,
-      disconnect_reason: null
-    },
-    execution: {
-      status: 'succeeded',
-      started_at: null,
-      finished_at: null,
-      updated_at: '2026-01-01T00:00:00.000Z'
-    },
-    publication: {
-      status: 'publishing',
-      started_at: null,
-      finished_at: null,
-      updated_at: '2026-01-01T00:00:00.000Z'
-    },
-    created_at: '2026-10-07T00:00:00.000Z',
-    failure_code: null,
-    failure_message: null,
-    artifact_storage: null,
-    notices: [],
-    workflow_result: {},
-    claim_token: 'claim-1'
-  } satisfies PublicationWork
-  const claimWaits: number[] = []
-  const store = {
-    claimNextPublication: async (waitMs = 0) => {
-      claimWaits.push(waitMs)
-      return work
-    },
-    renewPublicationClaim: async () => {
-      throw new Error('Review Runs unavailable')
-    },
-    publicationHeartbeatIntervalMs: async () => 60_000,
-    completePublication: async () => {
-      completionAttempts += 1
-      return true
-    },
-    failPublication: async () => {
-      throw new Error('A lease failure must not be converted into publication failure.')
-    },
-    connectorId: 'github-integration:test',
-    ...unreachedPublicationSteps()
-  } satisfies PublicationCoordinatorStore
   const { app, requests } = fakeApp({
-    respond: () => {
-      installationLookups += 1
-      return githubJson({ id: 1 })
-    }
+    respond: () => githubJson({ id: 1 }),
+    installationOctokit: installation.octokit
   })
+  return { app, store, requests, installation }
+}
 
+test.each([
+  [1500, 1500],
+  [20000, 10000]
+])('bounds a %i ms poll and does nothing for an empty queue', async (interval, wait) => {
+  vi.stubEnv('REVIEW_RUNS_PUBLICATION_POLL_INTERVAL_MS', String(interval))
+  const { app, store, requests } = coordinator()
+  store.claimNextPublication.mockResolvedValue(null)
   await publishReviewRunsOnce({ app, store })
-
-  // The pass asks Review Runs to hold the claim, so a run that becomes publishable
-  // mid-interval is picked up then instead of at the next poll.
-  expect.assert((claimWaits[0] ?? 0) > 0, 'a publication pass must ask for a bounded wait')
-  expect(installationLookups).toBe(0)
-  expect(completionAttempts).toBe(0)
-  // Nothing was asked of GitHub at all: a failed lease renewal stops the pass before any lookup.
+  expect(store.claimNextPublication).toHaveBeenCalledExactlyOnceWith(wait)
+  expect(store.renewPublicationClaim).not.toHaveBeenCalled()
   expect(requests).toStrictEqual([])
 })
 
-test('explicit ownership checks share a failing in-flight heartbeat', async () => {
-  let renewals = 0
-  let resolveHeartbeat: ((owned: boolean) => void) | undefined
-  let observeHeartbeat: (() => void) | undefined
-  const heartbeatStarted = new Promise<void>((resolve) => {
-    observeHeartbeat = resolve
-  })
-  const work = {
-    run_id: 'run-1',
-    workflow: 'issue-review',
-    source_platform: 'github',
-    connector_id: 'github-integration:test',
-    publish_context: {},
-    preparation: {
-      status: 'submitted',
-      attempt_count: 1,
-      started_at: '2026-01-01T00:00:01.000Z',
-      finished_at: '2026-01-01T00:00:02.000Z',
-      updated_at: '2026-01-01T00:00:03.000Z',
-      failure_code: null,
-      disconnect_reason: null
-    },
-    execution: {
-      status: 'succeeded',
-      started_at: null,
-      finished_at: null,
-      updated_at: '2026-01-01T00:00:00.000Z'
-    },
-    publication: {
-      status: 'publishing',
-      started_at: null,
-      finished_at: null,
-      updated_at: '2026-01-01T00:00:00.000Z'
-    },
-    created_at: '2026-10-07T00:00:00.000Z',
-    failure_code: null,
-    failure_message: null,
-    artifact_storage: null,
-    notices: [],
-    workflow_result: {},
-    claim_token: 'claim-1'
-  } satisfies PublicationWork
-  const store = {
-    renewPublicationClaim: async () => {
-      renewals += 1
-      if (renewals === 1) {
-        return true
-      }
-      observeHeartbeat?.()
-      return await new Promise<boolean>((resolve) => {
-        resolveHeartbeat = resolve
-      })
-    },
-    publicationHeartbeatIntervalMs: async () => 1
-  } satisfies PublicationHeartbeatStore
-
-  await expect(
-    withPublicationHeartbeat(store, work, async (assertOwned) => {
-      await heartbeatStarted
-      const ownership = assertOwned()
-      resolveHeartbeat?.(false)
-      await ownership
+test.each([
+  ['issue-review', 'ISSUE_RESULT_INVALID'],
+  ['pull-request-review', 'PULL_REQUEST_RESULT_INVALID'],
+  ['repository-review', 'REPOSITORY_RESULT_INVALID']
+] as const)(
+  'a malformed stored %s result is terminal before any GitHub access',
+  async (workflow, code) => {
+    const { app, store, requests, installation } = coordinator()
+    store.claimNextPublication.mockResolvedValue({
+      ...work,
+      workflow,
+      publish_context: publishContextForWorkflow(workflow),
+      workflow_result: { api_version: EXECUTION_API_VERSION, review_record: {} }
     })
-  ).rejects.toThrow(PublicationClaimLostError)
-  expect(renewals).toBe(2)
-})
+    await publishReviewRunsOnce({ app, store })
 
-test('a reconciliation that loses the step ends the publication instead of holding its lease', async () => {
-  // The exhausted-step path looks for the remote effect, then asks Review Runs to settle the
-  // step. When another owner moved the step first the write is refused, and the connector
-  // reports the original exhaustion error. What must not happen is the publication sitting on
-  // that error without concluding anything: the claim would only be resolved when its lease
-  // expires, and the step would stay `uncertain` with no owner. The coordinator classifies the
-  // error as terminal and records it, which releases the claim so the next owner re-reads the
-  // step.
-  const lost = await settleExhaustedStep({
-    store: {
-      listPublicationSteps: async () => [],
-      settleExhaustedPublicationStep: async () => false
-    } as unknown as Parameters<typeof settleExhaustedStep>[0]['store'],
-    runId: 'run-1',
-    token: 'claim-1',
-    stepKey: 'repository:summary-issue',
-    find: async () => null
-  })
-  expect(lost).toStrictEqual({ outcome: 'not_owned' })
+    expect(store.failPublication).toHaveBeenCalledExactlyOnceWith(
+      RUN_ID,
+      'claim-1',
+      { code, message: expect.any(String) as unknown },
+      { retry: false }
+    )
+    expect(store.initializePublicationSteps).not.toHaveBeenCalled()
+    expect(store.completePublication).not.toHaveBeenCalled()
+    expect(requests).toStrictEqual([])
+    expect(installation.requests).toStrictEqual([])
+  }
+)
 
-  const failures: Array<{
-    code: string | null | undefined
-    retry: boolean | undefined
-  }> = []
-  let settlementAttempts = 0
-  const store = {
-    claimNextPublication: async () =>
-      ({
-        run_id: RUN_ID,
-        workflow: 'repository-review',
-        source_platform: 'github',
-        connector_id: 'github-integration:test',
-        publish_context: REPOSITORY_CONTEXT,
-        preparation: {
-          status: 'submitted',
-          attempt_count: 1,
-          started_at: '2026-01-01T00:00:01.000Z',
-          finished_at: '2026-01-01T00:00:02.000Z',
-          updated_at: '2026-01-01T00:00:03.000Z',
-          failure_code: null,
-          disconnect_reason: null
-        },
-        execution: {
-          status: 'succeeded',
-          started_at: null,
-          finished_at: null,
-          updated_at: '2026-01-01T00:00:00.000Z'
-        },
-        publication: {
-          status: 'publishing',
-          started_at: null,
-          finished_at: null,
-          updated_at: '2026-01-01T00:00:00.000Z'
-        },
-        created_at: '2026-10-07T00:00:00.000Z',
-        failure_code: null,
-        failure_message: null,
-        artifact_storage: null,
-        notices: [],
-        workflow_result: EMPTY_REPOSITORY_RESULT,
-        claim_token: 'claim-1'
-      }) satisfies PublicationWork,
-    renewPublicationClaim: async () => true,
-    publicationHeartbeatIntervalMs: async () => 60_000,
-    completePublication: async () => false,
-    failPublication: async (
-      _runId: string,
-      _token: string,
-      error: { code?: string | null; message: string },
-      options: { retry?: boolean } = {}
-    ) => {
-      failures.push({ code: error.code, retry: options.retry })
-      return true
-    },
-    initializePublicationSteps: async () => {},
-    // The two summary steps the repository path claims; neither has succeeded, so both are
-    // candidates and the first one is the step this test exercises.
-    listPublicationSteps: async () =>
-      ['repository:summary-issue', 'repository:summary-comment'].map((step_key) => ({
-        step_key,
-        status: 'pending' as const,
-        attempt_count: 3,
-        last_attempt_at: null,
-        unresolved_recovery_count: 0,
-        remote_object_id: null,
-        remote_object_url: null,
-        failure_code: null,
-        failure_message: null
-      })),
-    // The publish path reaches the claim first; refusing it with the exhaustion code is what
-    // enters reconciliation, and the reconciliation then loses the settlement. Review Runs
-    // answers a refusal with a 409, which is what tells this code apart from the same code on a
-    // request that never reached it.
-    requirePublicationStepClaim: async () => {
-      throw Object.assign(new Error('no attempts left'), {
-        code: EXECUTION_PUBLISH_ERROR_CODES.publication_step_retry_exhausted,
-        status: 409
-      })
-    },
-    completePublicationStep: async () => true,
-    settleExhaustedPublicationStep: async () => {
-      settlementAttempts += 1
-      return false
-    },
-    failPublicationStep: async () => true
-  } as unknown as PublicationCoordinatorStore
-  // A real installation client, so every GitHub call the publish path makes is recorded rather
-  // than treated as a missing installation. Answers are empty by design: nothing is on the
-  // remote system, which is the case in which reconciliation reports `absent`.
-  const { app } = fakeApp({
-    respond: () => githubJson({ id: 1 }),
-    installationOctokit: fakeInstallationOctokit()
-  })
-
+test('completes the claimed publication only after both summary steps are recorded', async () => {
+  const { app, store } = coordinator()
   await publishReviewRunsOnce({ app, store })
 
-  expect(settlementAttempts, 'the step was reconciled once').toBe(1)
-  expect(
-    failures,
-    'a lost reconciliation is recorded as a terminal failure, which releases the claim'
-  ).toStrictEqual([
-    {
-      code: EXECUTION_PUBLISH_ERROR_CODES.publication_step_retry_exhausted,
-      retry: false
-    }
+  expect(store.initializePublicationSteps).toHaveBeenCalledExactlyOnceWith(RUN_ID, 'claim-1', [
+    summary,
+    comment
   ])
+  expect(store.completePublicationStep.mock.calls).toStrictEqual([
+    [RUN_ID, 'claim-1', summary, { id: 11 }],
+    [RUN_ID, 'claim-1', comment, { id: 12, url: 'https://example.test/comment/12' }]
+  ])
+  expect(store.completePublication).toHaveBeenCalledExactlyOnceWith(RUN_ID, 'claim-1')
+  expect(store.completePublicationStep).toHaveBeenCalledBefore(store.completePublication)
+  expect(store.failPublication).not.toHaveBeenCalled()
 })
 
-test('a publication that cannot complete names the steps that kept it from completing', async () => {
-  // A step can be left unsettled with nothing of its own on record: an exhausted delivery whose
-  // reconciliation lookup got a 404 is skipped, because this pass never claimed it. The
-  // publication then fails as incomplete, and that failure must say which step and why, or the
-  // reason lives only in a log line an operator looking at the run never sees.
-  const messages: string[] = []
-  const store = {
-    claimNextPublication: async () =>
-      ({
-        run_id: RUN_ID,
-        workflow: 'repository-review',
-        source_platform: 'github',
-        connector_id: 'github-integration:test',
-        publish_context: REPOSITORY_CONTEXT,
-        preparation: {
-          status: 'submitted',
-          attempt_count: 1,
-          started_at: '2026-01-01T00:00:01.000Z',
-          finished_at: '2026-01-01T00:00:02.000Z',
-          updated_at: '2026-01-01T00:00:03.000Z',
-          failure_code: null,
-          disconnect_reason: null
-        },
-        execution: {
-          status: 'succeeded',
-          started_at: null,
-          finished_at: null,
-          updated_at: '2026-01-01T00:00:00.000Z'
-        },
-        publication: {
-          status: 'publishing',
-          started_at: null,
-          finished_at: null,
-          updated_at: '2026-01-01T00:00:00.000Z'
-        },
-        created_at: '2026-10-07T00:00:00.000Z',
-        failure_code: null,
-        failure_message: null,
-        artifact_storage: null,
-        notices: [],
-        workflow_result: EMPTY_REPOSITORY_RESULT,
-        claim_token: 'claim-1'
-      }) satisfies PublicationWork,
-    renewPublicationClaim: async () => true,
-    publicationHeartbeatIntervalMs: async () => 60_000,
-    completePublication: async () => false,
-    failPublication: async (
-      _runId: string,
-      _token: string,
-      error: { code?: string | null; message: string }
-    ) => {
-      messages.push(`${error.code}: ${error.message}`)
-      return true
-    },
-    initializePublicationSteps: async () => {},
-    listPublicationSteps: async () => [
-      {
-        step_key: 'repository:summary-issue',
-        status: 'succeeded' as const,
-        attempt_count: 1,
-        last_attempt_at: null,
-        unresolved_recovery_count: 0,
-        remote_object_id: '1',
-        remote_object_url: 'https://example.test/issues/1',
-        failure_code: null,
-        failure_message: null
-      },
-      {
-        step_key: 'repository:delivery:gone',
-        status: 'uncertain' as const,
-        attempt_count: 3,
-        last_attempt_at: null,
-        unresolved_recovery_count: 0,
-        remote_object_id: null,
-        remote_object_url: null,
-        failure_code: 'GITHUB_TIMEOUT',
-        failure_message: null
-      }
-    ],
-    requirePublicationStepClaim: async () => {},
-    completePublicationStep: async () => true,
-    settleExhaustedPublicationStep: async () => true,
-    failPublicationStep: async () => true,
-    connectorId: 'github-integration:test'
-  } as unknown as PublicationCoordinatorStore
-  const { app } = fakeApp({
-    respond: () => githubJson({ id: 1 }),
-    installationOctokit: fakeInstallationOctokit()
-  })
-
-  const restore = console.error
-  console.error = () => {}
-  try {
-    await publishReviewRunsOnce({ app, store })
-  } finally {
-    console.error = restore
-  }
-
-  expect(messages).toHaveLength(1)
-  expect(messages[0] ?? '').toMatch(/^PUBLICATION_STEPS_INCOMPLETE: /)
-  expect(messages[0] ?? '').toMatch(/repository:delivery:gone \(uncertain, GITHUB_TIMEOUT\)/)
-  expect(messages[0] ?? '').not.toMatch(/repository:summary-issue/)
+test('an unavailable initial renewal prevents all GitHub and publication writes', async () => {
+  const { app, store, requests } = coordinator()
+  store.renewPublicationClaim.mockRejectedValue(new Error('Review Runs unavailable'))
+  await publishReviewRunsOnce({ app, store })
+  expect(store.renewPublicationClaim).toHaveBeenCalledExactlyOnceWith(RUN_ID, 'claim-1')
+  expect(requests).toStrictEqual([])
+  expect(store.initializePublicationSteps).not.toHaveBeenCalled()
+  expect(store.completePublication).not.toHaveBeenCalled()
+  expect(store.failPublication).not.toHaveBeenCalled()
 })
 
-test('a refused conclusion is logged as left for the operator when a step is parked', async () => {
-  // Review Runs refuses to conclude a publication for two reasons: the claim moved, or a step
-  // parked and the publication now belongs to an operator. Only the first is a claim race, and
-  // logging the second as one sends whoever reads the log looking for a race that never happened.
-  const run = async (
-    stepStatus: 'disconnected' | 'pending' | 'unreadable',
-    publishThrows = false
-  ): Promise<string[]> => {
-    const lines: string[] = []
-    const store = {
-      claimNextPublication: async () =>
-        ({
-          run_id: RUN_ID,
-          workflow: 'repository-review',
-          source_platform: 'github',
-          connector_id: 'github-integration:test',
-          publish_context: REPOSITORY_CONTEXT,
-          preparation: {
-            status: 'submitted',
-            attempt_count: 1,
-            started_at: '2026-01-01T00:00:01.000Z',
-            finished_at: '2026-01-01T00:00:02.000Z',
-            updated_at: '2026-01-01T00:00:03.000Z',
-            failure_code: null,
-            disconnect_reason: null
-          },
-          execution: {
-            status: 'succeeded',
-            started_at: null,
-            finished_at: null,
-            updated_at: '2026-01-01T00:00:00.000Z'
-          },
-          publication: {
-            status: 'publishing',
-            started_at: null,
-            finished_at: null,
-            updated_at: '2026-01-01T00:00:00.000Z'
-          },
-          created_at: '2026-10-07T00:00:00.000Z',
-          failure_code: null,
-          failure_message: null,
-          artifact_storage: null,
-          notices: [],
-          workflow_result: EMPTY_REPOSITORY_RESULT,
-          claim_token: 'claim-1'
-        }) satisfies PublicationWork,
-      renewPublicationClaim: async () => true,
-      publicationHeartbeatIntervalMs: async () => 60_000,
-      completePublication: async () => false,
-      failPublication: async () => false,
-      initializePublicationSteps: async () => {
-        if (publishThrows) {
-          throw new Error('GitHub answered 502 Bad Gateway')
-        }
-      },
-      listPublicationSteps: async () => {
-        if (stepStatus === 'unreadable') {
-          throw new Error('Review Runs unreachable')
-        }
-        return [
-          {
-            step_key: 'repository:delivery:gone',
-            status: stepStatus,
-            attempt_count: 3,
-            last_attempt_at: null,
-            unresolved_recovery_count: 0,
-            remote_object_id: null,
-            remote_object_url: null,
-            failure_code: null,
-            failure_message: null
-          }
-        ]
-      },
-      requirePublicationStepClaim: async () => {},
-      completePublicationStep: async () => true,
-      settleExhaustedPublicationStep: async () => true,
-      failPublicationStep: async () => true,
-      connectorId: 'github-integration:test'
-    } as unknown as PublicationCoordinatorStore
-    const { app } = fakeApp({
-      respond: () => githubJson({ id: 1 }),
-      installationOctokit: fakeInstallationOctokit()
-    })
-    const restore = { log: console.log, error: console.error }
-    console.log = (line: unknown) => lines.push(String(line))
-    console.error = (line: unknown) => lines.push(String(line))
-    try {
-      await publishReviewRunsOnce({ app, store })
-    } finally {
-      console.log = restore.log
-      console.error = restore.error
+test('ownership is checked once more before reporting success', async () => {
+  const { app, store } = coordinator()
+  store.completePublicationStep.mockImplementation(async (_run, _token, key) => {
+    if (key === comment) {
+      store.renewPublicationClaim.mockResolvedValue(false)
     }
-    return lines
+    return true
+  })
+  await publishReviewRunsOnce({ app, store })
+  expect(store.completePublicationStep).toHaveBeenCalledTimes(2)
+  expect(store.completePublication).not.toHaveBeenCalled()
+  expect(store.failPublication).not.toHaveBeenCalled()
+})
+
+test.each(['completion', 'failure'])(
+  'a refused step %s leaves the publication to its new owner',
+  async (outcome) => {
+    const { app, store } = coordinator()
+    if (outcome === 'completion') {
+      store.completePublicationStep.mockResolvedValueOnce(false)
+    } else {
+      store.completePublicationStep.mockRejectedValueOnce(new Error('Lost response'))
+      store.failPublicationStep.mockResolvedValueOnce(false)
+    }
+    await publishReviewRunsOnce({ app, store })
+    expect(store.requirePublicationStepClaim).toHaveBeenCalledExactlyOnceWith(
+      RUN_ID,
+      'claim-1',
+      summary
+    )
+    expect(store.failPublicationStep).toHaveBeenCalledTimes(outcome === 'failure' ? 1 : 0)
+    expect(store.completePublication).not.toHaveBeenCalled()
+    expect(store.failPublication).not.toHaveBeenCalled()
   }
+)
 
-  const parked = await run('disconnected')
-  expect.assert(
-    parked.some(
-      (line) =>
-        line.includes('review_publication_left_for_operator') &&
-        line.includes('repository:delivery:gone')
+test('concurrent ownership checks share a heartbeat and a lost lease stays lost', async () => {
+  const { store } = coordinator()
+  vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
+  const renewal = Promise.withResolvers<boolean>()
+  store.renewPublicationClaim.mockResolvedValueOnce(true).mockReturnValueOnce(renewal.promise)
+  const result = await withPublicationHeartbeat(store, work, async (assertOwned) => {
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(store.renewPublicationClaim).toHaveBeenCalledTimes(2)
+    const pending = assertOwned()
+    renewal.resolve(false)
+    await expect(pending).rejects.toThrow(PublicationClaimLostError)
+    await expect(assertOwned()).rejects.toThrow(PublicationClaimLostError)
+  })
+  expect(result).toBe(false)
+  expect(store.renewPublicationClaim).toHaveBeenCalledTimes(2)
+  expect(vi.getTimerCount()).toBe(0)
+})
+
+test('the poll loop never overlaps a claim and stop waits for its active pass', async () => {
+  const { app, store } = coordinator()
+  vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
+  const pending = Promise.withResolvers<null>()
+  const started = Promise.withResolvers<void>()
+  store.claimNextPublication.mockImplementation(async () => {
+    started.resolve()
+    return await pending.promise
+  })
+  const loop = startPublicationCoordinator({ app, store, intervalMs: 1000 })
+  await started.promise
+  expect(store.claimNextPublication).toHaveBeenCalledOnce()
+  await vi.advanceTimersByTimeAsync(3000)
+  const stopped = vi.fn()
+  const stopping = loop.stop().then(stopped)
+  await vi.advanceTimersByTimeAsync(1000)
+  expect(stopped).not.toHaveBeenCalled()
+  pending.resolve(null)
+  await stopping
+  await vi.advanceTimersByTimeAsync(1000)
+  expect(store.claimNextPublication).toHaveBeenCalledOnce()
+  expect(vi.getTimerCount()).toBe(0)
+})
+
+test.each([summary, 'repository:delivery:delivery-1'])(
+  'a refused settlement for %s concludes with the original exhaustion error',
+  async (key) => {
+    const { app, store, installation } = coordinator()
+    if (key !== summary) {
+      store.claimNextPublication.mockResolvedValue({
+        ...work,
+        workflow_result: contractFixture('repository-review-result.json')
+      })
+    }
+    store.listPublicationSteps.mockResolvedValue([
+      publicationStep(key, { status: 'uncertain', attempt_count: 3 })
+    ])
+    const code = 'PUBLICATION_STEP_RETRY_EXHAUSTED'
+    store.requirePublicationStepClaim.mockRejectedValue(
+      Object.assign(new Error('no attempts left'), { code, status: 409 })
     )
-  )
-  expect.assert(!parked.some((line) => line.includes('review_publication_claim_lost')))
+    store.settleExhaustedPublicationStep.mockResolvedValue(false)
+    await publishReviewRunsOnce({ app, store })
 
-  const lost = await run('pending')
-  expect.assert(lost.some((line) => line.includes('review_publication_claim_lost')))
-  expect.assert(!lost.some((line) => line.includes('review_publication_left_for_operator')))
-
-  // A publish error is the diagnosis; a refused conclusion only explains why the run did not
-  // change, so it must not replace the error in the log.
-  const thrown = await run('disconnected', true)
-  expect.assert(
-    thrown.some(
-      (line) => line.includes('review_publication_failed') && line.includes('502 Bad Gateway')
-    ),
-    'the publish error is logged even though its conclusion was refused'
-  )
-  expect.assert(thrown.some((line) => line.includes('review_publication_left_for_operator')))
-
-  // When the steps cannot be read the lost-claim warning stays, and the read failure says why
-  // the refusal could not be explained.
-  const unreadable = await run('unreadable')
-  expect.assert(
-    unreadable.some(
-      (line) =>
-        line.includes('review_publication_refusal_unexplained') &&
-        line.includes('Review Runs unreachable')
+    expect(store.initializePublicationSteps).toHaveBeenCalledExactlyOnceWith(
+      RUN_ID,
+      'claim-1',
+      key === summary ? [summary, comment] : [key, summary, comment]
     )
+    expect(store.settleExhaustedPublicationStep).toHaveBeenCalledExactlyOnceWith(
+      RUN_ID,
+      'claim-1',
+      key,
+      null
+    )
+    expect(store.failPublicationStep).not.toHaveBeenCalled()
+    expect(store.completePublication).not.toHaveBeenCalled()
+    expect(store.failPublication).toHaveBeenCalledExactlyOnceWith(
+      RUN_ID,
+      'claim-1',
+      { code, message: 'no attempts left' },
+      { retry: false }
+    )
+    expect(installation.requests.map(({ method }) => method)).toStrictEqual(['GET'])
+  }
+)
+
+test('a refused completion names only the steps that kept the publication incomplete', async () => {
+  const { app, store } = coordinator()
+  store.completePublication.mockResolvedValue(false)
+  store.listPublicationSteps.mockResolvedValue([
+    publicationStep(summary, { status: 'succeeded', remote_object_id: '1' }),
+    publicationStep(comment, { status: 'succeeded', remote_object_id: '2' }),
+    publicationStep('repository:delivery:gone', {
+      status: 'uncertain',
+      failure_code: 'GITHUB_TIMEOUT'
+    })
+  ])
+  await publishReviewRunsOnce({ app, store })
+  expect(store.failPublication).toHaveBeenCalledExactlyOnceWith(
+    RUN_ID,
+    'claim-1',
+    {
+      code: 'PUBLICATION_STEPS_INCOMPLETE',
+      message: expect.stringContaining(
+        'repository:delivery:gone (uncertain, GITHUB_TIMEOUT)'
+      ) as unknown
+    },
+    { retry: false }
   )
-  expect.assert(unreadable.some((line) => line.includes('review_publication_claim_lost')))
+  const message = store.failPublication.mock.calls[0]?.[2].message
+  expect(message).not.toContain(summary)
+  expect(message).not.toContain(comment)
+})
+
+test.each(['disconnected', 'pending', 'unreadable'] as const)(
+  'a refused conclusion reports who takes over when steps are %s',
+  async (status) => {
+    const { app, store } = coordinator()
+    using log = vi.spyOn(console, 'log').mockImplementation(() => {})
+    store.completePublication.mockResolvedValue(false)
+    store.failPublication.mockImplementation(async () => {
+      if (status === 'unreadable') {
+        store.listPublicationSteps.mockRejectedValue(new Error('Review Runs unreachable'))
+      } else {
+        store.listPublicationSteps.mockResolvedValue([
+          publicationStep('repository:delivery:gone', { status })
+        ])
+      }
+      return false
+    })
+    await publishReviewRunsOnce({ app, store })
+    expect(store.failPublication).toHaveBeenCalledOnce()
+    if (status === 'disconnected') {
+      expect(log).toHaveBeenCalledWith(
+        expect.stringMatching(/review_publication_left_for_operator.*repository:delivery:gone/)
+      )
+      expect(log).not.toHaveBeenCalledWith(expect.stringContaining('review_publication_claim_lost'))
+    } else {
+      expect(log).toHaveBeenCalledWith(expect.stringContaining('review_publication_claim_lost'))
+      expect(log).not.toHaveBeenCalledWith(
+        expect.stringContaining('review_publication_left_for_operator')
+      )
+    }
+    if (status === 'unreadable') {
+      expect(log).toHaveBeenCalledWith(
+        expect.stringMatching(/review_publication_refusal_unexplained.*Review Runs unreachable/)
+      )
+    }
+  }
+)
+
+test('a refused failure report keeps the original diagnosis and identifies the parked step', async () => {
+  const { app, store } = coordinator()
+  using errors = vi.spyOn(console, 'error').mockImplementation(() => {})
+  using log = vi.spyOn(console, 'log').mockImplementation(() => {})
+  store.initializePublicationSteps.mockRejectedValue(new Error('502 Bad Gateway'))
+  store.failPublication.mockResolvedValue(false)
+  store.listPublicationSteps.mockResolvedValue([
+    publicationStep(summary, { status: 'disconnected' })
+  ])
+  await publishReviewRunsOnce({ app, store })
+  expect(store.failPublication).toHaveBeenCalledExactlyOnceWith(
+    RUN_ID,
+    'claim-1',
+    { code: null, message: '502 Bad Gateway' },
+    { retry: true }
+  )
+  expect(errors).toHaveBeenCalledWith(
+    expect.stringMatching(/review_publication_failed.*502 Bad Gateway/)
+  )
+  expect(log).toHaveBeenCalledWith(
+    expect.stringMatching(/review_publication_left_for_operator.*repository:summary-issue/)
+  )
 })

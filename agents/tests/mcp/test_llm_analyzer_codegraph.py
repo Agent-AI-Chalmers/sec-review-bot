@@ -5,17 +5,12 @@
 
 import json
 import os
-import subprocess
 from pathlib import Path
 from typing import Any
 from unittest.mock import patch
 
 import pytest
 
-from sec_review_agents.filesystem.docker_runtime import (
-    default_docker_bin,
-    is_docker_runtime_available,
-)
 from sec_review_agents.workflows.repository_case.analysis import analyze_repository_case
 from sec_review_agents.workspace.snapshots import create_workspace_snapshot_tar
 from tests.llm_probe import ProbeRequirement, llm_probe
@@ -23,30 +18,15 @@ from tests.runtime.trajectory_artifact_helpers import (
     tool_usage_from_trajectory,
     trajectory_messages,
 )
+from tests.tool_images import DEFAULT_TOOLS_IMAGE, docker_image_exists
 
 pytestmark = [pytest.mark.integration, pytest.mark.llm]
 
 _CODEGRAPH_DOCKER_IMAGE_ENV = "AGENT_CODEGRAPH_DOCKER_IMAGE"
-_DEFAULT_CODEGRAPH_DOCKER_IMAGE = "sec-review-bot-workspace:tools"
 
 
 def _codegraph_docker_image() -> str:
-    return (
-        os.environ.get(_CODEGRAPH_DOCKER_IMAGE_ENV) or _DEFAULT_CODEGRAPH_DOCKER_IMAGE
-    )
-
-
-def _docker_image_exists(image: str) -> bool:
-    if not is_docker_runtime_available(default_docker_bin()):
-        return False
-    result = subprocess.run(
-        [default_docker_bin(), "image", "inspect", image],
-        check=False,
-        capture_output=True,
-        text=True,
-        timeout=10,
-    )
-    return result.returncode == 0
+    return os.environ.get(_CODEGRAPH_DOCKER_IMAGE_ENV) or DEFAULT_TOOLS_IMAGE
 
 
 PROBE = llm_probe(
@@ -57,7 +37,7 @@ PROBE = llm_probe(
     requirements=(
         ProbeRequirement(
             name="CodeGraph Docker image",
-            is_met=lambda: _docker_image_exists(_codegraph_docker_image()),
+            is_met=lambda: docker_image_exists(_codegraph_docker_image()),
             instruction=(
                 "build the CodeGraph Docker image with: docker build -f "
                 "agents/docker/workspace-tools.Dockerfile -t "

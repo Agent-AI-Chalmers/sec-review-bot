@@ -64,6 +64,10 @@ Use temporary workarounds for upstream limitations only as a last resort, when n
 
 ### Test Changes
 
+Before adding a test, check whether existing assertions would catch the same regression. When responsibilities change, test shared rules where they are enforced and keep caller-specific checks at each entry point.
+
+Share setup while preserving distinct failure modes, boundary cases, and sequences of operations. Before merging or removing cases, identify which remaining assertions catch each regression that still matters. If unsure, [compare the old and new tests against the same fault](CONTRIBUTING.md#optional-mutation-testing) and restore any missing checks for supported behavior.
+
 Tests use pytest style: prefer function tests, fixtures, plain `assert`, and `pytest.raises`; `unittest.mock` helpers such as `Mock`, `AsyncMock`, and `patch` are fine when they keep the test direct.
 
 Test behavior and ownership boundaries rather than implementation wording. For composed prompts, prefer asserting that the intended complete resource is selected, omitted, or ordered correctly; do not pin individual sentences merely to prove that guidance exists. Exact text assertions are appropriate only when the text is itself a stable external contract.

@@ -1,11 +1,14 @@
 import fs from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
+import { zstdDecompressSync } from 'node:zlib'
 
-import type { Octokit } from 'octokit'
 import { expect, test } from 'vitest'
 
-import { MAX_WORKFLOW_INPUT_BYTES } from '../../../src/execution/input.ts'
+import {
+  MAX_SETUP_DECLARATION_TEXT,
+  MAX_WORKFLOW_INPUT_BYTES
+} from '../../../src/execution/input.ts'
 import {
   archiveInputBundle,
   archiveInputBundleAndBuildInput,
@@ -14,380 +17,192 @@ import {
 } from '../../../src/reviews/shared/input-bundle.ts'
 import { fakeGitHub, githubFile, githubJson } from '../../github-client.ts'
 
-/**
- * Read setup declarations through an octokit whose Git Trees and Contents APIs use a
- * map from `path` to file text. `sha` is passed straight through `ref`; the
- * mock records the request so tests can assert the declaration is read at the
- * exact default-branch SHA, not a branch name.
- */
-function octokitForContent(
-  files: Record<string, string>,
-  requests: Array<{ path: string; ref?: string }> = []
-): Octokit {
-  return fakeGitHub((request) => {
-    const parsed = new URL(request.url)
-    if (parsed.pathname.includes('/git/trees/')) {
-      const subtree = parsed.pathname.endsWith('/' + '1'.repeat(40))
-      return githubJson({
-        truncated: false,
-        tree: subtree
-          ? Object.keys(files).map((file) => ({
-              path: file.split('/')[1],
-              type: 'blob',
-              mode: '100644',
-              sha: '2'.repeat(40)
-            }))
-          : Object.keys(files).some((file) => file.startsWith('.sec-review/'))
-            ? [
-                {
-                  path: '.sec-review',
-                  type: 'tree',
-                  mode: '040000',
-                  sha: '1'.repeat(40)
-                }
-              ]
-            : []
-      })
-    }
-    const query = parsed.searchParams
-    const path = decodeURIComponent(parsed.pathname.split('/contents/')[1] ?? '')
-    const ref = query.get('ref') ?? undefined
-    requests.push({ path, ...(ref !== undefined ? { ref } : {}) })
-    const content = files[path]
-    // A missing entry is a real 404, the only status that means "no declaration".
-    if (content === undefined) {
-      return githubJson({ message: 'Not Found' }, 404)
-    }
-    return githubFile(content, path)
-  }).octokit
+const repo = { owner_login: 'octo', repo_name: 'demo', default_sha: 'a'.repeat(40) }
+const parent = { path: '.sec-review', type: 'tree', mode: '040000', sha: 'b'.repeat(40) }
+const file = { path: 'setup.yml', type: 'blob', mode: '100644', sha: 'c'.repeat(40) }
+const filename = '.sec-review/setup.yml'
+const declaration = 'setup:\n  - run: echo hello\n'
+
+function tree(...entries: unknown[]) {
+  return githubJson({ truncated: false, tree: entries })
 }
 
-test('readSetupDeclaration returns the declaration text from the default branch SHA', async () => {
-  const requests: Array<{ path: string; ref?: string }> = []
-  const octokit = octokitForContent(
-    { '.sec-review/setup.yml': 'setup:\n  - run: echo hi\n' },
-    requests
-  )
-
-  const declaration = await readSetupDeclaration({
-    octokit,
-    default_sha: 'a'.repeat(40),
-    owner_login: 'octo',
-    repo_name: 'demo'
-  })
-
-  expect(declaration).toBe('setup:\n  - run: echo hi\n')
-  // Reads the exact commit, not a branch name, so a fork cannot change it.
-  expect(requests).toStrictEqual([{ path: '.sec-review/setup.yml', ref: 'a'.repeat(40) }])
-})
-
-test('readSetupDeclaration returns null when the declaration is absent', async () => {
-  const octokit = octokitForContent({ 'README.md': 'x\n' })
-
-  const declaration = await readSetupDeclaration({
-    octokit,
-    default_sha: 'b'.repeat(40),
-    owner_login: 'octo',
-    repo_name: 'demo'
-  })
-
-  expect(declaration).toBe(null)
-})
-
-test('readSetupDeclaration treats a whitespace-only declaration as absent', async () => {
-  // A blank (but present) setup.yml must not reach the Execution Worker as a
-  // `setup_declaration` value: the execution contract types that field as a
-  // non-blank string, so a blank value would fail validation of the whole
-  // workflow input and reject every review of the repository.
-  const octokit = octokitForContent({ '.sec-review/setup.yml': '   \n\n' })
-
-  const declaration = await readSetupDeclaration({
-    octokit,
-    default_sha: 'c'.repeat(40),
-    owner_login: 'octo',
-    repo_name: 'demo'
-  })
-
-  expect(declaration).toBe(null)
-})
-
-test('readSetupDeclaration rejects an invalid declaration with repository context', async () => {
-  // A present-but-invalid declaration is a maintainer error on the default
-  // branch: it fails the run loudly (with owner/repo/ref/path attached) instead
-  // of silently degrading to an unbootstrapped environment.
-  const sha = 'd'.repeat(40)
-  const octokit = octokitForContent({
-    '.sec-review/setup.yml': 'setup:\n  - uses: actions/checkout@v4\n'
-  })
-
-  await expect(
-    readSetupDeclaration({
-      octokit,
-      default_sha: sha,
-      owner_login: 'octo',
-      repo_name: 'demo'
-    })
-  ).rejects.toSatisfy((error: unknown) => {
-    const e = error as {
-      name?: string
-      owner_login?: string
-      repo_name?: string
-      ref?: string
-      path?: string
-    }
-    return (
-      e.name === 'SetupDeclarationError' &&
-      e.owner_login === 'octo' &&
-      e.repo_name === 'demo' &&
-      e.ref === sha &&
-      e.path === '.sec-review/setup.yml'
-    )
-  })
-})
-
-test('readSetupDeclaration propagates a non-404 read failure instead of skipping', async () => {
-  // Only a 404 means "no declaration". Any other failure (403, 5xx, network)
-  // must fail input preparation loudly rather than silently reviewing the
-  // repository without the environment the default branch declared.
-  // 403 is a real HTTP reply, so Octokit maps it to a RequestError with that status - which is
-  // what the code under test must distinguish from a 404.
-  const octokit = fakeGitHub(() => githubJson({ message: 'Forbidden' }, 403)).octokit
-
-  await expect(
-    readSetupDeclaration({
-      octokit,
-      default_sha: 'e'.repeat(40),
-      owner_login: 'octo',
-      repo_name: 'demo'
-    })
-  ).rejects.toThrow(/Forbidden/)
-})
-
-for (const [name, parentMode, parentType, fileMode, fileType] of [
-  ['symlink to a regular file', '040000', 'tree', '120000', 'blob'],
-  ['symlinked parent directory', '120000', 'blob', '100644', 'blob'],
-  ['directory', '040000', 'tree', '040000', 'tree'],
-  ['submodule', '040000', 'tree', '160000', 'commit']
-]) {
-  test(`readSetupDeclaration ignores a ${name} even if Contents would return file contents`, async () => {
-    const { octokit, requests } = fakeGitHub(({ url }) => {
-      const pathname = decodeURIComponent(new URL(url).pathname)
-      if (pathname.includes('/git/trees/')) {
-        const root = pathname.endsWith('/' + 'f'.repeat(40))
-        return githubJson({
-          truncated: false,
-          tree: [
-            {
-              path: root ? '.sec-review' : 'setup.yml',
-              type: root ? parentType : fileType,
-              mode: root ? parentMode : fileMode,
-              sha: '1'.repeat(40)
-            }
-          ]
-        })
-      }
-      return githubFile('setup:\n  - run: echo hi\n', '.sec-review/setup.yml')
-    })
-    expect(
-      await readSetupDeclaration({
-        octokit,
-        default_sha: 'f'.repeat(40),
-        owner_login: 'octo',
-        repo_name: 'demo'
-      })
-    ).toBe(null)
-    expect.assert(requests.every(({ url }) => !url.includes('/contents/')))
-  })
-}
-
-test('readSetupDeclaration returns null when the setup directory exists without a declaration', async () => {
-  expect(
-    await readSetupDeclaration({
-      octokit: octokitForContent({ '.sec-review/other.yml': 'x' }),
-      default_sha: 'a'.repeat(40),
-      owner_login: 'octo',
-      repo_name: 'demo'
-    })
-  ).toBe(null)
-})
-
-for (const failingPath of ['/git/trees/' + '1'.repeat(40), '/contents/.sec-review/setup.yml']) {
-  test(`readSetupDeclaration propagates a read failure at ${failingPath}`, async () => {
-    const octokit = fakeGitHub(({ url }) => {
-      const pathname = decodeURIComponent(new URL(url).pathname)
-      if (pathname.endsWith(failingPath)) {
-        return githubJson({ message: 'Forbidden' }, 403)
-      }
-      const root = pathname.endsWith('/' + 'a'.repeat(40))
-      return githubJson({
-        truncated: false,
-        tree: [
-          {
-            path: root ? '.sec-review' : 'setup.yml',
-            type: root ? 'tree' : 'blob',
-            mode: root ? '040000' : '100644',
-            sha: '1'.repeat(40)
-          }
-        ]
-      })
-    }).octokit
-    await expect(
-      readSetupDeclaration({
-        octokit,
-        default_sha: 'a'.repeat(40),
-        owner_login: 'octo',
-        repo_name: 'demo'
-      })
-    ).rejects.toThrow(/Forbidden/)
-  })
-}
-
-test('readSetupDeclaration fails on a truncated tree instead of assuming absence', async () => {
-  const octokit = fakeGitHub(() => githubJson({ tree: [], truncated: true })).octokit
-  await expect(
-    readSetupDeclaration({
-      octokit,
-      default_sha: 'f'.repeat(40),
-      owner_login: 'octo',
-      repo_name: 'demo'
-    })
-  ).rejects.toThrow(/truncated/i)
-})
-
-test('readSetupDeclaration accepts executable files and checks trees at pinned SHAs', async () => {
-  const sha = 'a'.repeat(40)
-  const subtree = 'b'.repeat(40)
+// Contents can follow symlinks. The two tree reads must establish the file mode first.
+function read(...replies: Response[]) {
   const { octokit, requests } = fakeGitHub(({ url }) => {
-    const pathname = decodeURIComponent(new URL(url).pathname)
-    if (pathname.endsWith(`/git/trees/${sha}`)) {
-      return githubJson({
-        truncated: false,
-        tree: [{ path: '.sec-review', type: 'tree', mode: '040000', sha: subtree }]
-      })
+    const response = replies.shift()
+    if (!response) {
+      throw new Error('Unexpected request ' + url)
     }
-    if (pathname.endsWith(`/git/trees/${subtree}`)) {
-      return githubJson({
-        truncated: false,
-        tree: [
-          {
-            path: 'setup.yml',
-            type: 'blob',
-            mode: '100755',
-            sha: 'c'.repeat(40)
-          }
-        ]
-      })
-    }
-    if (pathname.endsWith('/contents/.sec-review/setup.yml')) {
-      expect(new URL(url).searchParams.get('ref')).toBe(sha)
-      return githubFile('setup:\n  - run: echo hi\n', '.sec-review/setup.yml')
-    }
-    throw new Error(`Unexpected GitHub request: ${url}`)
+    return response
   })
-  expect(
-    await readSetupDeclaration({
-      octokit,
-      default_sha: sha,
-      owner_login: 'octo',
-      repo_name: 'demo'
-    })
-  ).toBe('setup:\n  - run: echo hi\n')
-  expect(requests).toHaveLength(3)
+  return { result: readSetupDeclaration({ octokit, ...repo }), requests }
+}
+
+function readContent(response: Response) {
+  return read(tree(parent), tree(file), response).result
+}
+
+test.each(['100644', '100755'])('reads a %s file at the trusted commit', async (mode) => {
+  const { result, requests } = read(
+    tree({ ...file, path: 'README.md' }, parent),
+    tree({ ...file, path: 'config.yml' }, { ...file, mode }),
+    githubFile(declaration, filename)
+  )
+  expect(await result).toBe(declaration)
+  const urls = requests.map(({ url }) => new URL(url))
+  expect(urls.map(({ pathname }) => decodeURIComponent(pathname))).toStrictEqual([
+    '/repos/octo/demo/git/trees/' + repo.default_sha,
+    '/repos/octo/demo/git/trees/' + parent.sha,
+    '/repos/octo/demo/contents/' + filename
+  ])
+  expect(urls[2]?.searchParams.get('ref')).toBe(repo.default_sha)
 })
 
-test('assertWorkflowInputFits rejects an input past the contract byte limit', () => {
-  // `maxItems` bounds how many entries the scan scope carries, not how large they are: a Git
-  // path can be thousands of bytes, so a list that satisfies `maxItems` can still serialize to
-  // tens of megabytes. This is the check that catches that, before the input reaches Temporal.
-  const long_path = 'a/'.repeat(2000) + 'file.py'
-  const oversized = {
-    scan_scope: {
-      incremental_changed_files: Array.from({ length: 5000 }, () => ({
-        path: long_path,
-        status: 'renamed',
-        previous_path: long_path
-      }))
+test.each([
+  { name: 'missing parent', replies: [tree()] },
+  { name: 'symlinked parent', replies: [tree({ ...parent, mode: '120000', type: 'blob' })] },
+  { name: 'wrong parent mode', replies: [tree({ ...parent, mode: '120000' })] },
+  { name: 'wrong parent type', replies: [tree({ ...parent, type: 'blob' })] },
+  { name: 'absent file', replies: [tree(parent), tree({ ...file, path: 'other.yml' })] },
+  { name: 'symlink', replies: [tree(parent), tree({ ...file, mode: '120000' })] },
+  { name: 'directory', replies: [tree(parent), tree({ ...file, type: 'tree', mode: '040000' })] },
+  { name: 'submodule', replies: [tree(parent), tree({ ...file, type: 'commit', mode: '160000' })] },
+  { name: 'wrong file type', replies: [tree(parent), tree({ ...file, type: 'tree' })] }
+])('stops before reading Contents for a $name', async ({ replies }) => {
+  const { result, requests } = read(...replies)
+  expect(await result).toBeNull()
+  expect(requests).toHaveLength(replies.length)
+})
+
+test.each([
+  { name: 'directory', data: [] },
+  { name: 'missing body', data: { type: 'file' } },
+  {
+    name: 'symlink',
+    data: { type: 'symlink', content: Buffer.from(declaration).toString('base64') }
+  }
+])('ignores a $name returned by Contents', async ({ data }) => {
+  expect(await readContent(githubJson(data))).toBeNull()
+})
+
+test.each([
+  { name: 'root tree', prior: [] },
+  { name: 'subtree', prior: [tree(parent)] },
+  { name: 'Contents', prior: [tree(parent), tree(file)] }
+])('only a 404 from $name counts as absent', async ({ prior }) => {
+  for (const status of [404, 403]) {
+    const { result } = read(
+      ...prior.map((response) => response.clone()),
+      githubJson({ message: 'unavailable' }, status)
+    )
+    if (status === 404) {
+      expect(await result).toBeNull()
+    } else {
+      await expect(result).rejects.toMatchObject({ status })
     }
   }
-  expect.assert(Buffer.byteLength(JSON.stringify(oversized), 'utf8') > MAX_WORKFLOW_INPUT_BYTES)
-  expect(() => assertWorkflowInputFits(oversized, 'repository review')).toThrow(
-    /exceeds the workflow input limit/
+})
+
+test('a truncated tree cannot establish absence', async () => {
+  const { result } = read(tree(parent), githubJson({ truncated: true, tree: [] }))
+  await expect(result).rejects.toThrow(filename)
+})
+
+test('applies the UTF-8 limit before treating blank setup text as absent', async () => {
+  const blank = '\u3000' + ' '.repeat(MAX_SETUP_DECLARATION_TEXT - 3)
+  expect(await readContent(githubFile(blank, filename))).toBeNull()
+  const result = readContent(githubFile(blank + ' ', filename))
+  await expect(result).rejects.toMatchObject({
+    name: 'SetupDeclarationError',
+    reason: 'declaration-too-large',
+    owner_login: 'octo',
+    repo_name: 'demo',
+    path: filename,
+    ref: repo.default_sha
+  })
+  await expect(result).rejects.toThrow(String(MAX_SETUP_DECLARATION_TEXT))
+})
+
+test('invalid setup identifies the exact repository, commit and path', async () => {
+  const invalid = 'setup:\n  - uses: actions/checkout@v4\n'
+  await expect(readContent(githubFile(invalid, filename))).rejects.toMatchObject({
+    name: 'SetupDeclarationError',
+    reason: 'unsupported-step-key',
+    owner_login: 'octo',
+    repo_name: 'demo',
+    path: filename,
+    ref: repo.default_sha
+  })
+})
+
+test('checks serialized UTF-8 bytes even when the file count fits', () => {
+  const files = Array.from({ length: 5000 }, (_, i) => ({
+    path: `src/目录/${i}.py`,
+    status: 'renamed',
+    previous_path: `old/${i}.py`
+  }))
+  const input = { scan_scope: { incremental_changed_files: files } }
+  const padding = MAX_WORKFLOW_INPUT_BYTES - Buffer.byteLength(JSON.stringify(input))
+  // Spread the padding across files to keep the paths realistic.
+  const perFile = 'x'.repeat(Math.floor(padding / files.length))
+  for (const entry of files) {
+    entry.path += perFile
+  }
+  files[0]!.path += 'x'.repeat(padding % files.length)
+  expect(Buffer.byteLength(JSON.stringify(input))).toBe(MAX_WORKFLOW_INPUT_BYTES)
+  assertWorkflowInputFits(input, 'repository review')
+  files[0]!.path += 'x'
+  expect(() => assertWorkflowInputFits(input, 'repository review')).toThrow(
+    String(MAX_WORKFLOW_INPUT_BYTES + 1)
   )
 })
 
-test('assertWorkflowInputFits allows an input whose entry count is near the limit', () => {
-  const fits = {
-    scan_scope: {
-      incremental_changed_files: Array.from({ length: 5000 }, (_, index) => ({
-        path: `src/module${index}.py`,
-        status: 'modified',
-        previous_path: null
-      }))
-    }
+async function writeBundle(root: string) {
+  await fs.mkdir(path.join(root, 'workspace'), { recursive: true })
+  await fs.writeFile(
+    path.join(root, 'manifest.json'),
+    '{"api_version":"v1","workspace":{"snapshot":"workspace.snapshot.tar"}}\n'
+  )
+  await fs.writeFile(path.join(root, 'workspace.snapshot.tar'), 'snapshot')
+}
+
+test('archives the same snapshot reproducibly and removes staging copies', async () => {
+  await using temp = await fs.mkdtempDisposable(path.join(os.tmpdir(), 'input-bundle-'))
+  async function archive(name: string, mode: number, time: number) {
+    const root = path.join(temp.path, name)
+    await writeBundle(root)
+    await fs.writeFile(path.join(root, 'workspace', 'local.txt'), name)
+    const manifest = path.join(root, 'manifest.json')
+    await fs.utimes(manifest, time, time)
+    await fs.chmod(manifest, mode)
+    const ref = await archiveInputBundle({ input_bundle_root: root })
+    const bytes = await fs.readFile(new URL(ref.uri))
+    await expect(fs.stat(root + '.tar')).rejects.toMatchObject({ code: 'ENOENT' })
+    await expect(fs.stat(path.join(root, 'workspace'))).rejects.toMatchObject({ code: 'ENOENT' })
+    expect(ref.size_bytes).toBe(bytes.byteLength)
+    expect(zstdDecompressSync(bytes).byteLength).toBeGreaterThan(0)
+    return { bytes, digest: ref.digest }
   }
-  expect.assert(Buffer.byteLength(JSON.stringify(fits), 'utf8') < MAX_WORKFLOW_INPUT_BYTES)
-  assertWorkflowInputFits(fits, 'repository review')
+  const first = await archive('a', 0o600, 123)
+  expect(await archive('b', 0o644, 456)).toStrictEqual(first)
 })
 
-test('archiveInputBundle reproduces bytes for the same logical tree', async () => {
-  const roots = await Promise.all([
-    fs.mkdtemp(path.join(os.tmpdir(), 'input-bundle-repeat-a-')),
-    fs.mkdtemp(path.join(os.tmpdir(), 'input-bundle-repeat-b-'))
-  ])
-  const archivePaths: string[] = []
-  try {
-    for (const [index, root] of roots.entries()) {
-      await fs.writeFile(
-        path.join(root, 'manifest.json'),
-        '{"api_version":"v1","workspace":{"snapshot":"workspace.snapshot.tar"}}\n',
-        'utf8'
-      )
-      await fs.writeFile(path.join(root, 'workspace.snapshot.tar'), 'snapshot', 'utf8')
-      const timestamp = new Date(Date.now() - index * 60_000)
-      await fs.utimes(path.join(root, 'manifest.json'), timestamp, timestamp)
-    }
-
-    const first = await archiveInputBundle({
-      input_bundle_root: roots[0]
+test('returns a local intent and checks the input actually built by its owner', async () => {
+  await using temp = await fs.mkdtempDisposable(path.join(os.tmpdir(), 'bundle-intent-'))
+  const root = path.join(temp.path, 'bundle')
+  await writeBundle(root)
+  const args = { input_bundle_root: root, workflow: 'test' }
+  const { input, input_bundle } = await archiveInputBundleAndBuildInput({
+    ...args,
+    build_input: (ref) => ({ run_id: 'owner', input_bundle: ref })
+  })
+  expect(input_bundle.uri).toMatch(/^file:/)
+  expect(input).toStrictEqual({ run_id: 'owner', input_bundle })
+  await expect(
+    archiveInputBundleAndBuildInput({
+      ...args,
+      build_input: () => 'x'.repeat(MAX_WORKFLOW_INPUT_BYTES)
     })
-    const second = await archiveInputBundle({
-      input_bundle_root: roots[1]
-    })
-    archivePaths.push(new URL(first.uri).pathname, new URL(second.uri).pathname)
-
-    expect(first.digest).toBe(second.digest)
-    expect(first.size_bytes).toBe(second.size_bytes)
-    expect(await fs.readFile(new URL(first.uri))).toStrictEqual(
-      await fs.readFile(new URL(second.uri))
-    )
-  } finally {
-    await Promise.all(
-      [...roots, ...archivePaths].map((target) => fs.rm(target, { recursive: true, force: true }))
-    )
-  }
-})
-
-test('archiveInputBundleAndBuildInput returns a local intent for the claim owner', async () => {
-  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'bundle-intent-'))
-  try {
-    await fs.writeFile(path.join(root, 'manifest.json'), '{}')
-    await fs.writeFile(path.join(root, 'workspace.snapshot.tar'), 'snapshot')
-    const result = await archiveInputBundleAndBuildInput({
-      input_bundle_root: root,
-      workflow: 'test',
-      build_input: (reference) => ({ input_bundle: reference })
-    })
-    expect(result.input.input_bundle.uri).toMatch(/^file:/)
-    expect(result.input.input_bundle).toStrictEqual(result.input_bundle)
-    await expect(
-      archiveInputBundleAndBuildInput({
-        input_bundle_root: root,
-        workflow: 'test',
-        build_input: () => 'x'.repeat(MAX_WORKFLOW_INPUT_BYTES + 1)
-      })
-    ).rejects.toThrow(/exceeds the workflow input limit/)
-  } finally {
-    await fs.rm(root, { recursive: true, force: true })
-    await fs.rm(`${root}.tar.zst`, { force: true })
-  }
+  ).rejects.toThrow(String(MAX_WORKFLOW_INPUT_BYTES))
 })

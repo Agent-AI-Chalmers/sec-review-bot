@@ -1,6 +1,5 @@
 import asyncio
 import threading
-import time
 from datetime import timedelta
 from unittest.mock import Mock
 
@@ -20,7 +19,10 @@ from sec_review_agents.workflows.memory.maintenance import (
     MemoryMaintenanceRequest,
     prepare_memory_maintenance_activity,
 )
-from tests.temporal_test_utils import temporal_time_skipping_environment
+from tests.temporal_test_utils import (
+    hold_requests_until_heartbeat,
+    temporal_time_skipping_environment,
+)
 
 
 @pytest.mark.asyncio
@@ -101,26 +103,19 @@ class SlowCatalogMaintenanceWorkflow:
             prepare_memory_maintenance_activity,
             MemoryMaintenanceRequest(timeout_seconds=10),
             schedule_to_close_timeout=timedelta(seconds=10),
-            heartbeat_timeout=timedelta(milliseconds=200),
+            heartbeat_timeout=timedelta(seconds=1),
             retry_policy=RetryPolicy(maximum_attempts=1),
         )
 
 
 @pytest.mark.asyncio
 async def test_slow_catalog_requests_do_not_timeout_maintenance(monkeypatch):
-    """Three successful requests exceed the heartbeat budget but must not block it."""
+    """Each Catalog call must let the worker send a heartbeat before returning."""
     catalog = Mock()
 
-    def slow(value):
-        def request(*args, **kwargs):
-            time.sleep(0.25)
-            return value
-
-        return request
-
-    catalog.get_memory_tree_automation.side_effect = slow({"state": "running"})
-    catalog.list_version_publications.side_effect = slow([])
-    catalog.get_learning_input.side_effect = slow(None)
+    catalog.get_memory_tree_automation.return_value = {"state": "running"}
+    catalog.list_version_publications.return_value = []
+    catalog.get_learning_input.return_value = None
     monkeypatch.setattr(
         "sec_review_agents.features.memory_processing_enabled", lambda: True
     )
@@ -139,6 +134,12 @@ async def test_slow_catalog_requests_do_not_timeout_maintenance(monkeypatch):
             max_heartbeat_throttle_interval=timedelta(milliseconds=50),
         ),
     ):
+        hold_requests_until_heartbeat(
+            env.client.get_workflow_handle("slow-maintenance-catalog"),
+            catalog.get_memory_tree_automation,
+            catalog.list_version_publications,
+            catalog.get_learning_input,
+        )
         result = await env.client.execute_workflow(
             SlowCatalogMaintenanceWorkflow.run,
             id="slow-maintenance-catalog",

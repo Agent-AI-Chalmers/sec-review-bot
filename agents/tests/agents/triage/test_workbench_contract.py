@@ -1,3 +1,4 @@
+import json
 from typing import Any
 
 import pytest
@@ -20,771 +21,361 @@ from sec_review_agents.scan_stages.discovery.result import DiscoveryCandidateRes
 from sec_review_agents.scan_stages.triage.result import TriageCase
 
 
-def test_triage_group_tool_requires_controlled_category_and_impact() -> None:
-    args = CreateGroupArgs(
-        kind="keep",
-        summary="A controlled case",
-        category="injection",
-        impact=["integrity"],
-        evidence=["unsafe query sink"],
-        item_ids=["cand-a"],
-    )
-    assert args.category == "injection"
-    assert args.impact == ["integrity"]
-
-    with pytest.raises(ValidationError):
-        CreateGroupArgs.model_validate(
-            {
-                "kind": "keep",
-                "summary": "A bad category",
-                "category": "SQL injection",
-                "impact": ["integrity"],
-                "evidence": ["unsafe query sink"],
-                "item_ids": ["cand-a"],
-            }
-        )
-
-    with pytest.raises(ValidationError):
-        CreateGroupArgs(
-            kind="keep",
-            summary="A missing impact",
-            category="injection",
-            evidence=["unsafe query sink"],
-            item_ids=["cand-a"],
-        )
-
-
-def test_triage_unknown_impact_must_be_alone() -> None:
-    valid = CreateGroupArgs(
-        kind="keep",
-        summary="Unknown impact",
-        category="injection",
-        impact=["unknown"],
-        evidence=["unsafe query sink"],
-        item_ids=["cand-a"],
-    )
-    assert valid.impact == ["unknown"]
-
-    with pytest.raises(ValidationError):
-        CreateGroupArgs(
-            kind="keep",
-            summary="Mixed impact",
-            category="injection",
-            impact=["integrity", "unknown"],
-            evidence=["unsafe query sink"],
-            item_ids=["cand-a"],
-        )
-
-    state = TriageWorkbenchState.from_candidates(
+def _workbench(*ids: str) -> TriageWorkbenchState:
+    return TriageWorkbenchState.from_candidates(
         [
             DiscoveryCandidateResult(
-                candidate_id="cand-a",
+                candidate_id=item_id,
                 candidate=DiscoveryCandidate(
-                    category="injection",
-                    description="Candidate signal",
+                    category=f"signal-{item_id}",
+                    description=f"Candidate {item_id}",
                     locations=[],
-                    evidence=["unsafe query sink"],
+                    evidence=[f"Evidence {item_id}"],
                 ),
                 grounding_status="grounded",
             )
+            for item_id in ids
         ]
     )
+
+
+def _keep(*ids: str) -> dict[str, Any]:
+    return {
+        "kind": "keep",
+        "item_ids": list(ids),
+        "category": "cross_site_scripting",
+        "impact": ["integrity"],
+        "summary": "Combined case",
+        "evidence": ["Reviewed together"],
+    }
+
+
+def _tools(state: TriageWorkbenchState):
+    return {tool.name: tool for tool in build_triage_workbench_tools(state)}
+
+
+@pytest.mark.parametrize(
+    ("invalid", "hint"),
+    [
+        ({"kind": "maybe"}, "maybe"),
+        ({"kind": "suppress", "reason": "  "}, "reason"),
+        ({"item_ids": [" "]}, "item_ids"),
+        ({"category": "xss"}, "category"),
+        ({"category": None}, "category"),
+        ({"summary": "   "}, "summary"),
+        ({"evidence": [" "]}, "evidence"),
+        ({"impact": None}, "impact"),
+        ({"impact": ["bogus"]}, "impact"),
+        ({"impact": ["integrity", "unknown"]}, "impact"),
+    ],
+)
+def test_invalid_group_is_rejected_at_tool_and_state_boundaries(invalid, hint) -> None:
+    state = _workbench("a")
+    group = {**_keep("a"), **invalid}
     with pytest.raises(ValidationError):
-        state.create_group(
-            kind="keep",
-            item_ids=["cand-a"],
-            category="injection",
-            impact=["integrity", "unknown"],
-            summary="Mixed impact",
-            evidence=["unsafe query sink"],
-        )
-
+        CreateGroupArgs.model_validate(group)
+    with pytest.raises(ValidationError) as caught:
+        _tools(state)["create_groups"].invoke({"groups": [group]})
+    # The model needs the unsupported value or the field to repair, even for a batch.
+    detail = caught.value.errors()[0]
+    assert hint in detail["loc"] or hint in detail["msg"]
     with pytest.raises(ValidationError):
-        TriageCase(
-            case_id="case-1",
-            category="injection",
-            impact=["integrity", "unknown"],
-            summary="Mixed impact",
-            evidence=["unsafe query sink"],
-            member_candidate_ids=["cand-a"],
-            anchor_locations=[],
-        )
+        state.create_group(**group)
+    assert state.read_groups() == {"groups": []}
 
 
-def test_case_id_includes_candidate_id() -> None:
-    base_candidate = DiscoveryCandidate(
-        category="xss",
-        description="Candidate signal",
-        locations=[DiscoveryLocation(file="app/views.py", line=10, label="sink")],
-        evidence=["render_template_string(user_input)"],
+def test_keep_groups_require_an_explicit_impact() -> None:
+    group = _keep("a")
+    del group["impact"]
+    with pytest.raises(ValidationError):
+        CreateGroupArgs.model_validate(group)
+    with pytest.raises(ValidationError):
+        _tools(_workbench("a"))["create_groups"].invoke({"groups": [group]})
+
+
+def test_unknown_impact_must_be_alone_in_exported_cases() -> None:
+    group = {**_keep("a"), "impact": ["unknown"]}
+    args = CreateGroupArgs.model_validate(group)
+    assert args.category == "cross_site_scripting"
+    assert args.impact == ["unknown"]
+    state = _workbench("a")
+    state.create_group(**args.model_dump())
+    (case,) = state.finish()["cases"]
+    assert case["impact"] == ["unknown"]
+    with pytest.raises(ValidationError, match="impact"):
+        TriageCase.model_validate({**case, "impact": ["integrity", "unknown"]})
+
+
+def test_group_id_must_be_assigned_by_the_workbench() -> None:
+    state = _workbench("a")
+    group = {**_keep("a"), "group_id": "agent-picked-group"}
+    with pytest.raises(ValidationError) as caught:
+        state.create_groups(groups=[group])
+    assert [error["loc"] for error in caught.value.errors()] == [("group_id",)]
+    assert state.read_groups() == {"groups": []}
+
+
+def test_batch_drafts_reconstruct_the_same_cases_and_suppressions() -> None:
+    state = _workbench("a", "b", "c", "d")
+    keep = _keep("b", "d")
+    suppress = {
+        "kind": "suppress",
+        "reason": "Covered elsewhere",
+        "item_ids": ["a", "c"],
+    }
+    created = _tools(state)["create_groups"].invoke({"groups": [keep, suppress]})
+    assert created["operation"] == "create_groups"
+    assert (
+        created["created_group_ids"]
+        == created["changed_group_ids"]
+        == ["group-1", "group-2"]
     )
-    first = build_case_from_candidates(
-        category="cross_site_scripting",
-        impact=["integrity"],
-        summary="First",
-        evidence=["render_template_string(user_input)"],
-        member_candidates=[
-            DiscoveryCandidateResult(
-                candidate_id="cand-a",
-                candidate=base_candidate,
-                grounding_status="grounded",
-            )
-        ],
-    )
-    second = build_case_from_candidates(
-        category="cross_site_scripting",
-        impact=["integrity"],
-        summary="Second",
-        evidence=["render_template_string(user_input)"],
-        member_candidates=[
-            DiscoveryCandidateResult(
-                candidate_id="cand-b",
-                candidate=base_candidate,
-                grounding_status="grounded",
-            )
-        ],
-    )
-
-    assert first.case_id != second.case_id
-
-
-def test_case_build_preserves_all_member_candidate_locations() -> None:
-    candidates = [
-        DiscoveryCandidateResult(
-            candidate_id=f"cand-{index}",
-            candidate=DiscoveryCandidate(
-                category="xss",
-                description="Candidate signal",
-                locations=[
-                    DiscoveryLocation(
-                        file=f"app/file_{index}.py", line=index, label=f"sink {index}"
-                    )
-                ],
-                evidence=[f"evidence {index}"],
-            ),
-            grounding_status="grounded",
-        )
-        for index in range(1, 6)
-    ]
-
-    case = build_case_from_candidates(
-        category="cross_site_scripting",
-        impact=["integrity"],
-        summary="Merged case",
-        evidence=["same root issue"],
-        member_candidates=candidates,
-    )
-
-    assert [item.label for item in case.anchor_locations] == [
-        "sink 1",
-        "sink 2",
-        "sink 3",
-        "sink 4",
-        "sink 5",
-    ]
-
-
-def test_triage_workbench_state_exports_cases_and_suppressions() -> None:
-    state = TriageWorkbenchState.from_candidates(
-        [
-            DiscoveryCandidateResult(
-                candidate_id="cand-a",
-                candidate=DiscoveryCandidate(
-                    category="xss",
-                    description="Raw HTML sink",
-                    locations=[
-                        DiscoveryLocation(file="app/page.tsx", line=10, label="sink")
-                    ],
-                    evidence=["dangerouslySetInnerHTML receives query"],
-                ),
-                grounding_status="grounded",
-            ),
-            DiscoveryCandidateResult(
-                candidate_id="cand-b",
-                candidate=DiscoveryCandidate(
-                    category="metadata",
-                    description="Public app title",
-                    locations=[],
-                    evidence=["title is public"],
-                ),
-                grounding_status="grounded",
-            ),
-        ]
-    )
-
-    state.create_groups(
-        groups=[
-            {
-                "kind": "keep",
-                "item_ids": ["cand-a"],
-                "category": "cross_site_scripting",
-                "impact": ["integrity"],
-                "summary": "Raw HTML sink uses query input.",
-                "evidence": ["dangerouslySetInnerHTML receives query"],
-            },
-            {
-                "kind": "suppress",
-                "item_ids": ["cand-b"],
-                "reason": "non-security-behavior: public metadata",
-            },
-        ]
-    )
+    assert created["changed_item_ids"] == ["b", "d", "a", "c"]
 
     finish = state.finish()
-    assert finish["ok"]
-    assert len(finish["cases"]) == 1
-    assert finish["cases"][0]["member_candidate_ids"] == ["cand-a"]
-    assert finish["cases"][0]["impact"] == ["integrity"]
-    assert finish["suppressed_candidates"][0]["candidate_id"] == "cand-b"
+    assert finish["ok"] is True
+    assert finish["constraints"] == {"ok": True, "errors": []}
+    (case,) = finish["cases"]
+    assert case["member_candidate_ids"] == ["b", "d"]
+    for field in ("category", "impact", "summary", "evidence"):
+        assert case[field] == keep[field]
+    assert finish["suppressed_candidates"] == [
+        {
+            "candidate_id": key,
+            "category": f"signal-{key}",
+            "reason": "Covered elsewhere",
+        }
+        for key in ("a", "c")
+    ]
+
+    combined = _workbench("a", "b", "c", "d")
+    combined.create_groups(groups=state.group_drafts())
+    assert combined.finish() == finish
 
 
-def test_triage_workbench_state_auto_moves_duplicate_assignment() -> None:
-    state = TriageWorkbenchState.from_candidates(
-        [
-            DiscoveryCandidateResult(
-                candidate_id="cand-a",
-                candidate=DiscoveryCandidate(
-                    category="xss",
-                    description="Candidate signal",
-                    locations=[],
-                    evidence=["a"],
-                ),
-                grounding_status="grounded",
-            ),
-            DiscoveryCandidateResult(
-                candidate_id="cand-b",
-                candidate=DiscoveryCandidate(
-                    category="xss",
-                    description="Candidate signal",
-                    locations=[],
-                    evidence=["b"],
-                ),
-                grounding_status="grounded",
-            ),
-        ]
-    )
-
-    state.create_group(
-        kind="keep",
-        item_ids=["cand-a", "cand-b"],
-        category="cross_site_scripting",
-        impact=["integrity"],
-        summary="First group",
-        evidence=["a"],
-    )
-    state.create_group(
-        kind="suppress",
-        item_ids=["cand-a"],
-        reason="duplicate-covered-by-cand-b",
-    )
-
-    groups = {group["kind"]: group for group in state.read_groups()["groups"]}
-    assert groups["keep"]["item_ids"] == ["cand-b"]
-    assert groups["suppress"]["item_ids"] == ["cand-a"]
-
-
-def test_keep_group_update_cannot_clear_controlled_impact() -> None:
-    state = TriageWorkbenchState.from_candidates(
-        [
-            DiscoveryCandidateResult(
-                candidate_id="cand-a",
-                candidate=DiscoveryCandidate(
-                    category="xss",
-                    description="Candidate signal",
-                    locations=[],
-                    evidence=["a"],
-                ),
-                grounding_status="grounded",
-            )
-        ]
-    )
-    state.create_group(
-        kind="keep",
-        item_ids=["cand-a"],
-        category="improper_authorization",
-        impact=["integrity"],
-        summary="Raw HTML sink",
-        evidence=["a"],
-    )
-    group_id = state.read_groups()["groups"][0]["group_id"]
-    state.update_group(group_id=group_id, impact=[])
-
-    constraints = state.constraints()
-    assert any(
-        error["code"] == "keep_missing_impact" for error in constraints["errors"]
-    )
-    assert state.finish()["ok"] is False
-
-
-def test_keep_group_conversion_requires_controlled_impact() -> None:
-    state = TriageWorkbenchState.from_candidates(
-        [
-            DiscoveryCandidateResult(
-                candidate_id="cand-a",
-                candidate=DiscoveryCandidate(
-                    category="xss",
-                    description="Candidate signal",
-                    locations=[],
-                    evidence=["a"],
-                ),
-                grounding_status="grounded",
-            )
-        ]
-    )
-    state.create_group(
-        kind="suppress",
-        item_ids=["cand-a"],
-        reason="Initial suppression.",
-    )
-    group_id = state.read_groups()["groups"][0]["group_id"]
-    state.update_group(
-        group_id=group_id,
-        kind="keep",
-        category="improper_authorization",
-        summary="Raw HTML sink",
-        evidence=["a"],
-    )
-
-    constraints = state.constraints()
-    assert any(
-        error["code"] == "keep_missing_impact" for error in constraints["errors"]
-    )
-    assert state.finish()["ok"] is False
-
-
-def test_keep_group_rejects_values_outside_vocabulary() -> None:
-    state = TriageWorkbenchState.from_candidates(
-        [
-            DiscoveryCandidateResult(
-                candidate_id="cand-a",
-                candidate=DiscoveryCandidate(
-                    category="xss",
-                    description="Candidate signal",
-                    locations=[],
-                    evidence=["a"],
-                ),
-                grounding_status="grounded",
-            ),
-            DiscoveryCandidateResult(
-                candidate_id="cand-b",
-                candidate=DiscoveryCandidate(
-                    category="xss",
-                    description="Candidate signal",
-                    locations=[],
-                    evidence=["b"],
-                ),
-                grounding_status="grounded",
-            ),
-        ]
-    )
-    invalid_category: Any = "xss"
-    invalid_impact: Any = ["bogus"]
-    with pytest.raises(ValidationError):
-        state.create_group(
-            kind="keep",
-            item_ids=["cand-a"],
-            category=invalid_category,
-            impact=["integrity"],
-            summary="Invalid category",
-            evidence=["a"],
-        )
-    with pytest.raises(ValidationError):
-        state.create_group(
-            kind="keep",
-            item_ids=["cand-b"],
-            category="improper_authorization",
-            impact=invalid_impact,
-            summary="Invalid impact",
-            evidence=["b"],
-        )
-
-
-def test_triage_workbench_state_rejects_unknown_item_ids() -> None:
-    state = TriageWorkbenchState.from_candidates(
-        [
-            DiscoveryCandidateResult(
-                candidate_id="cand-a",
-                candidate=DiscoveryCandidate(
-                    category="xss",
-                    description="Candidate signal",
-                    locations=[],
-                    evidence=["a"],
-                ),
-                grounding_status="grounded",
-            ),
-        ]
-    )
-
-    with pytest.raises(ToolException) as context:
-        state.create_group(
-            kind="keep",
-            item_ids=["cand-a", "missing"],
-            category="cross_site_scripting",
-            impact=["integrity"],
-            summary="Raw HTML sink uses query input.",
-            evidence=["a"],
-        )
-
-    assert "unknown item_id(s): missing" in str(context.value)
-    assert state.read_groups()["groups"] == []
-
-
-def test_triage_workbench_state_rejects_incomplete_create_metadata() -> None:
-    state = TriageWorkbenchState.from_candidates(
-        [
-            DiscoveryCandidateResult(
-                candidate_id="cand-a",
-                candidate=DiscoveryCandidate(
-                    category="xss",
-                    description="Candidate signal",
-                    locations=[],
-                    evidence=["a"],
-                ),
-                grounding_status="grounded",
-            ),
-            DiscoveryCandidateResult(
-                candidate_id="cand-b",
-                candidate=DiscoveryCandidate(
-                    category="metadata",
-                    description="Candidate signal",
-                    locations=[],
-                    evidence=["b"],
-                ),
-                grounding_status="grounded",
-            ),
-        ]
-    )
-
-    with pytest.raises(ValueError) as keep_context:
-        state.create_group(
-            kind="keep",
-            item_ids=["cand-a"],
-            summary="Missing fields",
-        )
-
-    assert "keep groups require" in str(keep_context.value)
-
-    with pytest.raises(ValueError) as suppress_context:
-        state.create_group(kind="suppress", item_ids=["cand-b"])
-
-    assert "suppress groups require reason" in str(suppress_context.value)
-    assert state.read_groups()["groups"] == []
-
-
-def test_triage_workbench_state_rejects_unknown_group_kind_at_mutation_boundary() -> (
-    None
-):
-    state = TriageWorkbenchState.from_candidates(
-        [
-            DiscoveryCandidateResult(
-                candidate_id="cand-a",
-                candidate=DiscoveryCandidate(
-                    category="xss",
-                    description="Candidate signal",
-                    locations=[],
-                    evidence=["a"],
-                ),
-                grounding_status="grounded",
-            ),
-            DiscoveryCandidateResult(
-                candidate_id="cand-b",
-                candidate=DiscoveryCandidate(
-                    category="xss",
-                    description="Candidate signal",
-                    locations=[],
-                    evidence=["b"],
-                ),
-                grounding_status="grounded",
-            ),
-        ]
-    )
-
-    with pytest.raises(ValueError) as create_context:
-        state.create_group(kind="maybe", item_ids=["cand-a"])
-
-    assert "invalid triage group kind" in str(create_context.value)
-    assert state.read_groups()["groups"] == []
-
-    group_id = state.create_group(
-        kind="keep",
-        item_ids=["cand-a"],
-        category="cross_site_scripting",
-        impact=["integrity"],
-        summary="Raw HTML sink",
-        evidence=["a"],
-    )["created_group_ids"][0]
-
-    with pytest.raises(ValueError) as update_context:
-        state.update_groups(
-            groups=[
-                {
-                    "group_id": group_id,
-                    "summary": "Updated summary",
-                },
-                {
-                    "group_id": group_id,
-                    "kind": "maybe",
-                },
-            ]
-        )
-
-    assert "invalid triage group kind" in str(update_context.value)
-    assert state.read_groups()["groups"][0]["summary"] == "Raw HTML sink"
-
-
-def test_triage_update_groups_rolls_back_late_failure() -> None:
-    state = TriageWorkbenchState.from_candidates(
-        [
-            DiscoveryCandidateResult(
-                candidate_id="cand-a",
-                candidate=DiscoveryCandidate(
-                    category="xss",
-                    description="Candidate signal",
-                    locations=[],
-                    evidence=["a"],
-                ),
-                grounding_status="grounded",
-            ),
-            DiscoveryCandidateResult(
-                candidate_id="cand-b",
-                candidate=DiscoveryCandidate(
-                    category="xss",
-                    description="Candidate signal",
-                    locations=[],
-                    evidence=["b"],
-                ),
-                grounding_status="grounded",
-            ),
-        ]
-    )
-    create_result = state.create_groups(
+def test_suppressions_follow_discovery_order_across_reordered_groups() -> None:
+    state = _workbench("b", "a")
+    state.create_groups(
         groups=[
-            {
-                "kind": "suppress",
-                "reason": "First suppression.",
-                "item_ids": ["cand-a"],
-            },
-            {
-                "kind": "suppress",
-                "reason": "Second suppression.",
-                "item_ids": ["cand-b"],
-            },
+            {"kind": "suppress", "reason": "Second", "item_ids": ["a"]},
+            {"kind": "suppress", "reason": "First", "item_ids": ["b"]},
         ]
     )
-    first_group_id, second_group_id = create_result["created_group_ids"]
+    assert [
+        item["candidate_id"] for item in state.finish()["suppressed_candidates"]
+    ] == ["b", "a"]
 
-    with pytest.raises(ToolException, match="unknown group_id: missing"):
+
+def test_assignment_moves_members_and_empty_groups_are_not_exported_as_drafts() -> None:
+    state = _workbench("a", "b")
+    state.create_groups(groups=[_keep("a", "b")])
+    tools = _tools(state)
+    tools["create_group"].invoke(
+        {"kind": "suppress", "item_ids": ["a"], "reason": "Already covered"}
+    )
+    groups = state.read_groups()["groups"]
+    assert [group["item_ids"] for group in groups] == [["a"], ["b"]]
+    assert groups[0]["reason"] == "Already covered"
+    tools["update_group"].invoke(
+        {"group_id": "group-2", "item_ids": ["a", "b", "a"], "reason": "Both covered"}
+    )
+    assert state.constraints() == {
+        "ok": False,
+        "errors": [{"code": "empty_group", "group_id": "group-1"}],
+    }
+    (draft,) = state.group_drafts()
+    assert draft["item_ids"] == ["a", "b"]
+    assert draft["reason"] == "Both covered"
+
+
+@pytest.mark.parametrize(
+    ("change", "expected"),
+    [
+        ({"impact": []}, "keep_missing_impact"),
+        ({"evidence": [" "]}, "keep_missing_evidence"),
+        ({"summary": " "}, "keep_missing_summary"),
+        ({"kind": "suppress"}, "suppress_missing_reason"),
+    ],
+)
+def test_incomplete_group_edits_block_finish_until_repaired(change, expected) -> None:
+    state = _workbench("a")
+    state.create_group(**_keep("a"))
+    state.update_group(group_id="group-1", **change)
+    errors = [{"code": expected, "group_id": "group-1"}]
+    assert state.finish() == {
+        "ok": False,
+        "constraints": {"ok": False, "errors": errors},
+    }
+    state.update_group(group_id="group-1", **_keep("a"))
+    assert state.finish()["ok"] is True
+
+
+def test_converting_a_suppression_requires_keep_metadata() -> None:
+    state = _workbench("a")
+    state.create_group(kind="suppress", reason="Initial decision", item_ids=["a"])
+    state.update_group(
+        group_id="group-1", kind="keep", summary="Reconsider", evidence=["New evidence"]
+    )
+    assert {error["code"] for error in state.constraints()["errors"]} == {
+        "keep_missing_category",
+        "keep_missing_impact",
+    }
+    assert state.finish()["ok"] is False
+
+
+@pytest.mark.parametrize(
+    ("invalid", "error", "hint"),
+    [
+        ({"group_id": "group-2", "kind": "maybe"}, ValidationError, "maybe"),
+        ({"group_id": "missing", "summary": "Fails late"}, ToolException, "missing"),
+    ],
+)
+def test_bulk_edit_rolls_back_metadata_and_member_moves_on_failure(
+    invalid, error, hint
+) -> None:
+    state = _workbench("a", "b")
+    state.create_groups(groups=[_keep("a"), _keep("b")])
+    before = state.read_groups()
+    with pytest.raises(error, match=hint):
         state.update_groups(
             groups=[
+                {"group_id": "group-1", "item_ids": ["b"], "summary": "Changed"},
+                invalid,
+            ]
+        )
+    assert state.read_groups() == before
+    assert state.finish()["ok"] is True
+
+
+def test_batch_tools_update_then_release_group_members_in_request_order() -> None:
+    state = _workbench("a", "b", "c")
+    tools = _tools(state)
+    state.create_groups(groups=[_keep("a"), _keep("b", "c")])
+    updated = tools["update_groups"].invoke(
+        {
+            "groups": [
+                {"group_id": "group-1", "item_ids": ["a", "b"]},
                 {
-                    "group_id": first_group_id,
-                    "item_ids": ["cand-b"],
-                    "reason": "Changed suppression.",
+                    "group_id": "group-2",
+                    "kind": "suppress",
+                    "reason": "Already handled",
                 },
-                {"group_id": "missing", "reason": "Fails late."},
             ]
-        )
-
-    assert state.read_groups()["groups"] == [
-        {
-            "group_id": first_group_id,
-            "kind": "suppress",
-            "reason": "First suppression.",
-            "summary": None,
-            "category": None,
-            "impact": [],
-            "evidence": [],
-            "item_ids": ["cand-a"],
-        },
-        {
-            "group_id": second_group_id,
-            "kind": "suppress",
-            "reason": "Second suppression.",
-            "summary": None,
-            "category": None,
-            "impact": [],
-            "evidence": [],
-            "item_ids": ["cand-b"],
-        },
+        }
+    )
+    assert updated["operation"] == "update_groups"
+    assert updated["changed_group_ids"] == ["group-1", "group-2"]
+    assert updated["changed_item_ids"] == ["a", "b", "c"]
+    assert updated["constraints"] == {"ok": True, "error_count": 0}
+    assert state.finish()["suppressed_candidates"] == [
+        {"candidate_id": "c", "category": "signal-c", "reason": "Already handled"}
     ]
 
-
-def test_triage_tool_schema_rejects_incomplete_create_metadata() -> None:
-    state = TriageWorkbenchState.from_candidates(
-        [
-            DiscoveryCandidateResult(
-                candidate_id="cand-a",
-                candidate=DiscoveryCandidate(
-                    category="xss",
-                    description="Candidate signal",
-                    locations=[],
-                    evidence=["a"],
-                ),
-                grounding_status="grounded",
-            )
-        ]
+    deleted = tools["delete_groups"].invoke(
+        {"group_ids": ["group-2", "unknown", "group-1", "group-2"]}
     )
-    tools = {tool.name: tool for tool in build_triage_workbench_tools(state)}
-
-    with pytest.raises(ValueError) as context:
-        tools["create_groups"].invoke(
-            {
-                "groups": [
-                    {
-                        "kind": "keep",
-                        "item_ids": ["cand-a"],
-                        "summary": "Missing fields",
-                    }
-                ]
-            }
-        )
-
-    assert "keep groups require" in str(context.value)
-    assert state.read_groups()["groups"] == []
-
-
-def test_triage_tool_schema_rejects_unknown_group_kind() -> None:
-    state = TriageWorkbenchState.from_candidates(
-        [
-            DiscoveryCandidateResult(
-                candidate_id="cand-a",
-                candidate=DiscoveryCandidate(
-                    category="xss",
-                    description="Candidate signal",
-                    locations=[],
-                    evidence=["a"],
-                ),
-                grounding_status="grounded",
-            )
-        ]
+    assert deleted["operation"] == "delete_groups"
+    assert deleted["deleted_group_ids"] == ["group-2", "group-1"]
+    assert (
+        deleted["unprocessed_item_ids"]
+        == deleted["changed_item_ids"]
+        == ["c", "a", "b"]
     )
-    tools = {tool.name: tool for tool in build_triage_workbench_tools(state)}
-
-    with pytest.raises(ValueError) as create_context:
-        tools["create_groups"].invoke(
-            {
-                "groups": [
-                    {
-                        "kind": "maybe",
-                        "item_ids": ["cand-a"],
-                    }
-                ]
-            }
-        )
-
-    assert "invalid triage group kind" in str(create_context.value)
-    assert state.read_groups()["groups"] == []
+    assert state.read_groups() == {"groups": []}
+    assert tools["check_constraints"].invoke({}) == {
+        "ok": False,
+        "errors": [{"code": "incomplete_coverage", "item_ids": ["a", "b", "c"]}],
+    }
+    state.create_group(**_keep("a", "b", "c"))
+    assert state.finish()["ok"] is True
 
 
-def test_triage_workbench_state_mutations_return_compact_ack() -> None:
-    state = TriageWorkbenchState.from_candidates(
-        [
-            DiscoveryCandidateResult(
-                candidate_id="cand-a",
-                candidate=DiscoveryCandidate(
-                    category="xss",
-                    description="Candidate signal",
-                    locations=[],
-                    evidence=["a"],
-                ),
-                grounding_status="grounded",
-            ),
-            DiscoveryCandidateResult(
-                candidate_id="cand-b",
-                candidate=DiscoveryCandidate(
-                    category="xss",
-                    description="Candidate signal",
-                    locations=[],
-                    evidence=["b"],
-                ),
-                grounding_status="grounded",
-            ),
-        ]
-    )
-
-    result = state.create_group(
-        kind="keep",
-        item_ids=["cand-a"],
-        category="cross_site_scripting",
-        impact=["integrity"],
-        summary="Raw HTML sink",
-        evidence=["dangerouslySetInnerHTML receives query"],
-    )
-
-    assert result["operation"] == "create_group"
-    assert result["created_group_ids"] == ["group-1"]
-    assert result["changed_groups"] == [
-        {"group_id": "group-1", "kind": "keep", "item_ids": ["cand-a"]}
+def test_single_group_tools_return_compact_changes_and_details_on_request() -> None:
+    state = _workbench("a", "b")
+    tools = _tools(state)
+    created = tools["create_group"].invoke(_keep("a"))
+    assert created == {
+        "ok": True,
+        "operation": "create_group",
+        "created_group_ids": ["group-1"],
+        "changed_group_ids": ["group-1"],
+        "deleted_group_ids": [],
+        "changed_item_ids": ["a"],
+        "changed_groups": [{"group_id": "group-1", "kind": "keep", "item_ids": ["a"]}],
+        "constraints": {"ok": False, "error_count": 1},
+    }
+    changes = {
+        "group_id": "group-1",
+        "kind": "keep",
+        "item_ids": ["a", "b"],
+        "summary": "Revised summary",
+        "evidence": ["Reviewed both"],
+        "category": "injection",
+        "impact": ["availability"],
+    }
+    updated = tools["update_group"].invoke(changes)
+    assert updated["operation"] == "update_group"
+    assert updated["changed_group_ids"] == ["group-1"]
+    assert updated["changed_groups"] == [
+        {"group_id": "group-1", "kind": "keep", "item_ids": ["a", "b"]}
     ]
-    assert result["constraints"] == {"ok": False, "error_count": 1}
-    assert "groups" not in result
-    assert "summary" not in result["changed_groups"][0]
-    assert "evidence" not in result["changed_groups"][0]
-
-    delete_result = state.delete_group(group_id=result["created_group_ids"][0])
-
-    assert delete_result["operation"] == "delete_group"
-    assert delete_result["deleted_group_ids"] == ["group-1"]
-    assert delete_result["unprocessed_item_ids"] == ["cand-a"]
-    assert delete_result["changed_groups"] == []
-
-
-def test_triage_workbench_state_rejects_create_time_group_ids() -> None:
-    state = TriageWorkbenchState.from_candidates(
-        [
-            DiscoveryCandidateResult(
-                candidate_id="cand-a",
-                candidate=DiscoveryCandidate(
-                    category="xss",
-                    description="Candidate signal",
-                    locations=[],
-                    evidence=["a"],
-                ),
-                grounding_status="grounded",
-            )
-        ]
-    )
-
-    with pytest.raises(ValueError) as context:
-        state.create_groups(
-            groups=[
-                {
-                    "group_id": "agent-picked-group",
-                    "kind": "keep",
-                    "item_ids": ["cand-a"],
-                    "category": "xss",
-                    "summary": "Raw HTML sink",
-                    "evidence": ["dangerouslySetInnerHTML receives query"],
-                }
-            ]
-        )
-
-    assert "Extra inputs are not permitted" in str(context.value)
-    assert state.read_groups()["groups"] == []
+    assert updated["constraints"] == {"ok": True, "error_count": 0}
+    # The backend pages long tool results by line.
+    serialized = tools["read_groups"].invoke({})
+    assert len(serialized.splitlines()) > 1
+    assert json.loads(serialized) == {"groups": [{**changes, "reason": None}]}
+    deleted = tools["delete_group"].invoke({"group_id": "group-1"})
+    assert deleted["operation"] == "delete_group"
+    assert deleted["deleted_group_ids"] == ["group-1"]
+    assert deleted["unprocessed_item_ids"] == deleted["changed_item_ids"] == ["a", "b"]
+    assert deleted["changed_groups"] == []
+    assert state.read_groups() == {"groups": []}
 
 
 def test_triage_tools_do_not_expose_item_or_group_detail_reads() -> None:
-    state = TriageWorkbenchState.from_candidates(
-        [
-            DiscoveryCandidateResult(
-                candidate_id="cand-a",
-                candidate=DiscoveryCandidate(
-                    category="xss",
-                    description="Candidate signal",
-                    locations=[],
-                    evidence=["a"],
-                ),
-                grounding_status="grounded",
-            )
-        ]
-    )
-    tools = {tool.name: tool for tool in build_triage_workbench_tools(state)}
+    tools = _tools(_workbench("a"))
+    assert not tools["check_constraints"].args
+    assert not tools["read_groups"].args
+    assert {"read_group", "read_item", "read_items"}.isdisjoint(tools)
 
-    assert set(tools["check_constraints"].args) == set()
-    assert set(tools["read_groups"].args) == set()
-    assert "read_group" not in tools
-    assert "read_item" not in tools
-    assert "read_items" not in tools
+
+@pytest.mark.parametrize(
+    "tool_name", ["create_group", "update_group", "create_groups", "update_groups"]
+)
+def test_unknown_item_ids_reach_the_model_without_changing_state(
+    tool_name: str,
+) -> None:
+    """A bad item ID should let the model correct the request and keep previous work."""
+    state = _workbench("a")
+    state.create_group(**_keep("a"))
+    before = state.read_groups()
+    target = {"group_id": "group-1"} if tool_name.startswith("update") else _keep("a")
+    invalid = {**target, "item_ids": ["missing"]}
+    args = (
+        {"groups": [{**target, "summary": "Changed"}, invalid]}
+        if tool_name.endswith("groups")
+        else invalid
+    )
+    message = _tools(state)[tool_name].invoke(
+        {"type": "tool_call", "id": "call-1", "name": tool_name, "args": args}
+    )
+    assert message.status == "error"
+    assert message.content == "unknown item_id(s): missing"
+    assert state.read_groups() == before
+
+
+def test_unknown_items_do_not_partially_assign_known_items() -> None:
+    state = _workbench("a")
+    with pytest.raises(ToolException, match="missing"):
+        state.create_group(**_keep("a", "missing"))
+    assert state.read_groups() == {"groups": []}
+
+
+def test_create_groups_reports_all_unknown_ids_at_once() -> None:
+    state = _workbench("a")
+    with pytest.raises(ToolException, match="b, c"):
+        state.create_groups(groups=[_keep("a", "b"), _keep("c", "b")])
+    assert state.read_groups() == {"groups": []}
 
 
 def test_typed_candidates_preserve_file_anchors_prompt_and_case_identity() -> None:
@@ -836,69 +427,3 @@ def test_typed_candidates_preserve_file_anchors_prompt_and_case_identity() -> No
     assert state.finish()["cases"][0]["anchor_locations"] == [
         {"file": "app/page.tsx", "label": "sink"}
     ]
-
-
-@pytest.mark.parametrize("tool_name", ["create_groups", "update_groups"])
-def test_triage_tool_returns_unknown_id_to_model(tool_name: str) -> None:
-    """One mistyped id must not abort triage and discard the finished discovery."""
-    state = TriageWorkbenchState.from_candidates(
-        [
-            DiscoveryCandidateResult(
-                candidate_id="cand-a",
-                candidate=DiscoveryCandidate(
-                    category="xss",
-                    description="Candidate signal",
-                    locations=[],
-                    evidence=["a"],
-                ),
-                grounding_status="grounded",
-            )
-        ]
-    )
-    group = {
-        "category": "injection",
-        "impact": ["integrity"],
-        "summary": "Raw HTML sink.",
-        "evidence": ["a"],
-    }
-    state.create_groups(groups=[{**group, "item_ids": ["cand-a"]}])
-    before = state.read_groups()
-    tools = {tool.name: tool for tool in build_triage_workbench_tools(state)}
-    target = {"group_id": "group-1"} if tool_name == "update_groups" else group
-
-    message = tools[tool_name].invoke(
-        {
-            "type": "tool_call",
-            "id": "call-1",
-            "name": tool_name,
-            "args": {
-                "groups": [
-                    {**target, "item_ids": ["cand-a"], "summary": "Changed."},
-                    {**target, "item_ids": ["cand-b"]},
-                ]
-            },
-        }
-    )
-
-    assert message.status == "error"
-    assert message.content == "unknown item_id(s): cand-b"
-    assert state.read_groups() == before
-
-
-def test_triage_create_groups_reports_all_unknown_ids_at_once() -> None:
-    """Reporting one id per call would make the model resend the whole batch each time."""
-    state = TriageWorkbenchState.from_candidates([])
-    group = {
-        "category": "cross_site_scripting",
-        "impact": ["integrity"],
-        "summary": "Sink.",
-        "evidence": ["a"],
-    }
-
-    with pytest.raises(ToolException, match="cand-a, cand-b"):
-        state.create_groups(
-            groups=[
-                {**group, "item_ids": ["cand-a"]},
-                {**group, "item_ids": ["cand-b"]},
-            ]
-        )

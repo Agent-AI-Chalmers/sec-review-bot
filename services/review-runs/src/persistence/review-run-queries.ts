@@ -269,7 +269,8 @@ export class ReviewRunQueries {
       clauses.push(`(e.status = ${status} OR e.run_id IS NULL)`)
     }
     if (options.publication_status !== undefined) {
-      clauses.push(`p.status = ${add(options.publication_status)}`)
+      const status = add(options.publication_status)
+      clauses.push(`(p.status = ${status} OR p.run_id IS NULL)`)
     }
     if (options.preparation_status !== undefined) {
       const status = add(options.preparation_status)
@@ -362,12 +363,14 @@ export class ReviewRunQueries {
       workflow: ReviewRunWorkflow
       status: ExecutionStatus
       missing_preparation: boolean
+      missing_publication: boolean
       artifact_storage: ExecutionArtifactStorage | null
     }>(
-      `SELECT r.run_id, r.workflow, e.status, e.artifact_storage, pr.run_id IS NULL AS missing_preparation
+      `SELECT r.run_id, r.workflow, e.status, e.artifact_storage,
+              pr.run_id IS NULL AS missing_preparation, p.run_id IS NULL AS missing_publication
        FROM review_runs r
        JOIN executions e USING (run_id, connector_id)
-       JOIN publications p USING (run_id, connector_id)
+       LEFT JOIN publications p USING (run_id, connector_id)
        LEFT JOIN preparations pr USING (run_id, connector_id)
        WHERE r.connector_id = $1 AND e.status IN ('queued', 'running')
        ORDER BY e.updated_at`,
@@ -375,10 +378,14 @@ export class ReviewRunQueries {
     )
     const runs: ActiveRun[] = []
     const dropped: DroppedRunRow[] = []
-    for (const { run_id, workflow, status, missing_preparation, artifact_storage } of result.rows) {
+    for (const row of result.rows) {
+      const { run_id, workflow, status, artifact_storage } = row
       try {
-        if (missing_preparation) {
+        if (row.missing_preparation) {
           throw new Error(`run ${run_id} has no preparations row`)
+        }
+        if (row.missing_publication) {
+          throw new Error(`run ${run_id} has no publications row`)
         }
         normalizeArtifactStorage(artifact_storage, `run ${run_id}`)
         runs.push({ run_id, workflow, execution: { status } })

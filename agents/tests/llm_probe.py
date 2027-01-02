@@ -86,36 +86,31 @@ class LlmProbe:
     requirements: tuple[ProbeRequirement, ...] = ()
 
     @cached_property
-    def unmet_requirements(self) -> tuple[ProbeRequirement, ...]:
-        return tuple(
-            requirement for requirement in self.requirements if not requirement.is_met()
-        )
-
-    @cached_property
-    def is_enabled(self) -> bool:
+    def _missing_requirements(self) -> tuple[str, ...]:
+        missing = []
         if os.environ.get(self.run_env) != "1":
-            return False
+            missing.append(f"set {self.run_env}=1")
         if (
             self.requires_deployment
             and not os.environ.get(LLM_TEST_DEPLOYMENT_ENV, "").strip()
         ):
-            return False
-        return not self.unmet_requirements
+            missing.append(f"set {LLM_TEST_DEPLOYMENT_ENV}=<deployment name>")
+        if missing:
+            return tuple(missing)
+        return tuple(
+            f"{requirement.name}: {requirement.instruction}"
+            for requirement in self.requirements
+            if not requirement.is_met()
+        )
 
     def enabled(self) -> bool:
-        return self.is_enabled
+        return not self._missing_requirements
 
     def skip_reason(self) -> str:
-        parts = [f"set {self.run_env}=1"]
-        if self.requires_deployment:
-            parts.append(f"set {LLM_TEST_DEPLOYMENT_ENV}=<deployment name>")
-        parts.extend(
-            f"{requirement.name}: {requirement.instruction}"
-            for requirement in self.unmet_requirements
-        )
+        parts = list(self._missing_requirements)
         if self.heavy:
             parts.append("this is a heavy real-LLM probe")
-        return f"{self.description}: " + "; ".join(parts)
+        return f"{self.description}: " + "; ".join(parts) if parts else self.description
 
     def skip_unless(self):
         return pytest.mark.skipif(not self.enabled(), reason=self.skip_reason())

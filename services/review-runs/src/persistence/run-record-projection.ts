@@ -13,7 +13,8 @@ import {
 type JsonObject = Record<string, unknown>
 
 interface AxisRowColumns<S> {
-  status: S
+  missing: boolean
+  status: S | null
   started_at: string | null
   finished_at: string | null
   updated_at: string | null
@@ -21,31 +22,25 @@ interface AxisRowColumns<S> {
   failure_message: string | null
 }
 
-/** The row `RUN_SELECT` produces: the run trunk, its three axes, and the notice outbox.
- *
- * `executions` and `preparations` are LEFT JOINed, so their axes carry a `missing` flag rather
- * than being nullable: a run with a missing axis row is corruption the projection must report,
- * and a null axis would force every caller to re-decide what a missing axis means. `publications`
- * is an inner join, so it has no such flag. */
+/** An admitted run has all three axes. LEFT JOIN keeps a damaged run visible
+ * so the read can report it and still advance pagination past it. */
 export interface ReviewRunRow {
   trunk: {
     run_id: string
     workflow: ReviewRunWorkflow
     source_platform: 'github'
     connector_id: string
-    publish_context: JsonObject
+    publish_context: JsonObject | null
     created_at: string
     ingress_kind: 'github_webhook' | 'github_actions_dispatch' | null
     ingress_key: string | null
   }
-  execution: AxisRowColumns<ExecutionStatus | null> & {
-    missing: boolean
+  execution: AxisRowColumns<ExecutionStatus> & {
     input: JsonObject | null
     artifact_storage: ExecutionArtifactStorage | null
   }
   publication: AxisRowColumns<PublicationStatus>
-  preparation: AxisRowColumns<PreparationStatus | null> & {
-    missing: boolean
+  preparation: AxisRowColumns<PreparationStatus> & {
     attempt_count: number | null
     disconnect_reason: string | null
   }
@@ -77,6 +72,7 @@ const RUN_PROJECTION = `
       'artifact_storage', e.artifact_storage
     ) AS execution,
     json_build_object(
+      'missing', (p.run_id IS NULL),
       'status', p.status,
       'started_at', p.started_at,
       'finished_at', p.finished_at,
@@ -108,7 +104,7 @@ const RUN_PROJECTION = `
       WHERE n.run_id = r.run_id AND n.connector_id = r.connector_id
     ), '[]'::jsonb) AS notices
   FROM review_runs r
-  JOIN publications p ON p.run_id = r.run_id AND p.connector_id = r.connector_id
+  LEFT JOIN publications p ON p.run_id = r.run_id AND p.connector_id = r.connector_id
   LEFT JOIN executions e ON e.run_id = r.run_id AND e.connector_id = r.connector_id
   LEFT JOIN preparations pr
     ON pr.run_id = r.run_id AND pr.connector_id = r.connector_id`
@@ -143,6 +139,9 @@ export function rowToRecord(row: ReviewRunRow): ReviewRunRecord {
     // which is exactly what the contract says null does *not* mean.
     throw new Error(`run ${trunk.run_id} has no preparations row`)
   }
+  if (publication.missing) {
+    throw new Error(`run ${trunk.run_id} has no publications row`)
+  }
   // A LEFT JOIN can return null for fields the read contract requires.
   if (preparation.status === null || preparation.attempt_count === null) {
     throw new Error(`run ${trunk.run_id} has an incomplete preparations row`)
@@ -151,7 +150,9 @@ export function rowToRecord(row: ReviewRunRow): ReviewRunRecord {
     execution.status === null ||
     execution.updated_at === null ||
     preparation.updated_at === null ||
-    publication.updated_at === null
+    publication.status === null ||
+    publication.updated_at === null ||
+    trunk.publish_context === null
   ) {
     throw new Error(`run ${trunk.run_id} has an incomplete axis row`)
   }

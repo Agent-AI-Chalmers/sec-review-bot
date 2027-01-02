@@ -14,7 +14,10 @@ from pydantic import Field
 
 from sec_review_agents.filesystem.backend_factory import create_backend_with_path_views
 from sec_review_agents.filesystem.path_views import workspace_view
-from sec_review_agents.runtime.memory_middleware import MemoryMiddleware
+from sec_review_agents.runtime.memory_middleware import (
+    SECURITY_REVIEW_MEMORY_SYSTEM_PROMPT,
+    MemoryMiddleware,
+)
 from sec_review_agents.runtime.project_instructions_middleware import (
     REPOSITORY_INSTRUCTIONS_MAX_CHARS,
     REPOSITORY_INSTRUCTIONS_MAX_LINES,
@@ -203,9 +206,14 @@ def test_unreadable_guidance_is_not_treated_as_missing(result: ReadResult) -> No
 @pytest.mark.parametrize(
     "role", ["analysis", "mitigation", "verification", "single_agent"]
 )
+@pytest.mark.parametrize("memory_enabled", [False, True])
 @pytest.mark.asyncio
 async def test_review_agents_load_guidance_independently_of_experience_memory(
-    monkeypatch, tmp_path: Path, backend: BackendProtocol, role: str
+    monkeypatch,
+    tmp_path: Path,
+    backend: BackendProtocol,
+    role: str,
+    memory_enabled: bool,
 ) -> None:
     from importlib import import_module
 
@@ -222,7 +230,7 @@ async def test_review_agents_load_guidance_independently_of_experience_memory(
         "system_prompt": "Stage role.",
         "filesystem_system_prompt": "Tools.",
         "user_prompt": "Review.",
-        "memory_enabled": False,
+        "memory_enabled": memory_enabled,
     }
     if role in {"mitigation", "single_agent"}:
         kwargs.update(
@@ -243,4 +251,10 @@ async def test_review_agents_load_guidance_independently_of_experience_memory(
     assert (
         sum(isinstance(item, ProjectInstructionsMiddleware) for item in middleware) == 1
     )
-    assert not any(isinstance(item, MemoryMiddleware) for item in middleware)
+    memory = [item for item in middleware if isinstance(item, MemoryMiddleware)]
+    if memory_enabled:
+        (profile,) = memory
+        assert profile.backend is backend
+        assert profile.system_prompt_template == SECURITY_REVIEW_MEMORY_SYSTEM_PROMPT
+    else:
+        assert not memory

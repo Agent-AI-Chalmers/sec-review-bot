@@ -1,8 +1,11 @@
 from typing import Any
 
 from sec_review_agents.utils.markdown import (
+    code_block,
     compact_plain_text,
+    folded_block,
     inline_code,
+    inline_literal,
     md,
     plain_text,
 )
@@ -23,7 +26,6 @@ PREVIEW_STAGE_SUMMARY_SCHEMA = StructuredRenderSchema(
         }
     ),
     key_labels={
-        "changed_files": "Changed files",
         "coverage": "Coverage",
         "findings": "Findings",
         "regression": "Regression",
@@ -39,7 +41,6 @@ PREVIEW_STAGE_SUMMARY_SCHEMA = StructuredRenderSchema(
         "next_step": 30,
         "validation_level": 40,
         "target_claim": 50,
-        "changed_files": 60,
         "findings": 70,
         "evidence": 80,
         "residual_risks": 90,
@@ -55,19 +56,20 @@ def as_dict(value: Any) -> dict[str, Any]:
     return value if isinstance(value, dict) else {}
 
 
+def changed_file_lines(paths: list[str]) -> list[str]:
+    return ["Changed files:", "", *(f"- {inline_literal(path)}" for path in paths)]
+
+
 def render_mitigation_preview_lines(
     mitigation: dict[str, Any],
     *,
     fallback: str = "No mitigation overview was recorded.",
 ) -> list[str]:
-    lines = render_structured_markdown(
-        {
-            "overview": compact_plain_text(mitigation.get("overview")) or fallback,
-            "changed_files": file_change_paths(mitigation.get("file_changes")),
-        },
-        schema=PREVIEW_STAGE_SUMMARY_SCHEMA,
-    )
-    return lines or [fallback]
+    lines = [compact_plain_text(mitigation.get("overview")) or fallback]
+    paths = file_change_paths(mitigation.get("file_changes"))
+    if paths:
+        lines.extend(["", *changed_file_lines(paths)])
+    return lines
 
 
 def render_verification_preview_lines(
@@ -122,13 +124,12 @@ def _location_section(locations: Any) -> list[str]:
         return []
     lines = ["", "Locations:", ""]
     for item in items:
-        file_path = compact_plain_text(item.get("file"))
+        file_path = plain_text(item.get("file")).strip()
         line = item.get("line")
         label = compact_plain_text(item.get("label"))
-        anchor = inline_code(
-            f"{file_path}:{line}" if file_path and isinstance(line, int) else file_path,
-            "unknown",
-        )
+        if file_path and isinstance(line, int):
+            file_path = f"{file_path}:{line}"
+        anchor = inline_literal(file_path or "unknown")
         if label:
             lines.append(f"- {anchor}: {label}")
         else:
@@ -251,50 +252,18 @@ def render_analysis_narratives(
 
 
 def patch_block(patch_diff: Any) -> list[str]:
-    patch = plain_text(patch_diff).strip()
-    lines = [
+    # The closing fence adds one newline. Keep any preceding blank context or trailing spaces.
+    patch = plain_text(patch_diff).removesuffix("\n")
+    content = (
+        code_block("diff", patch)
+        if patch.strip()
+        else "No text patch preview was available."
+    )
+    return [
         "## Final Patch Preview",
         "",
-        "<details>",
-        "<summary>View final patch</summary>",
-        "",
+        *folded_block("View final patch", [content]),
     ]
-    if patch:
-        lines.extend(["```diff", patch, "```"])
-    else:
-        lines.append("No text patch preview was available.")
-    lines.extend(["", "</details>"])
-    return lines
-
-
-def final_patch_block_from_diff(
-    *,
-    patch: str,
-    skipped_paths: list[str] | None = None,
-) -> list[str]:
-    skipped_paths = skipped_paths or []
-    lines = [
-        "## Final Patch Preview",
-        "",
-        "<details>",
-        "<summary>View final patch</summary>",
-        "",
-    ]
-    if patch.strip():
-        lines.extend(["```diff", patch.strip(), "```"])
-    else:
-        lines.append("No text patch preview was available.")
-    if skipped_paths:
-        lines.extend(
-            [
-                "",
-                "Skipped non-text file changes:",
-                "",
-                *[f"- {inline_code(path)}" for path in skipped_paths],
-            ]
-        )
-    lines.extend(["", "</details>"])
-    return lines
 
 
 def analysis_headline(verdict: Any) -> str:

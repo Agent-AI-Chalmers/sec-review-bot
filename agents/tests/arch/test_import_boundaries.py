@@ -120,65 +120,17 @@ def _module_name(path: Path) -> str:
 
 
 def test_review_single_agent_core_stays_workflow_neutral() -> None:
-    single_agent_root = PACKAGE_ROOT / "review_stages" / "single_agent"
-    single_agent_agent_root = PACKAGE_ROOT / "agents" / "single_agent"
-    expected_stage_files = {
-        "__init__.py",
-        "result.py",
-        "stage.py",
-    }
-    expected_agent_files = {
-        "__init__.py",
-        "agent.py",
-        "external_tools.py",
-        "issue.py",
-        "mcp.py",
-        "model.py",
-        "skills.py",
-    }
-    forbidden_tokens = (
-        "IssueReviewInput",
-        "PullRequestReviewInput",
-        "RepositoryReviewInput",
-        'input_data["issue"]',
-        'input_data.get("issue")',
-        "issue-review",
-        "pull-request-review",
-        "repository-review",
-    )
-    violations: list[str] = []
-
-    assert single_agent_root.exists()
-    assert single_agent_agent_root.exists()
-    assert {
-        path.name for path in single_agent_root.glob("*.py")
-    } == expected_stage_files
-    assert {
-        path.name for path in single_agent_agent_root.glob("*.py")
-    } == expected_agent_files
-
-    for path in (
-        *single_agent_root.rglob("*.py"),
-        *(
-            path
-            for path in single_agent_agent_root.rglob("*.py")
-            if path.name != "issue.py"
-        ),
-    ):
-        assert_no_imports(
-            _module_name(path).removeprefix("sec_review_agents."),
-            "workflows.issue",
-            "workflows.pull_request",
-            "workflows.repository",
-            "workflows.repository_case",
-            include_descendants=False,
-        )
-        source = path.read_text(encoding="utf-8")
-        for token in forbidden_tokens:
-            if token in source:
-                violations.append(f"{path.relative_to(PACKAGE_ROOT)} contains {token}")
-
-    assert violations == []
+    """Only the issue adapter may turn workflow data into stage prompts."""
+    forbidden = ("workflows", "agents.single_agent.issue")
+    assert_no_imports("review_stages.single_agent", *forbidden)
+    package = "sec_review_agents.agents.single_agent"
+    for module in {package} | import_graph().find_descendants(package):
+        if module != f"{package}.issue":
+            assert_no_imports(
+                module.removeprefix("sec_review_agents."),
+                *forbidden,
+                include_descendants=False,
+            )
 
 
 def test_observability_package_does_not_import_workspace() -> None:
@@ -291,7 +243,9 @@ def test_workflow_entrypoints_stay_thin() -> None:
 
 def test_repository_case_does_not_import_parent_repository_workflow() -> None:
     """A prepared case runs independently of triage, batch scheduling, and delivery."""
-    assert_no_imports("workflows.repository_case", "workflows.repository")
+    assert_no_imports(
+        "workflows.repository_case", "workflows.repository", "scan_stages.triage"
+    )
 
 
 def test_module_documentation_precedes_imports() -> None:

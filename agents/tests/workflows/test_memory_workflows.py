@@ -1,22 +1,40 @@
+from compression import zstd
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import asdict, replace
+from datetime import datetime, timedelta
+from hashlib import sha256
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any
-from unittest.mock import AsyncMock, Mock
+from unittest.mock import AsyncMock, Mock, call
 
 import pytest
 from temporalio import activity
 from temporalio.converter import DataConverter
+from temporalio.exceptions import ApplicationError
 from temporalio.worker import Worker
 
 from sec_review_agents.agents.memory_maintainer.model import MemoryMaintenanceOutput
+from sec_review_agents.artifacts import s3_adapter
 from sec_review_agents.artifacts.reference import ArtifactReference
+from sec_review_agents.execution_archives.bundle import (
+    ArchiveReviewUnit,
+    publish_execution_archive,
+)
+from sec_review_agents.memory import catalog_client, coordinated_maintenance, extractor
+from sec_review_agents.memory.catalog_client import (
+    MemoryAutomationPausedError,
+    MemoryCatalogClient,
+    MemoryCatalogConflictError,
+    MemoryPublicationAbandonedError,
+)
 from sec_review_agents.memory.coordinated_maintenance import (
     CoordinatedReorganizationResult,
 )
+from sec_review_agents.memory.extractor import MemoryObservationPreviewResult
 from sec_review_agents.memory.version_commit_input import (
     MemoryTreeVersionCommitInput,
 )
+from sec_review_agents.temporal.support import activity_retry_policy
 from sec_review_agents.workflows.memory import (
     extraction as extraction_workflow,
 )
@@ -38,14 +56,24 @@ from sec_review_agents.workflows.memory.maintenance import (
 )
 from tests.temporal_test_utils import temporal_time_skipping_environment
 
-
-def _reference() -> ArtifactReference:
-    return ArtifactReference(
-        uri="s3://sec-review/runs/run-1/artifacts/execution-archive.v1.tar.zst",
-        digest=f"sha256:{'a' * 64}",
-        media_type="application/tar+zstd",
-        size_bytes=42,
-    )
+_ARCHIVE = ArtifactReference(
+    uri="s3://sec-review/runs/run-1/artifacts/execution-archive.v1.tar.zst",
+    digest=f"sha256:{'a' * 64}",
+    media_type="application/tar+zstd",
+    size_bytes=42,
+)
+_TREE = ArtifactReference(
+    uri="s3://sec-review/memory/tree.tar.zst",
+    digest=f"sha256:{'b' * 64}",
+    media_type="application/tar+zstd",
+    size_bytes=28,
+)
+_TRAJECTORY = ArtifactReference(
+    uri="s3://sec-review/memory/trajectories/trajectory.v1.jsonl.zst",
+    digest=f"sha256:{'c' * 64}",
+    media_type="application/zstd",
+    size_bytes=10,
+)
 
 
 def _report(observation_ids: tuple[str, ...]) -> MemoryMaintenanceOutput:
@@ -72,20 +100,29 @@ def _commit_input(
         operation_id="memory-tree-run-1",
         expected_active_version=3,
         observation_ids=observation_ids,
-        memory_tree_reference=_reference(),
-        trajectory_reference=_reference(),
+        memory_tree_reference=_TREE,
+        trajectory_reference=_TRAJECTORY,
         maintenance_report=_report(observation_ids),
+        source_kind="learning" if observation_ids else "reorganization",
     )
 
 
 @pytest.mark.parametrize(
     ("overrides", "message"),
     [
-        ({"operation_id": ""}, "operation_id"),
+        ({"operation_id": "  "}, "operation_id"),
+        ({"operation_id": None}, "operation_id"),
+        ({"expected_active_version": 0.5}, "expected_active_version"),
+        ({"observation_ids": ["extraction-1"]}, "tuple"),
+        ({"observation_ids": (1,)}, "observation_ids"),
         ({"expected_active_version": True}, "expected_active_version"),
         ({"expected_active_version": -1}, "expected_active_version"),
-        ({"observation_ids": ()}, "observation_ids"),
-        ({"observation_ids": ("",)}, "observation_ids"),
+        ({"observation_ids": ()}, "must be non-empty"),
+        ({"source_kind": "reorganization"}, "must not consume"),
+        ({"source_kind": "unknown"}, "source_kind"),
+        ({"memory_tree_reference": None}, "tree reference"),
+        ({"trajectory_reference": None}, "trajectory reference"),
+        ({"observation_ids": (" ",)}, "observation_ids"),
         ({"observation_ids": ("extraction-1\n",)}, "exactly once"),
         ({"observation_ids": ("extraction-1", "extraction-1")}, "unique"),
         ({"maintenance_report": _report(("extraction-2",))}, "exactly once"),
@@ -96,61 +133,8 @@ def test_memory_tree_commit_input_rejects_invalid_invariants(
     overrides: dict[str, object],
     message: str,
 ) -> None:
-    values: dict[str, object] = {
-        "operation_id": "memory-tree-run-1",
-        "expected_active_version": 3,
-        "observation_ids": ("extraction-1",),
-        "memory_tree_reference": _reference(),
-        "trajectory_reference": _reference(),
-        "maintenance_report": _report(("extraction-1",)),
-    }
-    values.update(overrides)
-
     with pytest.raises((TypeError, ValueError), match=message):
-        MemoryTreeVersionCommitInput(**values)  # ty: ignore[invalid-argument-type]
-
-
-def test_reorganization_commit_input_accepts_empty_observation_ids() -> None:
-    value = MemoryTreeVersionCommitInput(
-        operation_id="memory-tree-run-1",
-        expected_active_version=3,
-        observation_ids=(),
-        memory_tree_reference=_reference(),
-        trajectory_reference=_reference(),
-        maintenance_report=_report(()),
-        source_kind="reorganization",
-    )
-    assert value.observation_ids == ()
-    assert value.source_kind == "reorganization"
-
-
-@pytest.mark.parametrize(
-    ("overrides", "message"),
-    [
-        (
-            {"source_kind": "reorganization", "observation_ids": ("extraction-1",)},
-            "must not consume",
-        ),
-        ({"source_kind": "learning", "observation_ids": ()}, "must be non-empty"),
-        ({"source_kind": "unknown"}, "source_kind"),
-    ],
-)
-def test_commit_input_enforces_source_kind_extraction_invariants(
-    overrides: dict[str, object],
-    message: str,
-) -> None:
-    values: dict[str, object] = {
-        "operation_id": "memory-tree-run-1",
-        "expected_active_version": 3,
-        "observation_ids": (),
-        "memory_tree_reference": _reference(),
-        "trajectory_reference": _reference(),
-        "maintenance_report": _report(()),
-        "source_kind": "reorganization",
-    }
-    values.update(overrides)
-    with pytest.raises((TypeError, ValueError), match=message):
-        MemoryTreeVersionCommitInput(**values)
+        replace(_commit_input(), **overrides)
 
 
 @pytest.mark.parametrize(
@@ -171,10 +155,8 @@ def test_memory_maintenance_request_rejects_invalid_options(
     overrides: dict[str, object],
     message: str,
 ) -> None:
-    values: dict[str, object] = {"timeout_seconds": 30}
-    values.update(overrides)
     with pytest.raises(ValueError, match=message):
-        MemoryMaintenanceRequest(**values)  # ty: ignore[invalid-argument-type]
+        replace(MemoryMaintenanceRequest(30), **overrides)
 
 
 @pytest.mark.parametrize(
@@ -236,155 +218,47 @@ def test_maintenance_preparation_result_rejects_mixed_variants() -> None:
         )
 
 
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"kind": "unknown"},
+        {"kind": "prepared"},
+        {"kind": "prepared", "commit_input": _commit_input(), "summary": "unexpected"},
+    ],
+)
+def test_maintenance_preparation_requires_a_known_variant(changes):
+    with pytest.raises(ValueError):
+        MemoryMaintenancePreparationResult(**changes)
+
+
 def test_extraction_workflow_id_is_stable_per_trajectory_unit() -> None:
     first = memory_extraction_workflow_id(
-        execution_archive_digest=_reference().digest,
-        unit_id="case-a",
+        execution_archive_digest=_ARCHIVE.digest, unit_id="case-a"
     )
     assert first == memory_extraction_workflow_id(
-        execution_archive_digest=_reference().digest,
-        unit_id="case-a",
+        execution_archive_digest=_ARCHIVE.digest, unit_id="case-a"
     )
     assert first != memory_extraction_workflow_id(
-        execution_archive_digest=_reference().digest,
-        unit_id="case-b",
+        execution_archive_digest=_ARCHIVE.digest, unit_id="case-b"
+    )
+    assert first != memory_extraction_workflow_id(
+        execution_archive_digest=f"sha256:{'d' * 64}", unit_id="case-a"
     )
 
 
-@pytest.mark.asyncio
-async def test_extraction_workflow_prepares_then_registers_fixed_payload(
-    monkeypatch,
-) -> None:
-    request = MemoryExtractionRequest(
-        source_workflow="issue-review",
-        run_id="run-1",
-        unit_id="review",
-        execution_archive=_reference(),
-        timeout_seconds=30,
-    )
-    payload = MemoryExtractionRegistrationPayload(
+_REQUEST = MemoryExtractionRequest("issue-review", "run-1", "review", _ARCHIVE, 30)
+_LEARN = MemoryMaintenanceRequest(timeout_seconds=30, batch_size=7)
+_REORGANIZE = MemoryMaintenanceRequest(timeout_seconds=90, mode="reorganization")
+
+
+def _payload(*ids: str) -> MemoryExtractionRegistrationPayload:
+    return MemoryExtractionRegistrationPayload(
         extraction_id="extraction-1",
         source_workflow="issue-review",
         source_run_id="run-1",
         source_unit_id="review",
-        execution_archive_digest=_reference().digest,
-        trajectory_reference=_reference(),
-        observations=[
-            {"observation_id": "observation-1", "body_markdown": "Remember this."}
-        ],
-        skipped=False,
-        summary="Produced observation.",
-        observation_produced=True,
-    )
-    prepared = MemoryExtractionPreparationResult(
-        kind="prepared", registration_payload=payload
-    )
-    result = {"ok": True}
-    execute = AsyncMock(side_effect=[prepared, result])
-    monkeypatch.setattr(extraction_workflow.workflow, "execute_activity", execute)
-
-    assert await MemoryExtractionWorkflow().run(request) == result
-    assert execute.call_args_list[0].args == (
-        extraction_workflow.prepare_memory_extraction_activity,
-        request,
-    )
-    assert execute.call_args_list[1].args == (
-        extraction_workflow.register_memory_extraction_activity,
-        payload,
-    )
-
-
-@pytest.mark.asyncio
-async def test_prepare_extraction_returns_complete_serializable_payload(
-    monkeypatch,
-    tmp_path: Path,
-) -> None:
-    trajectory = tmp_path / "trajectory.jsonl"
-    trajectory.write_text("{}\n", encoding="utf-8")
-    preview = SimpleNamespace(
-        extraction_id="observation-1",
-        observations=["Remember this."],
-        skipped=False,
-        summary="Produced observation.",
-        extractor_trajectory_path=tmp_path / "memory-extractor.jsonl",
-    )
-    extraction_trajectory = ArtifactReference(
-        uri="s3://sec-review/memory/trajectories/memory-extractor/trajectory.v1.jsonl.zst",
-        digest=f"sha256:{'b' * 64}",
-        media_type="application/zstd",
-        size_bytes=10,
-    )
-
-    monkeypatch.setattr(
-        "sec_review_agents.execution_archives.bundle.materialize_archive_trajectory_unit",
-        lambda *_args, **_kwargs: SimpleNamespace(trajectory_paths=(trajectory,)),
-    )
-    monkeypatch.setattr(
-        "sec_review_agents.memory.extractor.preview_memory_observation_from_paths",
-        AsyncMock(return_value=preview),
-    )
-    monkeypatch.setattr(
-        "sec_review_agents.memory.trajectory_artifact.build_memory_agent_trajectory",
-        lambda **_kwargs: extraction_trajectory,
-    )
-    request = MemoryExtractionRequest(
-        source_workflow="issue-review",
-        run_id="run-1",
-        unit_id="review",
-        execution_archive=_reference(),
-        timeout_seconds=30,
-    )
-
-    catalog = Mock()
-    catalog.list_extraction_publications.return_value = []
-    monkeypatch.setattr(
-        "sec_review_agents.memory.catalog_client.configured_memory_catalog_client",
-        lambda: catalog,
-    )
-    monkeypatch.setattr(
-        "sec_review_agents.artifacts.s3_adapter.planned_s3_artifact",
-        lambda reference, **_: reference,
-    )
-    monkeypatch.setattr(
-        "sec_review_agents.artifacts.s3_adapter.publish_immutable_s3_artifact",
-        lambda *_, **__: extraction_trajectory,
-    )
-    result = await prepare_memory_extraction(request)
-
-    assert result == MemoryExtractionRegistrationPayload(
-        extraction_id=memory_extraction_workflow_id(
-            execution_archive_digest=_reference().digest,
-            unit_id="review",
-        ),
-        source_workflow="issue-review",
-        source_run_id="run-1",
-        source_unit_id="review",
-        execution_archive_digest=_reference().digest,
-        trajectory_reference=extraction_trajectory,
-        observations=[
-            {
-                "observation_id": f"{result.extraction_id}:observation:0001",
-                "body_markdown": "Remember this.",
-            }
-        ],
-        skipped=False,
-        summary="Produced observation.",
-        observation_produced=True,
-    )
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize("ids", [[], ["obs.01_a-b:2", "Obs.01_a-b:2"]])
-async def test_extraction_payload_round_trips_through_temporal_converter(
-    ids: list[str],
-) -> None:
-    payload = MemoryExtractionRegistrationPayload(
-        extraction_id="extraction-1",
-        source_workflow="issue-review",
-        source_run_id="run-1",
-        source_unit_id="review",
-        execution_archive_digest=_reference().digest,
-        trajectory_reference=_reference(),
+        execution_archive_digest=_ARCHIVE.digest,
+        trajectory_reference=_TRAJECTORY,
         observations=[
             {"observation_id": item, "body_markdown": "lesson"} for item in ids
         ],
@@ -393,996 +267,339 @@ async def test_extraction_payload_round_trips_through_temporal_converter(
         observation_produced=bool(ids),
     )
 
+
+@pytest.fixture
+def catalog(monkeypatch) -> Mock:
+    client = Mock(spec_set=MemoryCatalogClient)
+    client.get_memory_tree_automation.return_value = {"state": "enabled"}
+    monkeypatch.setenv("AGENT_MEMORY_PROCESSING_ENABLED", "true")
+    monkeypatch.setattr(
+        catalog_client, "configured_memory_catalog_client", lambda: client
+    )
+    return client
+
+
+@pytest.mark.parametrize("size", [1, 100])
+def test_learning_accepts_both_catalog_batch_limits(size):
+    assert replace(_LEARN, batch_size=size).batch_size == size
+
+
+def test_first_learning_commit_can_decide_observations_in_a_different_order():
+    version = replace(
+        _commit_input(observation_ids=("a", "b")),
+        expected_active_version=0,
+        maintenance_report=_report(("b", "a")),
+    )
+    assert version.observation_ids == ("a", "b")
+
+
+@pytest.mark.parametrize("reason", ["", "   ", 1, None])
+def test_disabled_extraction_requires_a_reason(reason):
+    with pytest.raises(ValueError, match="reason"):
+        MemoryExtractionPreparationResult(kind="disabled", reason=reason)
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"kind": "disabled", "reason": "off", "registration_payload": _payload()},
+        {"kind": "prepared", "registration_payload": None},
+        {"kind": "prepared", "registration_payload": _payload(), "reason": "off"},
+        {"kind": "other"},
+    ],
+)
+def test_extraction_preparation_keeps_disabled_and_prepared_results_distinct(changes):
+    with pytest.raises(ValueError):
+        MemoryExtractionPreparationResult(**changes)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("ids", [[], ["obs.01_a-b:2", "Obs.01_a-b:2"]])
+async def test_extraction_payload_round_trips_through_temporal_converter(ids):
+    payload = _payload(*ids)
     encoded = await DataConverter.default.encode([payload])
     decoded = await DataConverter.default.decode(
         encoded, [MemoryExtractionRegistrationPayload]
     )
-
     assert decoded == [payload]
 
 
 @pytest.mark.asyncio
-async def test_extraction_payload_rejects_wrong_field_type_during_conversion() -> None:
+@pytest.mark.parametrize(
+    "changes,field",
+    [
+        ({"skipped": "yes"}, "skipped"),
+        ({"skipped": True}, "skipped"),
+        ({"observation_produced": False}, "observation_produced"),
+    ],
+)
+async def test_temporal_rejects_inconsistent_observation_flags(changes, field):
     encoded = await DataConverter.default.encode(
-        [
-            {
-                "extraction_id": "extraction-1",
-                "source_workflow": "issue-review",
-                "source_run_id": "run-1",
-                "source_unit_id": "review",
-                "execution_archive_digest": _reference().digest,
-                "trajectory_reference": _reference().as_dict(),
-                "observations": [],
-                "skipped": "yes",
-                "summary": "No durable memory observation produced.",
-                "observation_produced": False,
-            }
-        ]
+        [{**asdict(_payload("entry")), **changes}]
     )
-
-    with pytest.raises((TypeError, ValueError), match="skipped"):
+    with pytest.raises((TypeError, ValueError), match=field):
         await DataConverter.default.decode(
             encoded, [MemoryExtractionRegistrationPayload]
         )
-
-
-@pytest.mark.asyncio
-async def test_extraction_payload_rejects_inconsistent_observation_flags() -> None:
-    encoded = await DataConverter.default.encode(
-        [
-            {
-                "extraction_id": "extraction-1",
-                "source_workflow": "issue-review",
-                "source_run_id": "run-1",
-                "source_unit_id": "review",
-                "execution_archive_digest": _reference().digest,
-                "trajectory_reference": _reference().as_dict(),
-                "observations": [
-                    {
-                        "observation_id": "observation-1",
-                        "body_markdown": "Remember this.",
-                    }
-                ],
-                "skipped": True,
-                "summary": "Produced observation.",
-                "observation_produced": False,
-            }
-        ]
-    )
-
-    with pytest.raises(ValueError, match="observation_produced"):
-        await DataConverter.default.decode(
-            encoded, [MemoryExtractionRegistrationPayload]
-        )
-
-
-def test_extraction_preparation_rejects_empty_disabled_reason() -> None:
-    with pytest.raises(ValueError, match="requires only a reason"):
-        MemoryExtractionPreparationResult(kind="disabled", reason="")
-
-
-def test_register_extraction_retries_with_identical_payload_and_no_observation(
-    monkeypatch,
-) -> None:
-    client = Mock()
-    trajectory_reference = ArtifactReference(
-        uri="s3://sec-review/memory/trajectories/memory-extractor/trajectory.v1.jsonl.zst",
-        digest=f"sha256:{'b' * 64}",
-        media_type="application/zstd",
-        size_bytes=10,
-    )
-    monkeypatch.setattr(
-        "sec_review_agents.memory.catalog_client.configured_memory_catalog_client",
-        lambda: client,
-    )
-    payload = MemoryExtractionRegistrationPayload(
-        extraction_id="extraction-1",
-        source_workflow="issue-review",
-        source_run_id="run-1",
-        source_unit_id="review",
-        execution_archive_digest=_reference().digest,
-        trajectory_reference=trajectory_reference,
-        observations=[],
-        skipped=True,
-        summary="No durable memory observation produced.",
-        observation_produced=False,
-    )
-    monkeypatch.setenv("AGENT_MEMORY_PROCESSING_ENABLED", "false")
-
-    first = extraction_workflow.register_memory_extraction_activity(payload)
-    second = extraction_workflow.register_memory_extraction_activity(payload)
-
-    assert (
-        first
-        == second
-        == {
-            "ok": True,
-            "skipped": True,
-            "summary": "No durable memory observation produced.",
-            "extraction_id": "extraction-1",
-            "observation_produced": False,
-            "trajectory_reference": trajectory_reference.as_dict(),
-        }
-    )
-    expected = {
-        "extraction_id": "extraction-1",
-        "source_workflow": "issue-review",
-        "source_run_id": "run-1",
-        "source_unit_id": "review",
-        "execution_archive_digest": _reference().digest,
-        "trajectory_reference": trajectory_reference,
-        "observations": [],
-    }
-    assert client.register_extraction.call_count == 2
-    assert client.register_extraction.call_args_list[0].kwargs == expected
-    assert client.register_extraction.call_args_list[1].kwargs == expected
-
-
-@pytest.mark.asyncio
-async def test_extraction_workflow_retries_registration_with_history_payload() -> None:
-    prepared_payload = MemoryExtractionRegistrationPayload(
-        extraction_id="extraction-1",
-        source_workflow="issue-review",
-        source_run_id="run-1",
-        source_unit_id="review",
-        execution_archive_digest=_reference().digest,
-        trajectory_reference=_reference(),
-        observations=[],
-        skipped=True,
-        summary="No durable memory observation produced.",
-        observation_produced=False,
-    )
-    prepare_calls = 0
-    registration_payloads: list[MemoryExtractionRegistrationPayload] = []
-
-    @activity.defn(name="prepare_memory_extraction_activity")
-    async def fake_prepare(
-        _request: MemoryExtractionRequest,
-    ) -> MemoryExtractionPreparationResult:
-        nonlocal prepare_calls
-        prepare_calls += 1
-        return MemoryExtractionPreparationResult(
-            kind="prepared", registration_payload=prepared_payload
-        )
-
-    @activity.defn(name="register_memory_extraction_activity")
-    def fake_register(
-        payload: MemoryExtractionRegistrationPayload,
-    ) -> dict[str, object]:
-        registration_payloads.append(payload)
-        if len(registration_payloads) == 1:
-            raise RuntimeError("response lost after catalog persistence")
-        return {
-            "ok": True,
-            "skipped": True,
-            "summary": "No durable memory observation produced.",
-            "extraction_id": "extraction-1",
-            "observation_produced": False,
-            "trajectory_reference": payload.trajectory_reference.as_dict(),
-        }
-
-    request = MemoryExtractionRequest(
-        source_workflow="issue-review",
-        run_id="run-1",
-        unit_id="review",
-        execution_archive=_reference(),
-        timeout_seconds=30,
-    )
-    async with temporal_time_skipping_environment() as env:
-        with ThreadPoolExecutor(max_workers=2) as executor:
-            async with Worker(
-                env.client,
-                task_queue="memory-extraction-retry-test",
-                workflows=[MemoryExtractionWorkflow],
-                activities=[fake_prepare, fake_register],
-                activity_executor=executor,
-            ):
-                result = await env.client.execute_workflow(
-                    MemoryExtractionWorkflow.run,
-                    request,
-                    id="memory-extraction-retry-test",
-                    task_queue="memory-extraction-retry-test",
-                )
-
-    assert result["ok"] is True
-    assert prepare_calls == 1
-    assert registration_payloads == [prepared_payload, prepared_payload]
-
-
-def test_catalog_extraction_conflict_is_not_retried(monkeypatch) -> None:
-    from temporalio.exceptions import ApplicationError
-
-    from sec_review_agents.memory.catalog_client import MemoryCatalogConflictError
-
-    client = Mock()
-    client.register_extraction.side_effect = MemoryCatalogConflictError(
-        "extraction content differs"
-    )
-    monkeypatch.setattr(
-        "sec_review_agents.memory.catalog_client.configured_memory_catalog_client",
-        Mock(return_value=client),
-    )
-    payload = MemoryExtractionRegistrationPayload(
-        extraction_id="extraction-1",
-        source_workflow="issue-review",
-        source_run_id="run-1",
-        source_unit_id="review",
-        execution_archive_digest=_reference().digest,
-        trajectory_reference=_reference(),
-        observations=[],
-        skipped=True,
-        summary="No observation.",
-        observation_produced=False,
-    )
-
-    with pytest.raises(ApplicationError) as captured:
-        extraction_workflow.register_memory_extraction_activity(payload)
-
-    assert captured.value.type == "MEMORY_CATALOG_EXTRACTION_CONFLICT"
-    assert captured.value.non_retryable is True
-
-
-@pytest.mark.asyncio
-async def test_extraction_activity_requires_catalog_when_processing_is_enabled(
-    monkeypatch,
-) -> None:
-    request = MemoryExtractionRequest(
-        source_workflow="issue-review",
-        run_id="run-1",
-        unit_id="review",
-        execution_archive=_reference(),
-        timeout_seconds=30,
-    )
-    monkeypatch.setenv("AGENT_MEMORY_PROCESSING_ENABLED", "true")
-    monkeypatch.delenv("AGENT_MEMORY_CATALOG_URL", raising=False)
-
-    with pytest.raises(ValueError, match="AGENT_MEMORY_CATALOG_URL"):
-        await extraction_workflow.prepare_memory_extraction_activity(request)
-
-
-@pytest.mark.asyncio
-async def test_extraction_activity_skips_when_processing_is_disabled(
-    monkeypatch,
-) -> None:
-    request = MemoryExtractionRequest(
-        source_workflow="issue-review",
-        run_id="run-1",
-        unit_id="review",
-        execution_archive=_reference(),
-        timeout_seconds=30,
-    )
-    prepare_extraction = AsyncMock()
-    monkeypatch.setattr(
-        extraction_workflow, "prepare_memory_extraction", prepare_extraction
-    )
-    monkeypatch.setenv("AGENT_MEMORY_PROCESSING_ENABLED", "false")
-
-    assert await extraction_workflow.prepare_memory_extraction_activity(
-        request
-    ) == MemoryExtractionPreparationResult(
-        kind="disabled",
-        reason="AGENT_MEMORY_PROCESSING_ENABLED is false.",
-    )
-    prepare_extraction.assert_not_awaited()
-
-
-@pytest.mark.asyncio
-async def test_maintenance_prepare_requires_catalog_when_processing_is_enabled(
-    monkeypatch,
-) -> None:
-    monkeypatch.setenv("AGENT_MEMORY_PROCESSING_ENABLED", "true")
-    monkeypatch.delenv("AGENT_MEMORY_CATALOG_URL", raising=False)
-
-    with pytest.raises(ValueError, match="AGENT_MEMORY_CATALOG_URL"):
-        await maintenance_workflow.prepare_memory_maintenance_activity(
-            MemoryMaintenanceRequest(timeout_seconds=30)
-        )
-
-
-@pytest.mark.asyncio
-async def test_maintenance_prepare_skips_without_accessing_catalog_when_disabled(
-    monkeypatch,
-) -> None:
-    catalog = Mock()
-    prepare = AsyncMock()
-    monkeypatch.setenv("AGENT_MEMORY_PROCESSING_ENABLED", "false")
-    monkeypatch.setattr(
-        "sec_review_agents.memory.catalog_client.configured_memory_catalog_client",
-        catalog,
-    )
-    monkeypatch.setattr(
-        "sec_review_agents.memory.coordinated_maintenance.prepare_coordinated_memory_learning",
-        prepare,
-    )
-
-    result = await maintenance_workflow.prepare_memory_maintenance_activity(
-        MemoryMaintenanceRequest(timeout_seconds=30)
-    )
-
-    assert result == MemoryMaintenancePreparationResult(
-        kind="complete",
-        reason="AGENT_MEMORY_PROCESSING_ENABLED is false.",
-    )
-    catalog.assert_not_called()
-    prepare.assert_not_awaited()
-
-
-@pytest.mark.asyncio
-async def test_maintenance_prepare_uses_catalog_input(monkeypatch) -> None:
-    client = Mock()
-    commit_input = _commit_input()
-    prepare = AsyncMock(return_value=commit_input)
-    monkeypatch.setattr(
-        "sec_review_agents.memory.catalog_client.configured_memory_catalog_client",
-        Mock(return_value=client),
-    )
-    monkeypatch.setattr(
-        "sec_review_agents.memory.coordinated_maintenance.prepare_coordinated_memory_learning",
-        prepare,
-    )
-    monkeypatch.setattr(
-        maintenance_workflow.activity,
-        "info",
-        lambda: SimpleNamespace(workflow_run_id="run-1"),
-    )
-
-    result = await maintenance_workflow.prepare_memory_maintenance_activity(
-        MemoryMaintenanceRequest(timeout_seconds=30, batch_size=7)
-    )
-
-    assert result == MemoryMaintenancePreparationResult(
-        kind="prepared",
-        commit_input=commit_input,
-    )
-    prepare.assert_awaited_once_with(
-        catalog_client=client,
-        operation_id="memory-tree-run-1",
-        deployment=None,
-        batch_size=7,
-    )
-
-
-@pytest.mark.asyncio
-async def test_maintenance_prepare_completes_when_catalog_backlog_is_empty(
-    monkeypatch,
-) -> None:
-    client = Mock()
-    prepare = AsyncMock(return_value=None)
-    monkeypatch.setattr(
-        "sec_review_agents.memory.catalog_client.configured_memory_catalog_client",
-        Mock(return_value=client),
-    )
-    monkeypatch.setattr(
-        "sec_review_agents.memory.coordinated_maintenance.prepare_coordinated_memory_learning",
-        prepare,
-    )
-    monkeypatch.setattr(
-        maintenance_workflow.activity,
-        "info",
-        lambda: SimpleNamespace(workflow_run_id="run-1"),
-    )
-
-    result = await maintenance_workflow.prepare_memory_maintenance_activity(
-        MemoryMaintenanceRequest(timeout_seconds=30, batch_size=7)
-    )
-
-    assert result == MemoryMaintenancePreparationResult(
-        kind="complete",
-        summary="No pending memory observations selected.",
-    )
-    prepare.assert_awaited_once_with(
-        catalog_client=client,
-        operation_id="memory-tree-run-1",
-        deployment=None,
-        batch_size=7,
-    )
-
-
-def test_pending_observation_count_requires_catalog_when_processing_is_enabled(
-    monkeypatch,
-) -> None:
-    monkeypatch.setenv("AGENT_MEMORY_PROCESSING_ENABLED", "true")
-    monkeypatch.delenv("AGENT_MEMORY_CATALOG_URL", raising=False)
-
-    with pytest.raises(ValueError, match="AGENT_MEMORY_CATALOG_URL"):
-        maintenance_workflow.count_pending_memory_observations_activity()
-
-
-def test_pending_observation_count_skips_without_accessing_catalog_when_disabled(
-    monkeypatch,
-) -> None:
-    catalog = Mock()
-    monkeypatch.setenv("AGENT_MEMORY_PROCESSING_ENABLED", "false")
-    monkeypatch.setattr(
-        "sec_review_agents.memory.catalog_client.configured_memory_catalog_client",
-        catalog,
-    )
-
-    assert maintenance_workflow.count_pending_memory_observations_activity() == {
-        "ok": True,
-        "skipped": True,
-        "reason": "AGENT_MEMORY_PROCESSING_ENABLED is false.",
-        "pending_count": 0,
-        "oldest_pending_created_at": None,
-    }
-    catalog.assert_not_called()
-
-
-def test_pending_observation_count_uses_catalog(monkeypatch) -> None:
-    client = Mock()
-    client.get_observation_backlog.return_value = {
-        "pending_count": 2,
-        "oldest_pending_created_at": "2026-01-01T00:00:00+00:00",
-    }
-    monkeypatch.setattr(
-        "sec_review_agents.memory.catalog_client.configured_memory_catalog_client",
-        Mock(return_value=client),
-    )
-
-    result = maintenance_workflow.count_pending_memory_observations_activity()
-
-    assert result == {
-        "ok": True,
-        "skipped": False,
-        "pending_count": 2,
-        "oldest_pending_created_at": "2026-01-01T00:00:00+00:00",
-    }
-    client.get_observation_backlog.assert_called_once_with()
-
-
-@pytest.mark.asyncio
-async def test_scheduled_maintenance_skips_below_threshold(monkeypatch) -> None:
-    execute = AsyncMock(
-        return_value={
-            "ok": True,
-            "pending_count": 1,
-            "oldest_pending_created_at": None,
-        }
-    )
-    monkeypatch.setattr(maintenance_workflow.workflow, "execute_activity", execute)
-    monkeypatch.setattr(
-        maintenance_workflow.workflow,
-        "now",
-        lambda: maintenance_workflow.datetime.fromisoformat(
-            "2026-01-01T00:00:00+00:00"
-        ),
-    )
-    result = await MemoryMaintenanceWorkflow().run(
-        MemoryMaintenanceRequest(timeout_seconds=30, require_threshold=True)
-    )
-    assert result["reason"] == "below_threshold"
-    assert result["skipped"] is True
-    assert execute.call_count == 1
-
-
-@pytest.mark.asyncio
-async def test_manual_maintenance_runs_without_threshold(monkeypatch) -> None:
-    results = iter(
-        [
-            {"ok": True, "pending_count": 1, "oldest_pending_created_at": None},
-            MemoryMaintenancePreparationResult(
-                kind="complete",
-                summary="No pending memory observations selected.",
-            ),
-            {"ok": True, "pending_count": 0, "oldest_pending_created_at": None},
-        ]
-    )
-
-    async def execute(*_args, **_kwargs):
-        return next(results)
-
-    monkeypatch.setattr(maintenance_workflow.workflow, "execute_activity", execute)
-    assert await MemoryMaintenanceWorkflow().run(
-        MemoryMaintenanceRequest(timeout_seconds=30)
-    ) == {
-        "ok": True,
-        "skipped": True,
-        "summary": "No pending memory observations selected.",
-        "processed_count": 0,
-    }
-
-
-@pytest.mark.asyncio
-async def test_coordinated_maintenance_commits_recorded_preparation(
-    monkeypatch,
-) -> None:
-    commit_input = _commit_input()
-    results = iter(
-        [
-            {"ok": True, "pending_count": 1, "oldest_pending_created_at": None},
-            MemoryMaintenancePreparationResult(
-                kind="prepared",
-                commit_input=commit_input,
-            ),
-            {"ok": True, "processed_count": 1},
-            {"ok": True, "pending_count": 0, "oldest_pending_created_at": None},
-        ]
-    )
-    calls: list[tuple[object, object | None]] = []
-
-    async def execute(activity_fn, argument=None, **_kwargs):
-        calls.append((activity_fn, argument))
-        return next(results)
-
-    monkeypatch.setattr(maintenance_workflow.workflow, "execute_activity", execute)
-
-    result = await MemoryMaintenanceWorkflow().run(
-        MemoryMaintenanceRequest(timeout_seconds=30)
-    )
-
-    assert result == {"ok": True, "processed_count": 1}
-    assert calls[1] == (
-        maintenance_workflow.prepare_memory_maintenance_activity,
-        MemoryMaintenanceRequest(timeout_seconds=30),
-    )
-    assert calls[2] == (
-        maintenance_workflow.commit_memory_tree_version_activity,
-        commit_input,
-    )
-
-
-@pytest.mark.asyncio
-async def test_maintenance_workflow_retries_commit_with_history_version() -> None:
-    commit_input = MemoryTreeVersionCommitInput(
-        operation_id="memory-tree-run-1",
-        expected_active_version=3,
-        observation_ids=("extraction-1", "extraction-2"),
-        memory_tree_reference=_reference(),
-        trajectory_reference=ArtifactReference(
-            uri=(
-                "s3://sec-review/memory/trajectories/memory-maintainer/"
-                "trajectory.v1.jsonl.zst"
-            ),
-            digest=f"sha256:{'b' * 64}",
-            media_type="application/zstd",
-            size_bytes=10,
-        ),
-        maintenance_report=_report(("extraction-1", "extraction-2")),
-    )
-    prepare_calls = 0
-    commit_versions: list[MemoryTreeVersionCommitInput] = []
-
-    @activity.defn(name="count_pending_memory_observations_activity")
-    def fake_pending_summary() -> dict[str, Any]:
-        return {
-            "ok": True,
-            "skipped": False,
-            "pending_count": 1,
-            "oldest_pending_created_at": None,
-        }
-
-    @activity.defn(name="prepare_memory_maintenance_activity")
-    async def fake_prepare(
-        _request: MemoryMaintenanceRequest,
-    ) -> MemoryMaintenancePreparationResult:
-        nonlocal prepare_calls
-        prepare_calls += 1
-        return MemoryMaintenancePreparationResult(
-            kind="prepared",
-            commit_input=commit_input,
-        )
-
-    @activity.defn(name="commit_memory_tree_version_activity")
-    def fake_commit(version: MemoryTreeVersionCommitInput) -> dict[str, Any]:
-        commit_versions.append(version)
-        if len(commit_versions) == 1:
-            raise RuntimeError("response lost after catalog persistence")
-        return {
-            "ok": True,
-            "skipped": False,
-            "summary": "Processed 2 memory observations.",
-            "processed_count": 2,
-        }
-
-    request = MemoryMaintenanceRequest(timeout_seconds=30)
-    async with temporal_time_skipping_environment() as env:
-        with ThreadPoolExecutor(max_workers=2) as executor:
-            async with Worker(
-                env.client,
-                task_queue="memory-maintenance-retry-test",
-                workflows=[MemoryMaintenanceWorkflow],
-                activities=[fake_pending_summary, fake_prepare, fake_commit],
-                activity_executor=executor,
-            ):
-                result = await env.client.execute_workflow(
-                    MemoryMaintenanceWorkflow.run,
-                    request,
-                    id="memory-maintenance-retry-test",
-                    task_queue="memory-maintenance-retry-test",
-                )
-
-    assert result == {
-        "ok": True,
-        "skipped": False,
-        "summary": "Processed 2 memory observations.",
-        "processed_count": 2,
-    }
-    assert prepare_calls == 1
-    assert commit_versions == [commit_input, commit_input]
-
-
-@pytest.mark.asyncio
-async def test_catalog_version_conflict_is_not_retried(monkeypatch) -> None:
-    from temporalio.exceptions import ApplicationError
-
-    from sec_review_agents.memory.catalog_client import MemoryCatalogConflictError
-
-    def conflict(**_kwargs):
-        raise MemoryCatalogConflictError("stale expected active version")
-
-    monkeypatch.setattr(
-        "sec_review_agents.memory.catalog_client.configured_memory_catalog_client",
-        Mock(return_value=SimpleNamespace(create_learning_version=conflict)),
-    )
-
-    with pytest.raises(ApplicationError) as captured:
-        maintenance_workflow.commit_memory_tree_version_activity(_commit_input())
-
-    assert captured.value.type == "MEMORY_CATALOG_VERSION_CONFLICT"
-    assert captured.value.non_retryable is True
 
 
 @pytest.mark.parametrize(
-    "error_type, reason",
-    [("paused", "automation_paused"), ("abandoned", "publication_abandoned")],
+    "field",
+    [
+        "extraction_id",
+        "source_workflow",
+        "source_run_id",
+        "source_unit_id",
+        "execution_archive_digest",
+        "summary",
+        "trajectory_reference",
+        "observation_produced",
+        "skipped",
+    ],
 )
-def test_commit_pause_and_abandonment_complete_without_failure(
-    monkeypatch, error_type, reason
+def test_registration_rejects_wrong_field_types(field):
+    with pytest.raises(TypeError):
+        replace(_payload(), **{field: 1})
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("bodies", [[], ["first", "second"]])
+async def test_extraction_publishes_only_the_selected_unit_before_confirmation(
+    monkeypatch, tmp_path: Path, catalog, bodies
 ):
-    from sec_review_agents.memory.catalog_client import (
-        MemoryAutomationPausedError,
-        MemoryPublicationAbandonedError,
+    root = tmp_path / "artifacts"
+    units = []
+    for name in ("other", "review"):
+        paths = root / name / "trajectories"
+        paths.mkdir(parents=True)
+        (paths / "analyzer.jsonl").write_text(name + "\n", encoding="utf-8")
+        units.append(ArchiveReviewUnit(name, paths))
+    archive = publish_execution_archive(
+        run_id="run-1",
+        artifact_root=root,
+        review_units=units,
+        result={},
+        destination_scheme="file",
+    ).reference
+    request = replace(_REQUEST, execution_archive=archive)
+    identity = memory_extraction_workflow_id(
+        execution_archive_digest=archive.digest, unit_id="review"
     )
+    catalog.list_extraction_publications.return_value = []
+    trace = b'{"event":"complete"}\n'
 
-    client = Mock()
-    client.create_learning_version.side_effect = (
-        MemoryAutomationPausedError("paused")
-        if error_type == "paused"
-        else MemoryPublicationAbandonedError("abandoned")
-    )
-    monkeypatch.setattr(
-        "sec_review_agents.memory.catalog_client.configured_memory_catalog_client",
-        Mock(return_value=client),
-    )
-    assert maintenance_workflow.commit_memory_tree_version_activity(
-        _commit_input()
-    ) == {
-        "ok": True,
-        "skipped": True,
-        "processed_count": 0,
-        "reason": reason,
-    }
-
-
-def test_commit_memory_tree_version_uses_prepared_payload_after_processing_is_disabled(
-    monkeypatch,
-) -> None:
-    client = Mock()
-    client.create_learning_version.return_value = {
-        "created": True,
-        "version": 4,
-        "source": {
-            "kind": "learning",
-            "operation_id": "memory-tree-run-1",
-        },
-    }
-    monkeypatch.setenv("AGENT_MEMORY_PROCESSING_ENABLED", "false")
-    monkeypatch.setattr(
-        "sec_review_agents.memory.catalog_client.configured_memory_catalog_client",
-        Mock(return_value=client),
-    )
-    prepared = _commit_input(observation_ids=("extraction-1", "extraction-2"))
-
-    assert maintenance_workflow.commit_memory_tree_version_activity(prepared) == {
-        "ok": True,
-        "skipped": False,
-        "summary": "Processed 2 memory observations.",
-        "processed_count": 2,
-    }
-    client.create_learning_version.assert_called_once_with(
-        operation_id="memory-tree-run-1",
-        expected_active_version=3,
-        observation_ids=["extraction-1", "extraction-2"],
-        memory_tree_reference=_reference(),
-        trajectory_reference=_reference(),
-        maintenance_report=_report(("extraction-1", "extraction-2")),
-    )
-
-
-@pytest.mark.asyncio
-async def test_maintenance_prepare_reorganization_uses_active_memory(
-    monkeypatch,
-) -> None:
-    client = Mock()
-    commit_input = MemoryTreeVersionCommitInput(
-        operation_id="memory-tree-run-1",
-        expected_active_version=3,
-        observation_ids=(),
-        memory_tree_reference=_reference(),
-        trajectory_reference=_reference(),
-        maintenance_report=_report(()),
-        source_kind="reorganization",
-    )
-    prepare = AsyncMock(
-        return_value=CoordinatedReorganizationResult(
-            commit_input=commit_input,
-            summary="Prepared reorganization version.",
+    async def preview(
+        paths,
+        *,
+        deployment,
+        extraction_id_value,
+        job_id,
+        source_workflow,
+        run_id,
+        extractor_trajectory_path,
+    ):
+        assert [p.read_text(encoding="utf-8") for p in paths] == ["review\n"]
+        assert (source_workflow, run_id, deployment) == (
+            "issue-review",
+            "run-1",
+            "test-model",
         )
-    )
-    monkeypatch.setattr(
-        "sec_review_agents.memory.catalog_client.configured_memory_catalog_client",
-        Mock(return_value=client),
-    )
-    monkeypatch.setattr(
-        "sec_review_agents.memory.coordinated_maintenance.prepare_coordinated_memory_reorganization",
-        prepare,
-    )
-    monkeypatch.setattr(
-        maintenance_workflow.activity,
-        "info",
-        lambda: SimpleNamespace(workflow_run_id="run-1"),
-    )
-
-    result = await maintenance_workflow.prepare_memory_maintenance_activity(
-        MemoryMaintenanceRequest(timeout_seconds=30, mode="reorganization")
-    )
-
-    assert result == MemoryMaintenancePreparationResult(
-        kind="prepared",
-        commit_input=commit_input,
-    )
-    prepare.assert_awaited_once_with(
-        catalog_client=client,
-        operation_id="memory-tree-run-1",
-        deployment=None,
-    )
-
-
-@pytest.mark.asyncio
-async def test_maintenance_prepare_reorganization_completes_without_active_memory(
-    monkeypatch,
-) -> None:
-    client = Mock()
-    prepare = AsyncMock(
-        return_value=CoordinatedReorganizationResult(
-            commit_input=None,
-            summary="No active memory to reorganize.",
+        assert extraction_id_value == job_id == identity
+        extractor_trajectory_path.parent.mkdir(parents=True, exist_ok=True)
+        extractor_trajectory_path.write_bytes(trace)
+        return MemoryObservationPreviewResult(
+            extraction_id=identity,
+            observations=bodies,
+            skipped=not bodies,
+            summary="Finished.",
+            extractor_trajectory_path=extractor_trajectory_path,
         )
-    )
-    monkeypatch.setattr(
-        "sec_review_agents.memory.catalog_client.configured_memory_catalog_client",
-        Mock(return_value=client),
-    )
-    monkeypatch.setattr(
-        "sec_review_agents.memory.coordinated_maintenance.prepare_coordinated_memory_reorganization",
-        prepare,
-    )
-    monkeypatch.setattr(
-        maintenance_workflow.activity,
-        "info",
-        lambda: SimpleNamespace(workflow_run_id="run-1"),
-    )
 
-    result = await maintenance_workflow.prepare_memory_maintenance_activity(
-        MemoryMaintenanceRequest(timeout_seconds=30, mode="reorganization")
-    )
+    saved = []
 
-    assert result == MemoryMaintenancePreparationResult(
-        kind="complete",
-        summary="No active memory to reorganize.",
-    )
+    def upload(reference: ArtifactReference, *, key: str, description: str):
+        local = Path.from_uri(reference.uri)
+        content = local.read_bytes()
+        assert zstd.decompress(content) == trace
+        digest = sha256(content).hexdigest()
+        assert (
+            key
+            == f"memory/trajectories/memory-extractor/{digest}/trajectory.v1.jsonl.zst"
+        )
+        remote = ArtifactReference(
+            f"s3://artifacts/{key}",
+            f"sha256:{digest}",
+            "application/zstd",
+            len(content),
+        )
+        catalog.reserve_extraction_publication.assert_called_once()
+        assert (
+            catalog.reserve_extraction_publication.call_args.args[0]["registration"][
+                "trajectory_reference"
+            ]
+            == remote.as_dict()
+        )
+        catalog.confirm_extraction_publication.assert_not_called()
+        saved.append((local, remote))
+        return remote
 
-
-def test_commit_reorganization_version_uses_reorganization_client(
-    monkeypatch,
-) -> None:
-    client = Mock()
-    client.create_reorganization_version.return_value = {
-        "created": True,
-        "version": 4,
-        "source": {
-            "kind": "reorganization",
-            "operation_id": "memory-tree-run-1",
-        },
+    monkeypatch.setattr(extractor, "preview_memory_observation_from_paths", preview)
+    monkeypatch.setenv("SEC_REVIEW_ARTIFACT_S3_BUCKET", "artifacts")
+    monkeypatch.setattr(s3_adapter, "publish_immutable_s3_artifact", upload)
+    result = await prepare_memory_extraction(request, deployment="test-model")
+    ((local, remote),) = saved
+    assert not local.exists()
+    registration = {
+        "extraction_id": identity,
+        "source_workflow": "issue-review",
+        "source_run_id": "run-1",
+        "source_unit_id": "review",
+        "execution_archive_digest": archive.digest,
+        "observations": [
+            {"observation_id": f"{identity}:observation:{i:04d}", "body_markdown": body}
+            for i, body in enumerate(bodies, 1)
+        ],
     }
-    monkeypatch.setattr(
-        "sec_review_agents.memory.catalog_client.configured_memory_catalog_client",
-        Mock(return_value=client),
-    )
-    prepared = MemoryTreeVersionCommitInput(
-        operation_id="memory-tree-run-1",
-        expected_active_version=3,
-        observation_ids=(),
-        memory_tree_reference=_reference(),
-        trajectory_reference=_reference(),
-        maintenance_report=_report(()),
-        source_kind="reorganization",
-    )
-
-    assert maintenance_workflow.commit_memory_tree_version_activity(prepared) == {
-        "ok": True,
-        "skipped": False,
-        "summary": "Reorganized the active memory tree.",
-        "processed_count": 0,
+    intent = {
+        "registration": {**registration, "trajectory_reference": remote.as_dict()},
+        "summary": "Finished.",
     }
-    client.create_reorganization_version.assert_called_once_with(
-        operation_id="memory-tree-run-1",
-        expected_active_version=3,
-        memory_tree_reference=_reference(),
-        trajectory_reference=_reference(),
-        maintenance_report=_report(()),
+    catalog.list_extraction_publications.assert_called_once_with(identity)
+    catalog.reserve_extraction_publication.assert_called_once_with(intent)
+    catalog.confirm_extraction_publication.assert_called_once_with(intent)
+    assert result == MemoryExtractionRegistrationPayload(
+        **registration,
+        trajectory_reference=remote,
+        skipped=not bodies,
+        observation_produced=bool(bodies),
+        summary="Finished.",
     )
-    client.create_learning_version.assert_not_called()
 
 
 @pytest.mark.asyncio
-async def test_reorganization_workflow_skips_pending_observation_checks(
-    monkeypatch,
-) -> None:
-    commit_input = MemoryTreeVersionCommitInput(
-        operation_id="memory-tree-run-1",
-        expected_active_version=3,
-        observation_ids=(),
-        memory_tree_reference=_reference(),
-        trajectory_reference=_reference(),
-        maintenance_report=_report(()),
-        source_kind="reorganization",
-    )
-    results = iter(
-        [
-            MemoryMaintenancePreparationResult(
-                kind="prepared",
-                commit_input=commit_input,
-            ),
-            {"ok": True, "processed_count": 0},
-        ]
-    )
-    calls: list[object] = []
-
-    async def execute(activity_fn, argument=None, **_kwargs):
-        calls.append(activity_fn)
-        return next(results)
-
-    monkeypatch.setattr(maintenance_workflow.workflow, "execute_activity", execute)
-
-    result = await MemoryMaintenanceWorkflow().run(
-        MemoryMaintenanceRequest(timeout_seconds=30, mode="reorganization")
-    )
-
-    assert result == {"ok": True, "processed_count": 0}
-    assert calls == [
-        maintenance_workflow.prepare_memory_maintenance_activity,
-        maintenance_workflow.commit_memory_tree_version_activity,
+@pytest.mark.parametrize(
+    "field",
+    [
+        "source_run_id",
+        "source_unit_id",
+        "source_workflow",
+        "execution_archive_digest",
+        None,
+    ],
+)
+async def test_selected_extraction_needs_matching_provenance_and_an_existing_trace(
+    monkeypatch, catalog, field
+):
+    registration = asdict(_payload("obs"))
+    if field:
+        registration[field] = "different"
+    catalog.list_extraction_publications.return_value = [
+        {
+            "status": "selected",
+            "intent": {"registration": registration, "summary": "Original."},
+        }
     ]
+    exists = Mock(return_value=False)
+    monkeypatch.setattr(s3_adapter, "s3_artifact_exists", exists)
+    with pytest.raises(
+        RuntimeError, match="provenance" if field else "artifact is missing"
+    ):
+        await prepare_memory_extraction(_REQUEST)
+    if field:
+        exists.assert_not_called()
+    else:
+        exists.assert_called_once_with(_TRAJECTORY)
+    catalog.confirm_extraction_publication.assert_not_called()
 
 
 @pytest.mark.asyncio
-async def test_prepare_memory_maintenance_exits_while_control_is_paused(
-    monkeypatch,
-) -> None:
-    monkeypatch.setattr(
-        maintenance_workflow.activity,
-        "info",
-        Mock(return_value=SimpleNamespace(workflow_run_id="paused-run")),
-    )
-    client = Mock()
-    client.get_memory_tree_automation.return_value = {"state": "paused"}
-    monkeypatch.setattr(
-        "sec_review_agents.memory.catalog_client.configured_memory_catalog_client",
-        Mock(return_value=client),
-    )
-
-    result = await maintenance_workflow.prepare_memory_maintenance_activity(
-        MemoryMaintenanceRequest(timeout_seconds=30, batch_size=10)
-    )
-
-    assert result == MemoryMaintenancePreparationResult(
-        kind="complete",
-        reason="automation_paused",
-    )
-    client.abandon_version_publications.assert_called_once_with(
-        "memory-tree-paused-run", kind="learning"
-    )
-    client.get_learning_input.assert_not_called()
-
-
-def test_commit_memory_tree_version_retry_reuses_prepared_references(
-    monkeypatch,
-) -> None:
-    client = Mock()
-    client.create_learning_version.return_value = {
-        "created": False,
-        "version": 4,
-        "source": {
-            "kind": "learning",
-            "operation_id": "memory-tree-run-1",
-        },
-    }
-    monkeypatch.setattr(
-        "sec_review_agents.memory.catalog_client.configured_memory_catalog_client",
-        Mock(return_value=client),
-    )
-    prepared = _commit_input(observation_ids=("extraction-1", "extraction-2"))
-
-    first = maintenance_workflow.commit_memory_tree_version_activity(prepared)
-    second = maintenance_workflow.commit_memory_tree_version_activity(prepared)
-
-    assert first["processed_count"] == second["processed_count"] == 2
-    expected = {
-        "operation_id": "memory-tree-run-1",
-        "expected_active_version": 3,
-        "observation_ids": ["extraction-1", "extraction-2"],
-        "memory_tree_reference": _reference(),
-        "trajectory_reference": _reference(),
-        "maintenance_report": _report(("extraction-1", "extraction-2")),
-    }
-    assert client.create_learning_version.call_count == 2
-    assert client.create_learning_version.call_args_list[0].kwargs == expected
-    assert client.create_learning_version.call_args_list[1].kwargs == expected
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize("during_commit", [False, True])
-@pytest.mark.parametrize("reason", ["automation_paused", "publication_abandoned"])
-async def test_paused_or_abandoned_workflow_never_continues_with_large_backlog(
-    monkeypatch, during_commit, reason
+@pytest.mark.parametrize("enabled", [True, False])
+async def test_extraction_workflow_only_registers_prepared_payloads(
+    monkeypatch, enabled
 ):
-    calls = []
-
-    async def execute(fn, *args, **kwargs):
-        calls.append(fn)
-        if fn is maintenance_workflow.count_pending_memory_observations_activity:
-            return {"ok": True, "pending_count": 100}
-        if fn is maintenance_workflow.prepare_memory_maintenance_activity:
-            return (
-                MemoryMaintenancePreparationResult(
-                    kind="prepared", commit_input=_commit_input()
-                )
-                if during_commit
-                else MemoryMaintenancePreparationResult(kind="complete", reason=reason)
+    monkeypatch.setenv("AGENT_MEMORY_PROCESSING_ENABLED", str(enabled).lower())
+    client = Mock(return_value=Mock())
+    monkeypatch.setattr(catalog_client, "configured_memory_catalog_client", client)
+    payload = _payload("obs")
+    prepare = AsyncMock(return_value=payload)
+    monkeypatch.setattr(extraction_workflow, "prepare_memory_extraction", prepare)
+    request = replace(_REQUEST, timeout_seconds=90 if enabled else 30)
+    first = await extraction_workflow.prepare_memory_extraction_activity(request)
+    execute = AsyncMock(side_effect=[first, {"ok": True, "result": "registered"}])
+    monkeypatch.setattr(extraction_workflow.workflow, "execute_activity", execute)
+    result = await MemoryExtractionWorkflow().run(request)
+    timeout = timedelta(seconds=request.timeout_seconds)
+    calls = [
+        call(
+            extraction_workflow.prepare_memory_extraction_activity,
+            request,
+            schedule_to_close_timeout=timeout,
+            heartbeat_timeout=timedelta(seconds=60 if enabled else 30),
+            retry_policy=activity_retry_policy(),
+        )
+    ]
+    if enabled:
+        prepare.assert_awaited_once_with(request)
+        assert result == {"ok": True, "result": "registered"}
+        calls.append(
+            call(
+                extraction_workflow.register_memory_extraction_activity,
+                payload,
+                schedule_to_close_timeout=timeout,
+                retry_policy=activity_retry_policy(),
             )
-        return {"ok": True, "skipped": True, "processed_count": 0, "reason": reason}
+        )
+    else:
+        assert result == {
+            "ok": True,
+            "skipped": True,
+            "reason": "AGENT_MEMORY_PROCESSING_ENABLED is false.",
+        }
+        client.assert_not_called()
+        prepare.assert_not_awaited()
+    assert execute.await_args_list == calls
 
-    monkeypatch.setattr(maintenance_workflow.workflow, "execute_activity", execute)
-    continue_as_new = Mock(side_effect=AssertionError("must stop"))
-    monkeypatch.setattr(
-        maintenance_workflow.workflow, "continue_as_new", continue_as_new
-    )
-    result = await MemoryMaintenanceWorkflow().run(
-        MemoryMaintenanceRequest(timeout_seconds=30)
-    )
-    assert result["reason"] == reason
+
+@pytest.mark.parametrize("ids", [(), ("first", "second")])
+def test_extraction_retries_reuse_registration_even_after_processing_stops(
+    monkeypatch, catalog, ids
+):
+    payload = _payload(*ids)
+    monkeypatch.setenv("AGENT_MEMORY_PROCESSING_ENABLED", "false")
+    results = [
+        extraction_workflow.register_memory_extraction_activity(payload)
+        for _ in range(2)
+    ]
     assert (
-        calls.count(maintenance_workflow.count_pending_memory_observations_activity)
-        == 1
+        results
+        == [
+            {
+                "ok": True,
+                "skipped": not ids,
+                "summary": "Extraction complete.",
+                "extraction_id": "extraction-1",
+                "observation_produced": bool(ids),
+                "trajectory_reference": _TRAJECTORY.as_dict(),
+            }
+        ]
+        * 2
     )
-    continue_as_new.assert_not_called()
-
-
-@pytest.mark.asyncio
-async def test_prepare_after_abandonment_does_not_fail_workflow(monkeypatch):
-    from sec_review_agents.memory.catalog_client import MemoryPublicationAbandonedError
-
-    client = Mock()
-    client.get_memory_tree_automation.return_value = {"state": "enabled"}
-    monkeypatch.setattr(
-        "sec_review_agents.memory.catalog_client.configured_memory_catalog_client",
-        Mock(return_value=client),
-    )
-    monkeypatch.setattr(
-        maintenance_workflow.activity,
-        "info",
-        Mock(return_value=SimpleNamespace(workflow_run_id="old-run")),
-    )
-    monkeypatch.setattr(
-        "sec_review_agents.memory.coordinated_maintenance.prepare_coordinated_memory_learning",
-        AsyncMock(side_effect=MemoryPublicationAbandonedError("abandoned")),
-    )
-    result = await maintenance_workflow.prepare_memory_maintenance_activity(
-        MemoryMaintenanceRequest(timeout_seconds=30)
-    )
-    assert result == MemoryMaintenancePreparationResult(
-        kind="complete", reason="publication_abandoned"
+    assert (
+        catalog.register_extraction.call_args_list
+        == [
+            call(
+                extraction_id="extraction-1",
+                source_workflow="issue-review",
+                source_run_id="run-1",
+                source_unit_id="review",
+                execution_archive_digest=_ARCHIVE.digest,
+                trajectory_reference=_TRAJECTORY,
+                observations=[
+                    {"observation_id": item, "body_markdown": "lesson"} for item in ids
+                ],
+            )
+        ]
+        * 2
     )
 
 
@@ -1402,15 +619,501 @@ async def test_prepare_after_abandonment_does_not_fail_workflow(monkeypatch):
 )
 def test_extraction_payload_rejects_invalid_observations(observations) -> None:
     with pytest.raises((TypeError, ValueError)):
-        MemoryExtractionRegistrationPayload(
-            extraction_id="extraction",
-            source_workflow="issue-review",
-            source_run_id="run",
-            source_unit_id="review",
-            execution_archive_digest="digest",
-            trajectory_reference=_reference(),
-            observations=observations,
-            skipped=False,
-            summary="Produced.",
-            observation_produced=True,
+        replace(_payload("entry"), observations=observations)
+
+
+@pytest.mark.parametrize(
+    "step,payload,method,kind",
+    [
+        (
+            extraction_workflow.register_memory_extraction_activity,
+            _payload(),
+            "register_extraction",
+            "MEMORY_CATALOG_EXTRACTION_CONFLICT",
+        ),
+        (
+            maintenance_workflow.commit_memory_tree_version_activity,
+            _commit_input(),
+            "create_learning_version",
+            "MEMORY_CATALOG_VERSION_CONFLICT",
+        ),
+        (
+            maintenance_workflow.commit_memory_tree_version_activity,
+            _commit_input(observation_ids=()),
+            "create_reorganization_version",
+            "MEMORY_CATALOG_VERSION_CONFLICT",
+        ),
+    ],
+)
+def test_catalog_conflicts_are_nonretryable(catalog, step, payload, method, kind):
+    getattr(catalog, method).side_effect = MemoryCatalogConflictError(
+        "content mismatch"
+    )
+    with pytest.raises(ApplicationError) as captured:
+        step(payload)
+    assert captured.value.type == kind
+    assert captured.value.non_retryable is True
+
+
+@pytest.mark.asyncio
+async def test_memory_activities_require_catalog_for_processing_or_commit(monkeypatch):
+    monkeypatch.setenv("AGENT_MEMORY_PROCESSING_ENABLED", "true")
+    monkeypatch.delenv("AGENT_MEMORY_CATALOG_URL", raising=False)
+    with pytest.raises(ValueError, match="AGENT_MEMORY_CATALOG_URL"):
+        await extraction_workflow.prepare_memory_extraction_activity(_REQUEST)
+    with pytest.raises(ValueError, match="AGENT_MEMORY_CATALOG_URL"):
+        await maintenance_workflow.prepare_memory_maintenance_activity(_LEARN)
+    with pytest.raises(ValueError, match="AGENT_MEMORY_CATALOG_URL"):
+        maintenance_workflow.count_pending_memory_observations_activity()
+    with pytest.raises(RuntimeError):
+        extraction_workflow.register_memory_extraction_activity(_payload())
+    with pytest.raises(RuntimeError):
+        maintenance_workflow.commit_memory_tree_version_activity(_commit_input())
+
+
+@pytest.mark.asyncio
+async def test_disabled_maintenance_never_queries_catalog_or_prepares_memories(
+    monkeypatch,
+):
+    configure = Mock()
+    prepare = AsyncMock()
+    monkeypatch.setenv("AGENT_MEMORY_PROCESSING_ENABLED", "false")
+    monkeypatch.setattr(catalog_client, "configured_memory_catalog_client", configure)
+    monkeypatch.setattr(
+        coordinated_maintenance, "prepare_coordinated_memory_learning", prepare
+    )
+    reason = "AGENT_MEMORY_PROCESSING_ENABLED is false."
+    assert maintenance_workflow.count_pending_memory_observations_activity() == {
+        "ok": True,
+        "skipped": True,
+        "reason": reason,
+        "pending_count": 0,
+        "oldest_pending_created_at": None,
+    }
+    assert await maintenance_workflow.prepare_memory_maintenance_activity(
+        _LEARN
+    ) == MemoryMaintenancePreparationResult(kind="complete", reason=reason)
+    configure.assert_not_called()
+    prepare.assert_not_awaited()
+
+
+def test_count_pending_observations_preserves_the_oldest_timestamp(catalog):
+    backlog = {
+        "pending_count": 2,
+        "oldest_pending_created_at": "2026-01-01T00:00:00+00:00",
+    }
+    catalog.get_observation_backlog.return_value = backlog
+    assert maintenance_workflow.count_pending_memory_observations_activity() == {
+        "ok": True,
+        "skipped": False,
+        **backlog,
+    }
+    catalog.get_observation_backlog.assert_called_once_with()
+
+
+@pytest.fixture
+def prepare_activities(monkeypatch):
+    monkeypatch.setattr(
+        activity, "info", lambda: SimpleNamespace(workflow_run_id="run-1")
+    )
+    learn, reorganize = AsyncMock(), AsyncMock()
+    monkeypatch.setattr(
+        coordinated_maintenance, "prepare_coordinated_memory_learning", learn
+    )
+    monkeypatch.setattr(
+        coordinated_maintenance, "prepare_coordinated_memory_reorganization", reorganize
+    )
+    return learn, reorganize
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "operation", [_LEARN, _REORGANIZE], ids=["learning", "reorganization"]
+)
+async def test_paused_maintenance_abandons_the_matching_operation(
+    catalog, prepare_activities, operation
+):
+    catalog.get_memory_tree_automation.return_value = {"state": "paused"}
+    assert await maintenance_workflow.prepare_memory_maintenance_activity(
+        operation
+    ) == MemoryMaintenancePreparationResult(kind="complete", reason="automation_paused")
+    catalog.abandon_version_publications.assert_called_once_with(
+        "memory-tree-run-1", kind=operation.mode
+    )
+    catalog.get_learning_input.assert_not_called()
+    for prepare in prepare_activities:
+        prepare.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "operation", [_LEARN, _REORGANIZE], ids=["learning", "reorganization"]
+)
+async def test_abandoned_preparation_returns_a_stop_reason(
+    catalog, prepare_activities, operation
+):
+    for prepare in prepare_activities:
+        prepare.side_effect = MemoryPublicationAbandonedError("abandoned")
+    assert await maintenance_workflow.prepare_memory_maintenance_activity(
+        operation
+    ) == MemoryMaintenancePreparationResult(
+        kind="complete", reason="publication_abandoned"
+    )
+    catalog.abandon_version_publications.assert_not_called()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("version", [_commit_input(), None], ids=["pending", "empty"])
+async def test_learning_uses_the_requested_catalog_batch(
+    catalog, prepare_activities, version
+):
+    learn, reorganize = prepare_activities
+    learn.return_value = version
+    result = await maintenance_workflow.prepare_memory_maintenance_activity(_LEARN)
+    learn.assert_awaited_once_with(
+        catalog_client=catalog,
+        operation_id="memory-tree-run-1",
+        deployment=None,
+        batch_size=7,
+    )
+    reorganize.assert_not_awaited()
+    catalog.abandon_version_publications.assert_not_called()
+    if version is None:
+        assert result == MemoryMaintenancePreparationResult(
+            kind="complete", summary="No pending memory observations selected."
         )
+    else:
+        assert result == MemoryMaintenancePreparationResult(
+            kind="prepared", commit_input=version
+        )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "version", [_commit_input(observation_ids=()), None], ids=["active", "absent"]
+)
+async def test_reorganization_without_a_version_forwards_the_catalog_summary(
+    catalog, prepare_activities, version
+):
+    learn, reorganize = prepare_activities
+    reorganize.return_value = CoordinatedReorganizationResult(
+        commit_input=version, summary="No active memory."
+    )
+    result = await maintenance_workflow.prepare_memory_maintenance_activity(_REORGANIZE)
+    reorganize.assert_awaited_once_with(
+        catalog_client=catalog, operation_id="memory-tree-run-1", deployment=None
+    )
+    learn.assert_not_awaited()
+    catalog.abandon_version_publications.assert_not_called()
+    if version is None:
+        assert result == MemoryMaintenancePreparationResult(
+            kind="complete", summary="No active memory."
+        )
+    else:
+        assert result == MemoryMaintenancePreparationResult(
+            kind="prepared", commit_input=version
+        )
+
+
+@pytest.mark.parametrize(
+    "error,reason",
+    [
+        (MemoryAutomationPausedError, "automation_paused"),
+        (MemoryPublicationAbandonedError, "publication_abandoned"),
+    ],
+)
+def test_commit_pause_and_abandonment_complete_without_failure(catalog, error, reason):
+    catalog.create_learning_version.side_effect = error("stopped")
+    assert maintenance_workflow.commit_memory_tree_version_activity(
+        _commit_input()
+    ) == {"ok": True, "skipped": True, "processed_count": 0, "reason": reason}
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        None,
+        {"kind": "learning", "operation_id": "another-operation"},
+        {"kind": "reorganization", "operation_id": "memory-tree-run-1"},
+    ],
+)
+def test_commit_rejects_unrelated_operation(catalog, source):
+    catalog.create_learning_version.return_value = {"source": source}
+    with pytest.raises(RuntimeError, match="operation identity"):
+        maintenance_workflow.commit_memory_tree_version_activity(_commit_input())
+
+
+@pytest.mark.parametrize("ids", [("extraction-2", "extraction-1"), ()])
+def test_retries_keep_prepared_version_and_references_when_processing_stops(
+    monkeypatch, catalog, ids
+):
+    prepared = _commit_input(observation_ids=ids)
+    target = (
+        catalog.create_learning_version
+        if ids
+        else catalog.create_reorganization_version
+    )
+    target.return_value = {
+        "source": {
+            "kind": "learning" if ids else "reorganization",
+            "operation_id": "memory-tree-run-1",
+        }
+    }
+    first = maintenance_workflow.commit_memory_tree_version_activity(prepared)
+    monkeypatch.setenv("AGENT_MEMORY_PROCESSING_ENABLED", "false")
+    assert (
+        first
+        == maintenance_workflow.commit_memory_tree_version_activity(prepared)
+        == {
+            "ok": True,
+            "skipped": False,
+            "processed_count": len(ids),
+            "summary": "Processed 2 memory observations."
+            if ids
+            else "Reorganized the active memory tree.",
+        }
+    )
+    assert (
+        target.call_args_list
+        == [
+            call(
+                operation_id="memory-tree-run-1",
+                expected_active_version=3,
+                memory_tree_reference=_TREE,
+                trajectory_reference=_TRAJECTORY,
+                maintenance_report=_report(ids),
+                **({"observation_ids": list(ids)} if ids else {}),
+            )
+        ]
+        * 2
+    )
+    (
+        catalog.create_reorganization_version
+        if ids
+        else catalog.create_learning_version
+    ).assert_not_called()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "scheduled, pending, oldest, should_prepare",
+    [
+        (True, 9, None, False),
+        (True, 9, "2026-01-01T00:00:01+00:00", False),
+        (True, 10, None, True),
+        (True, 1, "2026-01-01T00:00:00+00:00", True),
+        (False, 1, None, True),
+    ],
+)
+async def test_maintenance_prepares_on_manual_start_or_either_scheduled_threshold(
+    monkeypatch, scheduled, pending, oldest, should_prepare
+) -> None:
+    monkeypatch.setattr(
+        maintenance_workflow.workflow,
+        "now",
+        lambda: datetime.fromisoformat("2026-01-02T00:00:00+00:00"),
+    )
+    request = MemoryMaintenanceRequest(timeout_seconds=30, require_threshold=scheduled)
+    execute = AsyncMock(
+        side_effect=[
+            {"ok": True, "pending_count": pending, "oldest_pending_created_at": oldest},
+            MemoryMaintenancePreparationResult(
+                kind="complete", summary="No observations selected."
+            ),
+            {"ok": True, "pending_count": 0},
+        ]
+    )
+    monkeypatch.setattr(maintenance_workflow.workflow, "execute_activity", execute)
+
+    result = await MemoryMaintenanceWorkflow().run(request)
+
+    count = maintenance_workflow.count_pending_memory_observations_activity
+    if not should_prepare:
+        assert result == {
+            "ok": True,
+            "skipped": True,
+            "reason": "below_threshold",
+            "pending_count": pending,
+            "oldest_pending_created_at": oldest,
+        }
+        assert [call.args for call in execute.await_args_list] == [(count,)]
+        return
+    assert [call.args for call in execute.await_args_list] == [
+        (count,),
+        (maintenance_workflow.prepare_memory_maintenance_activity, request),
+        (count,),
+    ]
+    assert result == {
+        "ok": True,
+        "skipped": True,
+        "summary": "No observations selected.",
+        "processed_count": 0,
+    }
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "operation", [_LEARN, _REORGANIZE], ids=["learning", "reorganization"]
+)
+@pytest.mark.parametrize("remaining", [9, 10])
+async def test_maintenance_commits_with_the_requested_deadline_and_checks_only_learning_backlog(
+    monkeypatch, operation, remaining
+):
+    learning = operation.mode == "learning"
+    version = _commit_input(observation_ids=("first",) if learning else ())
+    prepared = MemoryMaintenancePreparationResult(kind="prepared", commit_input=version)
+    result = {"ok": True, "processed_count": int(learning)}
+    responses = [prepared, result]
+    if learning:
+        responses = [
+            {"ok": True, "pending_count": 10},
+            *responses,
+            {"ok": True, "pending_count": remaining},
+        ]
+    execute = AsyncMock(side_effect=responses)
+    resume = Mock()
+    monkeypatch.setattr(maintenance_workflow.workflow, "execute_activity", execute)
+    monkeypatch.setattr(maintenance_workflow.workflow, "continue_as_new", resume)
+    assert await MemoryMaintenanceWorkflow().run(operation) == result
+    timeout = timedelta(seconds=operation.timeout_seconds)
+    options = {
+        "schedule_to_close_timeout": timeout,
+        "retry_policy": activity_retry_policy(),
+    }
+    expected = [
+        call(
+            maintenance_workflow.prepare_memory_maintenance_activity,
+            operation,
+            heartbeat_timeout=timedelta(seconds=30 if learning else 60),
+            **options,
+        ),
+        call(
+            maintenance_workflow.commit_memory_tree_version_activity, version, **options
+        ),
+    ]
+    if learning:
+        count = call(
+            maintenance_workflow.count_pending_memory_observations_activity, **options
+        )
+        expected = [count, *expected, count]
+    assert execute.await_args_list == expected
+    if learning and remaining == 10:
+        resume.assert_called_once_with(operation)
+    else:
+        resume.assert_not_called()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("during_commit", [False, True])
+@pytest.mark.parametrize("reason", ["automation_paused", "publication_abandoned"])
+async def test_large_backlog_cannot_restart_a_stopped_maintenance_pass(
+    monkeypatch, during_commit, reason
+):
+    stopped = {"ok": True, "skipped": True, "processed_count": 0, "reason": reason}
+    steps: list[object] = [{"ok": True, "pending_count": 100}]
+    if during_commit:
+        steps.extend(
+            [
+                MemoryMaintenancePreparationResult(
+                    kind="prepared", commit_input=_commit_input()
+                ),
+                stopped,
+            ]
+        )
+    else:
+        steps.append(MemoryMaintenancePreparationResult(kind="complete", reason=reason))
+    execute = AsyncMock(side_effect=steps)
+    resume = Mock()
+    monkeypatch.setattr(maintenance_workflow.workflow, "execute_activity", execute)
+    monkeypatch.setattr(maintenance_workflow.workflow, "continue_as_new", resume)
+    assert await MemoryMaintenanceWorkflow().run(_LEARN) == stopped
+    assert execute.await_args_list[0].args == (
+        maintenance_workflow.count_pending_memory_observations_activity,
+    )
+    assert execute.await_count == len(steps)
+    resume.assert_not_called()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("extracting", [True, False], ids=["extraction", "maintenance"])
+async def test_temporal_retry_reuses_the_prepared_catalog_write_after_a_lost_response(
+    monkeypatch, catalog, extracting
+):
+    """The second attempt must come from history without preparing a fresh version or trace."""
+    payload = _payload()
+    version = _commit_input(observation_ids=("second", "first"))
+    prepare_extraction = AsyncMock(return_value=payload)
+    prepare_learning = AsyncMock(return_value=version)
+    monkeypatch.setattr(
+        extraction_workflow,
+        "prepare_memory_extraction",
+        prepare_extraction,
+    )
+    monkeypatch.setattr(
+        coordinated_maintenance,
+        "prepare_coordinated_memory_learning",
+        prepare_learning,
+    )
+    catalog.get_observation_backlog.return_value = {
+        "pending_count": 1,
+        "oldest_pending_created_at": None,
+    }
+    catalog.register_extraction.side_effect = [
+        RuntimeError("response lost after persistence"),
+        False,
+    ]
+    catalog.create_learning_version.side_effect = [
+        RuntimeError("response lost after persistence"),
+        {"source": {"kind": "learning", "operation_id": "memory-tree-run-1"}},
+    ]
+    queue = "memory-retry-test"
+    async with temporal_time_skipping_environment() as env:
+        with ThreadPoolExecutor(max_workers=2) as executor:
+            async with Worker(
+                env.client,
+                task_queue=queue,
+                workflows=[MemoryExtractionWorkflow, MemoryMaintenanceWorkflow],
+                activities=[
+                    extraction_workflow.prepare_memory_extraction_activity,
+                    extraction_workflow.register_memory_extraction_activity,
+                    maintenance_workflow.count_pending_memory_observations_activity,
+                    maintenance_workflow.prepare_memory_maintenance_activity,
+                    maintenance_workflow.commit_memory_tree_version_activity,
+                ],
+                activity_executor=executor,
+            ):
+                if extracting:
+                    result = await env.client.execute_workflow(
+                        MemoryExtractionWorkflow.run,
+                        _REQUEST,
+                        id=queue,
+                        task_queue=queue,
+                    )
+                else:
+                    result = await env.client.execute_workflow(
+                        MemoryMaintenanceWorkflow.run,
+                        _LEARN,
+                        id=queue,
+                        task_queue=queue,
+                    )
+    assert result["ok"] is True
+    if extracting:
+        prepare_extraction.assert_awaited_once_with(_REQUEST)
+        assert result["extraction_id"] == "extraction-1"
+        write = catalog.register_extraction
+        assert write.call_args.kwargs["trajectory_reference"] == _TRAJECTORY
+    else:
+        prepare_learning.assert_awaited_once()
+        assert result == {
+            "ok": True,
+            "skipped": False,
+            "summary": "Processed 2 memory observations.",
+            "processed_count": 2,
+        }
+        write = catalog.create_learning_version
+        assert write.call_args.kwargs["observation_ids"] == ["second", "first"]
+        assert (
+            write.call_args.kwargs["maintenance_report"] == version.maintenance_report
+        )
+    first, retry = write.call_args_list
+    assert first == retry

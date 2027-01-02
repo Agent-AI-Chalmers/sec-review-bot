@@ -1,16 +1,17 @@
-import ast
 import json
 from pathlib import Path
 from unittest.mock import Mock, patch
 
 import pytest
-from deepagents.backends import CompositeBackend
 from langchain.agents.middleware.types import ModelRequest
 from langchain_core.language_models.fake_chat_models import FakeMessagesListChatModel
 from langchain_core.messages import AIMessage
 
-from sec_review_agents.agents.analysis.agent import run_analysis_agent
-from sec_review_agents.agents.memory_extractor.prompts import build_extractor_prompt
+from sec_review_agents.agents.memory_extractor.prompts import (
+    MEMORY_EXTRACTION_INPUTS_INTRO,
+    MEMORY_EXTRACTION_TASK,
+    build_extractor_prompt,
+)
 from sec_review_agents.agents.memory_extractor.tools import (
     build_trajectory_tools,
 )
@@ -23,37 +24,17 @@ from sec_review_agents.features import AGENT_MEMORY_CONSUMPTION_ENABLED_ENV
 from sec_review_agents.filesystem.backend_factory import (
     create_backend_with_path_views,
 )
-from sec_review_agents.filesystem.local_backend import LocalFilesystemBackend
 from sec_review_agents.filesystem.path_views import (
     memory_view,
     writable_memory_view,
 )
 from sec_review_agents.memory import extractor as memory_extraction
-from sec_review_agents.memory import maintainer as memory_maintenance
 from sec_review_agents.memory.runtime_view import materialized_memory_view
 from sec_review_agents.runtime.memory_middleware import (
     DEFAULT_MEMORY_SYSTEM_PROMPT,
-    MEMORY_INDEX_MAX_CHARS,
-    MEMORY_INDEX_MAX_LINES,
     MISSING_MEMORY_INDEX,
-    SECURITY_REVIEW_MEMORY_SYSTEM_PROMPT,
     MemoryMiddleware,
 )
-from tests.project_paths import AGENTS_ROOT
-
-
-@pytest.fixture(autouse=True)
-def _stub_memory_agent_model(monkeypatch) -> None:
-    monkeypatch.setattr(
-        memory_extraction,
-        "create_chat_model",
-        Mock(return_value=Mock(name="memory-extractor-model")),
-    )
-    monkeypatch.setattr(
-        memory_maintenance,
-        "create_chat_model",
-        Mock(return_value=Mock(name="memory-maintainer-model")),
-    )
 
 
 def _create_memory_tree(root: Path) -> Path:
@@ -88,30 +69,28 @@ def _trajectory_jsonl(*contents: str) -> str:
     )
 
 
-def test_stage_trajectories_copies_ordered_jsonl_files(tmp_path: Path) -> None:
-    source = tmp_path / "run" / "trajectory.jsonl"
-    source.parent.mkdir()
-    trajectory_content = _trajectory_jsonl("message")
-    source.write_text(trajectory_content, encoding="utf-8")
-    destination = tmp_path / "staged"
-
-    staged = memory_extraction.stage_trajectories(
-        [
-            ("trajectory", "trajectory", source),
-        ],
-        destination,
-    )
-
-    assert staged == [
-        (
-            "trajectory",
-            Path("/trajectories/0001-trajectory.jsonl"),
-        )
+def test_staging_disambiguates_sources_that_share_a_fallback_name(
+    tmp_path: Path,
+) -> None:
+    inputs = [("...", "..."), ("???", "???"), ("!!!", "---")]
+    sources = []
+    for index, (stage, attempt) in enumerate(inputs, 1):
+        source = tmp_path / f"source-{index}.jsonl"
+        source.write_text(_trajectory_jsonl(str(index)))
+        sources.append((stage, attempt, source))
+    destination = tmp_path / "work" / "staged"
+    expected = [
+        ("...", Path("/trajectories/0001-trajectory.jsonl")),
+        ("???", Path("/trajectories/0002-trajectory.jsonl")),
+        ("!!! ---", Path("/trajectories/0003-trajectory-trajectory.jsonl")),
     ]
-    assert (destination / "0001-trajectory.jsonl").read_text(
-        encoding="utf-8"
-    ) == trajectory_content
-    assert not (destination / "MANIFEST.md").exists()
+
+    assert memory_extraction.stage_trajectories(sources, destination) == expected
+    assert sorted(p.name for p in destination.iterdir()) == [
+        p.name for _, p in expected
+    ]
+    for (_, target), (_, _, source) in zip(expected, sources, strict=True):
+        assert (destination / target.name).read_bytes() == source.read_bytes()
 
 
 @pytest.mark.parametrize(
@@ -129,6 +108,7 @@ def test_stage_trajectories_preserves_incomplete_input(
     source.write_text(content, encoding="utf-8")
 
     destination = tmp_path / "staged"
+    destination.mkdir()
     memory_extraction.stage_trajectories(
         [("analyzer", "initial", source)],
         destination,
@@ -181,58 +161,50 @@ def test_list_trajectory_messages_rejects_partial_jsonl(
     assert "trajectory JSONL" in result["error"]
 
 
-def test_collect_review_memory_trajectories_uses_flat_published_files(
+def test_collect_trajectories_keeps_the_first_label_and_continues_after_duplicates(
     tmp_path: Path,
 ) -> None:
-    review_root = tmp_path / "review"
-    published = review_root / "trajectories" / "0001-analyzer-initial.jsonl"
-    unrelated = review_root / "notes" / "scratch.json"
-    published.parent.mkdir(parents=True)
-    unrelated.parent.mkdir(parents=True)
-    published.write_text(_trajectory_jsonl("message"), encoding="utf-8")
-    unrelated.write_text(
-        '[{"index":0,"type":"note","content":"scratch"}]\n', encoding="utf-8"
-    )
+    published = tmp_path / "trajectories"
+    published.mkdir()
+    first = published / "0001-analyzer-initial.jsonl"
+    last = published / "0003-mitigator-follow-up.jsonl"
+    for path in (
+        last,
+        published / "0002-cvss-initial.jsonl",
+        first,
+        tmp_path / "scratch.jsonl",
+    ):
+        path.write_text(_trajectory_jsonl("message"))
 
-    refs = memory_extraction.collect_review_memory_trajectories(review_root)
-
-    assert refs == [
-        (
-            "analyzer",
-            "initial",
-            published.resolve(),
-        )
+    assert memory_extraction.collect_review_memory_trajectories(tmp_path) == [
+        ("analyzer", "initial", first),
+        ("mitigator", "follow-up", last),
+    ]
+    assert memory_extraction.collect_trajectories([first, tmp_path]) == [
+        (first.stem, first.stem, first),
+        ("mitigator", "follow-up", last),
     ]
 
 
+@pytest.mark.parametrize(
+    "stem",
+    [
+        "analyzer",
+        "x-analyzer-initial",
+        "0001--initial",
+        "0001-analyzer",
+        "0001-analyzer-",
+    ],
+)
 def test_collect_review_memory_trajectories_rejects_invalid_published_name(
-    tmp_path: Path,
+    tmp_path: Path, stem: str
 ) -> None:
-    review_root = tmp_path / "review"
-    trajectory = review_root / "trajectories" / "analyzer.jsonl"
-    trajectory.parent.mkdir(parents=True)
-    trajectory.write_text(_trajectory_jsonl("message"), encoding="utf-8")
+    trajectory = tmp_path / "trajectories" / f"{stem}.jsonl"
+    trajectory.parent.mkdir()
+    trajectory.write_text(_trajectory_jsonl("message"))
 
     with pytest.raises(ValueError, match="<order>-<stage>-<attempt>"):
-        memory_extraction.collect_review_memory_trajectories(review_root)
-
-
-def test_collect_review_memory_trajectories_skips_non_memory_stage(
-    tmp_path: Path,
-) -> None:
-    review_root = tmp_path / "review"
-    trajectories = review_root / "trajectories"
-    trajectories.mkdir(parents=True)
-    analyzer = trajectories / "0001-analyzer-initial.jsonl"
-    cvss = trajectories / "0002-cvss-initial.jsonl"
-    analyzer.write_text(_trajectory_jsonl("analysis"), encoding="utf-8")
-    cvss.write_text(_trajectory_jsonl("score"), encoding="utf-8")
-
-    refs = memory_extraction.collect_review_memory_trajectories(review_root)
-
-    assert [(stage, path) for stage, _attempt, path in refs] == [
-        ("analyzer", analyzer.resolve())
-    ]
+        memory_extraction.collect_review_memory_trajectories(tmp_path)
 
 
 def test_stage_review_trajectories_writes_ordered_prompt(tmp_path: Path) -> None:
@@ -251,35 +223,17 @@ def test_stage_review_trajectories_writes_ordered_prompt(tmp_path: Path) -> None
         tmp_path / "staged",
     )
 
-    assert staged == [
-        (
-            "analyzer initial",
-            Path("/trajectories/0001-analyzer-initial.jsonl"),
-        ),
-        (
-            "mitigator initial",
-            Path("/trajectories/0002-mitigator-initial.jsonl"),
-        ),
-        (
-            "verifier initial",
-            Path("/trajectories/0003-verifier-initial.jsonl"),
-        ),
-    ]
-    prompt = build_extractor_prompt(staged)
-    assert "analyzer initial: `/trajectories/0001-analyzer-initial.jsonl`" in prompt
-    assert "mitigator initial: `/trajectories/0002-mitigator-initial.jsonl`" in prompt
-    assert "verifier initial: `/trajectories/0003-verifier-initial.jsonl`" in prompt
-    assert str(tmp_path) not in prompt
-    assert "source:" not in prompt
-    assert "/trajectories/MANIFEST.md" not in prompt
-
-
-def test_trajectory_extraction_prompt_extracts_observation_only() -> None:
-    """Keep output-schema internals out of the extractor's task message."""
-    user_prompt = build_extractor_prompt([])
-
-    assert "has_observation" not in user_prompt
-    assert "observation_markdown" not in user_prompt
+    assert build_extractor_prompt(staged) == "\n".join(
+        [
+            MEMORY_EXTRACTION_INPUTS_INTRO,
+            "",
+            "- analyzer initial: `/trajectories/0001-analyzer-initial.jsonl`",
+            "- mitigator initial: `/trajectories/0002-mitigator-initial.jsonl`",
+            "- verifier initial: `/trajectories/0003-verifier-initial.jsonl`",
+            "",
+            MEMORY_EXTRACTION_TASK,
+        ]
+    )
 
 
 def test_memory_maintenance_prompt_requires_an_observation() -> None:
@@ -341,8 +295,10 @@ def test_memory_middleware_uses_generic_prompt_by_default() -> None:
     middleware = MemoryMiddleware()
     modified = middleware.modify_request(request)
 
-    assert middleware.system_prompt_template is DEFAULT_MEMORY_SYSTEM_PROMPT
-    assert modified.system_prompt == f"Base prompt.\n\n{middleware.system_prompt()}"
+    expected = DEFAULT_MEMORY_SYSTEM_PROMPT.format(
+        index_path="/memory/MEMORY.md", memory_index=MISSING_MEMORY_INDEX
+    )
+    assert modified.system_prompt == f"Base prompt.\n\n{expected}"
 
 
 def test_memory_index_read_failure_is_diagnosed_without_aborting() -> None:
@@ -363,144 +319,48 @@ def test_memory_index_read_failure_is_diagnosed_without_aborting() -> None:
     )
 
 
-def test_memory_middleware_accepts_complete_prompt_profile() -> None:
-    middleware = MemoryMiddleware(
-        system_prompt_template=SECURITY_REVIEW_MEMORY_SYSTEM_PROMPT,
-    )
-
-    assert middleware.system_prompt_template is SECURITY_REVIEW_MEMORY_SYSTEM_PROMPT
-
-
 @pytest.mark.parametrize(
-    "relative_path",
+    ("kept", "overflow"),
     [
-        "src/sec_review_agents/agents/analysis/agent.py",
-        "src/sec_review_agents/agents/mitigation/agent.py",
-        "src/sec_review_agents/agents/single_agent/agent.py",
-        "src/sec_review_agents/agents/verification/agent.py",
+        pytest.param("\n".join(str(i) for i in range(200)), "\nhidden", id="lines"),
+        pytest.param("记" * 25_000, "hidden", id="characters"),
     ],
 )
-def test_security_review_agents_select_specialized_memory_prompt(
-    relative_path: str,
+def test_memory_middleware_only_injects_the_bounded_index(
+    tmp_path: Path, kept: str, overflow: str
 ) -> None:
-    """Keep domain policy explicit where security-review agents are assembled."""
-    module_path = AGENTS_ROOT / relative_path
-    module = ast.parse(module_path.read_text(encoding="utf-8"))
-    memory_calls = [
-        node
-        for node in ast.walk(module)
-        if isinstance(node, ast.Call)
-        and isinstance(node.func, ast.Name)
-        and node.func.id == "MemoryMiddleware"
-    ]
-
-    assert len(memory_calls) == 1
-    prompt_keywords = [
-        keyword.value
-        for keyword in memory_calls[0].keywords
-        if keyword.arg == "system_prompt_template"
-    ]
-    assert len(prompt_keywords) == 1
-    assert isinstance(prompt_keywords[0], ast.Name)
-    assert prompt_keywords[0].id == "SECURITY_REVIEW_MEMORY_SYSTEM_PROMPT"
-
-
-def test_memory_middleware_default_index_cap_matches_claude_code_style() -> None:
-    assert MEMORY_INDEX_MAX_LINES == 200
-    assert MEMORY_INDEX_MAX_CHARS == 25_000
-
-
-def test_memory_middleware_injects_memory_index_from_backend(tmp_path: Path) -> None:
-    memory_root = _create_memory_tree(tmp_path / "memory")
-    (memory_root / "MEMORY.md").write_text(
-        "\n".join(
-            [
-                "# Security Review Experience Memory",
-                "",
-                "- Verifier lessons: read `topics/verifier.md` when checking carried-forward evidence.",
-                "- Evidence requirements: read `topics/evidence.md` when grounding is unclear.",
-                "- Hidden line that should not be loaded.",
-            ]
-        ),
-        encoding="utf-8",
+    (tmp_path / "MEMORY.md").write_text(kept + overflow, encoding="utf-8")
+    backend = create_backend_with_path_views(
+        backend_kind="local",
+        container_name_prefix="memory-test",
+        path_views=[memory_view(host_path=tmp_path)],
     )
-    with patch(
-        "sec_review_agents.filesystem.backend_selection.selected_sandbox_backend_kind",
-        return_value="local",
-    ):
-        backend = create_backend_with_path_views(
-            container_name_prefix="memory-test",
-            path_views=[memory_view(host_path=memory_root)],
-        )
-    request = ModelRequest(
-        model=FakeMessagesListChatModel(responses=[]),
-        messages=[],
-        system_prompt="Base prompt.",
+    assert MemoryMiddleware(
+        backend=backend
+    ).system_prompt() == DEFAULT_MEMORY_SYSTEM_PROMPT.format(
+        index_path="/memory/MEMORY.md", memory_index=kept
     )
 
-    modified = MemoryMiddleware(
-        backend=backend,
-        index_max_lines=4,
-    ).modify_request(request)
 
-    assert modified.system_prompt is not None
-    assert "### Memory Index" in modified.system_prompt
-    assert "Verifier lessons" in modified.system_prompt
-    assert "Evidence requirements" in modified.system_prompt
-    assert "Hidden line" not in modified.system_prompt
-
-
-def test_memory_middleware_handles_missing_memory_index() -> None:
-    request = ModelRequest(
-        model=FakeMessagesListChatModel(responses=[]),
-        messages=[],
-        system_prompt="Base prompt.",
+@pytest.mark.parametrize("writable", [False, True])
+def test_only_writable_memory_views_persist_topics(
+    tmp_path: Path, writable: bool
+) -> None:
+    root = _create_memory_tree(tmp_path / "memory")
+    view = writable_memory_view if writable else memory_view
+    backend = create_backend_with_path_views(
+        backend_kind="local",
+        container_name_prefix="memory-test",
+        path_views=[view(host_path=root)],
     )
-
-    modified = MemoryMiddleware().modify_request(request)
-
-    assert modified.system_prompt is not None
-    assert "Memory index is not available" in modified.system_prompt
-
-
-def test_memory_view_is_read_only(tmp_path: Path) -> None:
-    memory_root = tmp_path / "memory"
-    memory_root.mkdir()
-
-    with patch(
-        "sec_review_agents.filesystem.backend_selection.selected_sandbox_backend_kind",
-        return_value="local",
-    ):
-        backend = create_backend_with_path_views(
-            container_name_prefix="memory-test",
-            path_views=[memory_view(host_path=memory_root)],
-        )
-
-    assert isinstance(backend, CompositeBackend)
-    route = backend.routes["/memory/"]
-    assert isinstance(route, LocalFilesystemBackend)
-    assert route.root_dir == memory_root
-    assert not route.writable
-
-
-def test_writable_memory_view_allows_memory_writes(tmp_path: Path) -> None:
-    memory_root = tmp_path / "memory"
-    memory_root.mkdir()
-
-    with patch(
-        "sec_review_agents.filesystem.backend_selection.selected_sandbox_backend_kind",
-        return_value="local",
-    ):
-        backend = create_backend_with_path_views(
-            container_name_prefix="memory-test",
-            path_views=[writable_memory_view(host_path=memory_root)],
-        )
-
-    assert isinstance(backend, CompositeBackend)
-    route = backend.routes["/memory/"]
-    assert isinstance(route, LocalFilesystemBackend)
-    assert route.root_dir == memory_root
-    assert route.writable
+    result = backend.write("/memory/topics/new.md", "New topic")
+    topic = root / "topics/new.md"
+    if writable:
+        assert result.error is None
+        assert topic.read_text() == "New topic"
+    else:
+        assert result.error
+        assert not topic.exists()
 
 
 @pytest.mark.asyncio
@@ -571,138 +431,29 @@ async def test_materialized_memory_view_is_absent_without_catalog(
         assert path_view is None
 
 
-@pytest.mark.asyncio
-async def test_analysis_agent_enables_memory_when_runtime_memory_exists(
-    tmp_path: Path,
-    monkeypatch,
-) -> None:
-    monkeypatch.setenv(AGENT_MEMORY_CONSUMPTION_ENABLED_ENV, "true")
-    captured_middleware = []
-
-    async def fake_build_agent_runtime_graph(**kwargs):
-        captured_middleware.extend(kwargs["middleware"])
-        return object()
-
-    with (
-        patch(
-            "sec_review_agents.agents.analysis.agent.create_chat_model",
-            return_value=Mock(),
-        ),
-        patch(
-            "sec_review_agents.agents.analysis.agent.agent_skills_enabled",
-            return_value=False,
-        ),
-        patch(
-            "sec_review_agents.agents.analysis.agent.model_turn_diagnostics_enabled",
-            return_value=False,
-        ),
-        patch(
-            "sec_review_agents.agents.analysis.agent.create_summarization_middleware",
-            return_value=Mock(),
-        ),
-        patch(
-            "sec_review_agents.runtime.agent_runtime_graph.build_agent_runtime_graph",
-            side_effect=fake_build_agent_runtime_graph,
-        ),
-        patch(
-            "sec_review_agents.runtime.agent_runtime_graph.invoke_agent_runtime_graph",
-            return_value=Mock(model_dump=Mock(return_value={})),
-        ),
-    ):
-        await run_analysis_agent(
-            agent_name="issue-analyzer",
-            backend=LocalFilesystemBackend(tmp_path / "workspace"),
-            system_prompt="system",
-            filesystem_system_prompt="filesystem",
-            user_prompt="user",
-            memory_enabled=True,
-        )
-
-    assert any(isinstance(item, MemoryMiddleware) for item in captured_middleware)
-
-
-def test_extraction_id_slugs_job_id() -> None:
+@pytest.mark.parametrize(
+    ("job_id", "expected"),
+    [
+        ("Issue Review-run-1", "issue-review-run-1"),
+        ("---", "trajectory"),
+        ("repository-review-run-1-case-a", "repository-review-run-1-case-a"),
+        ("repository-review-run-1-case-b", "repository-review-run-1-case-b"),
+    ],
+)
+def test_extraction_id_slugs_the_supplied_job_id(job_id: str, expected: str) -> None:
     assert (
-        memory_extraction.extraction_id(
-            [Path("/tmp/a.json")],
-            job_id="Issue Review-run-1",
-        )
-        == "issue-review-run-1"
+        memory_extraction.extraction_id([Path("case.json")], job_id=job_id) == expected
     )
 
 
-def test_extraction_id_falls_back_to_trajectory_hash() -> None:
-    obs_id = memory_extraction.extraction_id([Path("/tmp/a.json"), Path("/tmp/b.json")])
-
+def test_extraction_id_falls_back_to_ordered_trajectory_paths() -> None:
+    a, b = Path("a.json"), Path("b.json")
+    obs_id = memory_extraction.extraction_id([a, b])
     assert obs_id.startswith("trajectories-")
     assert len(obs_id) == len("trajectories-") + 16
-
-
-def test_extraction_id_distinguishes_extraction_jobs() -> None:
-    # The workflow layer owns uniqueness: it builds one job_id per case, so the
-    # The memory layer only slugs the opaque job_id into the extraction id.
-    assert (
-        memory_extraction.extraction_id(
-            [Path("/tmp/case.json")],
-            job_id="repository-review-run-1-case-a",
-        )
-        == "repository-review-run-1-case-a"
-    )
-    assert memory_extraction.extraction_id(
-        [Path("/tmp/case.json")], job_id="repository-review-run-1-case-b"
-    ) != memory_extraction.extraction_id(
-        [Path("/tmp/case.json")], job_id="repository-review-run-1-case-a"
-    )
-
-
-@pytest.mark.asyncio
-async def test_analysis_agent_leaves_memory_disabled_when_runtime_memory_is_missing(
-    tmp_path: Path,
-    monkeypatch,
-) -> None:
-    monkeypatch.setenv(AGENT_MEMORY_CONSUMPTION_ENABLED_ENV, "true")
-    captured_middleware = []
-
-    async def fake_build_agent_runtime_graph(**kwargs):
-        captured_middleware.extend(kwargs["middleware"])
-        return object()
-
-    with (
-        patch(
-            "sec_review_agents.agents.analysis.agent.create_chat_model",
-            return_value=Mock(),
-        ),
-        patch(
-            "sec_review_agents.agents.analysis.agent.agent_skills_enabled",
-            return_value=False,
-        ),
-        patch(
-            "sec_review_agents.agents.analysis.agent.model_turn_diagnostics_enabled",
-            return_value=False,
-        ),
-        patch(
-            "sec_review_agents.agents.analysis.agent.create_summarization_middleware",
-            return_value=Mock(),
-        ),
-        patch(
-            "sec_review_agents.runtime.agent_runtime_graph.build_agent_runtime_graph",
-            side_effect=fake_build_agent_runtime_graph,
-        ),
-        patch(
-            "sec_review_agents.runtime.agent_runtime_graph.invoke_agent_runtime_graph",
-            return_value=Mock(model_dump=Mock(return_value={})),
-        ),
-    ):
-        await run_analysis_agent(
-            agent_name="issue-analyzer",
-            backend=LocalFilesystemBackend(tmp_path / "workspace"),
-            system_prompt="system",
-            filesystem_system_prompt="filesystem",
-            user_prompt="user",
-            memory_enabled=False,
-        )
-
-    assert not any(isinstance(item, MemoryMiddleware) for item in captured_middleware)
+    assert obs_id == memory_extraction.extraction_id([a.resolve(), b.resolve()])
+    assert obs_id != memory_extraction.extraction_id([b, a])
+    assert obs_id != memory_extraction.extraction_id([a])
 
 
 def test_trajectory_tools_page_large_messages_and_reuse_private_snapshot(

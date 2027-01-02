@@ -1,8 +1,11 @@
 import asyncio
 import json
+import shlex
 import subprocess
+import sys
 import threading
 import time
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock, patch
 
@@ -13,6 +16,7 @@ from deepagents.backends.protocol import (
     SandboxBackendProtocol,
 )
 
+from sec_review_agents.filesystem import docker_runtime
 from sec_review_agents.filesystem.backend_selection import (
     selected_sandbox_backend_kind,
 )
@@ -31,6 +35,17 @@ from sec_review_agents.filesystem.limits import (
     DEFAULT_COMMAND_TIMEOUT_MS,
 )
 from sec_review_agents.runtime.backend_cleanup import aclose_backend
+
+
+def test_docker_probe_detects_a_daemon_restart() -> None:
+    """A stale negative probe would silently skip the sandbox and tool suites."""
+    results = [SimpleNamespace(returncode=code) for code in (1, 0)]
+    with (
+        patch.object(docker_runtime.shutil, "which", return_value="/usr/bin/docker"),
+        patch.object(docker_runtime.subprocess, "run", side_effect=results),
+    ):
+        assert not is_docker_runtime_available("docker")
+        assert is_docker_runtime_available("docker")
 
 
 @pytest.mark.parametrize(
@@ -66,25 +81,6 @@ def test_docker_probe_does_not_hide_programming_errors() -> None:
         is_docker_runtime_available("docker")
 
 
-class _AsyncProcess:
-    def __init__(
-        self,
-        *,
-        returncode: int = 0,
-        stdout: bytes = b"",
-        stderr: bytes = b"",
-    ) -> None:
-        self.returncode = returncode
-        self._stdout = stdout
-        self._stderr = stderr
-
-    async def communicate(self) -> tuple[bytes, bytes]:
-        return self._stdout, self._stderr
-
-    def kill(self) -> None:
-        pass
-
-
 def _backend(
     *,
     mounts: list[DockerMount] | None = None,
@@ -92,6 +88,7 @@ def _backend(
     container_name: str = "test-container",
     image: str | None = None,
     network_mode: str = "none",
+    timeout_ms: int | None = None,
 ) -> DockerSandboxBackend:
     resolved_mounts = mounts or []
     container = DockerContainerResource(
@@ -105,7 +102,7 @@ def _backend(
         auto_remove=True,
         network_mode=network_mode,
         user=None,
-        timeout_ms=None,
+        timeout_ms=timeout_ms,
     )
     return DockerSandboxBackend(
         container=container,
@@ -125,52 +122,31 @@ def _backend(
 
 
 @pytest.mark.asyncio
-async def test_async_docker_command_uses_async_subprocess() -> None:
-    process = _AsyncProcess(stdout=b"ok", stderr=b"")
-
-    with patch(
-        "asyncio.create_subprocess_exec",
-        new_callable=AsyncMock,
-        return_value=process,
-    ) as create_subprocess_exec:
-        result = await arun_docker_command(
-            ["docker", "version"],
-            expect_success=False,
+async def test_async_docker_command_preserves_nonzero_exit_and_output() -> None:
+    process = Mock(returncode=7, communicate=AsyncMock(return_value=(b"out", b"warn")))
+    args = ["docker", "version"]
+    with patch("asyncio.create_subprocess_exec", return_value=process) as start:
+        result = await arun_docker_command(args, expect_success=False)
+        start.assert_awaited_once_with(
+            *args, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE
         )
-
-    create_subprocess_exec.assert_awaited_once_with(
-        "docker",
-        "version",
-        stdout=asyncio.subprocess.PIPE,
-        stderr=asyncio.subprocess.PIPE,
-    )
-    assert result.stdout == "ok"
-    assert result.returncode == 0
+        assert (result.returncode, result.stdout, result.stderr) == (7, "out", "warn")
+        with pytest.raises(RuntimeError, match="warn"):
+            await arun_docker_command(args)
 
 
 @pytest.mark.asyncio
-async def test_aclose_normalizes_ownership_with_async_docker_shell() -> None:
-    """Use the non-blocking Docker API when normalizing mount ownership."""
-    mount = DockerMount(
-        host_path="/tmp/workspace",
-        container_path="/workspace",
-        writable=True,
-    )
-    backend = _backend(mounts=[mount])
-
+async def test_async_docker_timeout_kills_and_drains_the_process() -> None:
+    process = Mock(communicate=AsyncMock(side_effect=[TimeoutError, (b"out", b"err")]))
     with (
-        patch(
-            "sec_review_agents.filesystem.docker_backend.docker_runtime.aexec_shell",
-            new_callable=AsyncMock,
-        ) as async_shell,
-        patch(
-            "sec_review_agents.filesystem.docker_backend.docker_runtime.exec_shell",
-        ) as sync_shell,
+        patch("asyncio.create_subprocess_exec", return_value=process),
+        pytest.raises(subprocess.TimeoutExpired) as caught,
     ):
-        await backend.aclose()
-
-    async_shell.assert_awaited_once()
-    sync_shell.assert_not_called()
+        await arun_docker_command(["docker", "version"], timeout_ms=250)
+    process.kill.assert_called_once_with()
+    assert process.communicate.await_count == 2
+    assert caught.value.timeout == 0.25
+    assert (caught.value.stdout, caught.value.stderr) == ("out", "err")
 
 
 @pytest.mark.asyncio
@@ -187,44 +163,6 @@ async def test_aclose_backend_prefers_async_cleanup() -> None:
 
     aclose.assert_awaited_once_with()
     close.assert_not_called()
-
-
-@pytest.mark.asyncio
-async def test_docker_backend_aclose_normalizes_before_stopping_container() -> None:
-    backend = _backend()
-    events: list[str] = []
-
-    async def normalize() -> None:
-        events.append("normalize")
-
-    def remove() -> None:
-        events.append("remove")
-
-    with (
-        patch.object(backend, "_normalize_mount_ownership", side_effect=normalize),
-        patch.object(backend.container, "close", side_effect=remove),
-    ):
-        await backend.aclose()
-
-    assert events == ["normalize", "remove"]
-
-
-@pytest.mark.asyncio
-async def test_docker_backend_aclose_is_idempotent() -> None:
-    backend = _backend()
-    backend.container._initialized = True
-
-    with (
-        patch.object(
-            backend, "_normalize_mount_ownership", new_callable=AsyncMock
-        ) as normalize,
-        patch.object(backend.container, "_remove_container") as remove_container,
-    ):
-        await backend.aclose()
-        await backend.aclose()
-
-    normalize.assert_awaited_once_with()
-    remove_container.assert_called_once()
 
 
 def test_sandbox_backend_defaults_to_docker() -> None:
@@ -321,8 +259,8 @@ def test_start_container_marks_only_read_only_mounts_readonly(monkeypatch) -> No
     assert args[args.index("--label") + 1] == "sec-review.run=attempt-test"
     read_only_mount = next(value for value in args if "dst=/readonly" in value)
     writable_mount = next(value for value in args if "dst=/workspace" in value)
-    assert "readonly" in read_only_mount
-    assert "readonly" not in writable_mount
+    assert "readonly" in read_only_mount.split(",")
+    assert "readonly" not in writable_mount.split(",")
     assert args[args.index("--cap-drop") + 1] == "ALL"
     assert "DAC_OVERRIDE" in args
     assert "CHOWN" in args
@@ -353,28 +291,19 @@ def test_docker_mount_rejects_paths_unsafe_for_mount_spec(
         )
 
 
-def test_container_resource_uses_shared_default_command_timeout() -> None:
-    with patch.dict("os.environ", {}, clear=True):
+@pytest.mark.parametrize(
+    ("environment", "expected"),
+    [({}, DEFAULT_COMMAND_TIMEOUT_MS), ({"AGENT_COMMAND_TIMEOUT_MS": "1234"}, 1234)],
+)
+def test_container_resource_uses_shared_command_timeout(environment, expected) -> None:
+    with patch.dict("os.environ", environment, clear=True):
         container = create_docker_container_resource(
             container_name_prefix="test",
             mounts=[],
             working_directory="/workspace",
             image="test-image",
         )
-
-    assert container.timeout_ms == DEFAULT_COMMAND_TIMEOUT_MS
-
-
-def test_container_resource_uses_shared_environment_timeout_override() -> None:
-    with patch.dict("os.environ", {"AGENT_COMMAND_TIMEOUT_MS": "1234"}, clear=True):
-        container = create_docker_container_resource(
-            container_name_prefix="test",
-            mounts=[],
-            working_directory="/workspace",
-            image="test-image",
-        )
-
-    assert container.timeout_ms == 1234
+    assert container.timeout_ms == expected
 
 
 def test_container_resource_start_is_thread_safe() -> None:
@@ -448,34 +377,6 @@ def test_backend_does_not_expose_container_startup_settings() -> None:
     assert not hasattr(backend, "network_mode")
     assert not hasattr(backend, "auto_remove")
     assert not hasattr(backend, "start_command")
-
-
-@pytest.mark.asyncio
-async def test_aexecute_uses_async_docker_cli_runtime() -> None:
-    backend = _backend()
-
-    with (
-        patch.object(backend.container, "ensure_started") as ensure_started,
-        patch(
-            "sec_review_agents.filesystem.docker_runtime.aexec_shell",
-            new_callable=AsyncMock,
-        ) as aexec_shell,
-        patch("sec_review_agents.filesystem.docker_runtime.exec_shell") as exec_shell,
-    ):
-        aexec_shell.return_value = subprocess.CompletedProcess(
-            args=[],
-            returncode=0,
-            stdout="ok",
-            stderr="",
-        )
-
-        result = await backend.aexecute("echo ok")
-
-    ensure_started.assert_called_once()
-    aexec_shell.assert_awaited_once()
-    exec_shell.assert_not_called()
-    assert result.output == "ok"
-    assert result.exit_code == 0
 
 
 @pytest.mark.asyncio
@@ -588,195 +489,151 @@ def test_tmp_route_cannot_break_upstream_staging(container_path, writable):
         )
 
 
-def test_execute_does_not_normalize_mount_ownership_after_command() -> None:
+@pytest.mark.asyncio
+@pytest.mark.parametrize("normalize", [True, False])
+async def test_writable_mount_ownership_is_only_normalized_once_on_close(
+    monkeypatch: pytest.MonkeyPatch, normalize: bool
+) -> None:
+    monkeypatch.setenv(
+        "AGENT_DOCKER_NORMALIZE_WRITABLE_MOUNT_OWNERSHIP", str(normalize).lower()
+    )
     backend = _backend(
         mounts=[
             DockerMount(
-                host_path="/tmp/host-workspace",
-                container_path="/workspace",
-                writable=True,
-            )
-        ],
-    )
-    calls: list[list[str]] = []
-
-    def fake_run_command(args, *, timeout_ms=None, expect_success=True):
-        calls.append(args)
-
-        class Result:
-            returncode = 0
-            stdout = ""
-            stderr = ""
-
-        return Result()
-
-    with patch(
-        "sec_review_agents.filesystem.docker_runtime.run_docker_command",
-        side_effect=fake_run_command,
-    ):
-        result = backend.execute("echo ok")
-
-    assert result.exit_code == 0
-    assert len(calls) == 4
-    assert calls[0][1] == "rm"
-    assert calls[1][1] == "run"
-    assert calls[2][1] == "exec"
-    assert "safe.directory" in calls[2][-1]
-
-    execute_call = next(args for args in calls if args[-1] == "echo ok")
-    assert execute_call[1] == "exec"
-    assert execute_call[-3] == backend.shell
-    assert execute_call[-2] == "-c"
-
-    assert not any("chown -R" in args[-1] for args in calls)
-
-
-def test_execute_does_not_chown_read_only_mounts() -> None:
-    backend = _backend(
-        mounts=[
+                host_path="/tmp/workspace", container_path="/workspace", writable=True
+            ),
             DockerMount(
-                host_path="/tmp/host-readonly",
-                container_path="/readonly",
-                writable=False,
-            )
-        ],
+                host_path="/tmp/inputs", container_path="/inputs", writable=False
+            ),
+        ]
     )
-    calls: list[list[str]] = []
+    commands = []
 
-    def fake_run_command(args, *, timeout_ms=None, expect_success=True):
-        calls.append(args)
-
-        class Result:
-            returncode = 0
-            stdout = ""
-            stderr = ""
-
-        return Result()
-
-    with patch(
-        "sec_review_agents.filesystem.docker_runtime.run_docker_command",
-        side_effect=fake_run_command,
-    ):
-        result = backend.execute("echo ok")
-
-    assert result.exit_code == 0
-    assert not any("chown -R" in args[-1] for args in calls)
-
-
-def test_execute_truncates_output_to_configured_byte_limit() -> None:
-    with patch.dict(
-        "os.environ",
-        {"AGENT_DOCKER_MAX_OUTPUT_BYTES": "5"},
-        clear=False,
-    ):
-        backend = _backend()
-
-    class Result:
-        returncode = 0
-        stdout = "abc 你好"
-        stderr = ""
+    def record(args, **kwargs):
+        commands.append(args)
+        return subprocess.CompletedProcess(args, 0, "", "")
 
     with (
-        patch.object(backend.container, "ensure_started"),
-        patch(
-            "sec_review_agents.filesystem.docker_runtime.run_docker_command",
-            return_value=Result(),
-        ),
+        patch.object(docker_runtime, "run_docker_command", side_effect=record),
+        patch.object(
+            docker_runtime, "arun_docker_command", side_effect=record
+        ) as asynchronous,
     ):
-        result = backend.execute("echo long")
+        assert backend.execute("echo ok").exit_code == 0
+        assert [args[1] for args in commands] == ["rm", "run", "exec", "exec"]
+        assert "safe.directory" in commands[2][-1]
+        assert commands[3][-3:] == [backend.shell, "-c", "echo ok"]
+        await backend.aclose()
+        await backend.aclose()
+        assert backend.container.closed
+        with pytest.raises(RuntimeError, match="closed"):
+            backend.execute("echo after close")
 
-    assert result.output == "abc "
-    assert result.truncated
-    assert result.exit_code == 0
-
-
-def test_execute_timeout_includes_partial_output() -> None:
-    backend = _backend()
-    timeout = subprocess.TimeoutExpired(
-        cmd=["docker", "exec"],
-        timeout=1,
-        output="partial stdout",
-        stderr="partial stderr",
-    )
-
-    with (
-        patch.object(backend.container, "ensure_started"),
-        patch(
-            "sec_review_agents.filesystem.docker_runtime.exec_shell",
-            side_effect=timeout,
-        ),
-    ):
-        result = backend.execute("slow", timeout=1)
-
-    assert "partial stdout" in result.output
-    assert "[stderr] partial stderr" in result.output
-    assert "Command timed out after 1 seconds." in result.output
-    assert result.exit_code == 124
+    cleanup = commands[4:]
+    if normalize:
+        assert [args[1] for args in cleanup] == ["exec", "rm"]
+        asynchronous.assert_awaited_once()
+        ownership = shlex.split(cleanup[0][-1])
+        assert ownership[:4] == [
+            "chown",
+            "-R",
+            f"{backend.ownership_uid}:{backend.ownership_gid}",
+            "/workspace",
+        ]
+        assert "/inputs" not in ownership
+    else:
+        asynchronous.assert_not_awaited()
+        assert [args[1] for args in cleanup] == ["rm"]
 
 
 @pytest.mark.asyncio
-async def test_aexecute_timeout_includes_partial_output() -> None:
-    backend = _backend()
-    timeout = subprocess.TimeoutExpired(
-        cmd=["docker", "exec"],
-        timeout=1,
-        output="partial stdout",
-        stderr="partial stderr",
-    )
-
-    with (
-        patch.object(backend.container, "ensure_started"),
-        patch(
-            "sec_review_agents.filesystem.docker_runtime.aexec_shell",
-            new_callable=AsyncMock,
-        ) as aexec_shell,
-    ):
-        aexec_shell.side_effect = timeout
-
-        result = await backend.aexecute("slow", timeout=1)
-
-    assert "partial stdout" in result.output
-    assert "[stderr] partial stderr" in result.output
-    assert "Command timed out after 1 seconds." in result.output
-    assert result.exit_code == 124
-
-
 @pytest.mark.parametrize(
-    ("stdout", "stderr", "expected"),
+    ("stdout", "stderr", "limit", "expected", "truncated"),
     [
-        ("ok", "warn\n", "ok\n[stderr] warn"),
-        ("ok\n", "warn\nnext\n", "ok\n\n[stderr] warn\n[stderr] next"),
-        ("", "  warn\n", "[stderr] warn"),
-        ("", "", ""),
+        ("ok", "warn\n", 64, "ok\n[stderr] warn", False),
+        ("ok\n", "warn\nnext\n", 64, "ok\n\n[stderr] warn\n[stderr] next", False),
+        ("", "  warn\n", 64, "[stderr] warn", False),
+        ("", "", 64, "", False),
+        ("abc 你好", "", 5, "abc ", True),
+        ("abc 你好", "", 6, "abc ", True),
+        ("abc 你好", "", 10, "abc 你好", False),
     ],
 )
-def test_execute_formats_output_like_deepagents(
-    stdout: str, stderr: str, expected: str
+async def test_sync_and_async_execution_preserve_exit_and_truncate_by_utf8_bytes(
+    monkeypatch, stdout, stderr, limit, expected, truncated
 ) -> None:
-    """Match upstream display formatting, including its extra separator after stdout."""
-    with patch.dict(
-        "os.environ",
-        {"AGENT_DOCKER_MAX_OUTPUT_BYTES": "64"},
-        clear=False,
+    """Keep DeepAgents stderr formatting and never split a multibyte character."""
+    monkeypatch.setenv("AGENT_DOCKER_MAX_OUTPUT_BYTES", str(limit))
+    backend = _backend(timeout_ms=1234)
+    response = subprocess.CompletedProcess([], 7, stdout, stderr)
+    with (
+        patch.object(backend.container, "ensure_started") as start,
+        patch.object(
+            docker_runtime, "run_docker_command", return_value=response
+        ) as sync,
+        patch.object(
+            docker_runtime, "arun_docker_command", return_value=response
+        ) as asynchronous,
     ):
-        backend = _backend()
+        direct = backend.execute("probe")
+        awaited = await backend.aexecute("probe")
+    assert start.call_count == 2
+    sync.assert_called_once()
+    asynchronous.assert_awaited_once()
+    assert asynchronous.await_args == sync.call_args
+    assert sync.call_args.args[0][1:] == [
+        "exec",
+        "--workdir",
+        "/workspace",
+        backend.container_name,
+        backend.shell,
+        "-c",
+        "probe",
+    ]
+    assert sync.call_args.kwargs["timeout_ms"] == 1234
+    assert sync.call_args.kwargs["expect_success"] is False
+    for result in (direct, awaited):
+        assert result.output == expected
+        assert result.truncated is truncated
+        assert result.exit_code == 7
 
-    result_stub = subprocess.CompletedProcess(
-        args=["command"], returncode=0, stdout=stdout, stderr=stderr
-    )
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize("limit", [8, 1024])
+async def test_timeout_preserves_partial_output_within_limit(
+    monkeypatch, limit
+) -> None:
+    monkeypatch.setenv("AGENT_DOCKER_MAX_OUTPUT_BYTES", str(limit))
+    backend = _backend(timeout_ms=1234)
     with (
         patch.object(backend.container, "ensure_started"),
-        patch(
-            "sec_review_agents.filesystem.docker_runtime.run_docker_command",
-            return_value=result_stub,
-        ),
+        patch.object(
+            docker_runtime,
+            "exec_shell",
+            side_effect=subprocess.TimeoutExpired(
+                "slow", 2, output=b"partial stdout", stderr=b"partial stderr"
+            ),
+        ) as sync,
+        patch.object(
+            docker_runtime,
+            "aexec_shell",
+            side_effect=subprocess.TimeoutExpired(
+                "slow", 2, output="partial stdout", stderr="partial stderr"
+            ),
+        ) as asynchronous,
     ):
-        result = backend.execute("echo ok")
+        direct = backend.execute("slow", timeout=2)
+        awaited = await backend.aexecute("slow", timeout=2)
 
-    assert result.output == expected
-    assert not result.truncated
-    assert result.exit_code == 0
+    assert sync.call_args.kwargs["timeout_ms"] == 2000
+    assert asynchronous.await_args == sync.call_args
+    output = (
+        "partial stdout\n[stderr] partial stderr\nCommand timed out after 2 seconds."
+    )
+    for result in (direct, awaited):
+        assert result.output == output[:limit]
+        assert result.truncated is (limit < len(output))
+        assert result.exit_code == 124
 
 
 def test_grep_without_matches_returns_empty_result() -> None:
@@ -845,84 +702,52 @@ def test_download_rejects_disallowed_paths_without_initializing_container() -> N
     assert responses[0].error == "permission_denied"
 
 
-def test_upload_returns_agent_path_while_using_container_route() -> None:
-    backend = _backend(
-        routes=[
-            DockerRoute(
-                container_path="/mnt/material/workspace",
-                agent_path="/workspace",
-                writable=True,
-            )
-        ],
-    )
+def test_transfers_use_the_mounted_path_and_return_agent_paths(tmp_path: Path) -> None:
+    def mounted_backend(*, writable: bool) -> DockerSandboxBackend:
+        return _backend(
+            routes=[
+                DockerRoute(
+                    container_path=str(tmp_path),
+                    agent_path="/workspace",
+                    writable=writable,
+                )
+            ]
+        )
+
+    writer = mounted_backend(writable=True)
+    reader = mounted_backend(writable=False)
+
+    def transfer(*, script, input_bytes, **_kwargs):
+        return subprocess.run(
+            [sys.executable, "-c", script],
+            input=input_bytes,
+            capture_output=True,
+            check=False,
+        )
 
     with (
-        patch.object(backend.container, "ensure_started"),
-        patch(
-            "sec_review_agents.filesystem.docker_runtime.transfer_with_container_helper",
-            return_value=subprocess.CompletedProcess([], 0, b"", b""),
-        ) as transfer,
-    ):
-        responses = backend.upload_files([("/workspace/app.py", b"content")])
-
-    assert len(responses) == 1
-    assert responses[0].path == "/workspace/app.py"
-    assert responses[0].error is None
-    assert transfer.call_args.kwargs["script"]
-    assert transfer.call_args.kwargs["input_bytes"] == b"content"
-
-
-def test_download_returns_agent_path_while_using_container_route() -> None:
-    backend = _backend(
-        routes=[
-            DockerRoute(
-                container_path="/mnt/material/workspace",
-                agent_path="/workspace",
-                writable=False,
-            )
-        ],
-    )
-
-    with (
-        patch.object(backend.container, "ensure_started"),
-        patch(
-            "sec_review_agents.filesystem.docker_runtime.transfer_with_container_helper",
-            return_value=subprocess.CompletedProcess([], 0, b"content", b""),
-        ) as transfer,
-    ):
-        responses = backend.download_files(["/workspace/app.py"])
-
-    assert len(responses) == 1
-    assert responses[0].path == "/workspace/app.py"
-    assert responses[0].content == b"content"
-    assert responses[0].error is None
-    assert transfer.call_args.kwargs["input_bytes"] is None
-
-
-def test_download_missing_returns_agent_path() -> None:
-    backend = _backend(
-        routes=[
-            DockerRoute(
-                container_path="/mnt/material/workspace",
-                agent_path="/workspace",
-                writable=False,
-            )
-        ],
-    )
-
-    with (
-        patch.object(backend.container, "ensure_started"),
-        patch(
-            "sec_review_agents.filesystem.docker_runtime.transfer_with_container_helper",
-            return_value=subprocess.CompletedProcess(
-                [], 1, b"", b"FILE_TRANSFER_ERROR:file_not_found\n"
-            ),
+        patch.object(writer.container, "ensure_started") as upload_start,
+        patch.object(reader.container, "ensure_started") as download_start,
+        patch.object(
+            docker_runtime, "transfer_with_container_helper", side_effect=transfer
         ),
     ):
-        responses = backend.download_files(["/workspace/missing.py"])
+        path = "/workspace/app.py"
+        (uploaded,) = writer.upload_files([(path, b"initial")])
+        assert uploaded.path == path
+        assert uploaded.error is None
+        assert (tmp_path / "app.py").read_bytes() == b"initial"
+        (tmp_path / "app.py").write_bytes(b"changed")
+        missing, downloaded = reader.download_files(["/workspace/missing.py", path])
 
-    assert responses[0].path == "/workspace/missing.py"
-    assert responses[0].error == "file_not_found"
+    upload_start.assert_called_once()
+    download_start.assert_called_once()
+    assert missing.path == "/workspace/missing.py"
+    assert missing.error == "file_not_found"
+    assert missing.content is None
+    assert downloaded.path == path
+    assert downloaded.error is None
+    assert downloaded.content == b"changed"
 
 
 def test_container_resource_has_terminal_environment_and_unique_name() -> None:

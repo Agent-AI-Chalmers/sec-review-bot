@@ -17,7 +17,7 @@ import { parseIssueReviewPublishContext } from '../../review-runs/publish-contex
 import { asErrorMessage } from '../../utils/error-utils.ts'
 import { logInfo } from '../../utils/logger.ts'
 import { parseReviewRecord, type ReviewRecord } from '../review-record.ts'
-import { runPublicationStep } from '../shared/publication-step.ts'
+import { recordedGitHubNumber, runPublicationStep } from '../shared/publication-step.ts'
 import { findOpenPullRequestByHeadBranch } from '../shared/settle-exhausted-step.ts'
 import { buildDraftBranchName, createDraftPullRequestFromIssueReviewRecord } from './draft-pr.ts'
 import {
@@ -26,7 +26,7 @@ import {
 } from './renderer.ts'
 
 interface IssueDraftPullRequest {
-  number: number
+  number: number | null
   html_url: string
 }
 
@@ -48,7 +48,7 @@ type CompletedExecutionRun = {
   publish_context: Record<string, unknown>
 }
 
-function issueReviewResultFromWorkflowResult(result: unknown): IssueReviewWorkflowResult | null {
+function issueReviewResultFromWorkflowResult(result: unknown): IssueReviewWorkflowResult {
   try {
     assertWorkflowResult('issue-review', result)
     const rawResult = result as {
@@ -87,9 +87,6 @@ export async function handleIssueReviewRun({
 }): Promise<void> {
   const context = parseIssueReviewPublishContext(run.publish_context)
   const workflow_result = issueReviewResultFromWorkflowResult(result)
-  if (workflow_result === null) {
-    throw new Error(`Issue review run ${run.run_id} is not ready to publish.`)
-  }
   const octokit = await installation_octokit_for_repo(context.issue.repo_full_name)
   await publishIssueReviewResult({
     octokit,
@@ -133,16 +130,11 @@ async function publishIssueReviewResult({
 
   const review_record = workflow_result.review_record
 
-  const draftPrPlan = review_record
-    ? await buildSuggestedDraftPrPlanFromReviewRecord({
-        issue,
-        review_record
-      })
-    : null
+  const draftPrPlan = await buildSuggestedDraftPrPlanFromReviewRecord({ issue, review_record })
 
   // A ready patch is necessary but not sufficient: the run must also have opted in to
   // opening a PR. Without the flag the patch stays in the summary comment only.
-  const should_open_pr = draftPrPlan?.patch_ready === true && open_pr
+  const should_open_pr = draftPrPlan.patch_ready === true && open_pr
 
   await store.initializePublicationSteps(run_id, claim_token, [
     ...(should_open_pr ? ['issue:draft-pr'] : []),
@@ -197,10 +189,10 @@ async function publishIssueReviewResult({
         previous_attempts: draftPrStep.previousAttempts
       })
     }
-    if (draftPrStep.remote.id !== undefined && draftPrStep.remote.id !== null) {
+    if (draftPrStep.remote.url) {
       draftPullRequest = {
-        number: Number(draftPrStep.remote.id),
-        html_url: draftPrStep.remote.url ?? ''
+        number: recordedGitHubNumber(draftPrStep.remote.id),
+        html_url: draftPrStep.remote.url
       }
     }
     if (draftPrStep.reconciled && draftPullRequest !== null) {

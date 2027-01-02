@@ -1,315 +1,161 @@
 from asyncio import CancelledError
-from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
-from unittest.mock import Mock, patch, sentinel
+from unittest.mock import Mock
 
 import pytest
 import structlog
 from langchain_core.callbacks import BaseCallbackHandler
 from langchain_core.callbacks.manager import CallbackManager
+from langchain_core.messages import HumanMessage
+from langchain_core.runnables import RunnableConfig
 from langgraph.errors import GraphInterrupt, ParentCommand
 from langgraph.types import Command
 from pydantic import BaseModel
 from structlog.testing import capture_logs
 
-from sec_review_agents.observability.tracing import TracingConfig
 from sec_review_agents.runtime.agent_runtime_graph import invoke_agent_runtime_graph
-from sec_review_agents.runtime.trajectories import read_trajectory_messages
+from sec_review_agents.runtime.trajectories import (
+    read_trajectory_events,
+    read_trajectory_messages,
+)
+
+pytestmark = pytest.mark.asyncio
 
 
 class ProbeOutput(BaseModel):
     status: str
 
 
-def _stream(*updates: dict[str, Any], error: Exception | None = None):
-    async def astream(*args: Any, **kwargs: Any):
-        _ = args, kwargs
-        for update in updates:
-            yield {
-                "event": "on_chain_stream",
-                "run_id": "graph-run",
-                "parent_ids": [],
-                "data": {"chunk": update},
-            }
-        if error is not None:
-            raise error
-
-    return astream
-
-
-def _successful_agent(*, messages: list[Any] | None = None) -> Mock:
-    agent = Mock()
-    agent.astream_events = Mock(
-        side_effect=_stream(
-            {
-                "model": {
-                    "messages": messages or [],
-                    "structured_response": ProbeOutput(status="ok"),
-                }
-            }
-        )
+@pytest.fixture
+def logs(monkeypatch):
+    """Exercise diagnostics at every level without inheriting tracing credentials."""
+    monkeypatch.delenv("LANGFUSE_PUBLIC_KEY", raising=False)
+    monkeypatch.setattr(
+        "sec_review_agents.observability.diagnostics.logger",
+        structlog.wrap_logger(
+            structlog.PrintLogger(),
+            wrapper_class=structlog.make_filtering_bound_logger(0),
+        ),
     )
+    with capture_logs() as events:
+        yield events
+
+
+def _agent(*events: dict[str, Any], failure: BaseException | None = None) -> Mock:
+    async def stream(*args, **kwargs):
+        for event in events:
+            yield event
+        if failure is not None:
+            raise failure
+
+    agent = Mock()
+    agent.astream_events.side_effect = stream
     return agent
 
 
-@pytest.mark.asyncio
-async def test_invoke_returns_structured_response_after_success(
-    tmp_path: Path,
-) -> None:
-    agent = _successful_agent()
-    with (
-        patch(
-            "sec_review_agents.runtime.agent_runtime_graph.compute_graph_recursion_limit",
-            return_value=3,
-        ),
-        patch(
-            "sec_review_agents.runtime.agent_runtime_graph.log_agent_invocation_started",
-            return_value=sentinel.started_at,
-        ),
-        patch(
-            "sec_review_agents.runtime.agent_runtime_graph.log_agent_invocation_succeeded"
-        ),
-        patch(
-            "sec_review_agents.runtime.agent_runtime_graph.log_agent_invocation_failed"
-        ),
-    ):
-        trajectory_path = tmp_path / "trajectory.jsonl"
-        result = await invoke_agent_runtime_graph(
-            response_format=ProbeOutput,
-            agent=agent,
-            agent_name="test-agent",
-            user_prompt="prompt",
-            config={"metadata": {"scope": "unit"}},
-            trajectory_paths=(trajectory_path,),
-        )
-        trajectory_messages = read_trajectory_messages(trajectory_path)
-
-    assert result == ProbeOutput(status="ok")
-    invoke_config = agent.astream_events.call_args.kwargs["config"]
-    assert invoke_config["metadata"] == {
-        "scope": "unit",
-        "sec_review_agent": "test-agent",
+def _update(**fields) -> dict[str, Any]:
+    return {
+        "event": "on_chain_stream",
+        "run_id": "root",
+        "parent_ids": [],
+        "data": {"chunk": {"model": fields}},
     }
-    assert invoke_config["recursion_limit"] == 3
-    assert [item["role"] for item in trajectory_messages] == ["user"]
-    assert trajectory_messages[0]["role"] == "user"
 
 
-@pytest.mark.asyncio
-async def test_trajectory_callback_does_not_mark_langfuse_tracing_enabled(
-    tmp_path: Path,
-) -> None:
-    agent = _successful_agent()
-    tracing_config = TracingConfig(
-        enabled=False,
-        callback=None,
-        metadata={"sec_review_agent": "test-agent"},
-        run_name="test-agent",
+@pytest.mark.parametrize("callbacks", [True, False])
+async def test_stream_merges_caller_config_and_records_the_local_trajectory(
+    tmp_path, logs, monkeypatch, callbacks
+):
+    monkeypatch.setenv("AGENT_GRAPH_RECURSION_LIMIT", "3")
+    path = tmp_path / "trajectory.jsonl"
+    output = ProbeOutput(status="ok")
+    agent = _agent(_update(structured_response=output))
+    handler = BaseCallbackHandler()
+    config: RunnableConfig = {"metadata": {"scope": "unit"}, "recursion_limit": 50}
+    if callbacks:
+        config["callbacks"] = CallbackManager([handler])
+
+    result = await invoke_agent_runtime_graph(
+        agent=agent,
+        response_format=ProbeOutput,
+        agent_name="test-agent",
+        user_prompt="prompt",
+        config=config,
+        trajectory_paths=(path,),
     )
-
-    trajectory_path = tmp_path / "trajectory.jsonl"
-    with (
-        patch(
-            "sec_review_agents.runtime.agent_runtime_graph.build_tracing_config",
-            return_value=tracing_config,
-        ),
-        patch(
-            "sec_review_agents.runtime.agent_runtime_graph.compute_graph_recursion_limit",
-            return_value=None,
-        ),
-        patch(
-            "sec_review_agents.runtime.agent_runtime_graph.log_agent_invocation_started",
-            return_value=sentinel.started_at,
-        ) as started_mock,
-        patch(
-            "sec_review_agents.runtime.agent_runtime_graph.log_agent_invocation_succeeded"
-        ),
-        patch(
-            "sec_review_agents.runtime.agent_runtime_graph.log_agent_invocation_failed"
-        ),
-    ):
-        await invoke_agent_runtime_graph(
-            response_format=ProbeOutput,
-            agent=agent,
-            agent_name="test-agent",
-            user_prompt="prompt",
-            trajectory_paths=(trajectory_path,),
-        )
-        trajectory_messages = read_trajectory_messages(trajectory_path)
-
-    started_mock.assert_called_once()
-    assert not started_mock.call_args.kwargs["tracing_enabled"]
-    assert "callbacks" not in agent.astream_events.call_args.kwargs["config"]
-    assert trajectory_messages[0]["role"] == "user"
-
-
-@pytest.mark.asyncio
-async def test_trajectory_export_preserves_callback_manager(
-    tmp_path: Path,
-) -> None:
-    """Preserve caller callbacks independently of ambient tracing configuration."""
-    agent = _successful_agent()
-    caller_handler = BaseCallbackHandler()
-    callback_manager = CallbackManager([caller_handler])
-    tracing_config = TracingConfig(
-        enabled=False,
-        callback=None,
-        metadata={"sec_review_agent": "test-agent"},
-        run_name="test-agent",
-    )
-
-    with (
-        patch(
-            "sec_review_agents.runtime.agent_runtime_graph.build_tracing_config",
-            return_value=tracing_config,
-        ),
-        patch(
-            "sec_review_agents.runtime.agent_runtime_graph.compute_graph_recursion_limit",
-            return_value=None,
-        ),
-        patch(
-            "sec_review_agents.runtime.agent_runtime_graph.log_agent_invocation_started",
-            return_value=sentinel.started_at,
-        ),
-        patch(
-            "sec_review_agents.runtime.agent_runtime_graph.log_agent_invocation_succeeded"
-        ),
-        patch(
-            "sec_review_agents.runtime.agent_runtime_graph.log_agent_invocation_failed"
-        ),
-    ):
-        await invoke_agent_runtime_graph(
-            response_format=ProbeOutput,
-            agent=agent,
-            agent_name="test-agent",
-            user_prompt="prompt",
-            config={"callbacks": callback_manager},
-            trajectory_paths=(tmp_path / "trajectory.jsonl",),
-        )
-
-    invoke_callbacks = agent.astream_events.call_args.kwargs["config"]["callbacks"]
-    assert isinstance(invoke_callbacks, CallbackManager)
-    assert caller_handler in invoke_callbacks.handlers
-    assert invoke_callbacks.handlers == [caller_handler]
-
-
-@pytest.mark.asyncio
-async def test_invoke_uses_async_agent_stream() -> None:
-    astream_calls: list[dict] = []
-
-    async def astream(payload, *, config=None, stream_mode=None, version=None):
-        astream_calls.append(
-            {
-                "payload": payload,
-                "config": config,
-                "stream_mode": stream_mode,
-            }
-        )
-        yield {
-            "event": "on_chain_stream",
-            "run_id": "graph-run",
-            "parent_ids": [],
-            "data": {
-                "chunk": {"model": {"structured_response": ProbeOutput(status="ok")}}
-            },
-        }
-
-    agent = Mock()
-    agent.astream_events = astream
-
-    with (
-        patch(
-            "sec_review_agents.runtime.agent_runtime_graph.compute_graph_recursion_limit",
-            return_value=None,
-        ),
-        patch(
-            "sec_review_agents.runtime.agent_runtime_graph.log_agent_invocation_started",
-            return_value=sentinel.started_at,
-        ),
-        patch(
-            "sec_review_agents.runtime.agent_runtime_graph.log_agent_invocation_succeeded"
-        ),
-        patch(
-            "sec_review_agents.runtime.agent_runtime_graph.log_agent_invocation_failed"
-        ),
-    ):
-        result = await invoke_agent_runtime_graph(
-            response_format=ProbeOutput,
-            agent=agent,
-            agent_name="test-agent",
-            user_prompt="prompt",
-        )
-
-    assert result == ProbeOutput(status="ok")
-    assert len(astream_calls) == 1
-    assert astream_calls[0]["payload"]["messages"][0].content == "prompt"
-    assert astream_calls[0]["stream_mode"] == "updates"
-
-
-@pytest.mark.asyncio
-async def test_invoke_uses_async_agent_without_sync_wrapper() -> None:
-    agent = _successful_agent()
-
-    with (
-        patch(
-            "sec_review_agents.runtime.agent_runtime_graph.compute_graph_recursion_limit",
-            return_value=None,
-        ),
-        patch(
-            "sec_review_agents.runtime.agent_runtime_graph.log_agent_invocation_started",
-            return_value=sentinel.started_at,
-        ),
-        patch(
-            "sec_review_agents.runtime.agent_runtime_graph.log_agent_invocation_succeeded"
-        ),
-        patch(
-            "sec_review_agents.runtime.agent_runtime_graph.log_agent_invocation_failed"
-        ),
-    ):
-        result = await invoke_agent_runtime_graph(
-            response_format=ProbeOutput,
-            agent=agent,
-            agent_name="test-agent",
-            user_prompt="prompt",
-        )
-
-    assert result == ProbeOutput(status="ok")
+    assert result is output
     agent.astream_events.assert_called_once()
+    args, kwargs = agent.astream_events.call_args
+    [prompt] = args[0]["messages"]
+    assert isinstance(prompt, HumanMessage) and prompt.content == "prompt"
+    assert kwargs["stream_mode"] == "updates"
+    assert kwargs["version"] == "v2"
+    invocation = kwargs["config"]
+    assert invocation["metadata"] == {"scope": "unit", "sec_review_agent": "test-agent"}
+    assert invocation["recursion_limit"] == 3
+    if callbacks:
+        assert isinstance(invocation["callbacks"], CallbackManager)
+        assert invocation["callbacks"].handlers == [handler]
+    else:
+        assert "callbacks" not in invocation
+    started, succeeded = [
+        event for event in logs if event["event"].startswith("agent_invoke_")
+    ]
+    assert started["event"] == "agent_invoke_started"
+    assert started["tracing_enabled"] is False
+    assert started["agent_name"] == succeeded["agent_name"] == "test-agent"
+    assert succeeded["event"] == "agent_invoke_succeeded"
+    assert succeeded["structured_response_type"] == "ProbeOutput"
+    start, user, end = read_trajectory_events(path)
+    assert start["event"] == "model_calls_start"
+    assert user["agent"] == "test-agent"
+    assert user["message"]["role"] == "user"
+    assert user["message"]["content"] == "prompt"
+    assert end["event"] == "model_calls_end" and end["status"] == "completed"
 
 
-@pytest.mark.asyncio
-async def test_invoke_logs_failure_and_reraises() -> None:
-    agent = Mock()
-    agent.astream_events = Mock(side_effect=_stream(error=RuntimeError("boom")))
+async def test_only_root_chain_updates_choose_the_final_response_and_conversation(
+    tmp_path, logs
+):
+    path = tmp_path / "trajectory.jsonl"
+    expected = ProbeOutput(status="final")
+    root = _update(
+        structured_response=expected,
+        messages=[{"role": "assistant", "content": "root response"}],
+    )
+    # A graph update may contain a non-node entry alongside the model update.
+    root["data"]["chunk"] = {"other": None, **root["data"]["chunk"]}
+    noise = _update(
+        structured_response=ProbeOutput(status="child"),
+        messages=[{"role": "assistant", "content": "child response"}],
+    )
+    agent = _agent(
+        _update(structured_response=ProbeOutput(status="early")),
+        {**root, "data": {"chunk": "progress"}},
+        root,
+        {**noise, "run_id": "child", "parent_ids": ["root"]},
+        {**noise, "event": "on_tool_stream"},
+        _update(structured_response=None),
+    )
+    result = await invoke_agent_runtime_graph(
+        agent=agent,
+        response_format=ProbeOutput,
+        agent_name="review",
+        user_prompt="review this",
+        trajectory_paths=(path,),
+    )
+    assert result is expected
+    assert [m["content"] for m in read_trajectory_messages(path)] == [
+        "review this",
+        "root response",
+    ]
+    assistant = read_trajectory_events(path)[-2]
+    assert assistant["agent"] == "review"
+    assert assistant["run_id"] == "root"
+    assert assistant["parent_ids"] == []
 
-    with (
-        patch(
-            "sec_review_agents.runtime.agent_runtime_graph.compute_graph_recursion_limit",
-            return_value=3,
-        ),
-        patch(
-            "sec_review_agents.runtime.agent_runtime_graph.log_agent_invocation_started",
-            return_value=sentinel.started_at,
-        ),
-        patch(
-            "sec_review_agents.runtime.agent_runtime_graph.log_agent_invocation_succeeded"
-        ),
-        patch(
-            "sec_review_agents.runtime.agent_runtime_graph.log_agent_invocation_failed",
-        ) as failed_mock,
-        pytest.raises(RuntimeError, match="boom"),
-    ):
-        await invoke_agent_runtime_graph(
-            response_format=ProbeOutput,
-            agent=agent,
-            agent_name="test-agent",
-            user_prompt="prompt",
-        )
 
-    failed_mock.assert_called_once()
-
-
-@pytest.mark.asyncio
 @pytest.mark.parametrize(
     ("kind", "error", "status", "level"),
     [
@@ -329,45 +175,25 @@ async def test_invoke_logs_failure_and_reraises() -> None:
     ],
 )
 async def test_execution_errors_are_diagnostic_without_replacing_the_result(
-    kind, error, status, level, monkeypatch
+    kind, error, status, level, logs
 ) -> None:
     """Recovered child failures and control flow must not fail a successful invocation."""
-    monkeypatch.setattr(
-        "sec_review_agents.observability.diagnostics.logger",
-        structlog.wrap_logger(
-            structlog.PrintLogger(),
-            wrapper_class=structlog.make_filtering_bound_logger(0),
-        ),
-    )
-
-    async def astream(*args, **kwargs):
-        yield {
+    agent = _agent(
+        {
             "event": kind,
             "run_id": "child-call",
             "parent_ids": ["graph-run", "child-node"],
             "name": "evidence_lookup",
             "data": {"error": error, "input": "private input"},
-        }
-        async for event in _stream(
-            {"model": {"structured_response": ProbeOutput(status="ok")}}
-        )():
-            yield event
-
-    agent = Mock()
-    agent.astream_events = astream
-    with (
-        patch(
-            "sec_review_agents.runtime.agent_runtime_graph.compute_graph_recursion_limit",
-            return_value=None,
-        ),
-        capture_logs() as logs,
-    ):
-        result = await invoke_agent_runtime_graph(
-            agent=agent,
-            response_format=ProbeOutput,
-            agent_name="test-agent",
-            user_prompt="private prompt",
-        )
+        },
+        _update(structured_response=ProbeOutput(status="ok")),
+    )
+    result = await invoke_agent_runtime_graph(
+        agent=agent,
+        response_format=ProbeOutput,
+        agent_name="test-agent",
+        user_prompt="private prompt",
+    )
     assert result == ProbeOutput(status="ok")
     errors = [entry for entry in logs if entry["event"] == "agent_execution_error"]
     assert errors == [
@@ -385,149 +211,115 @@ async def test_execution_errors_are_diagnostic_without_replacing_the_result(
     ]
 
 
-@pytest.mark.asyncio
-async def test_stream_failure_preserves_completed_message_updates(
-    tmp_path: Path,
-) -> None:
-    agent = Mock()
-    agent.astream_events = Mock(
-        side_effect=_stream(
-            {
-                "model": {
-                    "messages": [
-                        {
-                            "id": "partial-ai",
-                            "role": "assistant",
-                            "content": "Evidence collected before failure.",
-                        }
-                    ]
+@pytest.mark.parametrize(
+    ("error", "status"),
+    [(RuntimeError("boom"), "failed"), (CancelledError(), "interrupted")],
+)
+async def test_incomplete_stream_flushes_pending_messages_and_reraises(
+    tmp_path, logs, error, status
+):
+    agent = _agent(
+        _update(
+            messages=[
+                {
+                    "id": "partial-ai",
+                    "role": "assistant",
+                    "content": "Evidence collected.",
                 }
-            },
-            error=RuntimeError("boom"),
-        )
+            ]
+        ),
+        failure=error,
     )
-    trajectory_path = tmp_path / "trajectory.jsonl"
-
-    with pytest.raises(RuntimeError, match="boom"):
+    path = tmp_path / "trajectory.jsonl"
+    with pytest.raises(type(error)) as caught:
         await invoke_agent_runtime_graph(
-            response_format=ProbeOutput,
             agent=agent,
+            response_format=ProbeOutput,
             agent_name="test-agent",
             user_prompt="prompt",
-            trajectory_paths=(trajectory_path,),
+            trajectory_paths=(path,),
         )
-
-    messages = read_trajectory_messages(trajectory_path)
-    assert [message["content"] for message in messages] == [
+    assert caught.value is error
+    assert [message["content"] for message in read_trajectory_messages(path)] == [
         "prompt",
-        "Evidence collected before failure.",
+        "Evidence collected.",
     ]
+    terminal = read_trajectory_events(path)[-1]
+    assert terminal["event"] == "model_calls_end" and terminal["status"] == status
+    failures = [event for event in logs if event["event"] == "agent_invoke_failed"]
+    if status == "failed":
+        [failure] = failures
+        assert failure["agent_name"] == "test-agent"
+        assert failure["exc_info"] is error
+    else:
+        assert failures == []
 
 
-@pytest.mark.asyncio
-async def test_missing_structured_response_raises() -> None:
-    agent = Mock()
-    agent.astream_events = Mock(
-        side_effect=_stream(
-            {"model": {"messages": [{"role": "assistant", "content": "prose"}]}}
+@pytest.mark.parametrize(
+    ("output", "error", "match"),
+    [
+        (None, RuntimeError, "without structured_response"),
+        ({"status": "ok"}, TypeError, "Expected ProbeOutput.*dict"),
+    ],
+)
+async def test_prose_and_unvalidated_output_fail_the_invocation(
+    logs, output, error, match
+):
+    agent = _agent(
+        _update(
+            messages=[{"role": "assistant", "content": "prose"}],
+            structured_response=output,
         )
     )
-
-    with (
-        patch(
-            "sec_review_agents.runtime.agent_runtime_graph.compute_graph_recursion_limit",
-            return_value=3,
-        ),
-        patch(
-            "sec_review_agents.runtime.agent_runtime_graph.log_agent_invocation_started",
-            return_value=sentinel.started_at,
-        ),
-        patch(
-            "sec_review_agents.runtime.agent_runtime_graph.log_agent_invocation_succeeded"
-        ),
-        patch(
-            "sec_review_agents.runtime.agent_runtime_graph.log_agent_invocation_failed",
-        ) as failed_mock,
-        pytest.raises(RuntimeError, match="without structured_response"),
-    ):
+    with pytest.raises(error, match=match) as caught:
         await invoke_agent_runtime_graph(
-            response_format=ProbeOutput,
             agent=agent,
+            response_format=ProbeOutput,
             agent_name="test-agent",
             user_prompt="prompt",
         )
+    agent.astream_events.assert_called_once()
+    [failure] = [event for event in logs if event["event"] == "agent_invoke_failed"]
+    assert failure["exc_info"] is caught.value
 
-    assert agent.astream_events.call_count == 1
-    failed_mock.assert_called_once()
 
-
-@pytest.mark.asyncio
-async def test_trajectory_messages_cover_message_dump_fields(
-    tmp_path: Path,
-) -> None:
-    class FakeMessage:
-        type = "ai"
-        id = "msg-1"
-        name = "assistant"
-        content = "hello"
-
-        def __init__(self) -> None:
-            self.additional_kwargs = {"k": "v"}
-            self.response_metadata = {"finish_reason": "stop"}
-            self.tool_calls = [{"name": "tool"}]
-            self.invalid_tool_calls: list[dict[str, Any]] = []
-            self.tool_call_chunks: list[dict[str, Any]] = []
-            self.usage_metadata = {"input_tokens": 1, "output_tokens": 2}
-
-    agent = _successful_agent(messages=[FakeMessage()])
-
-    trajectory_path = tmp_path / "trajectory.jsonl"
-    with (
-        patch(
-            "sec_review_agents.runtime.agent_runtime_graph.compute_graph_recursion_limit",
-            return_value=None,
-        ),
-        patch(
-            "sec_review_agents.runtime.agent_runtime_graph.log_agent_invocation_started",
-            return_value=sentinel.started_at,
-        ),
-        patch(
-            "sec_review_agents.runtime.agent_runtime_graph.log_agent_invocation_succeeded"
-        ),
-        patch(
-            "sec_review_agents.runtime.agent_runtime_graph.log_agent_invocation_failed"
-        ),
-    ):
-        await invoke_agent_runtime_graph(
-            response_format=ProbeOutput,
-            agent=agent,
-            agent_name="test-agent",
-            user_prompt="prompt",
-            trajectory_paths=(trajectory_path,),
-        )
-        messages = read_trajectory_messages(trajectory_path)
-
-    ai_messages = [item for item in messages if item["role"] == "assistant"]
-    assert len(ai_messages) == 1
-    message = ai_messages[0]
-    assert set(message) == {
-        "role",
-        "id",
-        "name",
-        "content",
-        "additional_kwargs",
-        "response_metadata",
-        "tool_calls",
-        "invalid_tool_calls",
-        "tool_call_chunks",
-        "usage_metadata",
+async def test_trajectory_messages_cover_message_dump_fields(tmp_path, logs):
+    message: dict[str, Any] = {
+        "id": "msg-1",
+        "role": "assistant",
+        "name": "assistant",
+        "content": "hello",
+        "additional_kwargs": {"k": "v"},
+        "response_metadata": {"finish_reason": "stop"},
+        "tool_calls": [{"name": "tool"}],
+        "invalid_tool_calls": [],
+        "tool_call_chunks": [],
+        "usage_metadata": {"input_tokens": 1, "output_tokens": 2},
     }
-    assert message["content"] == "hello"
+    agent = _agent(
+        _update(
+            messages=[SimpleNamespace(type="ai", **message)],
+            structured_response=ProbeOutput(status="ok"),
+        )
+    )
+    path = tmp_path / "trajectory.jsonl"
+    await invoke_agent_runtime_graph(
+        agent=agent,
+        response_format=ProbeOutput,
+        agent_name="test-agent",
+        user_prompt="prompt",
+        trajectory_paths=(path,),
+    )
+    user, assistant = read_trajectory_messages(path)
+    assert user["role"] == "user"
+    usage = assistant.pop("usage_metadata")
+    assert usage["total_tokens"] == 3
+    assert usage.items() >= message.pop("usage_metadata").items()
+    assert assistant == message
 
 
-@pytest.mark.asyncio
-async def test_model_response_is_preserved_without_serialization() -> None:
-    """Discovery must keep the validated model rather than dump and reconstruct it."""
+async def test_model_response_is_preserved_without_serialization(logs) -> None:
+    """Discovery consumers need the original model and its nested locations."""
     from sec_review_agents.agents.discovery.model import DiscoveryOutput
 
     output = DiscoveryOutput.model_validate(
@@ -542,10 +334,7 @@ async def test_model_response_is_preserved_without_serialization() -> None:
             ]
         }
     )
-    agent = _successful_agent()
-    agent.astream_events = Mock(
-        side_effect=_stream({"model": {"structured_response": output}})
-    )
+    agent = _agent(_update(structured_response=output))
     result = await invoke_agent_runtime_graph(
         agent=agent,
         response_format=DiscoveryOutput,
@@ -556,24 +345,6 @@ async def test_model_response_is_preserved_without_serialization() -> None:
     assert result.candidates[0].locations[0].line == 2
 
 
-@pytest.mark.asyncio
-async def test_model_consumer_rejects_unvalidated_dictionary() -> None:
-    from sec_review_agents.agents.discovery.model import DiscoveryOutput
-
-    agent = _successful_agent()
-    agent.astream_events = Mock(
-        side_effect=_stream({"model": {"structured_response": {"candidates": []}}})
-    )
-    with pytest.raises(TypeError, match="Expected DiscoveryOutput"):
-        await invoke_agent_runtime_graph(
-            agent=agent,
-            response_format=DiscoveryOutput,
-            agent_name="model-probe",
-            user_prompt="probe",
-        )
-
-
-@pytest.mark.asyncio
 @pytest.mark.parametrize("target", [30, 101])
 @pytest.mark.parametrize(
     ("explicit", "max_steps", "caller_limit", "expected"),
@@ -585,7 +356,7 @@ async def test_model_consumer_rejects_unvalidated_dictionary() -> None:
     ],
 )
 async def test_real_graph_event_stream_preserves_recursion_budget(
-    monkeypatch, explicit, max_steps, caller_limit, expected, target
+    monkeypatch, logs, explicit, max_steps, caller_limit, expected, target
 ):
     """Event streaming must not inject Core's 25-step default into LangGraph."""
     from typing import TypedDict
@@ -619,23 +390,18 @@ async def test_real_graph_event_stream_preserves_recursion_budget(
         else:
             monkeypatch.setenv(key, value)
     config = {} if caller_limit is None else {"recursion_limit": caller_limit}
-    with patch(
-        "sec_review_agents.runtime.agent_runtime_graph.log_agent_invocation_started"
-    ) as started:
-        kwargs: dict[str, Any] = {
-            "agent": agent,
-            "response_format": ProbeOutput,
-            "agent_name": "budget-probe",
-            "user_prompt": "probe",
-            "config": config,
-        }
-        if target > (100 if expected is None else expected):
-            with pytest.raises(GraphRecursionError):
-                await invoke_agent_runtime_graph(**kwargs)
-        else:
-            assert await invoke_agent_runtime_graph(**kwargs) == ProbeOutput(
-                status="ok"
-            )
-    assert started.call_args.kwargs["recursion_limit"] == (
-        100 if expected is None else expected
-    )
+    kwargs: dict[str, Any] = {
+        "agent": agent,
+        "response_format": ProbeOutput,
+        "agent_name": "budget-probe",
+        "user_prompt": "probe",
+        "config": config,
+    }
+    limit = 100 if expected is None else expected
+    if target > limit:
+        with pytest.raises(GraphRecursionError):
+            await invoke_agent_runtime_graph(**kwargs)
+    else:
+        assert await invoke_agent_runtime_graph(**kwargs) == ProbeOutput(status="ok")
+    [started] = [event for event in logs if event["event"] == "agent_invoke_started"]
+    assert started["recursion_limit"] == limit

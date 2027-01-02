@@ -1,777 +1,336 @@
-import { expect, test } from 'vitest'
-// These tests exercise the publication side effects, not attribution: the app must be able to
-// recognize its own bot so the shared check can answer. The one test that needs missing metadata
-// (`an unattributable PR author is never approved`) clears it itself.
+import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 
 import { EXECUTION_API_VERSION } from '../../../src/execution/execution-api-version.ts'
 import { setGitHubAppMetadata } from '../../../src/github/github-app-metadata-service.ts'
-import type { PublicationStepStore } from '../../../src/review-runs/client.ts'
+import { PublicationClaimLostError } from '../../../src/review-runs/publication-claim.ts'
 import { handlePullRequestReviewRun } from '../../../src/reviews/pull-requests/publish.ts'
+import { parseReviewRecord, type ReviewRecord } from '../../../src/reviews/review-record.ts'
+import { contractFixture } from '../../contract-fixtures.ts'
 import { fakeGitHub, githubJson } from '../../github-client.ts'
+import { publicationStep, publicationStepStore } from '../publication-step-store.ts'
 
-// Publish paths now share the fail-closed attribution check, so the app must know its own bot
-// login or publishing a PR review refuses to run. The suite's default metadata is the app the
-// fixtures pretend to be; the one test about missing metadata clears it explicitly.
-setGitHubAppMetadata({ slug: 'web-sec-bot' })
-
-/** A publication-step store whose single step is a complete record.
- *
- * `satisfies` is what makes this a check rather than a decoration: the publisher reads
- * `attempt_count` and `remote_object_id` off these rows, so an incomplete fixture would silently
- * hand it `undefined`. */
-const stepStore = {
-  initializePublicationSteps: async () => {},
-  listPublicationSteps: async () => [
-    {
-      step_key: 'pull-request:review',
-      status: 'pending' as const,
-      attempt_count: 0,
-      last_attempt_at: null,
-      unresolved_recovery_count: 0,
-      remote_object_id: null,
-      remote_object_url: null,
-      failure_code: null,
-      failure_message: null
-    }
-  ],
-  requirePublicationStepClaim: async () => {},
-  completePublicationStep: async () => true,
-  settleExhaustedPublicationStep: async () => true,
-  failPublicationStep: async () => true
-} satisfies PublicationStepStore
-
-function pullRequestContext(overrides: Record<string, unknown> = {}): Record<string, unknown> {
-  return {
-    action: 'opened',
-    previous_head_sha: null,
-    repo_name: 'example',
-    repo_full_name: 'octo/example',
-    owner_login: 'octo',
-    sender_login: 'alice',
-    pr_number: 7,
-    pr_title: 'Improve security checks',
-    pr_body: null,
-    pr_author: 'alice',
-    is_draft: false,
-    base_ref: 'main',
-    base_sha: 'base-sha',
-    head_ref: 'feature',
-    head_sha: 'head-sha',
-    commits: 1,
-    changed_files: 1,
-    additions: 2,
-    deletions: 1,
-    html_url: 'https://example.test/octo/example/pull/7',
-    api_url: 'https://api.example.test/repos/octo/example/pulls/7',
-    commits_url: 'https://api.example.test/repos/octo/example/pulls/7/commits',
-    review_comments_url: 'https://api.example.test/repos/octo/example/pulls/7/comments',
-    comments_url: 'https://api.example.test/repos/octo/example/issues/7/comments',
-    issue_url: 'https://api.example.test/repos/octo/example/issues/7',
-    head_repo_full_name: 'octo/example',
-    base_repo_full_name: 'octo/example',
-    from_fork: false,
-    ...overrides
-  }
-}
-
-function review_record(overrides: Record<string, unknown> = {}): Record<string, unknown> {
-  return {
-    analysis: {
-      verdict: 'confirmed-vulnerability',
-      overview: 'The PR needs a security review response.',
-      narratives: []
-    },
-    mitigation: {
-      overview: null,
-      file_changes: [],
-      patch_diff: null
-    },
-    verification: {
-      overview: null,
-      target_claim: null,
-      validation_level: null,
-      coverage: null,
-      regression: null,
-      next_step: null,
-      findings: [],
-      evidence: [],
-      residual_risks: []
-    },
-    cvss: null,
-    ...overrides
-  }
-}
-
-test('pull request publish leaves confirmed risks as non-blocking comments without inline suggestions', async () => {
-  const issueComments: unknown[] = []
-  const pullReviews: unknown[] = []
-  const completed: unknown[] = []
-  const store = {
-    ...stepStore,
-    completePublicationStep: async (...args: unknown[]) => {
-      completed.push(args)
-      return true
-    }
-  }
-  const { octokit } = fakeGitHub(({ method, url, body }) => {
-    const pathname = new URL(url).pathname
-    if (pathname.endsWith('/comments') && method === 'POST') {
-      issueComments.push(body)
-      return githubJson({ id: 1, html_url: 'https://example.test/comment/1' })
-    }
-    if (pathname.endsWith('/reviews') && method === 'GET') {
-      return githubJson([])
-    }
-    if (pathname.endsWith('/reviews') && method === 'POST') {
-      const match = /\/repos\/([^/]+)\/([^/]+)\/pulls\/(\d+)\/reviews$/.exec(pathname)
-      pullReviews.push({
-        owner: match?.[1],
-        repo: match?.[2],
-        pull_number: Number(match?.[3]),
-        ...(body as Record<string, unknown>)
-      })
-      return githubJson({
-        id: 2,
-        html_url: 'https://example.test/review/2',
-        state: 'COMMENTED'
-      })
-    }
-    if (pathname.endsWith('/files')) {
-      return githubJson([])
-    }
-    return githubJson({})
-  })
-
-  await handlePullRequestReviewRun({
-    run: {
-      run_id: 'run-1',
-      publish_context: {
-        pr: pullRequestContext(),
-        files: [],
-        event_type: 'manual_review'
-      }
-    },
-    result: {
-      api_version: EXECUTION_API_VERSION,
-      review_record: review_record()
-    },
-    store: store,
-    claim_token: 'test-claim',
-    assert_publication_claim: async () => {},
-    installation_octokit_for_repo: async () => octokit
-  })
-
-  expect(issueComments).toHaveLength(0)
-  expect(pullReviews).toHaveLength(1)
-  const reviewArgs = pullReviews[0] as {
-    body: string
-    comments: unknown[]
-    commit_id: string
-    event: string
-    owner: string
-    pull_number: number
-    repo: string
-  }
-  expect({
-    ...reviewArgs,
-    body: '<body>'
-  }).toStrictEqual({
-    owner: 'octo',
-    repo: 'example',
-    pull_number: 7,
-    commit_id: 'head-sha',
-    body: '<body>',
-    event: 'COMMENT',
-    comments: []
-  })
-  expect(reviewArgs.body).toMatch(/<!-- sec-review-bot:pull-request-review-run:run-1 -->/)
-  expect(reviewArgs.body).toMatch(/## PR Security Review/)
-  expect(completed).toStrictEqual([
-    ['run-1', 'test-claim', 'pull-request:review', { id: 2, url: 'https://example.test/review/2' }]
-  ])
-})
-
-test('pull request publish leaves plausible risks as non-blocking comments', async () => {
-  const pullReviews: unknown[] = []
-  const { octokit } = fakeGitHub(({ method, url, body }) => {
-    const pathname = new URL(url).pathname
-    if (pathname.endsWith('/reviews') && method === 'GET') {
-      return githubJson([])
-    }
-    if (pathname.endsWith('/reviews') && method === 'POST') {
-      pullReviews.push(body)
-      return githubJson({
-        id: 2,
-        html_url: 'https://example.test/review/2',
-        state: 'COMMENTED'
-      })
-    }
-    if (pathname.endsWith('/files')) {
-      return githubJson([])
-    }
-    return githubJson({})
-  })
-
-  await handlePullRequestReviewRun({
-    run: {
-      run_id: 'run-plausible',
-      publish_context: {
-        pr: pullRequestContext(),
-        files: [],
-        event_type: 'manual_review'
-      }
-    },
-    result: {
-      api_version: EXECUTION_API_VERSION,
-      review_record: review_record({
-        analysis: {
-          verdict: 'plausible-risk',
-          overview: 'The trust boundary requires manual review.',
-          narratives: []
-        },
-        verification: {
-          overview: 'Exploitability is not confirmed.',
-          target_claim: null,
-          validation_level: 'static',
-          coverage: 'full',
-          regression: 'not-applicable',
-          next_step: 'manual-review',
-          findings: [],
-          evidence: [],
-          residual_risks: ['Review the deployment trust boundary.']
-        }
-      })
-    },
-    store: stepStore,
-    claim_token: 'test-claim',
-    assert_publication_claim: async () => {},
-    installation_octokit_for_repo: async () => octokit
-  })
-
-  expect(pullReviews).toHaveLength(1)
-  expect((pullReviews[0] as { event: string }).event).toBe('COMMENT')
-})
-
-test('pull request publish approves when analysis is not confirmed', async () => {
-  const issueComments: unknown[] = []
-  const pullReviews: unknown[] = []
-  const { octokit } = fakeGitHub(({ method, url, body }) => {
-    const pathname = new URL(url).pathname
-    if (pathname.endsWith('/comments') && method === 'POST') {
-      issueComments.push(body)
-      return githubJson({ id: 1, html_url: 'https://example.test/comment/1' })
-    }
-    if (pathname.endsWith('/reviews') && method === 'GET') {
-      return githubJson([])
-    }
-    if (pathname.endsWith('/reviews') && method === 'POST') {
-      pullReviews.push(body)
-      return githubJson({
-        id: 2,
-        html_url: 'https://example.test/review/2',
-        state: 'APPROVED'
-      })
-    }
-    if (pathname.endsWith('/files')) {
-      return githubJson([])
-    }
-    return githubJson({})
-  })
-
-  await handlePullRequestReviewRun({
-    run: {
-      run_id: 'run-1',
-      publish_context: {
-        pr: pullRequestContext(),
-        files: [],
-        event_type: 'manual_review'
-      }
-    },
-    result: {
-      api_version: EXECUTION_API_VERSION,
-      review_record: review_record({
-        analysis: {
-          verdict: 'no-actionable-finding',
-          overview: 'No actionable security issue remains in this PR.',
-          narratives: []
-        },
-        mitigation: {
-          overview: null,
-          file_changes: [],
-          patch_diff: null
-        },
-        verification: {
-          overview: null,
-          target_claim: null,
-          validation_level: null,
-          coverage: 'full',
-          regression: 'not-applicable',
-          next_step: null,
-          findings: [],
-          evidence: [],
-          residual_risks: []
-        }
-      })
-    },
-    store: stepStore,
-    claim_token: 'test-claim',
-    assert_publication_claim: async () => {},
-    installation_octokit_for_repo: async () => octokit
-  })
-
-  expect(issueComments).toHaveLength(0)
-  expect(pullReviews).toHaveLength(1)
-  expect((pullReviews[0] as { event: string }).event).toBe('APPROVE')
-})
-
-test('pull request publish comments instead of approving a PR authored by the app bot', async () => {
+beforeEach(() => {
   setGitHubAppMetadata({ slug: 'web-sec-bot' })
-  const pullReviews: unknown[] = []
-  const { octokit } = fakeGitHub(({ method, url, body }) => {
-    const pathname = new URL(url).pathname
-    if (pathname.endsWith('/reviews') && method === 'GET') {
-      return githubJson([])
-    }
-    if (pathname.endsWith('/reviews') && method === 'POST') {
-      pullReviews.push(body)
-      return githubJson({
-        id: 2,
-        html_url: 'https://example.test/review/2',
-        state: 'COMMENTED'
-      })
-    }
-    if (pathname.endsWith('/files')) {
-      return githubJson([])
-    }
-    return githubJson({})
-  })
+})
+afterEach(() => {
+  setGitHubAppMetadata()
+})
 
-  try {
-    await handlePullRequestReviewRun({
+const marker = '<!-- sec-review-bot:pull-request-review-run:run-1 -->'
+const stepKey = 'pull-request:review'
+const header = ['diff --git a/src/app.js b/src/app.js', '--- a/src/app.js', '+++ b/src/app.js']
+const visible = [
+  ...header,
+  '@@ -4,2 +4 @@',
+  '-const limit = 2',
+  '-const total = limit',
+  '+const total = 3'
+].join('\n')
+const patch = [visible, '@@ -24 +23 @@', '-const size = 4', '+const size = 5'].join('\n')
+
+const existing = {
+  id: 31,
+  html_url: 'https://example.test/review/31',
+  state: 'COMMENTED',
+  body: marker + '\n\nReviewed.',
+  user: { login: 'web-sec-bot[bot]', type: 'Bot' }
+}
+
+function publication(
+  verdict: ReviewRecord['analysis']['verdict'],
+  { author = 'alice', diff = null }: { author?: string; diff?: string | null } = {}
+) {
+  const store = publicationStepStore([publicationStep(stepKey)])
+  const claim = vi.fn<() => Promise<void>>().mockResolvedValue(undefined)
+  const list = vi.fn(() => githubJson([]))
+  const submit = vi.fn<(body: unknown) => Response>(() =>
+    githubJson({ id: 2, html_url: 'https://example.test/review/2', state: 'COMMENTED' })
+  )
+  const { octokit } = fakeGitHub(({ method, url, body }) => {
+    const path = new URL(url).pathname
+    if (path === '/repos/octo/example/pulls/7/reviews') {
+      if (method === 'GET') {
+        return list()
+      }
+      if (method === 'POST') {
+        return submit(body)
+      }
+    }
+    throw new Error(`Unexpected ${method} ${path}`)
+  })
+  const install = vi.fn(async (_repo: string) => octokit)
+  const record = parseReviewRecord(contractFixture('review-record-no-actionable.json'))
+  record.analysis = { verdict, overview: 'Review of the size calculation.', narratives: [] }
+  record.mitigation.patch_diff = diff
+  const publish = () =>
+    handlePullRequestReviewRun({
       run: {
         run_id: 'run-1',
         publish_context: {
-          pr: pullRequestContext({ pr_author: 'web-sec-bot[bot]' }),
-          files: [],
+          pr: {
+            repo_name: 'example',
+            repo_full_name: 'octo/example',
+            owner_login: 'octo',
+            pr_number: 7,
+            pr_author: author,
+            head_sha: 'head-sha'
+          },
+          files: [{ filename: 'src/app.js', patch: '@@ -4 +4,2 @@' }],
           event_type: 'manual_review'
         }
       },
-      result: {
-        api_version: EXECUTION_API_VERSION,
-        review_record: review_record({
-          analysis: {
-            verdict: 'no-actionable-finding',
-            overview: 'No actionable security issue remains in this PR.',
-            narratives: []
-          }
-        })
-      },
-      store: stepStore,
-      claim_token: 'test-claim',
-      assert_publication_claim: async () => {},
-      installation_octokit_for_repo: async () => octokit
+      result: { api_version: EXECUTION_API_VERSION, review_record: record },
+      store,
+      claim_token: 'claim-1',
+      assert_publication_claim: claim,
+      installation_octokit_for_repo: install
     })
-  } finally {
-    // Restore the suite-wide metadata, not an empty state: every later test publishes through
-    // the fail-closed attribution check.
-    setGitHubAppMetadata({ slug: 'web-sec-bot' })
-  }
 
-  expect(pullReviews.map((item) => (item as { event: string }).event)).toStrictEqual(['COMMENT'])
-})
+  return { publish, store, list, submit, claim, install }
+}
 
-test('pull request publish falls back to comment when GitHub rejects own PR approval', async () => {
-  const pullReviews: unknown[] = []
-  const { octokit } = fakeGitHub(({ method, url, body }) => {
-    const pathname = new URL(url).pathname
-    if (pathname.endsWith('/reviews') && method === 'GET') {
-      return githubJson([])
-    }
-    if (pathname.endsWith('/reviews') && method === 'POST') {
-      pullReviews.push(body)
-      // Approving your own PR is a real 422 from GitHub, so the client must fall back to COMMENT.
-      if ((body as { event?: string } | undefined)?.event === 'APPROVE') {
-        return githubJson(
-          {
-            message: 'Unprocessable Entity',
-            errors: ['Review Can not approve your own pull request']
-          },
-          422
-        )
-      }
-      return githubJson({
-        id: 3,
-        html_url: 'https://example.test/review/3',
-        state: 'COMMENTED'
-      })
-    }
-    if (pathname.endsWith('/files')) {
-      return githubJson([])
-    }
-    return githubJson({})
-  })
+test.each([
+  ['confirmed-vulnerability', 'alice', 'COMMENT'],
+  ['confirmed-defect', 'alice', 'COMMENT'],
+  ['plausible-risk', 'alice', 'COMMENT'],
+  ['inconclusive', 'alice', 'COMMENT'],
+  ['no-actionable-finding', 'alice', 'APPROVE'],
+  ['no-actionable-finding', 'web-sec-bot[bot]', 'COMMENT']
+] as const)('publishes %s on a PR by %s as %s', async (verdict, author, event) => {
+  const { publish, store, submit, install } = publication(verdict, { author })
+  await publish()
 
-  await handlePullRequestReviewRun({
-    run: {
-      run_id: 'run-1',
-      publish_context: {
-        pr: pullRequestContext(),
-        files: [],
-        event_type: 'manual_review'
-      }
-    },
-    result: {
-      api_version: EXECUTION_API_VERSION,
-      review_record: review_record({
-        analysis: {
-          verdict: 'no-actionable-finding',
-          overview: 'No actionable security issue remains in this PR.',
-          narratives: []
-        }
-      })
-    },
-    store: stepStore,
-    claim_token: 'test-claim',
-    assert_publication_claim: async () => {},
-    installation_octokit_for_repo: async () => octokit
-  })
-
-  expect(pullReviews.map((item) => (item as { event: string }).event)).toStrictEqual([
-    'APPROVE',
-    'COMMENT'
+  expect(install).toHaveBeenCalledExactlyOnceWith('octo/example')
+  expect(store.initializePublicationSteps).toHaveBeenCalledExactlyOnceWith('run-1', 'claim-1', [
+    stepKey
   ])
-})
-
-test('pull request publish falls back to comment when own PR approval error is in response message', async () => {
-  const pullReviews: unknown[] = []
-  const { octokit } = fakeGitHub(({ method, url, body }) => {
-    const pathname = new URL(url).pathname
-    if (pathname.endsWith('/reviews') && method === 'GET') {
-      return githubJson([])
-    }
-    if (pathname.endsWith('/reviews') && method === 'POST') {
-      pullReviews.push(body)
-      // Same 422, but the explanation is in `message` rather than `errors`.
-      if ((body as { event?: string } | undefined)?.event === 'APPROVE') {
-        return githubJson(
-          {
-            message: 'Review cannot approve your own pull request',
-            errors: []
-          },
-          422
-        )
-      }
-      return githubJson({
-        id: 3,
-        html_url: 'https://example.test/review/3',
-        state: 'COMMENTED'
-      })
-    }
-    if (pathname.endsWith('/files')) {
-      return githubJson([])
-    }
-    return githubJson({})
+  expect(submit).toHaveBeenCalledExactlyOnceWith({
+    commit_id: 'head-sha',
+    event,
+    body: expect.stringContaining(marker) as unknown,
+    comments: []
   })
-
-  await handlePullRequestReviewRun({
-    run: {
-      run_id: 'run-1',
-      publish_context: {
-        pr: pullRequestContext(),
-        files: [],
-        event_type: 'manual_review'
-      }
-    },
-    result: {
-      api_version: EXECUTION_API_VERSION,
-      review_record: review_record({
-        analysis: {
-          verdict: 'no-actionable-finding',
-          overview: 'No actionable security issue remains in this PR.',
-          narratives: []
-        }
-      })
-    },
-    store: stepStore,
-    claim_token: 'test-claim',
-    assert_publication_claim: async () => {},
-    installation_octokit_for_repo: async () => octokit
+  expect(submit.mock.calls[0]?.[0]).toMatchObject({
+    body: expect.stringContaining('Review of the size calculation.') as unknown
   })
-
-  expect(pullReviews.map((item) => (item as { event: string }).event)).toStrictEqual([
-    'APPROVE',
-    'COMMENT'
-  ])
-})
-
-test('pull request publish leaves confirmed risks as non-blocking comments with inline suggestions', async () => {
-  const pullReviews: unknown[] = []
-  const { octokit } = fakeGitHub(({ method, url, body }) => {
-    const pathname = new URL(url).pathname
-    if (pathname.endsWith('/reviews') && method === 'GET') {
-      return githubJson([])
-    }
-    if (pathname.endsWith('/reviews') && method === 'POST') {
-      pullReviews.push(body)
-      return githubJson({
-        id: 2,
-        html_url: 'https://example.test/review/2',
-        state: 'COMMENTED'
-      })
-    }
-    if (pathname.endsWith('/files')) {
-      return githubJson([])
-    }
-    return githubJson({})
-  })
-
-  await handlePullRequestReviewRun({
-    run: {
-      run_id: 'run-1',
-      publish_context: {
-        pr: pullRequestContext(),
-        files: [
-          {
-            filename: 'src/server.js',
-            patch: '@@ -1 +1 @@'
-          }
-        ],
-        event_type: 'manual_review'
-      }
-    },
-    result: {
-      api_version: EXECUTION_API_VERSION,
-      review_record: review_record({
-        mitigation: {
-          overview: 'Remove the unsafe default.',
-          file_changes: [],
-          patch_diff: [
-            'diff --git a/src/server.js b/src/server.js',
-            'index 1111111..2222222 100644',
-            '--- a/src/server.js',
-            '+++ b/src/server.js',
-            '@@ -1 +1 @@',
-            "-const token = 'debug'",
-            '+const token = process.env.TOKEN'
-          ].join('\n')
-        },
-        verification: {
-          overview: 'The reviewed PR is safe.',
-          target_claim: null,
-          validation_level: 'static',
-          coverage: 'full',
-          regression: 'not-run',
-          next_step: 'none',
-          findings: [],
-          evidence: [],
-          residual_risks: []
-        }
-      })
-    },
-    store: stepStore,
-    claim_token: 'test-claim',
-    assert_publication_claim: async () => {},
-    installation_octokit_for_repo: async () => octokit
-  })
-
-  expect(pullReviews).toHaveLength(1)
-  expect((pullReviews[0] as { event: string }).event).toBe('COMMENT')
-  expect((pullReviews[0] as { comments: unknown[] }).comments).toHaveLength(1)
-})
-
-test('pull request publish does not create a fallback review after an uncertain suggestion submission', async () => {
-  let createCalls = 0
-  const { octokit } = fakeGitHub(({ method, url }) => {
-    const pathname = new URL(url).pathname
-    if (pathname.endsWith('/reviews') && method === 'GET') {
-      return githubJson([])
-    }
-    if (pathname.endsWith('/reviews') && method === 'POST') {
-      createCalls += 1
-      throw new Error('connection reset after request body was sent')
-    }
-    if (pathname.endsWith('/files')) {
-      return githubJson([])
-    }
-    return githubJson({})
-  })
-
-  await expect(
-    handlePullRequestReviewRun({
-      run: {
-        run_id: 'run-uncertain',
-        publish_context: {
-          pr: pullRequestContext(),
-          files: [{ filename: 'src/server.js', patch: '@@ -1 +1 @@' }],
-          event_type: 'manual_review'
-        }
-      },
-      result: {
-        api_version: EXECUTION_API_VERSION,
-        review_record: review_record({
-          mitigation: {
-            overview: 'Remove the unsafe default.',
-            file_changes: [],
-            patch_diff: [
-              'diff --git a/src/server.js b/src/server.js',
-              'index 1111111..2222222 100644',
-              '--- a/src/server.js',
-              '+++ b/src/server.js',
-              '@@ -1 +1 @@',
-              "-const token = 'debug'",
-              '+const token = process.env.TOKEN'
-            ].join('\n')
-          }
-        })
-      },
-      store: stepStore,
-      claim_token: 'test-claim',
-      assert_publication_claim: async () => {},
-      installation_octokit_for_repo: async () => octokit
-    })
-  ).rejects.toThrow(/connection reset/)
-
-  expect(createCalls).toBe(1)
-})
-
-test('an unattributable PR author is never approved', async () => {
-  // Without the app's own login, "is this our PR?" cannot be answered. Approving then would be
-  // a side effect driven by a guess, and the app would approve its own PR, so the shared
-  // attribution check fails closed. This test pins the fail-closed behaviour of the publication
-  // path, which used to have its own copy of the check that silently answered "not ours".
-  setGitHubAppMetadata()
-  const pullReviews: unknown[] = []
-  const { octokit } = fakeGitHub(({ method, url, body }) => {
-    const pathname = new URL(url).pathname
-    if (pathname.endsWith('/reviews') && method === 'GET') {
-      return githubJson([])
-    }
-    if (pathname.endsWith('/reviews') && method === 'POST') {
-      pullReviews.push(body)
-      return githubJson({
-        id: 2,
-        html_url: 'https://example.test/review/2',
-        state: 'COMMENTED'
-      })
-    }
-    if (pathname.endsWith('/files')) {
-      return githubJson([])
-    }
-    return githubJson({})
-  })
-
-  try {
-    await expect(
-      handlePullRequestReviewRun({
-        run: {
-          run_id: 'run-1',
-          publish_context: {
-            pr: pullRequestContext({ pr_author: 'web-sec-bot[bot]' }),
-            files: [],
-            event_type: 'manual_review'
-          }
-        },
-        result: {
-          api_version: EXECUTION_API_VERSION,
-          review_record: review_record({
-            analysis: {
-              verdict: 'no-actionable-finding',
-              overview: 'No actionable security issue remains in this PR.',
-              narratives: []
-            }
-          })
-        },
-        store: stepStore,
-        claim_token: 'test-claim',
-        assert_publication_claim: async () => {},
-        installation_octokit_for_repo: async () => octokit
-      })
-    ).rejects.toThrow(/metadata is not loaded/)
-  } finally {
-    // Restore the suite-wide metadata so later tests are not left in the fail-closed state.
-    setGitHubAppMetadata({ slug: 'web-sec-bot' })
-  }
-
-  expect(
-    pullReviews.map((item) => (item as { event: string }).event),
-    'no review may be created while attribution is unknown'
-  ).toStrictEqual([])
-})
-
-test('an exhausted PR review step is concluded from the review already on the pull request', async () => {
-  // The failure this prevents: the review was submitted and either its response was lost or its
-  // publisher died. The step then runs out of attempts; concluding it as a failure would report
-  // a review that is on GitHub as missing. The run marker identifies it.
-  const settles: Array<{ stepKey: string; found: unknown }> = []
-  const store = {
-    initializePublicationSteps: async () => {},
-    listPublicationSteps: async () => [],
-    requirePublicationStepClaim: async () => {
-      throw Object.assign(new Error('no attempts left'), {
-        code: 'PUBLICATION_STEP_RETRY_EXHAUSTED'
-      })
-    },
-    completePublicationStep: async () => true,
-    settleExhaustedPublicationStep: async (
-      _runId: string,
-      _token: string,
-      stepKey: string,
-      found: unknown
-    ) => {
-      settles.push({ stepKey, found })
-      return true
-    },
-    failPublicationStep: async () => true
-  } satisfies PublicationStepStore
-
-  const pullReviews: unknown[] = []
-  const { octokit } = fakeGitHub(({ method, url }) => {
-    const pathname = new URL(url).pathname
-    if (pathname.endsWith('/reviews') && method === 'GET') {
-      return githubJson([
-        {
-          id: 31,
-          html_url: 'https://example.test/review/31',
-          state: 'COMMENTED',
-          body: '<!-- sec-review-bot:pull-request-review-run:run-1 -->\n\nReviewed.',
-          user: { login: 'web-sec-bot[bot]', type: 'Bot' }
-        }
-      ])
-    }
-    if (pathname.endsWith('/reviews') && method === 'POST') {
-      pullReviews.push({ body: 'unexpected' })
-      return githubJson({ id: 2, html_url: 'https://example.test/review/2' })
-    }
-    if (pathname.endsWith('/files')) {
-      return githubJson([])
-    }
-    return githubJson({})
-  })
-
-  await handlePullRequestReviewRun({
-    run: {
-      run_id: 'run-1',
-      publish_context: {
-        pr: pullRequestContext(),
-        files: [],
-        event_type: 'manual_review'
-      }
-    },
-    result: {
-      api_version: EXECUTION_API_VERSION,
-      review_record: review_record()
-    },
-    store,
-    claim_token: 'test-claim',
-    assert_publication_claim: async () => {},
-    installation_octokit_for_repo: async () => octokit
-  })
-
-  expect(settles).toStrictEqual([
+  expect(store.completePublicationStep).toHaveBeenCalledExactlyOnceWith(
+    'run-1',
+    'claim-1',
+    stepKey,
     {
-      stepKey: 'pull-request:review',
-      found: { remote: { id: 31, url: 'https://example.test/review/31' } }
+      id: 2,
+      url: 'https://example.test/review/2'
     }
+  )
+})
+
+test('missing app metadata prevents approval even on an otherwise clean PR', async () => {
+  setGitHubAppMetadata()
+  const { publish, submit } = publication('no-actionable-finding', { author: 'web-sec-bot[bot]' })
+  await expect(publish()).rejects.toThrow(/metadata is not loaded/)
+  expect(submit).not.toHaveBeenCalled()
+})
+
+test.each([
+  { message: 'Unprocessable Entity', errors: ['Review Can not approve your own pull request'] },
+  { message: 'Review cannot approve your own pull request', errors: [] }
+])('retries an own-PR approval rejection as a comment for $message', async (error) => {
+  const { publish, submit } = publication('no-actionable-finding')
+  submit.mockReturnValueOnce(githubJson(error, 422))
+  await publish()
+
+  const review = {
+    commit_id: 'head-sha',
+    comments: [],
+    body: expect.stringContaining(marker) as unknown
+  }
+  expect(submit.mock.calls).toStrictEqual([
+    [{ ...review, event: 'APPROVE' }],
+    [{ ...review, event: 'COMMENT' }]
   ])
-  expect(pullReviews, 'a settled step must never submit another review').toStrictEqual([])
+})
+
+test.each([
+  [422, 'Commit is outside the pull request'],
+  [403, 'Review cannot approve your own pull request']
+] as const)('does not downgrade an unrelated GitHub %i rejection', async (status, message) => {
+  const { publish, submit, store } = publication('no-actionable-finding')
+  submit.mockReturnValueOnce(githubJson({ message }, status))
+  await expect(publish()).rejects.toMatchObject({ status })
+  expect(submit).toHaveBeenCalledTimes(1)
+  expect(store.completePublicationStep).not.toHaveBeenCalled()
+})
+
+test.each([
+  ['fully visible', visible, 1],
+  ['outside the review', visible.replaceAll('src/app.js', 'src/other.js'), 0]
+] as const)('a patch %s needs no partial-mapping section', async (_, diff, count) => {
+  const { publish, submit } = publication('confirmed-defect', { diff })
+  await publish()
+  expect(submit).toHaveBeenCalledOnce()
+  const review = submit.mock.calls[0]?.[0] as { body: string; comments: unknown[] }
+  expect(review.body).toContain(marker)
+  expect(review.body).toContain('Review of the size calculation.')
+  expect(review.body).not.toContain('### Unmapped Mitigation Changes')
+  expect(review.comments).toHaveLength(count)
+})
+
+test('reports each missed edit at its own position after an inline edit shifts the lines', async () => {
+  const diff = [
+    ...header,
+    '@@ -4,7 +4,8 @@',
+    '-one',
+    '+ONE',
+    '+extra',
+    ' two',
+    '-three',
+    '+THREE',
+    ' four',
+    '-five',
+    ' six',
+    '-seven',
+    '+SEVEN',
+    '+more'
+  ].join('\n')
+  const { publish, submit } = publication('confirmed-defect', { diff })
+  await publish()
+  const review = submit.mock.calls[0]?.[0] as { body: string; comments: unknown[] }
+  expect(review.comments).toMatchObject([{ line: 4 }])
+  const section = review.body.split('### Unmapped Mitigation Changes')[1]
+  expect.assert(section)
+  expect(section.match(/\[(?:new|old):\d+, count:\d+\]/g)).toStrictEqual([
+    '[new:7, count:1]',
+    '[old:8, count:1]',
+    '[new:10, count:2]'
+  ])
+})
+
+test.each([10, 11])(
+  'lists at most ten of %i unmapped changes after the inline edit',
+  async (count) => {
+    const files = Array.from({ length: count - 1 }, (_, index) => `extra-${index}.js`)
+    files[0] = 'extra`file.js'
+    const diff = [
+      visible,
+      '@@ -24 +22,0 @@',
+      '-removed',
+      ...files.map((path) => visible.replaceAll('src/app.js', path))
+    ].join('\n')
+    const { publish, submit } = publication('confirmed-defect', { diff })
+    await publish()
+    const review = submit.mock.calls[0]?.[0] as { body: string; comments: unknown[] }
+    expect(review.comments).toHaveLength(1)
+    const section = review.body.split('### Unmapped Mitigation Changes')[1]
+    expect.assert(section)
+    // A deletion can still point to the PR head, unlike an absent file.
+    const entries = section
+      .split('\n')
+      .filter((line) => line.startsWith('- `'))
+      .map((line) => line.split(': '))
+    expect(entries.map(([path]) => path)).toStrictEqual([
+      '- `src/app.js` [old:24, count:1]',
+      '- ``extra`file.js``',
+      ...files.slice(1, 9).map((path) => '- `' + path + '`')
+    ])
+    const reasons = entries.map(([, reason]) => reason)
+    expect(reasons.every(Boolean)).toBe(true)
+    expect(reasons[0]).not.toBe(reasons[1])
+    if (count > 10) {
+      expect(section).toContain('(+1 more unmapped')
+    } else {
+      expect(section).not.toContain('more unmapped')
+    }
+  }
+)
+
+test.each(['confirmed-defect', 'confirmed-vulnerability'] as const)(
+  '%s posts only the anchored edit inline and identifies the other hunk in the review',
+  async (verdict) => {
+    const { publish, submit, store } = publication(verdict, { diff: patch })
+    await publish()
+    expect(submit).toHaveBeenCalledExactlyOnceWith({
+      commit_id: 'head-sha',
+      event: 'COMMENT',
+      body: expect.stringContaining('`src/app.js` [new:23, count:1]') as unknown,
+      comments: [
+        {
+          path: 'src/app.js',
+          side: 'RIGHT',
+          line: 5,
+          start_side: 'RIGHT',
+          start_line: 4,
+          body: '```suggestion\nconst total = 3\n```'
+        }
+      ]
+    })
+    expect(store.completePublicationStep).toHaveBeenCalledExactlyOnceWith(
+      'run-1',
+      'claim-1',
+      stepKey,
+      {
+        id: 2,
+        url: 'https://example.test/review/2'
+      }
+    )
+  }
+)
+
+test.each([
+  ['plain', null],
+  ['suggestion', patch]
+] as const)('stops a %s review if its claim expires during marker lookup', async (_, diff) => {
+  const { publish, claim, list, submit, store } = publication('confirmed-vulnerability', { diff })
+  const lost = new PublicationClaimLostError('run-1')
+  list.mockImplementationOnce(() => {
+    claim.mockRejectedValue(lost)
+    return githubJson([])
+  })
+  await expect(publish()).rejects.toBe(lost)
+  expect(submit).not.toHaveBeenCalled()
+  expect(store.failPublicationStep).not.toHaveBeenCalled()
+  expect(store.completePublicationStep).not.toHaveBeenCalled()
+})
+
+test('a retry recovers a suggestion review accepted before the response was lost', async () => {
+  const { publish, list, submit, store } = publication('confirmed-vulnerability', { diff: patch })
+  submit.mockImplementationOnce(() => {
+    throw new Error('connection reset')
+  })
+  await expect(publish()).rejects.toThrow(/connection reset/)
+  expect(store.failPublicationStep).toHaveBeenCalledExactlyOnceWith(
+    'run-1',
+    'claim-1',
+    stepKey,
+    { code: null, message: expect.stringContaining('connection reset') as unknown },
+    { retry: true }
+  )
+  expect(store.completePublicationStep).not.toHaveBeenCalled()
+  list.mockReturnValueOnce(githubJson([existing]))
+  await publish()
+  expect(submit).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({ body: expect.stringContaining(marker) as unknown })
+  )
+  expect(store.completePublicationStep).toHaveBeenCalledExactlyOnceWith(
+    'run-1',
+    'claim-1',
+    stepKey,
+    { id: existing.id, url: existing.html_url }
+  )
+})
+
+test('an exhausted claim settles from the existing review without another submission', async () => {
+  const { publish, list, submit, store } = publication('confirmed-vulnerability')
+  store.requirePublicationStepClaim.mockRejectedValue(
+    Object.assign(new Error('no attempts left'), { code: 'PUBLICATION_STEP_RETRY_EXHAUSTED' })
+  )
+  list.mockReturnValueOnce(githubJson([existing]))
+  await publish()
+  expect(store.settleExhaustedPublicationStep).toHaveBeenCalledExactlyOnceWith(
+    'run-1',
+    'claim-1',
+    stepKey,
+    { remote: { id: existing.id, url: existing.html_url } }
+  )
+  expect(submit).not.toHaveBeenCalled()
+  expect(store.completePublicationStep).not.toHaveBeenCalled()
 })

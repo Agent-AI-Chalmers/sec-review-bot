@@ -85,8 +85,11 @@ def test_apply_workspace_patch_fails_when_patch_cannot_apply(
 def test_apply_workspace_patch_rejects_unsafe_patch_paths(
     tmp_path: Path,
 ) -> None:
-    workspace = tmp_path
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    _init_workspace_git_repo(workspace)
     (workspace / "safe.txt").write_text("safe\n", encoding="utf-8")
+    _commit_workspace(workspace)
 
     patch_content = (
         "diff --git a/../escape.txt b/../escape.txt\n"
@@ -101,6 +104,7 @@ def test_apply_workspace_patch_rejects_unsafe_patch_paths(
             workspace_path=workspace,
             patch_content=patch_content,
         )
+    assert not (tmp_path / "escape.txt").exists()
 
 
 def test_apply_workspace_patch_ignores_empty_patch(

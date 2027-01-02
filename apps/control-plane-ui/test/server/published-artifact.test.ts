@@ -1,152 +1,114 @@
 import { expect, test } from 'vitest'
 
-import { publishedArtifact } from '../../server/artifacts/published-artifact.ts'
-import { ARTIFACT_BUCKET } from '../../server/artifacts/store.ts'
 import { catalogArtifactReference } from '../../server/memory/artifact-reference.ts'
-import { memoryTreeObjectKey } from '../../server/memory/memory-tree-artifact.ts'
 import { publishedExecutionArchive } from '../../server/run/artifact-reference.ts'
 
-const BUCKET = ARTIFACT_BUCKET
-const DIGEST = `sha256:${'a'.repeat(64)}`
-
-function runBody(artifact: Record<string, unknown>): {
-  run_id: string
-  artifact_storage: unknown
-} {
-  return {
-    run_id: 'run-1',
-    artifact_storage: { status: 'available', artifact }
-  }
-}
-
-const bundleArtifact = {
+const digest = `sha256:${'a'.repeat(64)}`
+const archiveKey = 'runs/run-1/artifacts/execution-archive.v1.tar.zst'
+const archive = {
   kind: 'execution_archive',
-  uri: `s3://${BUCKET}/runs/run-1/artifacts/execution-archive.v1.tar.zst`,
-  digest: DIGEST,
+  uri: `s3://sec-review/${archiveKey}`,
   media_type: 'application/tar+zstd',
+  digest,
   size_bytes: 1024
 }
+const run = { run_id: 'run-1', artifact_storage: { status: 'available', artifact: archive } }
 
-/**
- * A published record is untrusted input, so every field that decides which bytes get
- * served is checked by the same module. These assert the rules that must not drift between
- * the run and memory artifact kinds.
- */
-test('a execution archive resolves to the object it names', () => {
-  const published = publishedExecutionArchive(runBody(bundleArtifact), 'run-1', BUCKET)
-  expect(published.kind).toBe('available')
-  expect(published.kind === 'available' ? published.artifact : null).toStrictEqual({
-    digest: DIGEST,
-    key: 'runs/run-1/artifacts/execution-archive.v1.tar.zst',
-    maximumSize: 128 * 1024 * 1024,
-    sizeBytes: 1024
+test('only the requested run with available storage can resolve its archive', () => {
+  expect(publishedExecutionArchive(run, 'run-1', 'sec-review')).toStrictEqual({
+    kind: 'available',
+    artifact: { key: archiveKey, digest, sizeBytes: 1024, maximumSize: 128 * 1024 * 1024 }
   })
-})
-
-test('a run body for another run never resolves an artifact', () => {
-  expect(publishedExecutionArchive(runBody(bundleArtifact), 'run-2', BUCKET)).toStrictEqual({
-    kind: 'invalid'
-  })
-})
-
-test('a run that has not published an artifact resolves nothing', () => {
-  expect(
-    publishedExecutionArchive(
-      { run_id: 'run-1', artifact_storage: { status: 'pending' } },
-      'run-1',
-      BUCKET
-    )
-  ).toStrictEqual({ kind: 'invalid' })
-})
-
-test('a reference naming a different object is invalid', () => {
-  const elsewhere = {
-    ...bundleArtifact,
-    uri: `s3://${BUCKET}/runs/run-1/artifacts/other.v1.tar.zst`
+  for (const other of [
+    undefined,
+    { ...run, run_id: 'run-2' },
+    { ...run, artifact_storage: { ...run.artifact_storage, status: 'pending' } }
+  ]) {
+    expect(publishedExecutionArchive(other, 'run-1', 'sec-review')).toStrictEqual({
+      kind: 'invalid'
+    })
   }
-  expect(publishedExecutionArchive(runBody(elsewhere), 'run-1', BUCKET)).toStrictEqual({
-    kind: 'invalid'
-  })
-  const wrongBucket = {
-    ...bundleArtifact,
-    uri: 's3://other-bucket/runs/run-1/artifacts/execution-archive.v1.tar.zst'
-  }
-  expect(publishedExecutionArchive(runBody(wrongBucket), 'run-1', BUCKET)).toStrictEqual({
-    kind: 'invalid'
-  })
 })
 
-test('malformed fields are invalid rather than unavailable', () => {
-  for (const broken of [
-    { ...bundleArtifact, digest: 'sha256:xyz' },
-    { ...bundleArtifact, digest: `sha256:${'A'.repeat(64)}` },
-    { ...bundleArtifact, media_type: 'application/zstd' },
-    { ...bundleArtifact, size_bytes: -1 },
-    { ...bundleArtifact, size_bytes: 1.5 },
-    { ...bundleArtifact, uri: 42 }
+test('the complete bucket and object key must match the requested archive', () => {
+  for (const uri of [
+    `s3://new-bucket/${archiveKey}`,
+    's3://sec-review/runs/run-2/artifacts/execution-archive.v1.tar.zst',
+    's3://sec-review/runs/run-1/artifacts/other.v1.tar.zst'
+  ]) {
+    const artifact = { ...archive, uri }
+    expect(
+      publishedExecutionArchive(
+        { ...run, artifact_storage: { status: 'available', artifact } },
+        'run-1',
+        'sec-review'
+      )
+    ).toStrictEqual({ kind: 'invalid' })
+  }
+})
+
+test('malformed references fail before applying the byte budget', () => {
+  for (const artifact of [
+    null,
+    undefined,
+    'artifact',
+    7,
+    [],
+    { ...archive, digest: 'sha256:xyz' },
+    { ...archive, digest: `sha256:${'A'.repeat(64)}` },
+    { ...archive, media_type: 'application/zstd' },
+    { ...archive, size_bytes: -1 },
+    { ...archive, size_bytes: 1.5 },
+    { ...archive, size_bytes: 2 ** 53 },
+    { ...archive, uri: 42 }
   ]) {
     expect(
-      publishedExecutionArchive(runBody(broken), 'run-1', BUCKET),
-      JSON.stringify(broken)
+      publishedExecutionArchive(
+        { ...run, artifact_storage: { status: 'available', artifact } },
+        'run-1',
+        'sec-review'
+      ),
+      JSON.stringify(artifact)
     ).toStrictEqual({ kind: 'invalid' })
   }
 })
 
-test('an object over the serving budget is reported as too large', () => {
-  const oversized = { ...bundleArtifact, size_bytes: 128 * 1024 * 1024 + 1 }
-  expect(publishedExecutionArchive(runBody(oversized), 'run-1', BUCKET)).toStrictEqual({
-    kind: 'too_large'
-  })
-})
-
-test('a memory tree must name the key its digest derives', () => {
-  const artifact = {
-    uri: `s3://${BUCKET}/${memoryTreeObjectKey(DIGEST)}`,
-    digest: DIGEST,
-    media_type: 'application/tar+zstd',
-    size_bytes: 2048
-  }
-  const published = catalogArtifactReference(artifact, 'tree')
-  expect(published.kind).toBe('available')
-  expect(published.kind === 'available' ? published.artifact.key : '').toBe(
-    memoryTreeObjectKey(DIGEST)
-  )
-  expect(
-    catalogArtifactReference(
-      { ...artifact, uri: `s3://${BUCKET}/memory/trees/other/file.tar.zst` },
-      'tree'
+test('execution archives include both byte boundaries and reject the next byte', () => {
+  const limit = 128 * 1024 * 1024
+  for (const size_bytes of [0, limit, limit + 1]) {
+    const artifact = { ...archive, size_bytes }
+    const value = publishedExecutionArchive(
+      { ...run, artifact_storage: { status: 'available', artifact } },
+      'run-1',
+      'sec-review'
     )
-  ).toStrictEqual({ kind: 'invalid' })
-})
-
-test('a trajectory reference stays inside its published prefix', () => {
-  const artifact = {
-    uri: `s3://${BUCKET}/memory/trajectories/run-1.jsonl.zst`,
-    digest: DIGEST,
-    media_type: 'application/zstd',
-    size_bytes: 64
+    expect(value.kind).toBe(size_bytes > limit ? 'too_large' : 'available')
   }
-  expect(catalogArtifactReference(artifact, 'trajectory').kind).toBe('available')
-  expect(
-    catalogArtifactReference(
-      {
-        ...artifact,
-        uri: `s3://${BUCKET}/memory/trees/run-1.jsonl.zst`
-      },
-      'trajectory'
-    )
-  ).toStrictEqual({ kind: 'invalid' })
 })
 
-test('a non-object reference is invalid', () => {
-  for (const value of [null, undefined, 'artifact', 7, []]) {
+test('tree keys are derived from the digest while trajectory keys belong to a writer', () => {
+  const tree = `memory/trees/${'a'.repeat(64)}/memory-tree.v1.tar.zst`
+  const trajectory = 'memory/trajectories/run-1.jsonl.zst'
+  for (const [kind, key, media_type, maximumSize, other] of [
+    [
+      'tree',
+      tree,
+      'application/tar+zstd',
+      64 * 1024 * 1024,
+      tree.replace('a'.repeat(64), 'b'.repeat(64))
+    ],
+    ['trajectory', trajectory, 'application/zstd', 16 * 1024 * 1024, `old/${trajectory}`]
+  ] as const) {
+    const ref = { uri: `s3://sec-review/${key}`, digest, media_type, size_bytes: maximumSize }
+    expect(catalogArtifactReference(ref, kind)).toStrictEqual({
+      kind: 'available',
+      artifact: { digest, key, maximumSize, sizeBytes: maximumSize }
+    })
     expect(
-      publishedArtifact(value, {
-        bucket: BUCKET,
-        mediaType: 'application/zstd',
-        maximumSize: 1,
-        acceptsKey: () => true
-      })
+      catalogArtifactReference({ ...ref, uri: `s3://sec-review/${other}` }, kind)
     ).toStrictEqual({ kind: 'invalid' })
+    expect(catalogArtifactReference({ ...ref, size_bytes: maximumSize + 1 }, kind)).toStrictEqual({
+      kind: 'too_large'
+    })
   }
 })

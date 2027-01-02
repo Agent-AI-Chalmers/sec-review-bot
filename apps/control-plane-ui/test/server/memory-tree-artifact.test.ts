@@ -1,107 +1,68 @@
+import { createHash } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import path from 'node:path'
-import { zstdCompressSync } from 'node:zlib'
 
-import tar from 'tar-stream'
-import { expect, test, vi } from 'vitest'
+import { expect, test } from 'vitest'
 
 import {
   buildMemoryTreeArtifact,
-  memoryTreeObjectKey,
   readMemoryTreeArtifact
 } from '../../server/memory/memory-tree-artifact.ts'
+import { emitArrayChunks, tarZstd } from './archive-fixtures.ts'
 
 const repositoryRoot = path.resolve(import.meta.dirname, '../../../..')
 
-async function memoryTreeArchive(
-  entries: Array<{
-    name: string
-    body?: Buffer | string
-    type?: tar.Header['type']
-  }>
-): Promise<Buffer> {
-  const pack = tar.pack()
-  const chunks: Buffer[] = []
-  const collecting = (async (): Promise<void> => {
-    for await (const chunk of pack) {
-      expect.assert(chunk instanceof Uint8Array)
-      chunks.push(Buffer.from(chunk))
-    }
-  })()
-  for (const item of entries) {
-    const body =
-      item.body === undefined
-        ? undefined
-        : Buffer.isBuffer(item.body)
-          ? item.body
-          : Buffer.from(item.body)
-    const type = item.type ?? 'file'
-    await new Promise<void>((resolve, reject) => {
-      const header = {
-        name: item.name,
-        type,
-        size: body?.length ?? 0,
-        mode: type === 'directory' ? 0o755 : 0o644,
-        mtime: new Date(0),
-        uid: 0,
-        gid: 0
-      }
-      const done = (error?: Error | null): void => (error ? reject(error) : resolve())
-      if (body === undefined) {
-        pack.entry(header, done)
-      } else {
-        pack.entry(header, body, done)
-      }
-    })
-  }
-  pack.finalize()
-  await collecting
-  return zstdCompressSync(Buffer.concat(chunks))
-}
-
-test('memory tree reader rejects non-byte chunks from its parser', async () => {
-  // Array chunks preserve valid archive contents but must not be silently coerced by Buffer.from.
+test('the memory tree reader rejects non-byte chunks from its parser', async (t) => {
   const artifact = await buildMemoryTreeArtifact(new Map([['MEMORY.md', '# Index\n']]))
-  const extract = tar.extract()
-  extract.on('entry', (_header, stream) => {
-    const iterator = stream[Symbol.asyncIterator]()
-    vi.spyOn(stream, Symbol.asyncIterator).mockImplementation(async function* () {
-      try {
-        for (let chunk = await iterator.next(); !chunk.done; chunk = await iterator.next()) {
-          expect.assert(chunk.value instanceof Uint8Array)
-          yield Array.from(chunk.value)
-        }
-      } finally {
-        await iterator.return?.()
-      }
-    })
-  })
-  const extracting = vi.spyOn(tar, 'extract').mockReturnValueOnce(extract)
-  try {
-    await expect(readMemoryTreeArtifact(artifact.bytes)).rejects.toThrow(
-      'invalid_memory_tree_artifact'
-    )
-  } finally {
-    extracting.mockRestore()
-    extract.destroy()
-  }
+  emitArrayChunks(t)
+  await expect(readMemoryTreeArtifact(artifact.bytes)).rejects.toThrow(
+    'invalid_memory_tree_artifact'
+  )
 })
 
-test('TypeScript memory tree artifacts round trip deterministically', async () => {
-  const content = new Map<string, string>([
-    ['topics/parsing.md', '# Parsing\n'],
-    ['MEMORY.md', '# Index\n']
+test('the same Markdown tree produces one object identity across input orders and PAX paths', async () => {
+  const longName = 'topics/group/' + 'A'.repeat(101) + '.md'
+  const content = new Map([
+    [longName, Buffer.from('Résumé  ')],
+    ['topics/B.md', Buffer.from('# Beta\n')],
+    ['MEMORY.md', Buffer.from('# Home\n')]
   ])
-
   const first = await buildMemoryTreeArtifact(content)
-  const second = await buildMemoryTreeArtifact(content)
-  const restored = await readMemoryTreeArtifact(first.bytes)
+  const second = await buildMemoryTreeArtifact(new Map([...content].toReversed()))
+  const hex = createHash('sha256').update(first.bytes).digest('hex')
+  expect(second).toStrictEqual({
+    bytes: first.bytes,
+    digest: 'sha256:' + hex,
+    mediaType: 'application/tar+zstd',
+    objectKey: 'memory/trees/' + hex + '/memory-tree.v1.tar.zst',
+    sizeBytes: first.bytes.length
+  })
+  expect(first).toStrictEqual(second)
+  expect(await readMemoryTreeArtifact(first.bytes)).toStrictEqual(content)
+})
 
-  expect(first.bytes).toStrictEqual(second.bytes)
-  expect(first.digest).toBe(second.digest)
-  expect(first.objectKey).toBe(memoryTreeObjectKey(first.digest))
-  expect(restored.get('MEMORY.md')?.toString('utf8')).toBe('# Index\n')
-  expect(restored.get('topics/parsing.md')?.toString('utf8')).toBe('# Parsing\n')
+test('the 10,000 entry budget counts the manifest, root, index and each parent directory', async () => {
+  const content = new Map([['MEMORY.md', '# Index\n']])
+  // Four fixed entries include memory/topics/. Each group adds one folder and one file.
+  for (let index = 0; index < 4998; index += 1) {
+    content.set('topics/group-' + index + '/topic.md', '# Topic\n')
+  }
+  const archive = await buildMemoryTreeArtifact(content)
+  expect(archive.sizeBytes).toBeGreaterThan(0)
+  content.set('topics/extra.md', 'overflow')
+  await expect(buildMemoryTreeArtifact(content)).rejects.toThrow(/entry count limit/)
+})
+
+test('the single-file budget accepts exactly 16 MiB of UTF-8 and rejects one more byte', async () => {
+  const limit = 16 * 1024 * 1024
+  const text = Buffer.alloc(limit, 'é')
+  const archive = await buildMemoryTreeArtifact(new Map([['MEMORY.md', text]]))
+  const restored = await readMemoryTreeArtifact(archive.bytes)
+  expect(restored.get('MEMORY.md')?.equals(text)).toBe(true)
+  const over = Buffer.concat([text, Buffer.from('!')])
+  await expect(buildMemoryTreeArtifact(new Map([['MEMORY.md', over]]))).rejects.toThrow(
+    /size limit/
+  )
 })
 
 test('TypeScript memory tree builder rejects content outside the contract', async () => {
@@ -130,31 +91,10 @@ test('file and directory names cannot overlap in a memory tree', async () => {
   ).rejects.toThrow(/Invalid memory tree content path/)
 })
 
-test('TypeScript memory tree entry limit includes parent directories', async () => {
-  const content = new Map<string, string>([['MEMORY.md', '# Index\n']])
-  for (let index = 0; index < 4999; index += 1) {
-    content.set(`topics/group-${index}/topic.md`, '# Topic\n')
-  }
-
-  await expect(buildMemoryTreeArtifact(content)).rejects.toThrow(/entry count limit/)
-})
-
-test('TypeScript memory tree builder uses PAX for long paths', async () => {
-  const path = `topics/${'a'.repeat(101)}.md`
-  const artifact = await buildMemoryTreeArtifact(
-    new Map([
-      ['MEMORY.md', '# Index\n'],
-      [path, '# Topic\n']
-    ])
-  )
-  const content = await readMemoryTreeArtifact(artifact.bytes)
-  expect(content.get(path)?.toString()).toBe('# Topic\n')
-})
-
 test('TypeScript memory tree reader rejects duplicate directory paths', async () => {
   await expect(
     readMemoryTreeArtifact(
-      await memoryTreeArchive([
+      await tarZstd([
         { name: 'manifest.json', body: '{"version":1}\n' },
         { name: 'memory/', type: 'directory' },
         { name: 'memory/', type: 'directory' },
@@ -176,15 +116,30 @@ test('TypeScript reader matches the shared memory tree corpus', async () => {
     'corpus'
   )
   const manifest = JSON.parse(await readFile(path.join(fixtureRoot, 'manifest.json'), 'utf8')) as {
-    corpus: Array<{ file: string; expected: 'valid' | 'invalid' }>
+    corpus: Array<{
+      file: string
+      expected: 'valid' | 'invalid'
+      entries?: Array<{ path: string; kind: string; sizeBytes: number }>
+    }>
   }
 
   for (const fixture of manifest.corpus) {
     const bytes = await readFile(path.join(fixtureRoot, fixture.file))
     if (fixture.expected === 'valid') {
-      await readMemoryTreeArtifact(bytes)
+      const content = await readMemoryTreeArtifact(bytes)
+      const expected = fixture.entries?.filter(
+        (entry) => entry.kind === 'file' && entry.path.startsWith('memory/')
+      )
+      expect(
+        [...content].map(([name, body]) => ({
+          path: 'memory/' + name,
+          kind: 'file',
+          sizeBytes: body.length
+        })),
+        fixture.file
+      ).toStrictEqual(expected)
     } else {
-      await expect(readMemoryTreeArtifact(bytes)).rejects.toSatisfy(() => true)
+      await expect(readMemoryTreeArtifact(bytes), fixture.file).rejects.toThrow()
     }
   }
 })

@@ -17,7 +17,7 @@ import { parseRepositoryReviewPublishContext } from '../../review-runs/publish-c
 import type { PersistedRepositoryScanTarget } from '../../review-runs/publish-context.ts'
 import { asErrorMessage } from '../../utils/error-utils.ts'
 import { logError, logInfo } from '../../utils/logger.ts'
-import { runPublicationStep } from '../shared/publication-step.ts'
+import { recordedGitHubNumber, runPublicationStep } from '../shared/publication-step.ts'
 import {
   findOpenPullRequestByHeadBranch,
   isPublicationStepExhausted,
@@ -59,7 +59,7 @@ interface PublishedDeliveryEntry {
 interface DraftPullRequestSummary {
   title: string
   html_url: string
-  number: number
+  number: number | null
   reused: boolean
 }
 
@@ -73,7 +73,7 @@ function repositorySummaryRunMarker(run_id: string) {
   return `<!-- sec-review-bot:repository-summary-run:${run_id} -->`
 }
 
-function repositoryResultFromWorkflowResult(result: unknown): RepositoryWorkflowResult | null {
+function repositoryResultFromWorkflowResult(result: unknown): RepositoryWorkflowResult {
   try {
     return parseRepositoryWorkflowResult(result)
   } catch (error) {
@@ -188,68 +188,71 @@ export async function publishDeliveryDraftPrs({
   let deferredReconciliationFailure: ReconciliationLookupFailure | undefined
 
   for (const delivery of deliveries) {
-    const deliveryId = String(delivery.delivery_id ?? '')
-    const stepKey = `repository:delivery:${deliveryId}`
+    const stepKey = `repository:delivery:${delivery.delivery_id}`
+    const persisted = persistedSteps.get(stepKey)
+    if (persisted?.status === 'terminal_failed') {
+      continue
+    }
+
+    // Acquire the step outside the failure handler so only its owner can report a failed draft.
+    const result =
+      persisted?.status === 'succeeded' && persisted.remote_object_url
+        ? {
+            title: buildDeliveryDraftPrTitle(delivery),
+            html_url: persisted.remote_object_url,
+            number: recordedGitHubNumber(persisted.remote_object_id),
+            reused: true
+          }
+        : await claimOrReconcileDeliveryDraftPr({
+            octokit,
+            store,
+            run_id,
+            claim_token,
+            stepKey,
+            repo,
+            delivery,
+            event_type
+          })
+    if (result === null) {
+      // Review Runs already recorded the missing PR as a terminal failure.
+      continue
+    }
+
+    let draftPullRequest: DraftPullRequestSummary
     let reconciliationFailure: ReconciliationLookupFailure | undefined
     try {
-      const deliveryCvss = deliveryCvssFieldsFromCases(delivery, case_results)
-      const persisted = persistedSteps.get(stepKey)
-      // A deterministic rejection is already final for this delivery. Later
-      // publication retries still need to reach the summary and other deliveries.
-      if (persisted?.status === 'terminal_failed') {
-        continue
-      }
-      const result =
-        persisted?.status === 'succeeded' &&
-        persisted.remote_object_id &&
-        persisted.remote_object_url
-          ? {
-              title: String(buildDeliveryDraftPrTitle(delivery)),
-              html_url: persisted.remote_object_url,
-              number: Number(persisted.remote_object_id),
-              reused: true
-            }
-          : await publishOrReconcileDeliveryDraftPr({
-              octokit,
-              store,
-              create_delivery_draft_pr,
-              run_id,
-              claim_token,
-              stepKey,
-              repo,
-              delivery,
-              case_results,
-              resolvedWorkspaceRef,
-              scan_target,
-              event_type,
-              assert_publication_claim
-            })
-      if ('outcome' in result) {
-        if (result.recording === 'not_owned') {
+      if (result === 'claimed') {
+        await assert_publication_claim()
+        draftPullRequest = await create_delivery_draft_pr({
+          octokit,
+          repo,
+          run_id,
+          input: {
+            workspace_ref: resolvedWorkspaceRef,
+            ...(scan_target?.target_branch
+              ? { scan_target: { target_branch: scan_target.target_branch } }
+              : {})
+          },
+          delivery,
+          case_results,
+          assert_publication_claim
+        })
+        const completed = await store.completePublicationStep(run_id, claim_token, stepKey, {
+          id: draftPullRequest.number,
+          url: draftPullRequest.html_url
+        })
+        if (!completed) {
           throw new PublicationClaimLostError(run_id)
+        }
+      } else if ('outcome' in result) {
+        if (result.recording === 'not_owned') {
+          throw new PublicationClaimLostError(run_id, { cause: result.error })
         }
         reconciliationFailure = result
         throw result.error
+      } else {
+        draftPullRequest = result
       }
-      const draftPullRequest = result
-      published_delivery_entries.push({
-        delivery_id: String(delivery.delivery_id ?? ''),
-        case_count: deliveryCvss.case_count,
-        cvss_outcome: deliveryCvss.cvss_outcome,
-        cvss_base_score: deliveryCvss.cvss_base_score,
-        cvss_severity: deliveryCvss.cvss_severity,
-        title: draftPullRequest.title,
-        html_url: draftPullRequest.html_url,
-        file_changes: Array.isArray(delivery.file_changes) ? delivery.file_changes : []
-      })
-      logInfo('delivery_draft_pr_completed', {
-        delivery_id: delivery.delivery_id,
-        draft_pr_number: draftPullRequest.number,
-        draft_pr_url: draftPullRequest.html_url,
-        event_type,
-        repo: repo.repo_full_name,
-        reused: draftPullRequest.reused
-      })
     } catch (error) {
       if (isPublicationClaimLostError(error)) {
         throw error
@@ -262,7 +265,7 @@ export async function publishDeliveryDraftPrs({
       if (reconciliationFailure?.recording !== 'accepted') {
         const expectedUnresolvedRecoveryCount =
           reconciliationFailure?.expectedUnresolvedRecoveryCount
-        await store.failPublicationStep(
+        const recorded = await store.failPublicationStep(
           run_id,
           claim_token,
           stepKey,
@@ -277,9 +280,12 @@ export async function publishDeliveryDraftPrs({
               : { expectedUnresolvedRecoveryCount })
           }
         )
+        if (!recorded) {
+          throw new PublicationClaimLostError(run_id, { cause: error })
+        }
       }
       logError('delivery_draft_pr_failed', {
-        delivery_id: delivery?.delivery_id ?? '(unknown)',
+        delivery_id: delivery.delivery_id,
         error,
         error_message: errorMessage,
         event_type,
@@ -292,7 +298,24 @@ export async function publishDeliveryDraftPrs({
         }
         deferredReconciliationFailure ??= reconciliationFailure
       }
+      continue
     }
+
+    published_delivery_entries.push({
+      delivery_id: delivery.delivery_id,
+      ...deliveryCvssFieldsFromCases(delivery, case_results),
+      title: draftPullRequest.title,
+      html_url: draftPullRequest.html_url,
+      file_changes: delivery.file_changes
+    })
+    logInfo('delivery_draft_pr_completed', {
+      delivery_id: delivery.delivery_id,
+      draft_pr_number: draftPullRequest.number,
+      draft_pr_url: draftPullRequest.html_url,
+      event_type,
+      repo: repo.repo_full_name,
+      reused: draftPullRequest.reused
+    })
   }
   if (deferredReconciliationFailure) {
     throw deferredReconciliationFailure.error
@@ -368,8 +391,8 @@ async function claimOrReconcileSummaryIssue({
       id: await ensureSummaryIssueNumber(octokit, repo, assert_publication_claim)
     })
   })
-  const issueNumber = Number(step.remote.id)
-  if (!Number.isSafeInteger(issueNumber) || issueNumber < 1) {
+  const issueNumber = recordedGitHubNumber(step.remote.id)
+  if (issueNumber === null) {
     throw new Error('Repository summary issue step is succeeded without a recorded issue number.')
   }
   if (step.reconciled) {
@@ -382,49 +405,30 @@ async function claimOrReconcileSummaryIssue({
   return issueNumber
 }
 
-/** Create a delivery's draft PR, or conclude the step from one a previous owner already opened.
- *
- * A delivery step that runs out of attempts may still have its draft PR on GitHub: the publisher
- * that opened it can die before recording it. The head branch embeds the run and delivery ids, so
- * an open PR from it is unambiguously this step's side effect. Reconciliation only reports what
- * it found; the step is concluded through `settleExhaustedPublicationStep`, which is also what
- * makes a confirmed absence a terminal failure.
- *
- * This step deliberately does not use `runPublicationStep`: a delivery's failure is recorded by
- * the batch that owns all deliveries, which decides whether the publication aborts or continues
- * with the remaining ones. Recording it here as well would write the same failure twice and take
- * the continue-or-abort decision away from the only caller that can make it. */
-async function publishOrReconcileDeliveryDraftPr({
+/** An exhausted delivery may already have a draft on its run-specific branch. Recover it
+ * before reporting absence. The batch owns the decision to continue after a recorded failure. */
+async function claimOrReconcileDeliveryDraftPr({
   octokit,
   store,
-  create_delivery_draft_pr,
   run_id,
   claim_token,
   stepKey,
   repo,
   delivery,
-  case_results,
-  resolvedWorkspaceRef,
-  scan_target,
-  event_type,
-  assert_publication_claim
+  event_type
 }: {
   octokit: Octokit
   store: PublicationStepStore
-  create_delivery_draft_pr: typeof createRepositoryDeliveryDraftPr
   run_id: string
   claim_token: string
   stepKey: string
   repo: RepositoryContext
   delivery: RepositoryDelivery
-  case_results: RepositoryCaseResult[]
-  resolvedWorkspaceRef: string
-  scan_target: { target_branch?: string } | undefined
   event_type: string
-  assert_publication_claim: () => Promise<void>
-}): Promise<DraftPullRequestSummary | ReconciliationLookupFailure> {
+}): Promise<'claimed' | DraftPullRequestSummary | ReconciliationLookupFailure | null> {
   try {
     await store.requirePublicationStepClaim(run_id, claim_token, stepKey)
+    return 'claimed'
   } catch (error) {
     if (!isPublicationStepExhausted(error)) {
       throw error
@@ -446,47 +450,26 @@ async function publishOrReconcileDeliveryDraftPr({
     if (settled.outcome === 'lookup_failed') {
       return settled
     }
-    if (settled.outcome !== 'recorded' || settled.step !== 'succeeded') {
+    if (settled.outcome === 'not_owned') {
       throw error
     }
+    if (settled.step === 'terminal_failed') {
+      return null
+    }
+    const number = recordedGitHubNumber(settled.remote.id)
     logInfo('delivery_draft_pr_reconciled', {
       delivery_id: delivery.delivery_id,
-      draft_pr_number: Number(settled.remote.id),
+      draft_pr_number: number,
       event_type,
       repo: repo.repo_full_name
     })
     return {
-      title: String(buildDeliveryDraftPrTitle(delivery)),
+      title: buildDeliveryDraftPrTitle(delivery),
       html_url: settled.remote.url ?? '',
-      number: Number(settled.remote.id),
+      number,
       reused: true
     }
   }
-
-  await assert_publication_claim()
-  const draftPullRequest = (await create_delivery_draft_pr({
-    octokit,
-    repo,
-    run_id,
-    input: {
-      workspace_ref: resolvedWorkspaceRef,
-      ...(scan_target?.target_branch
-        ? { scan_target: { target_branch: scan_target.target_branch } }
-        : {})
-    },
-    delivery,
-    case_results,
-    assert_publication_claim
-  })) as DraftPullRequestSummary
-  if (
-    !(await store.completePublicationStep(run_id, claim_token, stepKey, {
-      id: draftPullRequest.number,
-      url: draftPullRequest.html_url
-    }))
-  ) {
-    throw new PublicationClaimLostError(run_id)
-  }
-  return draftPullRequest
 }
 
 async function publishRepositoryReviewResult({
@@ -513,8 +496,9 @@ async function publishRepositoryReviewResult({
   assert_publication_claim: () => Promise<void>
 }): Promise<void> {
   const github = octokit
-  const deliveryStepKeys = (workflow_result.deliveries ?? []).map(
-    (delivery) => `repository:delivery:${String(delivery.delivery_id ?? '')}`
+  const { deliveries, case_results } = workflow_result
+  const deliveryStepKeys = deliveries.map(
+    (delivery) => `repository:delivery:${delivery.delivery_id}`
   )
   await store.initializePublicationSteps(run_id, claim_token, [
     ...deliveryStepKeys,
@@ -526,8 +510,8 @@ async function publishRepositoryReviewResult({
     repo,
     run_id,
     workspace_ref,
-    deliveries: workflow_result.deliveries ?? [],
-    case_results: workflow_result.case_results ?? [],
+    deliveries,
+    case_results,
     event_type,
     store,
     claim_token,
@@ -535,20 +519,15 @@ async function publishRepositoryReviewResult({
     ...(scan_target ? { scan_target } : {})
   })
 
-  const steps = await store.listPublicationSteps(run_id)
-  const summaryIssueStep = steps.find((step) => step.step_key === 'repository:summary-issue')
-  const summaryIssueNumber =
-    summaryIssueStep?.status === 'succeeded' && summaryIssueStep.remote_object_id
-      ? Number(summaryIssueStep.remote_object_id)
-      : await claimOrReconcileSummaryIssue({
-          octokit: github,
-          store,
-          run_id,
-          claim_token,
-          repo,
-          event_type,
-          assert_publication_claim
-        })
+  const summaryIssueNumber = await claimOrReconcileSummaryIssue({
+    octokit: github,
+    store,
+    run_id,
+    claim_token,
+    repo,
+    event_type,
+    assert_publication_claim
+  })
   const marker = repositorySummaryRunMarker(run_id)
   const commentBody = [
     marker,
@@ -624,9 +603,6 @@ export async function handleRepositoryReviewRun({
 }): Promise<void> {
   const context = parseRepositoryReviewPublishContext(run.publish_context)
   const workflow_result = repositoryResultFromWorkflowResult(result)
-  if (workflow_result === null) {
-    throw new Error(`Repository review run ${run.run_id} is not ready to publish.`)
-  }
   const octokit = await installation_octokit_for_repo(context.repo.repo_full_name)
   await publishRepositoryReviewResult({
     octokit,

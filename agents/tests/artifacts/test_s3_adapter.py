@@ -1,19 +1,28 @@
 import io
+from dataclasses import replace
 from pathlib import Path
-from unittest.mock import Mock, patch
+from unittest.mock import Mock
 
 import pytest
 from botocore.exceptions import ClientError
 
-from sec_review_agents.artifacts.reference import local_artifact_reference
+from sec_review_agents.artifacts.reference import (
+    ArtifactReference,
+    local_artifact_reference,
+)
 from sec_review_agents.artifacts.s3_adapter import (
     download_s3_object,
+    planned_s3_artifact,
     publish_immutable_s3_artifact,
+    read_s3_artifact_reference,
+    s3_artifact_exists,
 )
+
+KEY = "memory/trees/test/tree.tar.zst"
+URI = f"s3://sec-review/{KEY}"
 
 
 def _client_error(status: int, operation: str) -> ClientError:
-    """Build a ClientError carrying the response metadata botocore always sets."""
     return ClientError(
         {
             "ResponseMetadata": {
@@ -28,393 +37,283 @@ def _client_error(status: int, operation: str) -> ClientError:
     )
 
 
-@pytest.mark.parametrize("style", ["auto", "path", "virtual"])
-def test_configures_s3_addressing_style(
-    monkeypatch, tmp_path: Path, style: str
-) -> None:
+@pytest.fixture
+def create_client(monkeypatch) -> Mock:
     monkeypatch.setenv("SEC_REVIEW_ARTIFACT_S3_BUCKET", "sec-review")
-    monkeypatch.setenv("SEC_REVIEW_ARTIFACT_S3_ADDRESSING_STYLE", style)
-    client = Mock()
-    client.get_object.return_value = {
-        "ContentLength": 7,
-        "Body": io.BytesIO(b"archive"),
-    }
-
-    with patch(
-        "sec_review_agents.artifacts.s3_adapter.boto3.client",
-        return_value=client,
-    ) as create_client:
-        download_s3_object(
-            "s3://sec-review/runs/run-1/input/input-bundle.v1.tar.zst",
-            tmp_path / "input-bundle.tar.zst",
-            expected_size=7,
-            maximum_size=100,
-        )
-
-    assert create_client.call_args.kwargs["config"].s3["addressing_style"] == style
+    monkeypatch.setenv("SEC_REVIEW_ARTIFACT_S3_ENDPOINT", "http://storage.test")
+    monkeypatch.delenv("SEC_REVIEW_ARTIFACT_S3_ADDRESSING_STYLE", raising=False)
+    factory = Mock()
+    monkeypatch.setattr("sec_review_agents.artifacts.s3_adapter.boto3.client", factory)
+    return factory
 
 
-def test_rejects_invalid_s3_addressing_style(monkeypatch, tmp_path: Path) -> None:
-    monkeypatch.setenv("SEC_REVIEW_ARTIFACT_S3_BUCKET", "sec-review")
+@pytest.fixture
+def client(create_client) -> Mock:
+    return create_client.return_value
+
+
+@pytest.mark.parametrize("style", [None, "auto", "path", "virtual"])
+def test_configures_s3_client(monkeypatch, create_client, style) -> None:
+    if style:
+        monkeypatch.setenv("SEC_REVIEW_ARTIFACT_S3_ADDRESSING_STYLE", style)
+    create_client.return_value.list_objects_v2.return_value = {}
+    assert read_s3_artifact_reference(key=KEY) is None
+    args, kwargs = create_client.call_args
+    assert args == ("s3",)
+    assert kwargs["endpoint_url"] == "http://storage.test"
+    assert kwargs["config"].s3["addressing_style"] == (style or "auto")
+
+
+def test_rejects_invalid_s3_addressing_style(monkeypatch, create_client) -> None:
     monkeypatch.setenv("SEC_REVIEW_ARTIFACT_S3_ADDRESSING_STYLE", "hostname")
-
-    with pytest.raises(
-        ValueError, match="SEC_REVIEW_ARTIFACT_S3_ADDRESSING_STYLE must"
-    ):
-        download_s3_object(
-            "s3://sec-review/runs/run-1/input/input-bundle.v1.tar.zst",
-            tmp_path / "input-bundle.tar.zst",
-            expected_size=7,
-            maximum_size=100,
-        )
+    with pytest.raises(ValueError, match="SEC_REVIEW_ARTIFACT_S3_ADDRESSING_STYLE"):
+        read_s3_artifact_reference(key=KEY)
+    create_client.assert_not_called()
 
 
-def test_downloads_configured_s3_object_to_complete_local_file(
-    monkeypatch, tmp_path: Path
-) -> None:
-    monkeypatch.setenv("SEC_REVIEW_ARTIFACT_S3_BUCKET", "sec-review")
-    client = Mock()
-    client.get_object.return_value = {
-        "ContentLength": 7,
-        "Body": io.BytesIO(b"archive"),
-    }
-    destination = tmp_path / "download" / "input-bundle.tar.zst"
-    with patch(
-        "sec_review_agents.artifacts.s3_adapter.boto3.client", return_value=client
-    ):
-        result = download_s3_object(
-            "s3://sec-review/runs/run-1/input/input-bundle.v1.tar.zst",
-            destination,
-            expected_size=7,
-            maximum_size=100,
-            expected_key="runs/run-1/input/input-bundle.v1.tar.zst",
-        )
-
-    client.get_object.assert_called_once_with(
-        Bucket="sec-review", Key="runs/run-1/input/input-bundle.v1.tar.zst"
-    )
-    assert result == destination
-    assert destination.read_bytes() == b"archive"
-    assert not destination.with_suffix(".zst.partial").exists()
-
-
-def test_rejects_s3_bucket_outside_runner_configuration(
-    monkeypatch, tmp_path: Path
-) -> None:
-    monkeypatch.setenv("SEC_REVIEW_ARTIFACT_S3_BUCKET", "sec-review")
-
-    with pytest.raises(ValueError, match="unconfigured S3 bucket"):
-        download_s3_object(
-            "s3://other/runs/run-1/input/input-bundle.v1.tar.zst",
-            tmp_path / "input-bundle.tar.zst",
-            expected_size=1,
-            maximum_size=100,
-        )
-
-
-def test_rejects_s3_object_outside_expected_run(monkeypatch, tmp_path: Path) -> None:
-    monkeypatch.setenv("SEC_REVIEW_ARTIFACT_S3_BUCKET", "sec-review")
-
-    with pytest.raises(ValueError, match="does not match the expected object key"):
-        download_s3_object(
-            "s3://sec-review/runs/run-other/input/input-bundle.v1.tar.zst",
-            tmp_path / "input-bundle.tar.zst",
-            expected_size=1,
-            maximum_size=100,
-            expected_key="runs/run-1/input/input-bundle.v1.tar.zst",
-        )
-
-
-def test_removes_partial_download_after_failure(monkeypatch, tmp_path: Path) -> None:
-    monkeypatch.setenv("SEC_REVIEW_ARTIFACT_S3_BUCKET", "sec-review")
-    client = Mock()
-    body = Mock()
-    body.read.side_effect = [b"part", RuntimeError("download failed")]
-    client.get_object.return_value = {"ContentLength": 7, "Body": body}
-    destination = tmp_path / "input-bundle.tar.zst"
-    with (
-        patch(
-            "sec_review_agents.artifacts.s3_adapter.boto3.client",
-            return_value=client,
-        ),
-        pytest.raises(RuntimeError, match="download failed"),
-    ):
-        download_s3_object(
-            "s3://sec-review/runs/run-1/input/input-bundle.v1.tar.zst",
-            destination,
-            expected_size=7,
-            maximum_size=100,
-        )
-
-    assert not destination.exists()
-    assert not destination.with_suffix(".zst.partial").exists()
-
-
-def test_rejects_remote_size_before_downloading(monkeypatch, tmp_path: Path) -> None:
-    monkeypatch.setenv("SEC_REVIEW_ARTIFACT_S3_BUCKET", "sec-review")
-    client = Mock()
-    body = io.BytesIO(b"unused")
-    client.get_object.return_value = {"ContentLength": 200, "Body": body}
-    with (
-        patch(
-            "sec_review_agents.artifacts.s3_adapter.boto3.client",
-            return_value=client,
-        ),
-        pytest.raises(ValueError, match="size does not match"),
-    ):
-        download_s3_object(
-            "s3://sec-review/runs/run-1/input/input-bundle.v1.tar.zst",
-            tmp_path / "input-bundle.tar.zst",
-            expected_size=7,
-            maximum_size=100,
-        )
-
-    assert body.closed
-
-
-def test_publish_immutable_s3_artifact_requires_bucket(tmp_path: Path) -> None:
-    artifact = tmp_path / "artifact.tar.zst"
-    artifact.write_bytes(b"archive")
-
-    with (
-        patch.dict("os.environ", {}, clear=True),
-        pytest.raises(RuntimeError, match="SEC_REVIEW_ARTIFACT_S3_BUCKET"),
-    ):
-        publish_immutable_s3_artifact(
-            local_artifact_reference(artifact),
-            key="memory/test.tar.zst",
-            description="test artifact",
-        )
-
-
-def test_publish_immutable_s3_artifact_uploads_and_returns_s3_reference(
-    tmp_path: Path,
-) -> None:
-    artifact = tmp_path / "artifact.tar.zst"
-    artifact.write_bytes(b"archive")
-    reference = local_artifact_reference(artifact)
-    client = Mock()
-
-    with (
-        patch.dict(
-            "os.environ", {"SEC_REVIEW_ARTIFACT_S3_BUCKET": "artifacts"}, clear=True
-        ),
-        patch(
-            "sec_review_agents.artifacts.s3_adapter.boto3.client",
-            return_value=client,
-        ),
-    ):
-        published = publish_immutable_s3_artifact(
-            reference,
-            key="memory/test.tar.zst",
-            description="test artifact",
-        )
-
-    assert published.uri == "s3://artifacts/memory/test.tar.zst"
-    client.put_object.assert_called_once()
-    assert client.put_object.call_args.kwargs["IfNoneMatch"] == "*"
-
-
-def test_publish_immutable_s3_artifact_reuses_identical_existing_object(
-    tmp_path: Path,
-) -> None:
-    artifact = tmp_path / "artifact.tar.zst"
-    artifact.write_bytes(b"archive")
-    reference = local_artifact_reference(artifact)
-    client = Mock()
-    client.put_object.side_effect = _client_error(412, "PutObject")
-    client.head_object.return_value = {
-        "Metadata": {
-            "sha256": reference.digest.removeprefix("sha256:"),
-            "size-bytes": str(reference.size_bytes),
-        },
-        "ContentLength": reference.size_bytes,
-        "ContentType": reference.media_type,
-    }
-
-    with (
-        patch.dict(
-            "os.environ", {"SEC_REVIEW_ARTIFACT_S3_BUCKET": "artifacts"}, clear=True
-        ),
-        patch(
-            "sec_review_agents.artifacts.s3_adapter.boto3.client",
-            return_value=client,
-        ),
-    ):
-        published = publish_immutable_s3_artifact(
-            reference,
-            key="memory/test.tar.zst",
-            description="test artifact",
-        )
-
-    assert published.uri == "s3://artifacts/memory/test.tar.zst"
-    client.head_object.assert_called_once_with(
-        Bucket="artifacts", Key="memory/test.tar.zst"
-    )
-
-
-def test_publish_immutable_s3_artifact_rejects_conflicting_existing_object(
-    tmp_path: Path,
-) -> None:
-    artifact = tmp_path / "artifact.tar.zst"
-    artifact.write_bytes(b"archive")
-    reference = local_artifact_reference(artifact)
-    client = Mock()
-    client.put_object.side_effect = _client_error(412, "PutObject")
-    client.head_object.return_value = {
-        "Metadata": {"sha256": "0" * 64, "size-bytes": "7"},
-        "ContentLength": 7,
-        "ContentType": reference.media_type,
-    }
-
-    with (
-        patch.dict(
-            "os.environ", {"SEC_REVIEW_ARTIFACT_S3_BUCKET": "artifacts"}, clear=True
-        ),
-        patch(
-            "sec_review_agents.artifacts.s3_adapter.boto3.client",
-            return_value=client,
-        ),
-        pytest.raises(RuntimeError, match="differs from immutable publication"),
-    ):
-        publish_immutable_s3_artifact(
-            reference,
-            key="memory/test.tar.zst",
-            description="test artifact",
-        )
-
-
-@pytest.mark.parametrize("status", [403, 404, 500])
-def test_publication_probe_distinguishes_absence_from_uncertainty(monkeypatch, status):
-    from sec_review_agents.artifacts.reference import ArtifactReference
-    from sec_review_agents.artifacts.s3_adapter import s3_artifact_exists
-
-    monkeypatch.setenv("SEC_REVIEW_ARTIFACT_S3_BUCKET", "sec-review")
-    client = Mock()
-    client.head_object.side_effect = _client_error(status, "HeadObject")
-    monkeypatch.setattr(
-        "sec_review_agents.artifacts.s3_adapter._s3_client", lambda: client
-    )
-    reference = ArtifactReference(
-        uri="s3://sec-review/memory/tree",
-        digest=f"sha256:{'a' * 64}",
-        media_type="application/zstd",
-        size_bytes=42,
-    )
-    client.list_objects_v2.side_effect = _client_error(403, "ListObjectsV2")
-    with pytest.raises(ClientError):
-        s3_artifact_exists(reference)
-    if status == 500:
-        client.list_objects_v2.assert_not_called()
-
-
-def test_publication_probe_checks_complete_immutable_identity(monkeypatch):
-    from sec_review_agents.artifacts.reference import ArtifactReference
-    from sec_review_agents.artifacts.s3_adapter import (
-        planned_s3_artifact,
-        s3_artifact_exists,
-    )
-
-    monkeypatch.setenv("SEC_REVIEW_ARTIFACT_S3_BUCKET", "sec-review")
-    local = ArtifactReference(
-        uri="file:///unused",
-        digest=f"sha256:{'a' * 64}",
-        media_type="application/zstd",
-        size_bytes=42,
-    )
-    reference = planned_s3_artifact(local, key="memory/tree")
-    assert reference.uri == "s3://sec-review/memory/tree"
-    client = Mock()
-    metadata = {"sha256": "a" * 64, "size-bytes": "42"}
-    head = {
-        "ContentLength": 42,
-        "ContentType": "application/zstd",
-        "Metadata": metadata,
-    }
-    client.head_object.return_value = head
-    monkeypatch.setattr(
-        "sec_review_agents.artifacts.s3_adapter._s3_client", lambda: client
-    )
-    assert s3_artifact_exists(reference) is True
-    metadata["sha256"] = "b" * 64
-    with pytest.raises(RuntimeError, match="differs"):
-        s3_artifact_exists(reference)
-
-
-@pytest.mark.parametrize("payload", [b"short", b"archive-extra"])
-def test_stream_length_is_enforced_and_destination_survives_failure(
-    monkeypatch, tmp_path, payload
-):
-    """A response length header alone cannot authorize unbounded writes."""
-    monkeypatch.setenv("SEC_REVIEW_ARTIFACT_S3_BUCKET", "sec-review")
-    client = Mock()
+@pytest.mark.parametrize(
+    "payload", [b"", b"archive" * 10_000], ids=["empty", "multi-chunk"]
+)
+def test_downloads_exact_limit_from_one_snapshot(client, tmp_path, payload):
     body = io.BytesIO(payload)
-    client.get_object.return_value = {"ContentLength": 7, "Body": body}
-    monkeypatch.setattr(
-        "sec_review_agents.artifacts.s3_adapter._s3_client", lambda: client
+    client.get_object.return_value = {"ContentLength": len(payload), "Body": body}
+    destination = tmp_path / "download" / KEY
+    result = download_s3_object(
+        URI,
+        destination,
+        expected_size=len(payload),
+        maximum_size=len(payload),
+        expected_key=KEY,
     )
-    destination = tmp_path / "artifact"
-    destination.write_bytes(b"previous")
-    with pytest.raises(ValueError, match="size"):
-        download_s3_object(
-            "s3://sec-review/test", destination, expected_size=7, maximum_size=7
-        )
-    assert destination.read_bytes() == b"previous"
-    assert body.closed
-    assert not destination.with_suffix(".partial").exists()
+    client.get_object.assert_called_once_with(Bucket="sec-review", Key=KEY)
     client.head_object.assert_not_called()
+    assert result == destination
+    assert destination.read_bytes() == payload
+    assert body.closed
+    assert not destination.with_suffix(".zst.partial").exists()
 
 
-def test_size_limit_rejects_before_storage_read(monkeypatch, tmp_path):
-    monkeypatch.setenv("SEC_REVIEW_ARTIFACT_S3_BUCKET", "sec-review")
-    client = Mock()
-    monkeypatch.setattr(
-        "sec_review_agents.artifacts.s3_adapter._s3_client", lambda: client
-    )
-    with pytest.raises(ValueError, match="size limit"):
+@pytest.mark.parametrize(
+    ("uri", "size", "error"),
+    [
+        (f"s3://other/{KEY}", 7, "unconfigured S3 bucket"),
+        (URI + ".other", 7, "expected object key"),
+        (URI, -1, "size limit"),
+        (URI, 8, "size limit"),
+    ],
+)
+def test_invalid_download_is_rejected_before_storage_read(
+    client, tmp_path, uri, size, error
+):
+    with pytest.raises(ValueError, match=error):
         download_s3_object(
-            "s3://sec-review/test",
-            tmp_path / "artifact",
-            expected_size=8,
+            uri,
+            tmp_path / "bundle",
+            expected_size=size,
             maximum_size=7,
+            expected_key=KEY,
         )
     client.get_object.assert_not_called()
 
 
-@pytest.mark.parametrize("status", [403, 404])
-@pytest.mark.parametrize("exact_match", [False, True])
-def test_publication_probe_uses_scoped_listing_after_ambiguous_head(
-    monkeypatch, status, exact_match
+@pytest.mark.parametrize(
+    ("length", "actual", "consumed"),
+    [(200, 7, 0), (70_000, 6, 6), (70_000, 80_000, 70_001)],
+    ids=["wrong-header", "short", "overrun"],
+)
+def test_bad_response_never_replaces_destination(
+    client, tmp_path, length, actual, consumed
 ):
-    from sec_review_agents.artifacts.reference import ArtifactReference
-    from sec_review_agents.artifacts.s3_adapter import s3_artifact_exists
+    stream = io.BytesIO(b"x" * actual)
+    body = Mock()
+    body.read.side_effect = stream.read
+    client.get_object.return_value = {"ContentLength": length, "Body": body}
+    destination = tmp_path / "artifact.zst"
+    destination.write_bytes(b"previous")
+    with pytest.raises(ValueError, match="size"):
+        download_s3_object(URI, destination, expected_size=70_000, maximum_size=70_000)
+    # One lookahead byte suffices to reject an oversized body.
+    assert stream.tell() == consumed
+    body.close.assert_called_once_with()
+    assert destination.read_bytes() == b"previous"
+    assert not destination.with_suffix(".zst.partial").exists()
 
-    monkeypatch.setenv("SEC_REVIEW_ARTIFACT_S3_BUCKET", "sec-review")
-    key = "memory/trees/digest/tree.tar.zst"
-    reference = ArtifactReference(
-        uri=f"s3://sec-review/{key}",
-        digest=f"sha256:{'a' * 64}",
-        media_type="application/zstd",
-        size_bytes=42,
+
+def test_interrupted_download_closes_body_and_removes_partial(client, tmp_path):
+    body = Mock()
+    body.read.side_effect = [b"part", RuntimeError("download failed")]
+    client.get_object.return_value = {"ContentLength": 7, "Body": body}
+    destination = tmp_path / "artifact.zst"
+    with pytest.raises(RuntimeError, match="download failed"):
+        download_s3_object(URI, destination, expected_size=7, maximum_size=7)
+    body.close.assert_called_once_with()
+    assert not destination.exists()
+    assert not destination.with_suffix(".zst.partial").exists()
+
+
+@pytest.fixture
+def source(tmp_path: Path) -> ArtifactReference:
+    path = tmp_path / "tree.tar.zst"
+    path.write_bytes(b"archive")
+    return local_artifact_reference(path)
+
+
+@pytest.fixture
+def existing(client, source):
+    """Botocore preserves the original casing of RustFS headers."""
+    head = {
+        "Metadata": {"Sha256": source.digest[7:], "Size-Bytes": "7"},
+        "ContentLength": 7,
+        "ContentType": source.media_type,
+    }
+    client.head_object.return_value = head
+    client.list_objects_v2.return_value = {"Contents": [{"Key": KEY}]}
+    return head
+
+
+def test_missing_bucket_prevents_local_planning_and_storage_access(
+    monkeypatch, create_client, source, tmp_path
+):
+    monkeypatch.delenv("SEC_REVIEW_ARTIFACT_S3_BUCKET")
+    env = "SEC_REVIEW_ARTIFACT_S3_BUCKET"
+    with pytest.raises(ValueError, match=env):
+        download_s3_object(URI, tmp_path / "tree", expected_size=7, maximum_size=7)
+    with pytest.raises(RuntimeError, match=env):
+        planned_s3_artifact(source, key=KEY)
+    with pytest.raises(RuntimeError, match=env):
+        read_s3_artifact_reference(key=KEY)
+    with pytest.raises(RuntimeError, match=env):
+        publish_immutable_s3_artifact(source, key=KEY, description="tree")
+    create_client.assert_not_called()
+
+
+def test_upload_matches_plan_and_sends_bytes_with_immutable_identity(client, source):
+    reference = replace(source, uri=URI)
+    assert planned_s3_artifact(source, key=KEY) == reference
+    client.put_object.assert_not_called()
+
+    def receive(**request):
+        assert request.pop("Body").read() == b"archive"
+        assert request == {
+            "Bucket": "sec-review",
+            "Key": KEY,
+            "ContentType": source.media_type,
+            "Metadata": {"sha256": source.digest[7:], "size-bytes": "7"},
+            "IfNoneMatch": "*",
+        }
+
+    client.put_object.side_effect = receive
+    assert (
+        publish_immutable_s3_artifact(source, key=KEY, description="tree") == reference
     )
-    client = Mock()
+    client.put_object.assert_called_once()
+    client.head_object.assert_not_called()
+
+
+def test_discovery_requires_exact_key_and_consistent_metadata(client, source, existing):
+    assert read_s3_artifact_reference(key=KEY) == replace(source, uri=URI)
+    client.list_objects_v2.assert_called_once_with(
+        Bucket="sec-review", Prefix=KEY, MaxKeys=1
+    )
+    client.head_object.assert_called_once_with(Bucket="sec-review", Key=KEY)
+    existing["Metadata"]["Size-Bytes"] = "8"
+    with pytest.raises(ValueError, match="size metadata"):
+        read_s3_artifact_reference(key=KEY)
+
+
+@pytest.mark.parametrize("listed", [{}, {"Contents": [{"Key": KEY + ".other"}]}])
+def test_discovery_skips_head_when_exact_key_is_absent(client, listed):
+    client.list_objects_v2.return_value = listed
+    assert read_s3_artifact_reference(key=KEY) is None
+    client.head_object.assert_not_called()
+
+
+def test_only_a_failed_precondition_can_reuse_a_previous_publication(
+    client, source, existing
+):
+    client.put_object.side_effect = _client_error(412, "PutObject")
+    assert publish_immutable_s3_artifact(
+        source, key=KEY, description="tree"
+    ) == replace(source, uri=URI)
+    client.head_object.assert_called_once_with(Bucket="sec-review", Key=KEY)
+
+    failure = _client_error(503, "PutObject")
+    client.put_object.side_effect = failure
+    with pytest.raises(ClientError) as caught:
+        publish_immutable_s3_artifact(source, key=KEY, description="tree")
+    assert caught.value is failure
+    client.head_object.assert_called_once()
+
+
+def test_retry_preserves_original_failure_on_content_conflict(client, source, existing):
+    failure = _client_error(412, "PutObject")
+    client.put_object.side_effect = failure
+    existing["Metadata"]["Sha256"] = "0" * 64
+    with pytest.raises(RuntimeError, match="tree") as caught:
+        publish_immutable_s3_artifact(source, key=KEY, description="tree")
+    assert caught.value.__cause__ is failure
+
+
+def test_probe_checks_planned_location_and_identity(client, source, existing):
+    with pytest.raises(ValueError, match="unconfigured S3 bucket"):
+        s3_artifact_exists(replace(source, uri=f"s3://other/{KEY}"))
+    assert s3_artifact_exists(replace(source, uri=URI)) is True
+    client.head_object.assert_called_once_with(Bucket="sec-review", Key=KEY)
+
+
+@pytest.mark.parametrize(
+    "field", ["Sha256", "Size-Bytes", "ContentLength", "ContentType", "Metadata"]
+)
+def test_probe_rejects_each_conflicting_field(source, existing, field):
+    if field == "Sha256":
+        existing["Metadata"][field] = source.digest[7:].upper()
+    elif field == "Size-Bytes":
+        existing["Metadata"][field] = "8"
+    elif field == "Metadata":
+        del existing[field]
+    else:
+        existing[field] = 8 if field == "ContentLength" else "text/plain"
+    with pytest.raises(RuntimeError, match="differs"):
+        s3_artifact_exists(replace(source, uri=URI))
+
+
+@pytest.mark.parametrize("status", [403, 404, 500])
+def test_probe_preserves_storage_uncertainty(client, source, status):
+    head_error = _client_error(status, "HeadObject")
+    list_error = _client_error(403, "ListObjectsV2")
+    client.head_object.side_effect = head_error
+    client.list_objects_v2.side_effect = list_error
+    with pytest.raises(ClientError) as caught:
+        s3_artifact_exists(replace(source, uri=URI))
+    assert caught.value is (head_error if status == 500 else list_error)
+    if status == 500:
+        client.list_objects_v2.assert_not_called()
+
+
+@pytest.mark.parametrize("status", [403, 404])
+@pytest.mark.parametrize(
+    ("listed", "absent"),
+    [
+        ({}, True),
+        ({"Contents": [{"Key": KEY + ".other"}]}, True),
+        ({"Contents": [{"Key": KEY}]}, False),
+    ],
+)
+def test_probe_uses_scoped_listing_after_ambiguous_head(
+    client, source, status, listed, absent
+):
     failure = _client_error(status, "HeadObject")
     client.head_object.side_effect = failure
-    # A longer key sharing the prefix must not be mistaken for the exact object.
-    client.list_objects_v2.return_value = {
-        "Contents": [{"Key": key if exact_match else key + ".other"}]
-    }
-    monkeypatch.setattr(
-        "sec_review_agents.artifacts.s3_adapter._s3_client", lambda: client
-    )
-    if exact_match:
+    client.list_objects_v2.return_value = listed
+    reference = replace(source, uri=URI)
+    if absent:
+        assert s3_artifact_exists(reference) is False
+    else:
         with pytest.raises(ClientError) as caught:
             s3_artifact_exists(reference)
         assert caught.value is failure
-    else:
-        assert s3_artifact_exists(reference) is False
     client.list_objects_v2.assert_called_once_with(
-        Bucket="sec-review", Prefix=key, MaxKeys=1
+        Bucket="sec-review", Prefix=KEY, MaxKeys=1
     )
 
 
@@ -426,12 +325,6 @@ def test_memory_publication_probe_against_s3(monkeypatch, tmp_path):
 
     import boto3
     from botocore.config import Config
-
-    from sec_review_agents.artifacts.reference import local_artifact_reference
-    from sec_review_agents.artifacts.s3_adapter import (
-        planned_s3_artifact,
-        s3_artifact_exists,
-    )
 
     endpoint = os.getenv("SEC_REVIEW_TEST_S3_ENDPOINT")
     bucket = os.getenv("SEC_REVIEW_TEST_S3_BUCKET")

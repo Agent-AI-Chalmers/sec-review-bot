@@ -5,19 +5,23 @@ from typing import Any
 from sec_review_agents.cli.local_previewing.shared import (
     as_dict,
     as_list,
-    final_patch_block_from_diff,
+    patch_block,
     render_analysis_narratives,
     render_mitigation_preview_lines,
     render_review_status_lines,
     render_verification_preview_lines,
 )
 from sec_review_agents.utils.markdown import (
+    code_block,
     compact_plain_text,
     folded_block,
     inline_code,
+    inline_literal,
     md,
+    plain_text,
     write_markdown,
 )
+from sec_review_agents.workspace.file_changes import file_change_paths
 
 LOCAL_PREVIEW_NOTICE = (
     "_Local developer preview only; the GitHub App may publish different final "
@@ -96,11 +100,6 @@ def _compact_summary(value: Any, *, max_chars: int = 140) -> str:
     return text[: max_chars - 3].rstrip() + "..."
 
 
-def _primary_file_for_delivery_title(delivery_artifact: dict[str, Any]) -> str:
-    changed_files = _changed_files_for_delivery(delivery_artifact)
-    return changed_files[0] if changed_files else ""
-
-
 def _delivery_title_related_suffix(delivery_artifact: dict[str, Any]) -> str:
     case_count = len(as_list(delivery_artifact.get("case_ids")))
     if case_count <= 1:
@@ -110,33 +109,14 @@ def _delivery_title_related_suffix(delivery_artifact: dict[str, Any]) -> str:
     return f" (+{related_count} related case{plural})"
 
 
-def _build_delivery_draft_pr_title(delivery_artifact: dict[str, Any]) -> str:
+def _build_delivery_draft_pr_title(
+    delivery_artifact: dict[str, Any], changed_files: list[str]
+) -> str:
     delivery_id = compact_plain_text(delivery_artifact.get("delivery_id")) or "unknown"
-    primary_file = _primary_file_for_delivery_title(delivery_artifact)
     suffix = _delivery_title_related_suffix(delivery_artifact)
-    if primary_file:
-        return f"[sec] Repository delivery {delivery_id} in {primary_file}{suffix}"
+    if changed_files:
+        return f"[sec] Repository delivery {delivery_id} in {changed_files[0]}{suffix}"
     return f"[sec] Repository delivery {delivery_id}{suffix}"
-
-
-def _changed_files_for_delivery(delivery_artifact: dict[str, Any]) -> list[str]:
-    changed_files = [
-        item
-        for item in (
-            compact_plain_text(file_change.get("path"))
-            for file_change in as_list(delivery_artifact.get("file_changes"))
-            if isinstance(file_change, dict)
-        )
-        if item
-    ]
-    seen: set[str] = set()
-    ordered: list[str] = []
-    for item in changed_files:
-        if item in seen:
-            continue
-        seen.add(item)
-        ordered.append(item)
-    return ordered
 
 
 def _case_results_by_id(
@@ -194,13 +174,13 @@ def _delivery_case_details(
 def _build_delivery_draft_pr_body(
     *,
     delivery_artifact: dict[str, Any],
+    changed_files: list[str],
     case_results_by_id: dict[str, dict[str, Any]],
 ) -> str:
     case_ids = [
         compact_plain_text(item) for item in as_list(delivery_artifact.get("case_ids"))
     ]
     case_ids = [item for item in case_ids if item]
-    changed_files = _changed_files_for_delivery(delivery_artifact)
     primary_case_id = case_ids[0] if case_ids else "unknown"
     case_count = len(case_ids)
 
@@ -217,7 +197,7 @@ def _build_delivery_draft_pr_body(
     ]
 
     if changed_files:
-        lines.extend(f"- {inline_code(item)}" for item in changed_files)
+        lines.extend(f"- {inline_literal(item)}" for item in changed_files)
     else:
         lines.append("- No modified files were recorded.")
 
@@ -270,28 +250,16 @@ def _blocked_confirmed_case_title(
 
 
 def _reference_patch_block(patch_diff: Any) -> list[str]:
-    patch = str(patch_diff or "").strip()
-    if not patch:
+    patch = plain_text(patch_diff).removesuffix("\n")
+    if not patch.strip():
         return []
     max_patch_chars = 12_000
-    truncated = len(patch) > max_patch_chars
-    visible_patch = (
-        patch[:max_patch_chars].rstrip()
-        + "\n\n[sec-review-agents: reference patch truncated for preview.]"
-        if truncated
-        else patch
-    )
-    return [
-        "",
-        "<details>",
-        "<summary>Reference patch</summary>",
-        "",
-        "```diff",
-        visible_patch,
-        "```",
-        "",
-        "</details>",
-    ]
+    if len(patch) > max_patch_chars:
+        patch = (
+            patch[:max_patch_chars]
+            + "\n\n[sec-review-agents: reference patch truncated for preview.]"
+        )
+    return ["", *folded_block("Reference patch", [code_block("diff", patch)])]
 
 
 def _is_blocked_confirmed_case(case_result: dict[str, Any]) -> bool:
@@ -307,12 +275,10 @@ def _is_blocked_confirmed_case(case_result: dict[str, Any]) -> bool:
 
 
 def _build_blocked_confirmed_cases_preview(
-    case_results: list[dict[str, Any]],
+    blocked_cases: list[dict[str, Any]],
 ) -> list[str]:
     blocks: list[str] = []
-    for case_result in case_results:
-        if not _is_blocked_confirmed_case(case_result):
-            continue
+    for case_result in blocked_cases:
         review_record = as_dict(case_result.get("review_record"))
         analysis = as_dict(review_record.get("analysis"))
         cvss = as_dict(review_record.get("cvss"))
@@ -371,16 +337,6 @@ def _build_blocked_confirmed_cases_preview(
     return blocks
 
 
-def _build_final_patch_preview(
-    *,
-    delivery_artifact: dict[str, Any],
-) -> list[str]:
-    return final_patch_block_from_diff(
-        patch=str(delivery_artifact.get("patch_diff") or ""),
-        skipped_paths=[],
-    )
-
-
 def _coordination_notes_for_preview_index(
     preview_items: list[dict[str, Any]],
 ) -> list[str]:
@@ -400,7 +356,7 @@ def _coordination_notes_for_preview_index(
             )
         )
         notes.append(
-            f"- Shared modified file {inline_code(file_path)}: {links}. "
+            f"- Shared modified file {inline_literal(file_path)}: {links}. "
             "These previews touch the same file; review publish order if publishing them together."
         )
     return notes
@@ -480,9 +436,17 @@ def write_repository_draft_pr_previews(
     indexed_case_results = _case_results_by_id(case_results or [])
     for artifact, delivery_id in _publishable_delivery_artifacts(deliveries):
         filename = f"{_slug(delivery_id)}.md"
-        title = _build_delivery_draft_pr_title(artifact)
+        changed_files = file_change_paths(
+            [
+                change
+                for change in as_list(artifact.get("file_changes"))
+                if isinstance(change, dict)
+            ]
+        )
+        title = _build_delivery_draft_pr_title(artifact, changed_files)
         body = _build_delivery_draft_pr_body(
             delivery_artifact=artifact,
+            changed_files=changed_files,
             case_results_by_id=indexed_case_results,
         )
         write_markdown(
@@ -493,9 +457,7 @@ def write_repository_draft_pr_previews(
                 "",
                 body,
                 "",
-                *_build_final_patch_preview(
-                    delivery_artifact=artifact,
-                ),
+                *patch_block(artifact.get("patch_diff")),
             ],
         )
         preview_items.append(
@@ -503,13 +465,15 @@ def write_repository_draft_pr_previews(
                 "delivery_id": delivery_id,
                 "title": title,
                 "preview_relative_path": f"previews/{filename}",
-                "changed_files": _changed_files_for_delivery(artifact),
+                "changed_files": changed_files,
             }
         )
 
-    blocked_confirmed_lines = _build_blocked_confirmed_cases_preview(case_results or [])
+    blocked_cases = [
+        case for case in case_results or [] if _is_blocked_confirmed_case(case)
+    ]
     blocked_confirmed_preview = None
-    if blocked_confirmed_lines:
+    if blocked_cases:
         blocked_filename = "blocked-confirmed-cases.md"
         write_markdown(
             output_dir / blocked_filename,
@@ -517,15 +481,13 @@ def write_repository_draft_pr_previews(
             [
                 LOCAL_PREVIEW_NOTICE,
                 "",
-                *blocked_confirmed_lines,
+                *_build_blocked_confirmed_cases_preview(blocked_cases),
             ],
         )
         blocked_confirmed_preview = {
             "title": "Blocked confirmed cases",
             "preview_relative_path": f"previews/{blocked_filename}",
-            "case_count": sum(
-                1 for line in blocked_confirmed_lines if line.startswith("<summary>[")
-            ),
+            "case_count": len(blocked_cases),
         }
 
     readme_lines = _build_repository_preview_index_readme(

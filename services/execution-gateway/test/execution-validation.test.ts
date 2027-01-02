@@ -10,22 +10,13 @@ import {
   validateExecutionInput,
   validateExecutionResult
 } from '../src/execution-api-validation.ts'
-import { EXECUTION_API_VERSION } from '../src/execution-api-version.ts'
 import {
   executionWorkflowType,
   validateExecutionSubmission,
   validateExecutionWorkflowInput
 } from '../src/execution-workflow-validation.ts'
+import { contractFixture } from './execution-fixtures.ts'
 import { REPOSITORY_ROOT as REPO_ROOT } from './project-paths.ts'
-
-function contractFixture(name: string): unknown {
-  return JSON.parse(
-    readFileSync(
-      path.join(REPO_ROOT, 'contracts', 'execution-api', EXECUTION_API_VERSION, 'fixtures', name),
-      'utf8'
-    )
-  )
-}
 
 const EXECUTION_WORKFLOW_FIXTURES_ROOT = path.join(
   REPO_ROOT,

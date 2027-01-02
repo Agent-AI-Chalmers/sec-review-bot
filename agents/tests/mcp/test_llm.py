@@ -1,29 +1,19 @@
 import os
-import subprocess
 from pathlib import Path
 from uuid import uuid4
 
 import pytest
 
-from sec_review_agents.filesystem.docker_runtime import (
-    default_docker_bin,
-    is_docker_runtime_available,
-)
 from tests.llm_probe import ProbeRequirement, llm_probe
 from tests.mcp.cases.loader import cases_for_mode, load_mcp_cases
 from tests.mcp.cases.runner import (
     assert_mcp_case_oracles,
     run_mcp_case,
 )
+from tests.tool_images import docker_image_exists, mcp_image
 
-_MCP_DOCKER_IMAGE_ENV = "AGENT_MCP_DOCKER_IMAGE"
-_DEFAULT_MCP_DOCKER_IMAGE = "sec-review-bot-workspace:tools"
 _MCP_CASE_OUTPUT_DIR_ENV = "MCP_CASE_OUTPUT_DIR"
 _DEFAULT_MCP_CASE_OUTPUT_DIR = Path(".agent-artifacts/mcp-cases")
-
-
-def _mcp_docker_image() -> str:
-    return os.environ.get(_MCP_DOCKER_IMAGE_ENV) or _DEFAULT_MCP_DOCKER_IMAGE
 
 
 def _case_run_root(case_id: str) -> Path:
@@ -35,19 +25,6 @@ def _case_run_root(case_id: str) -> Path:
     return output_root / f"{case_id}-{uuid4().hex[:8]}"
 
 
-def _docker_image_exists(image: str) -> bool:
-    if not is_docker_runtime_available(default_docker_bin()):
-        return False
-    result = subprocess.run(
-        [default_docker_bin(), "image", "inspect", image],
-        check=False,
-        capture_output=True,
-        text=True,
-        timeout=10,
-    )
-    return result.returncode == 0
-
-
 CASES = load_mcp_cases()
 PROBE = llm_probe(
     run_env="RUN_LLM_MCP_CASES",
@@ -57,7 +34,7 @@ PROBE = llm_probe(
     requirements=(
         ProbeRequirement(
             name="MCP tools Docker image",
-            is_met=lambda: _docker_image_exists(_mcp_docker_image()),
+            is_met=lambda: docker_image_exists(mcp_image()),
             instruction=(
                 "build it with: docker build -f "
                 "agents/docker/workspace-tools.Dockerfile -t "
@@ -85,7 +62,7 @@ async def test_mcp_discovery_case(case) -> None:
         case,
         mode="discovery",
         run_root=_case_run_root(case.id),
-        docker_image=_mcp_docker_image(),
+        docker_image=mcp_image(),
         mcp_enabled=True,
     )
     assert_mcp_case_oracles(case, observation)
@@ -103,14 +80,14 @@ async def test_mcp_comparison_case(case) -> None:
         case,
         mode="compare",
         run_root=run_root / "without-mcp",
-        docker_image=_mcp_docker_image(),
+        docker_image=mcp_image(),
         mcp_enabled=False,
     )
     with_mcp = await run_mcp_case(
         case,
         mode="compare",
         run_root=run_root / "with-mcp",
-        docker_image=_mcp_docker_image(),
+        docker_image=mcp_image(),
         mcp_enabled=True,
     )
     agent_case = case.agent_case_for("compare")

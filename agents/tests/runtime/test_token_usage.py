@@ -60,33 +60,43 @@ def test_token_usage_contract(case):
             validate_trajectory_event(event)
 
 
-def test_langchain_usage_is_inclusive_and_preserves_unknown_subsets():
-    assert normalize_langchain_usage({"input_tokens": 10, "output_tokens": 5}) == {
+# Use independent totals so adding the subsets to an inclusive count fails.
+INCLUSIVE = {
+    "input_tokens": 10,
+    "output_tokens": 5,
+    "total_tokens": 15,
+    "cache_read_input_tokens": None,
+    "cache_creation_input_tokens": None,
+    "reasoning_tokens": None,
+}
+
+
+def test_missing_details_leave_the_subsets_unknown(tmp_path):
+    raw = {
         "input_tokens": 10,
         "output_tokens": 5,
-        "total_tokens": 15,
-        "cache_read_input_tokens": None,
-        "cache_creation_input_tokens": None,
-        "reasoning_tokens": None,
+        "input_token_details": {},
+        "output_token_details": {},
     }
+    path = tmp_path / "trajectory.jsonl"
+    TrajectoryWriter((path,)).write_messages(
+        [{"role": "assistant", "content": "answer", "usage_metadata": raw}]
+    )
+    assert read_trajectory_messages(path)[0]["usage_metadata"] == INCLUSIVE
 
 
 @pytest.mark.parametrize("thinking", [None, 0, 2])
 def test_anthropic_cache_buckets_are_added_once(thinking):
-    assert normalize_provider_usage(
-        {
-            "input_tokens": 6,
-            "output_tokens": 5,
-            "cache_read_input_tokens": 3,
-            "cache_creation_input_tokens": 1,
-            "output_tokens_details": (
-                {"thinking_tokens": thinking} if thinking is not None else None
-            ),
-        }
-    ) == {
-        "input_tokens": 10,
+    raw: dict[str, object] = {
+        "input_tokens": 6,
         "output_tokens": 5,
-        "total_tokens": 15,
+        "cache_read_input_tokens": 3,
+        "cache_creation_input_tokens": 1,
+    }
+    if thinking is not None:
+        raw["output_tokens_details"] = {"thinking_tokens": thinking}
+    assert normalize_provider_usage(raw) == {
+        **INCLUSIVE,
         "cache_read_input_tokens": 3,
         "cache_creation_input_tokens": 1,
         "reasoning_tokens": thinking,
@@ -127,40 +137,50 @@ def test_langchain_cache_creation_includes_ttl_buckets(details, expected):
     assert usage["total_tokens"] == 25
 
 
-def test_openai_prompt_and_completion_already_include_subsets():
-    usage = normalize_provider_usage(
-        {
-            "prompt_tokens": 10,
-            "completion_tokens": 5,
-            "prompt_tokens_details": {"cached_tokens": 3},
-            "completion_tokens_details": {"reasoning_tokens": 2},
-        }
-    )
-    assert usage is not None
-    assert usage["input_tokens"] == 10
-    assert usage["output_tokens"] == 5
-    assert usage["cache_read_input_tokens"] == 3
-    assert usage["reasoning_tokens"] == 2
-
-
 @pytest.mark.parametrize(
     "input_key,output_key",
     [("prompt_tokens", "completion_tokens"), ("input_tokens", "output_tokens")],
 )
-def test_raw_openai_usage_keeps_cache_writes_and_reasoning(input_key, output_key):
+@pytest.mark.parametrize("reasoning", [0, 2])
+def test_openai_subsets_are_included_in_the_reported_counts(
+    input_key, output_key, reasoning
+):
     raw = {
         input_key: 10,
         output_key: 5,
         f"{input_key}_details": {"cached_tokens": 3, "cache_write_tokens": 2},
-        f"{output_key}_details": {"reasoning_tokens": 0},
+        f"{output_key}_details": {"reasoning_tokens": reasoning},
     }
     assert message_token_usage({"response_metadata": {"usage": raw}}) == {
-        "input_tokens": 10,
-        "output_tokens": 5,
-        "total_tokens": 15,
+        **INCLUSIVE,
         "cache_read_input_tokens": 3,
         "cache_creation_input_tokens": 2,
-        "reasoning_tokens": 0,
+        "reasoning_tokens": reasoning,
+    }
+
+
+@pytest.mark.parametrize(
+    "partial,field",
+    [
+        ({"prompt_tokens": 2}, "input_tokens"),
+        ({"completion_tokens": 2}, "output_tokens"),
+        ({"prompt_tokens_details": {"cached_tokens": 2}}, "cache_read_input_tokens"),
+        (
+            {"input_tokens_details": {"cache_write_tokens": 2}},
+            "cache_creation_input_tokens",
+        ),
+        ({"completion_tokens_details": {"reasoning_tokens": 2}}, "reasoning_tokens"),
+        ({"output_tokens_details": {"reasoning_tokens": 2}}, "reasoning_tokens"),
+        ({"cache_read_input_tokens": 2}, "cache_read_input_tokens"),
+    ],
+)
+@pytest.mark.filterwarnings("error:trajectory_source_total_mismatch")
+def test_partial_usage_preserves_only_reported_counts(partial, field):
+    """No ordinary input or output can be inferred from the total or a subset."""
+    raw = {**partial, "total_tokens": 12}
+    assert message_token_usage({"response_metadata": {"usage": raw}}) == {
+        **dict.fromkeys(INCLUSIVE),
+        field: 2,
     }
 
 
@@ -182,42 +202,24 @@ def test_response_metadata_preserves_one_sided_langchain_details(
     assert usage["total_tokens"] == 13
 
 
-@pytest.mark.parametrize("key", ["completion_tokens_details", "output_tokens_details"])
-def test_partial_openai_usage_preserves_reasoning_without_input_details(key):
-    usage = message_token_usage(
-        {"response_metadata": {"usage": {key: {"reasoning_tokens": 2}}}}
-    )
-    assert usage is not None
-    assert usage["reasoning_tokens"] == 2
-    assert usage["output_tokens"] is None and usage["total_tokens"] is None
-
-
 @pytest.mark.parametrize("tier", ["", "flex_", "priority_"])
-@pytest.mark.parametrize("count", [3, 0, None])
-def test_openai_service_tier_usage_preserves_subsets(tier, count, tmp_path):
-    details = {} if count is None else {f"{tier}cache_read": count}
-    creation = {} if count is None else {f"{tier}cache_creation": count}
-    reasoning = {} if count is None else {f"{tier}reasoning": count}
+@pytest.mark.parametrize("count", [3, 0])
+def test_service_tier_subsets_survive_trajectory_recording(tier, count, tmp_path):
     path = tmp_path / "trajectory.jsonl"
-    TrajectoryWriter((path,)).write_messages(
-        [
-            {
-                "role": "assistant",
-                "content": "answer",
-                "usage_metadata": {
-                    "input_tokens": 10,
-                    "output_tokens": 5,
-                    "input_token_details": {**details, **creation},
-                    "output_token_details": reasoning,
-                },
-            }
-        ]
-    )
-    usage = read_trajectory_messages(path)[0]["usage_metadata"]
-    assert usage == {
+    raw = {
         "input_tokens": 10,
         "output_tokens": 5,
-        "total_tokens": 15,
+        "input_token_details": {
+            f"{tier}cache_read": count,
+            f"{tier}cache_creation": count,
+        },
+        "output_token_details": {f"{tier}reasoning": count},
+    }
+    TrajectoryWriter((path,)).write_messages(
+        [{"role": "assistant", "content": "answer", "usage_metadata": raw}]
+    )
+    assert read_trajectory_messages(path)[0]["usage_metadata"] == {
+        **INCLUSIVE,
         "cache_read_input_tokens": count,
         "cache_creation_input_tokens": count,
         "reasoning_tokens": count,
@@ -255,12 +257,38 @@ def test_langchain_aggregated_service_tier_buckets_are_added_once():
     assert usage["total_tokens"] == 50
 
 
-def test_source_total_disagreement_warns_and_uses_normalized_components():
-    with pytest.warns(RuntimeWarning, match="trajectory_source_total_mismatch"):
-        usage = normalize_langchain_usage(
-            {"input_tokens": 10, "output_tokens": 5, "total_tokens": 999}
-        )
-    assert usage is not None and usage["total_tokens"] == 15
+@pytest.mark.parametrize(
+    "normalize,raw",
+    [
+        (normalize_langchain_usage, {"input_tokens": 10, "output_tokens": 5}),
+        (normalize_provider_usage, {"prompt_tokens": 10, "completion_tokens": 5}),
+        (
+            normalize_provider_usage,
+            {"input_tokens": 6, "output_tokens": 5, "cache_read_input_tokens": 4},
+        ),
+    ],
+)
+@pytest.mark.filterwarnings("error:trajectory_source_total_mismatch")
+def test_only_disagreeing_totals_warn_and_never_override_components(normalize, raw):
+    expected = normalize({**raw, "total_tokens": 15})
+    assert expected["total_tokens"] == 15
+    with pytest.warns(RuntimeWarning, match="^trajectory_source_total_mismatch$"):
+        assert normalize({**raw, "total_tokens": 999}) == expected
+
+
+def test_cache_writes_can_fill_the_entire_safe_integer_budget_without_reads():
+    usage = normalize_langchain_usage(
+        {
+            "input_tokens": MAX_TOKEN_COUNT,
+            "output_tokens": 0,
+            "input_token_details": {"cache_creation": MAX_TOKEN_COUNT},
+        }
+    )
+    assert usage is not None
+    assert (
+        usage["cache_creation_input_tokens"] == usage["total_tokens"] == MAX_TOKEN_COUNT
+    )
+    assert usage["cache_read_input_tokens"] is None
 
 
 @pytest.mark.parametrize("value", [True, -1, "5", 1.5, 9007199254740992])
@@ -298,8 +326,7 @@ def test_writer_owns_usage_conversion_and_preserves_raw_response_evidence(tmp_pa
     path = tmp_path / "trajectory.jsonl"
     TrajectoryWriter((path,)).write_messages([response])
     stored = read_trajectory_messages(path)[0]
-    assert stored["usage_metadata"] == message_token_usage(response)
-    assert stored["usage_metadata"]["cache_read_input_tokens"] == 3
+    assert stored["usage_metadata"] == {**INCLUSIVE, "cache_read_input_tokens": 3}
     assert stored["response_metadata"] == response.response_metadata
 
 
@@ -362,7 +389,7 @@ def test_an_overflowing_usage_total_does_not_prevent_recording(tmp_path):
         "content": "answer",
         "usage_metadata": {"input_tokens": MAX_TOKEN_COUNT, "output_tokens": 1},
     }
-    with pytest.warns(RuntimeWarning, match="trajectory_source_total"):
+    with pytest.warns(RuntimeWarning, match="^trajectory_source_total_overflow$"):
         TrajectoryWriter((path,)).write_messages([message])
     stored = read_trajectory_messages(path)[0]
     assert stored["content"] == "answer"
@@ -370,7 +397,7 @@ def test_an_overflowing_usage_total_does_not_prevent_recording(tmp_path):
 
 
 @pytest.mark.parametrize(
-    "raw,subsets",
+    "raw,subsets,expected_warnings",
     [
         (
             {
@@ -379,6 +406,7 @@ def test_an_overflowing_usage_total_does_not_prevent_recording(tmp_path):
                 "prompt_tokens_details": {"cache_write_tokens": 5},
             },
             (None, None, None),
+            {"cache_creation_input_tokens"},
         ),
         (
             {
@@ -388,6 +416,7 @@ def test_an_overflowing_usage_total_does_not_prevent_recording(tmp_path):
                 "completion_tokens_details": {"reasoning_tokens": 0},
             },
             (3, None, 0),
+            {"cache_creation_input_tokens"},
         ),
         (
             {
@@ -397,6 +426,7 @@ def test_an_overflowing_usage_total_does_not_prevent_recording(tmp_path):
                 "output_tokens_details": {"reasoning_tokens": 2},
             },
             (None, 1, None),
+            {"cache_read_input_tokens", "reasoning_tokens"},
         ),
         (
             {
@@ -405,11 +435,12 @@ def test_an_overflowing_usage_total_does_not_prevent_recording(tmp_path):
                 "output_tokens_details": {"thinking_tokens": 2},
             },
             (None, None, None),
+            {"reasoning_tokens"},
         ),
     ],
 )
 def test_invalid_provider_subsets_do_not_interrupt_model_call_recording(
-    tmp_path, raw, subsets
+    tmp_path, raw, subsets, expected_warnings
 ):
     path = tmp_path / "trajectory.jsonl"
     writer = TrajectoryWriter((path,))
@@ -418,7 +449,7 @@ def test_invalid_provider_subsets_do_not_interrupt_model_call_recording(
     writer.write_execution_event(
         {"event": "on_chat_model_start", "run_id": "call", "data": {}}
     )
-    with pytest.warns(RuntimeWarning, match="trajectory_source_subset"):
+    with pytest.warns(RuntimeWarning, match="trajectory_source_subset") as warnings:
         writer.write_execution_event(
             {
                 "event": "on_chat_model_end",
@@ -426,6 +457,7 @@ def test_invalid_provider_subsets_do_not_interrupt_model_call_recording(
                 "data": {"output": response},
             }
         )
+    assert {str(w.message).split()[-1] for w in warnings} == expected_warnings
     writer.write_event("model_calls_end", status="completed")
     _, start, event, end, _ = read_trajectory_events(path)
     assert start["event"] == "model_call_start"

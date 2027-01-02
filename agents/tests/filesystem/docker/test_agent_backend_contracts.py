@@ -15,25 +15,10 @@ from sec_review_agents.agents.verification.repository import (
 )
 from sec_review_agents.filesystem.backend_factory import create_backend_with_path_views
 from sec_review_agents.filesystem.docker_backend import DockerSandboxBackend
-from sec_review_agents.filesystem.docker_runtime import (
-    default_docker_bin,
-    is_docker_runtime_available,
-)
 from sec_review_agents.runtime.backend_cleanup import amanaged_backend
 from sec_review_agents.workspace.commits import resolve_workspace_commit
 
-
-def _docker_available() -> bool:
-    return is_docker_runtime_available(default_docker_bin())
-
-
-pytestmark = [
-    pytest.mark.integration,
-    pytest.mark.skipif(
-        not _docker_available(),
-        reason="Docker runtime is not available in this environment.",
-    ),
-]
+pytestmark = pytest.mark.integration
 
 
 @pytest.mark.asyncio

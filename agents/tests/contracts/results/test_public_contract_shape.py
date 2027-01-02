@@ -1,470 +1,223 @@
-from collections.abc import Mapping
+import json
 from typing import Any
 
 import pytest
 from pydantic import ValidationError
 
-from sec_review_agents.contract_versions import EXECUTION_API_VERSION
 from sec_review_agents.delivery_stages.result import DeliveryResult
-from sec_review_agents.review_stages.record import ReviewRecord
+from sec_review_agents.review_stages.analysis.result import AnalysisStageResult
+from sec_review_agents.review_stages.cvss.result import CvssStageResult
+from sec_review_agents.review_stages.mitigation.result import MitigationStageResult
+from sec_review_agents.review_stages.record import build_review_record
+from sec_review_agents.review_stages.verification.result import VerificationStageResult
+from sec_review_agents.workflows.pull_request.workflow import (
+    build_pull_request_review_result_activity,
+)
 from sec_review_agents.workflows.repository.result import (
     build_repository_workflow_result,
 )
 from sec_review_agents.workflows.repository_case.result import RepositoryCaseResult
-from tests.contract_fixtures import contract_validator, format_schema_errors
+from tests.contract_fixtures import contract_fixture, contract_validator
 from tests.repository_scan_fixtures import scan_result_fixture
 
-FORBIDDEN_INTERNAL_PUBLIC_RESULT_KEYS = {
-    "analysis_result",
-    "analyzer_result",
-    "blocked_case_summaries",
-    "created_deliveries",
-    "cvss_result",
-    "delivery",
-    "delivery_item",
-    "delivery_plan_result",
-    "feedback_retry",
-    "mitigation_result",
-    "mitigator_result",
-    "patch_synthesis",
-    "previews",
-    "run_id",
-    "single_agent_result",
-    "stage_results",
-    "verifier_result",
-}
 
-FORBIDDEN_INTERNAL_REVIEW_RECORD_KEYS = {
-    "case_summary",
-    "deliverable",
-    "raw",
-    "strategy",
-    "target",
-}
-
-FORBIDDEN_INTERNAL_MITIGATION_KEYS = {
-    "patch_artifact_path",
-}
-
-
-def not_run_review_record() -> dict[str, Any]:
-    return ReviewRecord.model_validate({"cvss": None}).model_dump(
-        mode="json", by_alias=True
+def test_pull_request_publishes_the_shared_record_without_a_mitigation() -> None:
+    expected = contract_fixture("pull-request-review-result.json")
+    record = expected["review_record"]
+    result = build_pull_request_review_result_activity(
+        analysis_result=AnalysisStageResult.model_validate(record["analysis"]),
+        mitigation_result=None,
+        verifier_result=VerificationStageResult.model_validate(record["verification"]),
     )
+    assert result == expected
 
 
-def assert_public_workflow_result(result: Mapping[str, Any]) -> None:
-    assert FORBIDDEN_INTERNAL_PUBLIC_RESULT_KEYS.intersection(result) == set()
-    assert result.get("api_version") == "v1"
-
-
-def assert_review_record_shape(review_record: Mapping[str, Any]) -> None:
-    for key in (
-        "analysis",
-        "mitigation",
-        "verification",
-    ):
-        assert key in review_record
-    assert FORBIDDEN_INTERNAL_REVIEW_RECORD_KEYS.intersection(review_record) == set()
-    mitigation = review_record["mitigation"]
-    assert isinstance(mitigation, Mapping)
-    assert FORBIDDEN_INTERNAL_MITIGATION_KEYS.intersection(mitigation) == set()
-
-
-def assert_matches_contract_schema(
-    payload: Mapping[str, Any], schema_name: str
-) -> None:
-    validator = contract_validator(schema_name)
-    errors = sorted(
-        validator.iter_errors(payload),
-        key=lambda error: list(error.path),
-    )
-
-    assert errors == [], (
-        f"{schema_name} validation failed:\n{format_schema_errors(errors)}"
-    )
-
-
-def test_pull_request_result_public_shape() -> None:
-    result: dict[str, Any] = {
-        "api_version": EXECUTION_API_VERSION,
-        "review_record": ReviewRecord.model_validate(
+def test_scored_record_matches_the_shared_contract_without_internal_fields() -> None:
+    issue = contract_fixture("issue-review-result.json")
+    assert issue["api_version"] == "v1"
+    expected = issue["review_record"]
+    record = build_review_record(
+        analysis_result=AnalysisStageResult.model_validate(expected["analysis"]),
+        mitigation_result=MitigationStageResult.model_validate(expected["mitigation"]),
+        verifier_result=VerificationStageResult.model_validate(
+            expected["verification"]
+        ),
+        cvss_result=CvssStageResult.model_validate(
             {
-                "analysis": {"verdict": "no-actionable-finding", "narratives": []},
-                "mitigation": {
-                    "overview": "No target.",
-                    "changed_files": [],
-                    "file_changes": [],
+                **expected["cvss"],
+                "version": "4.0",
+                "metrics": {
+                    "AV": {"value": "N", "rationale": "Internal scoring notes."}
                 },
-                "verification": {
-                    "status": "completed",
-                    "coverage": "full",
-                    "next_step": "manual-review",
-                    "evidence": [],
-                    "findings": [],
-                    "residual_risks": [],
-                },
-                "cvss": None,
             }
-        ).model_dump(mode="json", by_alias=True),
-    }
-
-    assert_public_workflow_result(result)
-    assert_review_record_shape(result["review_record"])
-
-
-def test_review_record_builder_output_matches_shared_contract_schema() -> None:
-    result = ReviewRecord.model_validate(
-        {
-            "analysis": {
-                "verdict": "confirmed-vulnerability",
-                "overview": "Webhook retry payloads can reuse stale signature metadata.",
-                "narratives": [],
-            },
-            "mitigation": {
-                "overview": "Recompute signature metadata before enqueueing retry payloads.",
-                "changed_files": ["src/webhook.ts"],
-                "file_changes": [
-                    {
-                        "path": "src/webhook.ts",
-                        "status": "upsert",
-                        "content": "export const ok = true\n",
-                        "content_encoding": "utf-8",
-                    }
-                ],
-                "patch_diff": "diff --git a/src/webhook.ts b/src/webhook.ts\n",
-            },
-            "verification": {
-                "overview": "The patch covers the retry enqueue path.",
-                "target_claim": "Retry payloads must be signed with current metadata.",
-                "validation_level": "static",
-                "coverage": "full",
-                "regression": "not-run",
-                "next_step": "none",
-                "findings": [],
-                "evidence": [],
-                "residual_risks": [],
-            },
-            "cvss": {
-                "outcome": "scored",
-                "base_score": 5.8,
-                "severity": "medium",
-                "vector": "CVSS:4.0/AV:N/AC:L/AT:N/PR:L/UI:N",
-                "overview": "Authenticated users can replay stale retry payloads.",
-                "not_scored_reason": None,
-            },
-        }
+        ),
     ).model_dump(mode="json", by_alias=True)
-
-    assert_matches_contract_schema(result, "review-record.schema.json")
-
-
-def test_repository_result_public_shape() -> None:
-    case_result = {
-        "case_id": "case-1",
-        "deliverable": True,
-        "reason": "ready",
-        "review_record": {
-            "analysis": {
-                "verdict": "confirmed-vulnerability",
-                "overview": "overview",
-                "narratives": [],
-            },
-            "mitigation": {
-                "overview": None,
-                "changed_files": [],
-                "patch_diff": None,
-            },
-            "verification": {
-                "overview": None,
-                "validation_level": None,
-                "coverage": None,
-                "findings": [],
-                "evidence": [],
-                "residual_risks": [],
-            },
-            "cvss": None,
-        },
-    }
-    result = build_repository_workflow_result(
-        scan_result=scan_result_fixture(),
-        delivery_result=DeliveryResult.model_validate(
-            {
-                "status": "completed",
-                "deliveries": [
-                    {
-                        "delivery_id": "delivery-1",
-                        "case_ids": ["case-1"],
-                        "patch_diff": "",
-                        "file_changes": [],
-                    }
-                ],
-                "caseDeliveryAssignments": {"case-1": {"status": "single"}},
-                "case_delivery_assignments": {"case-1": {"status": "single"}},
-            }
-        ),
-        case_results=[
-            RepositoryCaseResult.model_validate(item) for item in [case_result]
-        ],
-    )
-
-    assert_public_workflow_result(result)
-    assert result["deliveries"] == [
-        {
-            "delivery_id": "delivery-1",
-            "case_ids": ["case-1"],
-            "patch_diff": "",
-            "file_changes": [],
-        }
-    ]
-    assert "cases" not in result
-    assert_review_record_shape(result["case_results"][0]["review_record"])
-
-
-def test_repository_workflow_result_builder_output_matches_shared_contract_schema() -> (
-    None
-):
-    result = build_repository_workflow_result(
-        scan_result=scan_result_fixture(
-            scannable_file_count=12,
-            scanned_file_count=12,
-            skipped_file_count=0,
-            candidate_count=2,
-            case_count=1,
-            suppressed_candidate_count=1,
-        ),
-        delivery_result=DeliveryResult.model_validate(
-            {
-                "status": "completed",
-                "deliveries": [
-                    {
-                        "delivery_id": "delivery-1",
-                        "case_ids": ["case-1"],
-                        "patch_diff": "diff --git a/src/webhook.ts b/src/webhook.ts\n",
-                        "file_changes": [
-                            {
-                                "path": "src/webhook.ts",
-                                "status": "upsert",
-                                "content": "export const ok = true\n",
-                                "content_encoding": "utf-8",
-                            }
-                        ],
-                    }
-                ],
-            }
-        ),
-        case_results=[
-            RepositoryCaseResult.model_validate(item)
-            for item in [
-                {
-                    "case_id": "case-1",
-                    "deliverable": True,
-                    "reason": None,
-                    "review_record": ReviewRecord.model_validate(
-                        {
-                            "analysis": {
-                                "verdict": "confirmed-vulnerability",
-                                "overview": "Webhook retry payloads can reuse stale metadata.",
-                                "narratives": [],
-                            },
-                            "mitigation": {
-                                "overview": "Recompute signature metadata before enqueueing.",
-                                "changed_files": ["src/webhook.ts"],
-                                "file_changes": [],
-                                "patch_diff": "diff --git a/src/webhook.ts b/src/webhook.ts\n",
-                            },
-                            "verification": {
-                                "overview": "The patch covers the retry enqueue path.",
-                                "target_claim": "Retry payloads must be signed with current metadata.",
-                                "validation_level": "static",
-                                "coverage": "full",
-                                "regression": "not-run",
-                                "next_step": "none",
-                                "findings": [],
-                                "evidence": [],
-                                "residual_risks": [],
-                            },
-                            "cvss": {
-                                "outcome": "scored",
-                                "base_score": 5.8,
-                                "severity": "medium",
-                                "vector": "CVSS:4.0/AV:N/AC:L/AT:N/PR:L/UI:N",
-                                "overview": "Authenticated users can replay stale retry payloads.",
-                                "not_scored_reason": None,
-                            },
-                        }
-                    ).model_dump(mode="json", by_alias=True),
-                }
-            ]
-        ],
-    )
-
-    assert_matches_contract_schema(result, "repository-review-result.schema.json")
-
-
-def test_repository_case_results_drop_internal_case_fields() -> None:
-    case_result = {
-        "case_id": "case-1",
-        "deliverable": True,
-        "reason": "ready",
-        "review_record": {
-            "strategy": {"name": "default", "stages": ["analysis"]},
-            "analysis": {},
-            "raw": {"internal": True},
-        },
-        "deliveryAssignment": {"delivery_id": "delivery-1"},
-        "delivery_assignment": {"delivery_id": "delivery-1"},
-        "case": {"case_id": "case-1"},
-        "case_summary": {"case_id": "case-1"},
-        "unexpectedInternalState": True,
-        "unexpected_internal_state": True,
-    }
-
-    result = build_repository_workflow_result(
-        scan_result=scan_result_fixture(),
-        delivery_result=None,
-        case_results=[
-            RepositoryCaseResult.model_validate(item) for item in [case_result]
-        ],
-    )
-
-    assert set(result["case_results"][0]) == {
-        "case_id",
-        "deliverable",
-        "reason",
-        "review_record",
-    }
-    assert "delivery_assignment" not in result["case_results"][0]
-    assert "unexpected_internal_state" not in result["case_results"][0]
-    assert "strategy" not in result["case_results"][0]["review_record"]
-    assert "raw" not in result["case_results"][0]["review_record"]
-
-
-def test_repository_case_results_normalize_partial_review_record_shape() -> None:
-    result = build_repository_workflow_result(
-        scan_result=scan_result_fixture(),
-        delivery_result=None,
-        case_results=[
-            RepositoryCaseResult.model_validate(item)
-            for item in [
-                {
-                    "case_id": "case-1",
-                    "deliverable": True,
-                    "reason": None,
-                    "review_record": {
-                        "analysis": {
-                            "verdict": "confirmed-defect",
-                            "unexpected": "dropped",
-                        },
-                    },
-                }
-            ]
-        ],
-    )
-
-    review_record = result["case_results"][0]["review_record"]
-    assert review_record["analysis"]["verdict"] == "confirmed-defect"
-    assert review_record["analysis"]["overview"] is None
-    assert review_record["mitigation"]["file_changes"] == []
-    assert review_record["verification"]["coverage"] is None
-    assert review_record["cvss"] is None
-    assert "unexpected" not in review_record["analysis"]
-
-
-def test_repository_case_result_reason_is_always_present_and_nullable() -> None:
-    result = build_repository_workflow_result(
-        scan_result=scan_result_fixture(),
-        delivery_result=None,
-        case_results=[
-            RepositoryCaseResult.model_validate(item)
-            for item in [
-                {
-                    "case_id": "case-1",
-                    "deliverable": False,
-                    "review_record": not_run_review_record(),
-                },
-                {
-                    "case_id": "case-2",
-                    "deliverable": False,
-                    "reason": "  needs manual review  ",
-                    "review_record": not_run_review_record(),
-                },
-            ]
-        ],
-    )
-
-    assert result["case_results"][0]["reason"] is None
-    assert result["case_results"][1]["reason"] == "needs manual review"
-
-
-def test_repository_blocked_case_result_keeps_required_review_record() -> None:
-    result = build_repository_workflow_result(
-        scan_result=scan_result_fixture(),
-        delivery_result=None,
-        case_results=[
-            RepositoryCaseResult.model_validate(item)
-            for item in [
-                {
-                    "case_id": "case-1",
-                    "deliverable": False,
-                    "reason": "case processing failed",
-                    "review_record": not_run_review_record(),
-                },
-            ]
-        ],
-    )
-
-    assert set(result["case_results"][0]) == {
-        "case_id",
-        "deliverable",
-        "reason",
-        "review_record",
-    }
-    review_record = result["case_results"][0]["review_record"]
-    assert review_record["analysis"]["verdict"] is None
-    assert review_record["mitigation"]["file_changes"] == []
-    assert review_record["verification"]["coverage"] is None
-    assert review_record["cvss"] is None
-
-
-def test_repository_case_result_requires_explicit_review_record() -> None:
-    """Missing records must not hide broken case execution as an unrun review."""
-    with pytest.raises(ValidationError, match="review_record"):
-        RepositoryCaseResult.model_validate(
-            {
-                "case_id": "case-1",
-                "deliverable": False,
-                "reason": "case processing failed",
-            }
-        )
+    contract_validator("review-record.schema.json").validate(record)
+    assert record == expected
 
 
 @pytest.mark.parametrize(
-    "case",
+    ("fixture", "deliverable"),
     [
-        {"deliverable": False, "review_record": {}},
-        {"case_id": "case-1", "review_record": {}},
-        {"case_id": "case-1", "deliverable": "   ", "review_record": {}},
-        {"case_id": "  ", "deliverable": False, "review_record": {}},
-    ],
-    ids=[
-        "missing-case-id",
-        "missing-deliverable",
-        "blank-deliverable",
-        "blank-case-id",
+        ("repository-review-result.json", [True]),
+        ("repository-review-result-blocked.json", [False]),
+        ("repository-review-result-mixed-cases.json", [True, False]),
     ],
 )
-def test_repository_case_result_rejects_a_null_public_identity(
-    case: dict[str, Any],
+def test_repository_builder_reproduces_the_public_result(
+    fixture: str, deliverable: list[bool]
 ) -> None:
-    """The v1 schema requires a non-empty case_id and deliverable.
-
-    Serializing `null` for either makes the integration parser reject the whole run, so
-    the builder must fail instead of emitting an invalid public result.
-    """
-    with pytest.raises(ValidationError):
-        build_repository_workflow_result(
-            scan_result=scan_result_fixture(),
-            delivery_result=None,
-            case_results=[RepositoryCaseResult.model_validate(item) for item in [case]],
+    """Mixed results include cases produced outside triage in the final case count."""
+    expected = contract_fixture(fixture)
+    counts = expected["scan_summary"].copy()
+    triaged = counts.pop("triaged_case_count")
+    result = build_repository_workflow_result(
+        scan_result=scan_result_fixture(case_count=triaged, **counts),
+        delivery_result=DeliveryResult.model_validate(
+            {"status": "completed", "deliveries": expected["deliveries"]}
         )
+        if expected["deliveries"]
+        else None,
+        case_results=[
+            RepositoryCaseResult.model_validate(case)
+            for case in expected["case_results"]
+        ],
+    )
+    assert [case["deliverable"] for case in result["case_results"]] == deliverable
+    if not any(deliverable):
+        assert result["deliveries"] == []
+    assert type(result) is dict
+    assert json.loads(json.dumps(result)) == expected
+    contract_validator("repository-review-result.schema.json").validate(result)
+
+
+def test_partial_case_projects_only_contract_fields_and_empty_stage_defaults() -> None:
+    case = RepositoryCaseResult.model_validate(
+        {
+            "case_id": "  case-1  ",
+            "deliverable": True,
+            "case_summary": {"internal": True},
+            "delivery_assignment": {"delivery_id": "delivery-1"},
+            "unexpected_internal_state": True,
+            "review_record": {
+                "strategy": {"name": "default"},
+                "raw": {"internal": True},
+                "analysis": {"verdict": "confirmed-defect", "unexpected": "dropped"},
+                "mitigation": {"patch_artifact_path": "private.diff"},
+            },
+        }
+    )
+    delivery = {
+        "delivery_id": "partial",
+        "case_ids": ["case-1"],
+        "patch_diff": "",
+        "file_changes": [],
+    }
+    result = build_repository_workflow_result(
+        scan_result=scan_result_fixture(case_count=1),
+        delivery_result=DeliveryResult.model_validate(
+            {"status": "completed", "deliveries": [delivery]}
+        ),
+        case_results=[case],
+    )
+    assert result["deliveries"] == [delivery]
+    assert result["case_results"] == [
+        {
+            "case_id": "case-1",
+            "deliverable": True,
+            "reason": None,
+            "review_record": {
+                "analysis": {
+                    "verdict": "confirmed-defect",
+                    "overview": None,
+                    "narratives": [],
+                },
+                "mitigation": {
+                    "overview": None,
+                    "file_changes": [],
+                    "patch_diff": None,
+                },
+                "verification": {
+                    "overview": None,
+                    "target_claim": None,
+                    "validation_level": None,
+                    "coverage": None,
+                    "regression": None,
+                    "next_step": None,
+                    "findings": [],
+                    "evidence": [],
+                    "residual_risks": [],
+                },
+                "cvss": None,
+            },
+        }
+    ]
+
+
+def test_without_a_scan_the_published_summary_is_empty() -> None:
+    result = build_repository_workflow_result(
+        scan_result=None, delivery_result=None, case_results=[]
+    )
+    assert result["case_count"] == 0
+    assert result["case_results"] == []
+    assert result["deletion_review_skipped"] is False
+    assert result["deliveries"] == []
+    assert all(count == 0 for count in result["scan_summary"].values())
+
+
+@pytest.mark.parametrize(
+    ("reason", "expected"),
+    [("  needs manual review  ", "needs manual review"), ("  ", None), (None, None)],
+)
+def test_blocked_case_preserves_an_explicit_unrun_record(
+    reason: str | None, expected: str | None
+) -> None:
+    case = RepositoryCaseResult.model_validate(
+        {
+            "case_id": "blocked",
+            "deliverable": False,
+            "reason": reason,
+            "review_record": {},
+        }
+    )
+    result = build_repository_workflow_result(
+        scan_result=scan_result_fixture(), delivery_result=None, case_results=[case]
+    )
+    [blocked] = result["case_results"]
+    assert blocked["deliverable"] is False
+    assert blocked["reason"] == expected
+    record = blocked["review_record"]
+    assert record["analysis"]["verdict"] is None
+    assert record["mitigation"]["file_changes"] == []
+    assert record["verification"]["coverage"] is None
+    assert record["cvss"] is None
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("case_id", "  "),
+        ("case_id", None),
+        ("case_id", 12),
+        ("deliverable", " "),
+        ("deliverable", "false"),
+        ("deliverable", 0),
+        ("deliverable", None),
+        ("review_record", None),
+    ],
+)
+def test_case_rejects_invalid_values_without_coercion(field: str, value: Any) -> None:
+    payload = {"case_id": "case-1", "deliverable": False, "review_record": {}}
+    with pytest.raises(ValidationError) as failure:
+        RepositoryCaseResult.model_validate({**payload, field: value})
+    assert failure.value.errors()[0]["loc"] == (field,)
+
+
+@pytest.mark.parametrize("field", ["case_id", "deliverable", "review_record"])
+def test_missing_case_fields_are_never_synthesized(field: str) -> None:
+    """A missing record would hide a failed case as a successful unrun review."""
+    payload = {"case_id": "case-1", "deliverable": False, "review_record": {}}
+    del payload[field]
+    with pytest.raises(ValidationError) as failure:
+        RepositoryCaseResult.model_validate(payload)
+    assert failure.value.errors()[0]["loc"] == (field,)

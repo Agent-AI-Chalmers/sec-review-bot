@@ -17,49 +17,29 @@ test('an available artifact storage record keeps its artifact reference', () => 
   })
 })
 
-test('normalizeArtifactStorage rejects an available record with no artifact', () => {
-  // The Execution API schema requires only `status` and allows a null `artifact`, because it
-  // also covers the unavailable/failed cases. The persisted record's schema is stricter: an
-  // `available` branch without `artifact` is invalid, and the repository ships a fixture
-  // asserting exactly that. `parseArtifactStorage` is what rejects such a payload at the
-  // execution boundary; this asserts the narrowing does not silently accept one if a future
-  // caller skips that boundary and persists a record the contract forbids.
-  for (const storage of [
-    { status: 'available' as const },
-    { status: 'available' as const, artifact: null }
-  ]) {
-    expect(
-      () => normalizeArtifactStorage(storage, 'run r-1'),
-      `${JSON.stringify(storage)} must be rejected`
-    ).toThrow(/run r-1 is an available artifact storage record without its artifact reference/)
+// Execution permits optional archive fields. The stored available variant requires a reference.
+test.each([{ status: 'available' as const }, { status: 'available' as const, artifact: null }])(
+  'missing references identify the damaged record for %j',
+  (storage) => {
+    expect(() => normalizeArtifactStorage(storage, 'run 8c1f')).toThrow(/run 8c1f/)
+    expect(() => normalizeArtifactStorage(storage)).toThrow(/artifact_storage/)
   }
-})
+)
 
-test('the normalization context names the offending record', () => {
-  // The message has to identify *which* record is corrupt, or the resulting 500 is
-  // undiagnosable. `rowToRecord` passes the run id, so assert the label shows up.
-  expect(() => normalizeArtifactStorage({ status: 'available' }, 'run 8c1f')).toThrow(/run 8c1f/)
-  expect(
-    () => normalizeArtifactStorage({ status: 'available' }),
-    'the default context is still a usable label'
-  ).toThrow(/artifact_storage/)
-})
-
-test('unavailable and failed records carry their reason without an artifact', () => {
-  expect(normalizeArtifactStorage({ status: 'unavailable' })).toStrictEqual({
-    status: 'unavailable'
-  })
-  expect(
-    normalizeArtifactStorage({
-      status: 'failed',
-      error_code: 'ARTIFACT_UPLOAD_FAILED',
-      message: 'Unable to store terminal run artifacts.'
-    })
-  ).toStrictEqual({
-    status: 'failed',
+test.each([
+  null,
+  { status: 'unavailable' as const },
+  {
+    status: 'failed' as const,
     error_code: 'ARTIFACT_UPLOAD_FAILED',
-    message: 'Unable to store terminal run artifacts.'
-  })
-  // Null storage (Execution never attached metadata) stays null rather than becoming absent.
-  expect(normalizeArtifactStorage(null)).toBe(null)
+    message: 'Archive unavailable'
+  }
+])('preserves absent storage and reported failure details %j', (storage) => {
+  expect(normalizeArtifactStorage(storage)).toStrictEqual(storage)
+})
+
+test('omits nullable provider fields from storage without a reference', () => {
+  expect(
+    normalizeArtifactStorage({ status: 'failed', artifact: null, error_code: null, message: null })
+  ).toStrictEqual({ status: 'failed' })
 })

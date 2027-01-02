@@ -1,14 +1,19 @@
 import asyncio
+import threading
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 from unittest.mock import AsyncMock, Mock, patch
 
 import pytest
-from deepagents.backends.protocol import BackendProtocol
+from deepagents import FilesystemMiddleware
 from langchain.agents.middleware import AgentMiddleware
 from langchain.agents.middleware.summarization import DEFAULT_SUMMARY_PROMPT
+from langchain.agents.middleware.types import ModelRequest
+from langchain.agents.structured_output import ToolStrategy
 from langchain_core.language_models.fake_chat_models import FakeMessagesListChatModel
+from langchain_core.messages import HumanMessage
+from pydantic import BaseModel
 
 from sec_review_agents.agents.analysis.pull_request import (
     build_pr_analyzer_backend_config,
@@ -21,224 +26,165 @@ from sec_review_agents.agents.patch_synthesis.backend import (
 )
 from sec_review_agents.filesystem.backend_factory import create_backend_with_path_views
 from sec_review_agents.filesystem.docker_backend import DockerSandboxBackend
-from sec_review_agents.filesystem.docker_runtime import DockerContainerResource
-from sec_review_agents.runtime.agent_runtime_graph import build_agent_runtime_graph
+from sec_review_agents.filesystem.local_backend import LocalFilesystemBackend
+from sec_review_agents.runtime import agent_runtime_graph as graph
 from sec_review_agents.runtime.backend_cleanup import (
     aclose_backend,
     amanaged_backend,
 )
 from sec_review_agents.runtime.filesystem_middleware import create_filesystem_middleware
-from sec_review_agents.runtime.runtime_config import RuntimeContext
 from sec_review_agents.runtime.summarization_middleware import (
     create_summarization_middleware,
 )
 
 
-class _BackendStub(BackendProtocol):
-    def __init__(self, *, container: DockerContainerResource | None = None) -> None:
-        self.container = container
-        self.close = Mock()
-
-
-def _docker_container() -> DockerContainerResource:
-    return DockerContainerResource(
-        container_name="test-container",
-        image="test-image:latest",
-        shell="/bin/sh",
-        start_command="while true; do sleep 3600; done",
-        mounts=[],
-        working_directory="/workspace",
-        environment={},
-        auto_remove=True,
-        network_mode="none",
-        user=None,
-        timeout_ms=None,
-    )
-
-
 @pytest.mark.asyncio
-async def test_amanaged_backend_closes_backend() -> None:
-    docker_container = _docker_container()
-    backend = _BackendStub(container=docker_container)
-
+async def test_sync_cleanup_runs_once_off_the_event_loop() -> None:
+    threads = []
+    backend = SimpleNamespace(close=lambda: threads.append(threading.get_ident()))
     async with amanaged_backend(backend) as managed:
         assert managed is backend
-
-    backend.close.assert_called_once_with()
-
-
-@pytest.mark.asyncio
-async def test_amanaged_backend_closes_backend_after_error() -> None:
-    docker_container = _docker_container()
-    backend = _BackendStub(container=docker_container)
-
-    with pytest.raises(RuntimeError, match="boom"):
-        async with amanaged_backend(backend):
-            raise RuntimeError("boom")
-
-    backend.close.assert_called_once_with()
+        assert not threads
+    (worker,) = threads
+    assert worker != threading.get_ident()
 
 
 @pytest.mark.asyncio
-async def test_aclose_backend_ignores_backend_without_cleanup() -> None:
-    backend = SimpleNamespace()
-
+async def test_successful_async_cleanup_needs_no_sync_fallback() -> None:
+    backend = SimpleNamespace(aclose=AsyncMock(), close=Mock())
     await aclose_backend(backend)
-
-
-def test_filesystem_middleware_does_not_evict_stage_input_by_default() -> None:
-    middleware = create_filesystem_middleware(backend=None)
-
-    assert middleware._human_message_token_limit_before_evict is None
-
-
-def test_filesystem_middleware_can_still_enable_human_message_eviction() -> None:
-    middleware = create_filesystem_middleware(
-        backend=None,
-        human_message_token_limit_before_evict=50_000,
-    )
-
-    assert middleware._human_message_token_limit_before_evict == 50_000
-
-
-def test_filesystem_middleware_leaves_tool_descriptions_to_deepagents() -> None:
-    with patch(
-        "sec_review_agents.runtime.filesystem_middleware.FilesystemMiddleware"
-    ) as middleware_class:
-        create_filesystem_middleware(backend=None)
-
-    assert "custom_tool_descriptions" not in middleware_class.call_args.kwargs
-
-
-@pytest.mark.asyncio
-async def test_build_agent_runtime_graph_does_not_treat_backend_as_resource() -> None:
-    backend = _BackendStub()
-    model = Mock(name="model")
-
-    with (
-        patch("sec_review_agents.runtime.agent_runtime_graph.create_agent"),
-        patch("sec_review_agents.runtime.agent_runtime_graph.log_agent_configuration"),
-        patch(
-            "sec_review_agents.runtime.agent_runtime_graph.compute_graph_recursion_limit",
-            return_value=None,
-        ),
-    ):
-        await build_agent_runtime_graph(
-            agent_name="test-agent",
-            model=model,
-            backend=backend,
-            system_prompt="system",
-        )
-
+    backend.aclose.assert_awaited_once_with()
     backend.close.assert_not_called()
 
 
 @pytest.mark.asyncio
-async def test_build_agent_runtime_graph_records_backend_without_owning_container() -> (
-    None
-):
-    docker_container = _docker_container()
-    backend = _BackendStub(container=docker_container)
-    model = Mock(name="model")
+async def test_backend_without_cleanup_is_not_a_failure(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    await aclose_backend(SimpleNamespace())
+    assert not caplog.records
 
-    with (
-        patch.object(docker_container, "close") as close,
-        patch("sec_review_agents.runtime.agent_runtime_graph.create_agent"),
-        patch("sec_review_agents.runtime.agent_runtime_graph.log_agent_configuration"),
-        patch(
-            "sec_review_agents.runtime.agent_runtime_graph.compute_graph_recursion_limit",
-            return_value=None,
-        ),
-    ):
-        await build_agent_runtime_graph(
-            agent_name="test-agent",
-            model=model,
-            backend=backend,
-            system_prompt="system",
+
+@pytest.mark.parametrize("evict", [False, True])
+def test_stage_input_reaches_the_model_intact_unless_eviction_is_enabled(
+    tmp_path: Path,
+    evict: bool,
+) -> None:
+    backend = LocalFilesystemBackend(tmp_path)
+    middleware = (
+        create_filesystem_middleware(
+            backend=backend, human_message_token_limit_before_evict=100
         )
+        if evict
+        else create_filesystem_middleware(backend=backend, system_prompt="File tools.")
+    )
+    # Exceed the upstream default so silently inheriting it would offload the task.
+    payload = "x" * 300_001
+    request = ModelRequest(
+        model=FakeMessagesListChatModel(responses=[]),
+        messages=[HumanMessage(content=payload)],
+        system_prompt="Stage.",
+    )
+    capture = Mock()
+    middleware.wrap_model_call(request, capture)
+    (sent,) = capture.call_args.args
+    assert sent.system_prompt == ("Stage." if evict else "Stage.\n\nFile tools.")
+    files = list((tmp_path / "conversation_history").glob("*.md"))
+    if evict:
+        (offloaded,) = files
+        assert offloaded.read_text() == payload
+        assert offloaded.name in sent.messages[0].content
+    else:
+        assert not files
+        assert sent.messages[0].content == payload
 
-    close.assert_not_called()
+
+def test_filesystem_tool_descriptions_follow_deepagents(tmp_path: Path) -> None:
+    backend = LocalFilesystemBackend(tmp_path)
+    actual = create_filesystem_middleware(backend=backend)
+    upstream = FilesystemMiddleware(backend=backend)
+    assert {t.name: t.description for t in actual.tools} == {
+        t.name: t.description for t in upstream.tools
+    }
+
+
+class _Result(BaseModel):
+    value: str
 
 
 @pytest.mark.asyncio
-async def test_build_agent_runtime_graph_passes_model_middleware_and_tools_to_langchain() -> (
-    None
-):
-    backend = _BackendStub()
-    model = Mock(name="model")
+@pytest.mark.parametrize("schema", [None, _Result])
+async def test_graph_reports_its_configuration_and_leaves_the_backend_open(
+    monkeypatch: pytest.MonkeyPatch,
+    schema: type[BaseModel] | None,
+) -> None:
+    def echo(text: str) -> str:
+        """Return the supplied text."""
+        return text
+
+    monkeypatch.delenv("AGENT_GRAPH_RECURSION_LIMIT", raising=False)
+    monkeypatch.setenv("AGENT_GRAPH_MAX_STEPS", "3")
+    monkeypatch.setenv("AGENT_GRAPH_RECURSION_BUFFER", "7")
+    model = FakeMessagesListChatModel(responses=[])
+    backend = Mock(spec=DockerSandboxBackend)
+    backend.container = Mock()
     middleware = [AgentMiddleware()]
-    tools = [Mock(name="tool")]
-
     with (
-        patch(
-            "sec_review_agents.runtime.agent_runtime_graph.create_agent"
-        ) as create_agent,
-        patch("sec_review_agents.runtime.agent_runtime_graph.log_agent_configuration"),
-        patch(
-            "sec_review_agents.runtime.agent_runtime_graph.compute_graph_recursion_limit",
-            return_value=None,
-        ),
+        patch.object(graph, "create_agent", wraps=graph.create_agent) as create,
+        patch.object(graph, "log_agent_configuration") as report,
+        patch.object(graph, "tracing_configured", return_value=True),
     ):
-        await build_agent_runtime_graph(
+        agent = await graph.build_agent_runtime_graph(
             agent_name="test-agent",
             model=model,
             backend=backend,
             system_prompt="system",
-            tools=tools,
+            tools=[echo],
             middleware=middleware,
+            response_format=schema,
         )
 
-    assert create_agent.call_args.kwargs["model"] is model
-    assert create_agent.call_args.kwargs["middleware"] == middleware
-    assert create_agent.call_args.kwargs["tools"] == tools
-
-
-@pytest.mark.asyncio
-async def test_build_agent_runtime_graph_passes_system_prompt() -> None:
-    model = Mock(name="model")
-
-    with (
-        patch(
-            "sec_review_agents.runtime.agent_runtime_graph.create_agent"
-        ) as create_agent,
-        patch("sec_review_agents.runtime.agent_runtime_graph.log_agent_configuration"),
-        patch(
-            "sec_review_agents.runtime.agent_runtime_graph.compute_graph_recursion_limit",
-            return_value=None,
-        ),
-    ):
-        await build_agent_runtime_graph(
-            agent_name="test-agent",
-            model=model,
-            backend=None,
-            system_prompt="system",
-        )
-
-    assert create_agent.call_args.kwargs["system_prompt"] == "system"
+    assert agent.name == "test-agent"
+    options = create.call_args.kwargs
+    assert options["model"] is model
+    assert options["system_prompt"] == "system"
+    assert options["middleware"] == middleware
+    assert options["tools"] == [echo]
+    strategy = options["response_format"]
+    if schema is None:
+        assert strategy is None
+    else:
+        assert isinstance(strategy, ToolStrategy)
+        assert strategy.schema is schema
+    report.assert_called_once_with(
+        agent_name="test-agent",
+        agent=agent,
+        backend=backend,
+        middleware=middleware,
+        recursion_limit=3 * len(agent.nodes) + 7,
+        tracing_configured=True,
+    )
+    backend.aclose.assert_not_called()
+    backend.container.close.assert_not_called()
 
 
 @pytest.mark.asyncio
 async def test_managed_backend_closes_backend_when_create_agent_fails() -> None:
-    docker_container = _docker_container()
-    backend = _BackendStub(container=docker_container)
-    model = Mock(name="model")
-
+    backend = Mock(spec=DockerSandboxBackend)
+    error = RuntimeError("create failed")
     with (
-        patch(
-            "sec_review_agents.runtime.agent_runtime_graph.create_agent",
-            side_effect=RuntimeError("create failed"),
-        ),
-        pytest.raises(RuntimeError, match="create failed"),
+        patch.object(graph, "create_agent", side_effect=error),
+        pytest.raises(RuntimeError) as caught,
     ):
         async with amanaged_backend(backend):
-            await build_agent_runtime_graph(
+            await graph.build_agent_runtime_graph(
                 agent_name="test-agent",
-                model=model,
+                model=FakeMessagesListChatModel(responses=[]),
                 backend=backend,
                 system_prompt="system",
             )
-
-    backend.close.assert_called_once_with()
+    assert caught.value is error
+    backend.aclose.assert_awaited_once_with()
 
 
 @pytest.mark.parametrize(
@@ -272,168 +218,57 @@ def test_summarization_requires_valid_model_window(window: Any) -> None:
         create_summarization_middleware(model=model)
 
 
-def test_repository_analyzer_backend_creates_docker_backend_without_pooling(
-    tmp_path: Path,
+@pytest.mark.parametrize(
+    "build_config",
+    [build_pr_analyzer_backend_config, build_repository_analyzer_backend_config],
+)
+@pytest.mark.parametrize("skills_enabled", [False, True])
+def test_analyzer_mounts_match_the_runtime_workspace_and_enabled_views(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, build_config, skills_enabled: bool
 ) -> None:
-    local_root = tmp_path / "local"
-    (local_root / "workspace").mkdir(parents=True)
-
-    with (
-        patch(
-            "sec_review_agents.filesystem.backend_selection.selected_sandbox_backend_kind",
-            return_value="docker",
-        ),
-        patch(
-            "sec_review_agents.filesystem.backend_factory.DockerSandboxBackend",
-        ) as docker_backend_mock,
-    ):
-        backend = create_backend_with_path_views(
-            **build_repository_analyzer_backend_config(
-                workspace_root_path=local_root / "workspace",
-            )
+    monkeypatch.setenv("AGENT_SANDBOX_BACKEND", "docker")
+    monkeypatch.setenv("AGENT_SKILLS_ENABLED", str(skills_enabled))
+    monkeypatch.setenv("AGENT_MEMORY_CONSUMPTION_ENABLED", "false")
+    backend = create_backend_with_path_views(
+        **build_config(
+            workspace_root_path=tmp_path,
+            runtime_context={
+                "workspace_image": "custom:latest",
+                "workspace_path": "/repo",
+            },
         )
-
-    assert backend is docker_backend_mock.return_value
-    docker_backend_mock.assert_called_once()
-
-
-def test_repository_analyzer_backend_uses_container_tmp_under_docker(
-    tmp_path: Path,
-) -> None:
-    local_root = tmp_path / "local"
-    workspace = local_root / "workspace"
-    workspace.mkdir(parents=True)
-
-    with patch.dict("os.environ", {"AGENT_SANDBOX_BACKEND": "docker"}):
-        backend = create_backend_with_path_views(
-            **build_repository_analyzer_backend_config(
-                workspace_root_path=workspace,
-            )
-        )
+    )
     assert isinstance(backend, DockerSandboxBackend)
-    assert not any(mount.container_path == "/tmp" for mount in backend.mounts)
+    assert backend.container.image == "custom:latest"
+    assert backend.working_directory == "/repo"
+    mounts = {m.container_path: m for m in backend.mounts}
+    assert mounts.keys() == ({"/repo", "/skills"} if skills_enabled else {"/repo"})
+    assert mounts["/repo"].host_path == str(tmp_path.resolve())
+    assert mounts["/repo"].writable
+    if skills_enabled:
+        assert not mounts["/skills"].writable
     assert (
         backend.sandbox_path_for_agent_path("/tmp/payload", require_writable=True)
         == "/tmp/payload"
     )
 
 
-def test_repository_analyzer_backend_omits_skills_when_globally_disabled(
+@pytest.mark.parametrize("writable", [False, True])
+def test_patch_synthesis_mount_respects_workspace_access(
     tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    writable: bool,
 ) -> None:
-    local_root = tmp_path / "local"
-    workspace = local_root / "workspace"
-    workspace.mkdir(parents=True)
-
-    with (
-        patch.dict("os.environ", {"AGENT_SKILLS_ENABLED": "false"}),
-        patch(
-            "sec_review_agents.filesystem.backend_selection.selected_sandbox_backend_kind",
-            return_value="local",
-        ),
-    ):
-        backend = create_backend_with_path_views(
-            **build_repository_analyzer_backend_config(
-                workspace_root_path=workspace,
-            )
-        )
-
-    assert "/skills/" not in backend.routes
-
-
-def test_repository_analyzer_backend_omits_memory_when_globally_disabled(
-    tmp_path: Path,
-) -> None:
-    local_root = tmp_path / "local"
-    workspace = local_root / "workspace"
-    workspace.mkdir(parents=True)
-
-    with (
-        patch.dict(
-            "os.environ",
-            {"AGENT_MEMORY_CONSUMPTION_ENABLED": "false"},
-        ),
-        patch(
-            "sec_review_agents.filesystem.backend_selection.selected_sandbox_backend_kind",
-            return_value="local",
-        ),
-    ):
-        backend = create_backend_with_path_views(
-            **build_repository_analyzer_backend_config(
-                workspace_root_path=workspace,
-            )
-        )
-
-    assert "/memory/" not in backend.routes
-
-
-def test_runtime_workspace_image_reaches_pr_and_repository_docker_backends(
-    tmp_path: Path,
-) -> None:
-    local_root = tmp_path / "local"
-    workspace = local_root / "workspace"
-    workspace.mkdir(parents=True)
-    image = "custom-workspace:latest"
-    runtime_context: RuntimeContext = {
-        "workspace_image": image,
-    }
-
-    with (
-        patch(
-            "sec_review_agents.filesystem.backend_selection.selected_sandbox_backend_kind",
-            return_value="docker",
-        ),
-        patch(
-            "sec_review_agents.filesystem.backend_factory.DockerSandboxBackend",
-        ) as docker_backend_mock,
-    ):
-        create_backend_with_path_views(
-            **build_pr_analyzer_backend_config(
-                workspace_root_path=workspace,
-                runtime_context=runtime_context,
-            )
-        )
-        create_backend_with_path_views(
-            **build_repository_analyzer_backend_config(
-                workspace_root_path=workspace,
-                runtime_context=runtime_context,
-            )
-        )
-
-    assert docker_backend_mock.call_count == 2
-    assert all(
-        call.kwargs["container"].image == image
-        for call in docker_backend_mock.call_args_list
+    monkeypatch.setenv("AGENT_SANDBOX_BACKEND", "docker")
+    backend = create_patch_synthesis_backend(
+        workspace_root_path=tmp_path, workspace_writable=writable
     )
-
-
-def test_patch_synthesis_backend_uses_docker_for_commit_delivery(
-    tmp_path: Path,
-) -> None:
-    local_root = tmp_path / "local"
-    workspace = local_root / "workspace"
-    workspace.mkdir(parents=True)
-
-    with (
-        patch(
-            "sec_review_agents.filesystem.backend_selection.selected_sandbox_backend_kind",
-            return_value="docker",
-        ),
-        patch(
-            "sec_review_agents.filesystem.backend_factory.DockerSandboxBackend",
-        ) as docker_backend_mock,
-    ):
-        backend = create_patch_synthesis_backend(
-            workspace_root_path=workspace,
-            workspace_writable=True,
-        )
-
-    docker_backend_mock.assert_called_once()
-    assert backend is docker_backend_mock.return_value
-    assert (
-        docker_backend_mock.call_args.kwargs["container"].working_directory
-        == "/workspace"
-    )
+    assert isinstance(backend, DockerSandboxBackend)
+    assert backend.working_directory == "/workspace"
+    (mount,) = backend.mounts
+    assert mount.container_path == "/workspace"
+    assert mount.host_path == str(tmp_path.resolve())
+    assert mount.writable is writable
 
 
 @pytest.mark.asyncio

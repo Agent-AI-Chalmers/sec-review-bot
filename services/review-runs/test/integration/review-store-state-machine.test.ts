@@ -3,102 +3,18 @@
 import { randomUUID } from 'node:crypto'
 
 import { Pool } from 'pg'
-import { expect, afterEach, test } from 'vitest'
+import { expect } from 'vitest'
 
 import type { ExecutionArtifactStorage } from '../../src/contracts.ts'
 import { ExecutionSubmissionUncertainError } from '../../src/execution-client.ts'
-import { ReviewRunStore } from '../../src/persistence/review-run-store.ts'
+import type { ReviewRunStore } from '../../src/persistence/review-run-store.ts'
 import { coordinateReviewRunsOnce } from '../../src/runtime/coordinator.ts'
 import { submitPreparedRun } from '../../src/runtime/prepared-submission.ts'
 import {
   MAX_UNRESOLVED_SUBMISSION_RECOVERIES,
   recoverReviewRunSubmission
 } from '../../src/runtime/submission-recovery.ts'
-import { assertPublicationAxesFollowSteps } from './publication-invariants.ts'
-
-const connectionString = process.env.TEST_DATABASE_URL ?? process.env.DATABASE_URL
-
-function requireTestDatabase(): string {
-  if (!connectionString) {
-    throw new Error('TEST_DATABASE_URL is required for PostgreSQL store tests.')
-  }
-  return connectionString
-}
-
-// Every connector a test in this file creates, so the publication invariant below can check all
-// of their runs after each test.
-const connectorIds: string[] = []
-
-function connectorId(): string {
-  const id = `test:${randomUUID()}`
-  connectorIds.push(id)
-  return id
-}
-
-afterEach(async () => {
-  const pool = new Pool({ connectionString: requireTestDatabase() })
-  try {
-    await assertPublicationAxesFollowSteps(pool, connectorIds.splice(0))
-  } finally {
-    await pool.end()
-  }
-})
-
-async function createStore(
-  options: { connectorId?: string; claimTimeoutMs?: number } = {}
-): Promise<ReviewRunStore> {
-  const owner = options.connectorId ?? connectorId()
-  if (!connectorIds.includes(owner)) {
-    connectorIds.push(owner)
-  }
-  const store = new ReviewRunStore({
-    connectionString: requireTestDatabase(),
-    connectorId: owner,
-    ...(options.claimTimeoutMs === undefined ? {} : { claimTimeoutMs: options.claimTimeoutMs })
-  })
-  await store.initialize()
-  return store
-}
-
-/** Freeze the input-publication prerequisite for tests of the later execution/recovery axis.
- * Future claimed_at is intentional: these tests use a zero timeout to expire recovery leases,
- * but the initial preparation must still be alive while publishing its input. */
-async function publishedInput(
-  store: ReviewRunStore,
-  runId: string,
-  token: string,
-  input: Record<string, unknown>,
-  context: Record<string, unknown> = {}
-): Promise<Record<string, unknown>> {
-  const pool = new Pool({ connectionString: requireTestDatabase() })
-  try {
-    await pool.query(
-      `UPDATE preparations SET claimed_at=clock_timestamp()+interval '1 minute'
-      WHERE run_id=$1 AND status='preparing' AND claim_token=$2`,
-      [runId, token]
-    )
-  } finally {
-    await pool.end()
-  }
-  input.input_bundle = {
-    uri: `file:///tmp/${runId}.tar.zst`,
-    digest: `sha256:${'a'.repeat(64)}`,
-    media_type: 'application/tar+zstd',
-    size_bytes: 1
-  }
-  const candidate = await store.inputBundleCandidates.reserve(runId, token, {
-    reference: input.input_bundle as {
-      uri: string
-      digest: string
-      media_type: 'application/tar+zstd'
-      size_bytes: number
-    },
-    input,
-    publish_context: context
-  })
-  await store.inputBundleCandidates.settle(runId, token, candidate.digest, 'present')
-  return input
-}
+import { test, connectorId, requireTestDatabase } from './store-fixture.ts'
 
 async function createQueuedRun(
   store: ReviewRunStore,
@@ -113,6 +29,49 @@ async function createQueuedRun(
   expect.assert(admission.preparation_token)
   await store.submissionTransitions.markQueued(runId, admission.preparation_token, context)
   return runId
+}
+
+async function createUncertainRun(store: ReviewRunStore, pool: Pool) {
+  const runId = `run-${randomUUID()}`
+  const { preparation_token: token } = await store.admissions.create({
+    workflow: 'issue-review',
+    run_id: runId,
+    publish_context: {}
+  })
+  expect.assert(token)
+
+  // Some recovery tests use a zero timeout. Keep the initial claim alive until the
+  // replayable input has been published and selected.
+  await pool.query(
+    `UPDATE preparations SET claimed_at=clock_timestamp()+interval '1 minute'
+       WHERE run_id=$1 AND status='preparing' AND claim_token=$2`,
+    [runId, token]
+  )
+
+  const reference = {
+    uri: `file:///tmp/${runId}.tar.zst`,
+    digest: `sha256:${'a'.repeat(64)}`,
+    media_type: 'application/tar+zstd',
+    size_bytes: 1
+  } as const
+  const input = { api_version: 'v1', replay: true, input_bundle: reference }
+  const candidate = await store.inputBundleCandidates.reserve(runId, token, {
+    reference,
+    input,
+    publish_context: {}
+  })
+  await store.inputBundleCandidates.settle(runId, token, candidate.digest, 'present')
+  await expect(
+    submitPreparedRun(
+      store,
+      { runId, preparationToken: token, publishContext: {}, input },
+      async () => {
+        throw new ExecutionSubmissionUncertainError('response lost')
+      }
+    )
+  ).rejects.toThrow(ExecutionSubmissionUncertainError)
+  expect((await store.queries.getRun(runId))?.execution.status).toBe('uncertain')
+  return { runId, input }
 }
 
 async function createSuccessfulRun(
@@ -130,811 +89,648 @@ async function createSuccessfulRun(
   return runId
 }
 
-test('ReviewRunStore prevents cross-connector access to a globally unique run identity', async () => {
+test('ReviewRunStore prevents cross-connector access to a globally unique run identity', async ({
+  stores
+}) => {
   const connectorA = connectorId()
   const connectorB = connectorId()
   const runId = `run-shared-${randomUUID()}`
-  const first = await createStore({ connectorId: connectorA })
-  const second = await createStore({ connectorId: connectorB })
-  try {
-    await createQueuedRun(first, runId)
+  const first = await stores.open({ connectorId: connectorA })
+  const second = await stores.open({ connectorId: connectorB })
 
-    expect((await first.queries.getRun(runId))?.run_id).toBe(runId)
-    // run_id is currently a global primary key, while connector_id fences
-    // reads and claims. A second connector must not create or see the first
-    // connector's run under that identity.
-    await expect(createQueuedRun(second, runId)).rejects.toThrow(
-      /duplicate key value violates unique constraint/
-    )
-    expect(await second.queries.getRun(runId)).toBe(null)
-    expect((await first.queries.listActiveRuns()).runs).toHaveLength(1)
-    expect((await second.queries.listActiveRuns()).runs).toHaveLength(0)
-    expect(await first.publicationClaims.claim(runId)).toBe(null)
-    await first.executions.recordExecutionSuccess(
-      runId,
-      { run_id: runId },
-      { status: 'unavailable' }
-    )
-    expect(await first.publicationClaims.claim(runId)).not.toBe(null)
-    expect(await second.publicationClaims.claim(runId)).toBe(null)
-    // The event log is fenced by the same connector as every other read. A second connector
-    // reading the identity it cannot own must get an empty list, not another tenant's
-    // transitions, so the history view can never cross a connector boundary.
-    expect.assert((await first.queries.listEvents(runId)).length > 0)
-    expect(await second.queries.listEvents(runId)).toStrictEqual([])
-  } finally {
-    await first.close()
-    await second.close()
-  }
+  await createQueuedRun(first, runId)
+
+  expect((await first.queries.getRun(runId))?.run_id).toBe(runId)
+  // run_id is currently a global primary key, while connector_id fences
+  // reads and claims. A second connector must not create or see the first
+  // connector's run under that identity.
+  await expect(createQueuedRun(second, runId)).rejects.toThrow(
+    /duplicate key value violates unique constraint/
+  )
+  expect(await second.queries.getRun(runId)).toBe(null)
+  expect((await first.queries.listActiveRuns()).runs).toHaveLength(1)
+  expect((await second.queries.listActiveRuns()).runs).toHaveLength(0)
+  expect(await first.publicationClaims.claim(runId)).toBe(null)
+  await first.executions.recordExecutionSuccess(runId, { run_id: runId }, { status: 'unavailable' })
+  expect(await first.publicationClaims.claim(runId)).not.toBe(null)
+  expect(await second.publicationClaims.claim(runId)).toBe(null)
+  // The event log is fenced by the same connector as every other read. A second connector
+  // reading the identity it cannot own must get an empty list, not another tenant's
+  // transitions, so the history view can never cross a connector boundary.
+  expect.assert((await first.queries.listEvents(runId)).length > 0)
+  expect(await second.queries.listEvents(runId)).toStrictEqual([])
 })
 
-test('ReviewRunStore persists queued runs and keeps preparing runs out of polling', async () => {
-  const store = await createStore()
-  try {
-    const queuedId = await createQueuedRun(store)
-    const artifactStorage: ExecutionArtifactStorage = {
-      status: 'available',
-      artifact: {
-        kind: 'execution_archive',
-        uri: `s3://sec-review/runs/${queuedId}/artifacts/execution-archive.v1.tar.zst`,
-        media_type: 'application/tar+zstd',
-        digest: `sha256:${'a'.repeat(64)}`,
-        size_bytes: 123
-      }
+test('ReviewRunStore persists queued runs and keeps preparing runs out of polling', async ({
+  store
+}) => {
+  const queuedId = await createQueuedRun(store)
+  const artifactStorage: ExecutionArtifactStorage = {
+    status: 'available',
+    artifact: {
+      kind: 'execution_archive',
+      uri: `s3://sec-review/runs/${queuedId}/artifacts/execution-archive.v1.tar.zst`,
+      media_type: 'application/tar+zstd',
+      digest: `sha256:${'a'.repeat(64)}`,
+      size_bytes: 123
     }
-    await store.executions.recordArtifactStorage(queuedId, artifactStorage)
-    await store.admissions.create({
-      workflow: 'issue-review',
-      run_id: `run-${randomUUID()}`,
-      publish_context: {}
+  }
+  await store.executions.recordArtifactStorage(queuedId, artifactStorage)
+  await store.admissions.create({
+    workflow: 'issue-review',
+    run_id: `run-${randomUUID()}`,
+    publish_context: {}
+  })
+  const queued = await store.queries.getRun(queuedId)
+  expect(queued?.execution.status).toBe('queued')
+  expect(queued?.artifact_storage).toStrictEqual(artifactStorage)
+  expect((await store.queries.listActiveRuns()).runs).toStrictEqual([
+    { run_id: queuedId, workflow: 'issue-review', execution: { status: 'queued' } }
+  ])
+})
+
+test('execution termination events name the state they came from', async ({ store }) => {
+  // running -> succeeded must record from_status 'running', not null. `null` is reserved for
+  // the first event on an axis, so a null here would make the timeline claim the run started
+  // at that point.
+  const succeededId = await createQueuedRun(store)
+  await store.executions.markRunning(succeededId)
+  expect(
+    await store.executions.recordExecutionSuccess(succeededId, { run_id: succeededId }, undefined)
+  ).toBe(true)
+  const succeededEvents = (await store.queries.listEvents(succeededId)).filter(
+    (event) => event.axis === 'execution'
+  )
+  expect(succeededEvents.map((event) => [event.from_status, event.to_status])).toStrictEqual([
+    [null, 'pending'],
+    ['pending', 'queued'],
+    ['queued', 'running'],
+    ['running', 'succeeded']
+  ])
+
+  // queued -> failed likewise records the real origin.
+  const failedId = await createQueuedRun(store)
+  expect(
+    await store.failExecution(failedId, {
+      code: 'EXECUTION_FAILED',
+      message: 'boom'
     })
-    const queued = await store.queries.getRun(queuedId)
-    expect(queued?.execution.status).toBe('queued')
-    expect(queued?.artifact_storage).toStrictEqual(artifactStorage)
-    expect((await store.queries.listActiveRuns()).runs).toStrictEqual([
-      { run_id: queuedId, workflow: 'issue-review', execution: { status: 'queued' } }
-    ])
-  } finally {
-    await store.close()
-  }
+  ).toBe(true)
+  const failedEvents = (await store.queries.listEvents(failedId)).filter(
+    (event) => event.axis === 'execution'
+  )
+  expect(failedEvents.map((event) => [event.from_status, event.to_status])).toStrictEqual([
+    [null, 'pending'],
+    ['pending', 'queued'],
+    ['queued', 'failed']
+  ])
 })
 
-test('execution.started_at marks the instant execution began and does not move afterwards', async () => {
-  const store = await createStore()
-  try {
-    const admission = await store.admissions.create({
-      workflow: 'issue-review',
-      run_id: `run-${randomUUID()}`,
-      publish_context: {}
-    })
-    const runId = admission.record.run_id
-    expect.assert(admission.preparation_token)
+test('the coordination event log records each transition once, oldest first', async ({ store }) => {
+  const runId = await createQueuedRun(store)
+  const events = await store.queries.listEvents(runId)
+  const transitions = (axis: string) =>
+    events
+      .filter((event) => event.axis === axis)
+      .map((event) => [event.from_status, event.to_status])
+  expect(transitions('execution')).toStrictEqual([
+    [null, 'pending'],
+    ['pending', 'queued']
+  ])
+  expect(transitions('preparation')).toStrictEqual([
+    [null, 'preparing'],
+    ['preparing', 'submitted']
+  ])
+  expect(transitions('publication')).toStrictEqual([[null, 'pending']])
 
-    // Before submission the run is still preparing: there is no execution start to report.
-    expect((await store.queries.getRun(runId))?.execution.started_at).toBe(null)
-
-    await store.submissionTransitions.markQueued(runId, admission.preparation_token, {})
-    const queued = await store.queries.getRun(runId)
-    expect.assert(queued?.execution.started_at)
-    const submittedAt = queued?.execution.started_at
-
-    // A later, non-transitional write (the artifact mtime) must not move the start.
-    await store.executions.recordArtifactStorage(runId, {
-      status: 'unavailable'
-    })
-    const after = await store.queries.getRun(runId)
-    expect(after?.execution.started_at).toBe(submittedAt)
-    expect.assert(
-      Date.parse(after!.execution.updated_at) >= Date.parse(submittedAt),
-      'the row mtime moves past the immutable execution start'
-    )
-  } finally {
-    await store.close()
-  }
+  const times = events.map((event) => Date.parse(event.occurred_at))
+  expect(times).toStrictEqual([...times].sort((a, b) => a - b))
+  expect(new Set(events.map((event) => event.event_id)).size).toBe(events.length)
 })
 
-test('execution termination events name the state they came from', async () => {
-  const store = await createStore()
-  try {
-    // running -> succeeded must record from_status 'running', not null. `null` is reserved for
-    // the first event on an axis, so a null here would make the timeline claim the run started
-    // at that point.
-    const succeededId = await createQueuedRun(store)
-    await store.executions.markRunning(succeededId)
-    expect(
-      await store.executions.recordExecutionSuccess(succeededId, { run_id: succeededId }, undefined)
-    ).toBe(true)
-    const succeededEvents = (await store.queries.listEvents(succeededId)).filter(
-      (event) => event.axis === 'execution'
-    )
-    expect(succeededEvents.map((event) => [event.from_status, event.to_status])).toStrictEqual([
-      [null, 'pending'],
-      ['pending', 'queued'],
-      ['queued', 'running'],
-      ['running', 'succeeded']
-    ])
-
-    // queued -> failed likewise records the real origin.
-    const failedId = await createQueuedRun(store)
-    expect(
-      await store.failExecution(failedId, {
-        code: 'EXECUTION_FAILED',
-        message: 'boom'
-      })
-    ).toBe(true)
-    const failedEvents = (await store.queries.listEvents(failedId)).filter(
-      (event) => event.axis === 'execution'
-    )
-    expect(failedEvents.map((event) => [event.from_status, event.to_status])).toStrictEqual([
-      [null, 'pending'],
-      ['pending', 'queued'],
-      ['queued', 'failed']
-    ])
-  } finally {
-    await store.close()
-  }
-})
-
-test('the coordination event log records each transition once, oldest first', async () => {
-  const store = await createStore()
-  try {
-    const runId = await createQueuedRun(store)
-    // At least the admission (execution pending, preparation preparing, publication pending)
-    // and the pending->queued + preparing->submitted transitions must be present.
-    const events = await store.queries.listEvents(runId)
-    const axes = events.map((event) => `${event.axis}:${event.to_status}`)
-    expect(axes).toContain('execution:pending')
-    expect(axes).toContain('preparation:preparing')
-    expect(axes).toContain('publication:pending')
-    expect(axes).toContain('execution:queued')
-    expect(axes).toContain('preparation:submitted')
-
-    // Oldest first, and each transition appears exactly once.
-    const times = events.map((event) => Date.parse(event.occurred_at))
-    expect(times).toStrictEqual([...times].sort((a, b) => a - b))
-    expect(new Set(events.map((event) => event.event_id)).size).toBe(events.length)
-  } finally {
-    await store.close()
-  }
-})
-
-test('touchObservation advances the row mtime without changing state', async () => {
-  const store = await createStore()
-  const pool = new Pool({ connectionString: requireTestDatabase() })
-  try {
-    const runId = await createQueuedRun(store)
-    // Place the prior observation in the past using PostgreSQL's own clock.
+test('touchObservation advances the last observation only for polled executions', async ({
+  store,
+  pool
+}) => {
+  const runId = `run-${randomUUID()}`
+  const admission = await store.admissions.create({
+    workflow: 'issue-review',
+    run_id: runId,
+    publish_context: {}
+  })
+  expect.assert(admission.preparation_token)
+  const observationDelta = async (status: string) => {
     await pool.query(
-      `UPDATE executions SET observed_at=clock_timestamp()-interval '1 second' WHERE run_id=$1`,
+      `UPDATE executions SET observed_at=clock_timestamp()-interval '1 minute' WHERE run_id=$1`,
       [runId]
     )
     const before = await store.queries.getRun(runId)
-    expect(before?.execution.status).toBe('queued')
+    expect.assert(before)
     await store.executions.touchObservation(runId)
     const after = await store.queries.getRun(runId)
-    expect(after?.execution.status, 'state is unchanged').toBe('queued')
-    expect.assert(
-      Date.parse(after!.execution.updated_at) > Date.parse(before!.execution.updated_at),
-      'the row mtime moved forward'
-    )
-    // It must not touch a run that is not being polled.
-    const admitted = await store.admissions.create({
-      workflow: 'issue-review',
-      run_id: `run-${randomUUID()}`,
-      publish_context: {}
-    })
-    const preparingBefore = admitted.record.execution.updated_at
-    await store.executions.touchObservation(admitted.record.run_id)
-    expect(
-      (await store.queries.getRun(admitted.record.run_id))?.execution.updated_at,
-      'a pending run is not touched'
-    ).toBe(preparingBefore)
-  } finally {
-    await pool.end()
-    await store.close()
+    expect.assert(after)
+    expect(after.execution.status).toBe(status)
+    return Date.parse(after.execution.updated_at) - Date.parse(before.execution.updated_at)
   }
+
+  expect(await observationDelta('pending')).toBe(0)
+  await store.submissionTransitions.markQueued(runId, admission.preparation_token, {})
+  // The pending observation is still a minute old. Queueing must refresh it before any poll.
+  const queued = await store.queries.getRun(runId)
+  expect.assert(queued?.execution.started_at)
+  expect(Date.parse(queued.execution.updated_at)).toBeGreaterThanOrEqual(
+    Date.parse(queued.execution.started_at)
+  )
+  expect(await observationDelta('queued')).toBeGreaterThan(0)
+  expect(await store.executions.markRunning(runId)).toBe(true)
+  expect(await observationDelta('running')).toBeGreaterThan(0)
+  expect(await store.executions.recordExecutionSuccess(runId, { run_id: runId }, undefined)).toBe(
+    true
+  )
+  expect(await observationDelta('succeeded')).toBe(0)
 })
 
-test('heartbeats do not refresh an expired recovery lease', async () => {
-  // An expired claimed_at and a fresh observed_at must still allow recovery takeover.
-  const store = await createStore({
-    connectorId: `lease-live:${randomUUID()}`,
-    claimTimeoutMs: 30_000
-  })
-  const pool = new Pool({ connectionString: requireTestDatabase() })
-  try {
-    const runId = `run-lease-live-${randomUUID()}`
-    const admission = await store.admissions.create({
-      workflow: 'issue-review',
-      run_id: runId,
-      publish_context: {}
-    })
-    expect.assert(admission.preparation_token)
-    await expect(
-      submitPreparedRun(
-        store,
-        {
-          runId,
-          preparationToken: admission.preparation_token,
-          publishContext: {},
-          input: await publishedInput(store, runId, admission.preparation_token, {})
-        },
-        async () => {
-          throw new ExecutionSubmissionUncertainError('response lost')
-        }
-      )
-    ).rejects.toThrow(ExecutionSubmissionUncertainError)
-    const first = await store.executions.claimSubmissionRecovery(
-      runId,
-      MAX_UNRESOLVED_SUBMISSION_RECOVERIES
-    )
-    expect.assert(first)
+test('recovery lease expiry depends on the claim time alone', async ({ stores, pool }) => {
+  const store = await stores.open({ claimTimeoutMs: 30_000 })
 
-    await pool.query(
-      `UPDATE executions SET claimed_at=clock_timestamp()-interval '1 minute' WHERE run_id=$1`,
-      [runId]
-    )
-    await store.executions.touchObservation(runId)
+  const { runId } = await createUncertainRun(store, pool)
+  const claim = () =>
+    store.executions.claimSubmissionRecovery(runId, MAX_UNRESOLVED_SUBMISSION_RECOVERIES)
+  const first = await claim()
+  expect.assert(first)
 
-    const second = await store.executions.claimSubmissionRecovery(
-      runId,
-      MAX_UNRESOLVED_SUBMISSION_RECOVERIES
-    )
-    expect.assert(second, 'the expired recovery claim is reclaimable despite heartbeats')
-    expect(second, 'reclaiming issues a new fencing token').not.toBe(first)
-  } finally {
-    await pool.end()
-    await store.close()
-  }
+  // A stale observation cannot make a live claim available to a second owner.
+  await pool.query(
+    `UPDATE executions SET observed_at=clock_timestamp()-interval '1 minute' WHERE run_id=$1`,
+    [runId]
+  )
+  expect(await claim()).toBeNull()
+  const before = await store.queries.getRun(runId)
+  expect.assert(before)
+  await store.executions.touchObservation(runId)
+  expect((await store.queries.getRun(runId))?.execution.updated_at).toBe(
+    before.execution.updated_at
+  )
+
+  // A fresh observation cannot extend an expired claim.
+  await pool.query(
+    `UPDATE executions SET claimed_at=clock_timestamp()-interval '1 minute',
+         observed_at=clock_timestamp(), updated_at=clock_timestamp() WHERE run_id=$1`,
+    [runId]
+  )
+  const second = await claim()
+  expect.assert(second)
+  expect(second).not.toBe(first)
 })
 
-test('an observation heartbeat never extends the recovery lease', async () => {
-  // The recovery lease reads claimed_at; the heartbeat writes observed_at only. This test
-  // holds the execution in `uncertain` and shows that one claim, followed by heartbeats, does
-  // not keep the claim alive forever: a zero-timeout store can reclaim it immediately.
-  const sharedConnector = `lease:${randomUUID()}`
-  const runId = `run-lease-${randomUUID()}`
-  const store = await createStore({
-    connectorId: sharedConnector,
-    claimTimeoutMs: 0
-  })
-  try {
-    const admission = await store.admissions.create({
-      workflow: 'issue-review',
-      run_id: runId,
-      publish_context: {}
-    })
-    expect.assert(admission.preparation_token)
-    await expect(
-      submitPreparedRun(
-        store,
-        {
-          runId,
-          preparationToken: admission.preparation_token,
-          publishContext: {},
-          input: await publishedInput(store, runId, admission.preparation_token, {})
-        },
-        async () => {
-          throw new ExecutionSubmissionUncertainError('response lost')
-        }
-      )
-    ).rejects.toThrow(ExecutionSubmissionUncertainError)
-    expect((await store.queries.getRun(runId))?.execution.status).toBe('uncertain')
-
-    const first = await store.executions.claimSubmissionRecovery(
-      runId,
-      MAX_UNRESOLVED_SUBMISSION_RECOVERIES
-    )
-    expect.assert(first)
-    // Heartbeats would, under a shared updated_at lease, refresh the recovery lease. With
-    // observed_at separate they must not; a zero timeout lets us observe that directly.
-    await store.executions.touchObservation(runId)
-    const second = await store.executions.claimSubmissionRecovery(
-      runId,
-      MAX_UNRESOLVED_SUBMISSION_RECOVERIES
-    )
-    expect.assert(second, 'the expired recovery claim is reclaimable')
-    expect(second, 'reclaiming issues a new fencing token').not.toBe(first)
-  } finally {
-    await store.close()
-  }
-})
-
-test('a failure notice reports the reason captured when it was created', async () => {
+test('a failure notice reports the reason captured when it was created', async ({
+  store,
+  pool
+}) => {
   // The delivery path used to read `preparations.failure_code` at claim time. That row is the
   // live state machine and a retry clears its failure fields, so the user-visible reason could
   // degrade to a generic fallback depending on later writes. The outbox now stores its own copy.
-  const store = await createStore()
   const runId = `run-${randomUUID()}`
-  try {
-    const admission = await store.admissions.create({
-      workflow: 'issue-review',
-      run_id: runId,
-      publish_context: {}
-    })
-    expect.assert(admission.preparation_token)
-    await store.preparations.fail(runId, admission.preparation_token, {
-      code: 'REVIEW_START_FAILED',
-      message: 'preparation could not start'
-    })
-    const notice = await store.notices.claimNext()
-    expect.assert(notice)
-    expect(notice.reason_code).toBe('REVIEW_START_FAILED')
 
-    // Rewriting the preparation row must not change what the notice reports.
-    const pool = new Pool({ connectionString: requireTestDatabase() })
-    try {
-      await pool.query('UPDATE preparations SET failure_code=NULL WHERE run_id=$1', [runId])
-    } finally {
-      await pool.end()
-    }
-    const stillReported = await store.queries.getRun(runId)
-    expect(
-      (stillReported?.preparation as { failure_code: string | null } | undefined)?.failure_code,
-      'the preparation row really lost its code'
-    ).toBe(null)
-    // The notice already claimed above keeps its own copy; a fresh claim after the lease expires
-    // must also report it rather than the now-null preparation field.
-    const pool2 = new Pool({ connectionString: requireTestDatabase() })
-    try {
-      await pool2.query(
-        `UPDATE run_notices
+  const admission = await store.admissions.create({
+    workflow: 'issue-review',
+    run_id: runId,
+    publish_context: {}
+  })
+  expect.assert(admission.preparation_token)
+  await store.preparations.fail(runId, admission.preparation_token, {
+    code: 'REVIEW_START_FAILED',
+    message: 'preparation could not start'
+  })
+  const notice = await store.notices.claimNext()
+  expect.assert(notice)
+  expect(notice.reason_code).toBe('REVIEW_START_FAILED')
+
+  // Rewriting the preparation row must not change what the notice reports.
+  await pool.query('UPDATE preparations SET failure_code=NULL WHERE run_id=$1', [runId])
+
+  const stillReported = await store.queries.getRun(runId)
+  expect(
+    (stillReported?.preparation as { failure_code: string | null } | undefined)?.failure_code,
+    'the preparation row really lost its code'
+  ).toBe(null)
+  // The notice already claimed above keeps its own copy; a fresh claim after the lease expires
+  // must also report it rather than the now-null preparation field.
+  await pool.query(
+    `UPDATE run_notices
            SET status='pending', claim_token=NULL, claimed_at=NULL WHERE run_id=$1`,
-        [runId]
-      )
-    } finally {
-      await pool2.end()
-    }
-    const reclaimed = await store.notices.claimNext()
-    expect.assert(reclaimed)
-    expect(
-      reclaimed.reason_code,
-      "the notice carries its own reason, not the preparation row's current value"
-    ).toBe('REVIEW_START_FAILED')
-  } finally {
-    await store.close()
-  }
+    [runId]
+  )
+
+  const reclaimed = await store.notices.claimNext()
+  expect.assert(reclaimed)
+  expect(
+    reclaimed.reason_code,
+    "the notice carries its own reason, not the preparation row's current value"
+  ).toBe('REVIEW_START_FAILED')
 })
 
-test('ReviewRunStore turns an expired preparation uncertain without failing its run', async () => {
-  const store = await createStore({ claimTimeoutMs: 0 })
+test('ReviewRunStore turns an expired preparation uncertain without failing its run', async ({
+  stores
+}) => {
+  const store = await stores.open({ claimTimeoutMs: 0 })
   const runId = `run-stale-preparation-${randomUUID()}`
-  try {
-    await store.admissions.create({
-      workflow: 'issue-review',
-      run_id: runId,
-      publish_context: {}
-    })
 
-    expect((await store.preparations.expireStale()).concluded).toBe(1)
-    const run = await store.queries.getRun(runId)
-    expect(run?.execution.status).toBe('pending')
-    expect(run?.failure_code).toBe(null)
-    // The lease lapsed, so nobody knows how far the preparer got: that is uncertainty, not a
-    // return to "never started".
-    expect(run?.preparation?.status).toBe('uncertain')
-    expect(run?.preparation?.attempt_count).toBe(1)
-    expect(run?.notices).toStrictEqual([])
-    expect(await store.publicationClaims.claim(runId)).toBe(null)
-    expect((await store.preparations.expireStale()).concluded).toBe(0)
-  } finally {
-    await store.close()
-  }
+  await store.admissions.create({
+    workflow: 'issue-review',
+    run_id: runId,
+    publish_context: {}
+  })
+
+  expect((await store.preparations.expireStale()).concluded).toBe(1)
+  const run = await store.queries.getRun(runId)
+  expect(run?.execution.status).toBe('pending')
+  expect(run?.failure_code).toBe(null)
+  // The lease lapsed, so nobody knows how far the preparer got: that is uncertainty, not a
+  // return to "never started".
+  expect(run?.preparation?.status).toBe('uncertain')
+  expect(run?.preparation?.attempt_count).toBe(1)
+  expect(run?.notices).toStrictEqual([])
+  expect(await store.publicationClaims.claim(runId)).toBe(null)
+  expect((await store.preparations.expireStale()).concluded).toBe(0)
 })
 
-test('ReviewRunStore exhausts a preparation whose final claim lease expires', async () => {
-  const store = await createStore({ claimTimeoutMs: 0 })
-  const observer = new Pool({ connectionString: requireTestDatabase() })
+test('ReviewRunStore exhausts a preparation whose final claim lease expires', async ({
+  stores,
+  pool
+}) => {
+  const store = await stores.open({ claimTimeoutMs: 0 })
+
   const runId = `run-exhausted-preparation-${randomUUID()}`
-  try {
-    await store.admissions.create({
-      workflow: 'issue-review',
-      run_id: runId,
-      publish_context: {}
-    })
-    await observer.query(
-      `UPDATE preparations SET attempt_count=8,
+
+  await store.admissions.create({
+    workflow: 'issue-review',
+    run_id: runId,
+    publish_context: {}
+  })
+  await pool.query(
+    `UPDATE preparations SET attempt_count=8,
         claimed_at=clock_timestamp()-interval '1 hour' WHERE run_id=$1`,
-      [runId]
+    [runId]
+  )
+  expect((await store.preparations.expireStale()).concluded).toBe(1)
+  const run = await store.queries.getRun(runId)
+  expect(run?.execution.status).toBe('skipped')
+  expect(run?.failure_code).toBe('PREPARATION_RETRY_EXHAUSTED')
+  expect({
+    status: run?.preparation?.status,
+    attempt_count: run?.preparation?.attempt_count,
+    failure_code: run?.preparation?.failure_code,
+    notice_status: run?.notices?.[0]?.status,
+    notice_axis: run?.notices?.[0]?.axis
+  }).toStrictEqual({
+    status: 'failed',
+    attempt_count: 8,
+    failure_code: 'PREPARATION_RETRY_EXHAUSTED',
+    notice_status: 'pending',
+    notice_axis: 'preparation'
+  })
+  expect(await store.preparations.claimNext()).toBe(null)
+  expect(await store.publicationClaims.claim(runId)).toBe(null)
+  const notice = await store.notices.claimNext()
+  expect.assert(notice)
+  expect(notice.run_id).toBe(runId)
+  expect(notice.input).toStrictEqual({})
+  expect(notice.reason_code).toBe('PREPARATION_RETRY_EXHAUSTED')
+  expect(run?.notices[0]?.notice_id).toBe(notice.notice_id)
+  expect((await store.queries.getRun(runId))?.notices?.[0]?.status).toBe('delivering')
+  expect(
+    // A stale claim is rejected, not thrown at: the delivery is well-formed, it simply no
+    // longer owns the notice.
+    await store.notices.complete(
+      notice.notice_id,
+      randomUUID(),
+      true,
+      'https://github.com/example/example/issues/1#issuecomment-1'
     )
-    expect((await store.preparations.expireStale()).concluded).toBe(1)
-    const run = await store.queries.getRun(runId)
-    expect(run?.execution.status).toBe('skipped')
-    expect(run?.failure_code).toBe('PREPARATION_RETRY_EXHAUSTED')
-    expect({
-      status: run?.preparation?.status,
-      attempt_count: run?.preparation?.attempt_count,
-      failure_code: run?.preparation?.failure_code,
-      notice_status: run?.notices?.[0]?.status,
-      notice_axis: run?.notices?.[0]?.axis
-    }).toStrictEqual({
-      status: 'failed',
-      attempt_count: 8,
-      failure_code: 'PREPARATION_RETRY_EXHAUSTED',
-      notice_status: 'pending',
-      notice_axis: 'preparation'
-    })
-    expect(await store.preparations.claimNext()).toBe(null)
-    expect(await store.publicationClaims.claim(runId)).toBe(null)
-    const notice = await store.notices.claimNext()
-    expect.assert(notice)
-    expect(notice.run_id).toBe(runId)
-    expect(notice.input).toStrictEqual({})
-    expect(notice.reason_code).toBe('PREPARATION_RETRY_EXHAUSTED')
-    expect(run?.notices[0]?.notice_id).toBe(notice.notice_id)
-    expect((await store.queries.getRun(runId))?.notices?.[0]?.status).toBe('delivering')
-    expect(
-      // A stale claim is rejected, not thrown at: the delivery is well-formed, it simply no
-      // longer owns the notice.
-      await store.notices.complete(
-        notice.notice_id,
-        randomUUID(),
-        true,
-        'https://github.com/example/example/issues/1#issuecomment-1'
-      )
-    ).toBe(false)
-    expect(
-      await store.notices.complete(
-        notice.notice_id,
-        notice.claim_token,
-        true,
-        'https://github.com/example/example/issues/1#issuecomment-1'
-      )
-    ).toBe(true)
-    expect((await store.queries.getRun(runId))?.notices?.[0]?.status).toBe('delivered')
-    expect(await store.notices.claimNext()).toBe(null)
-  } finally {
-    await observer.end()
-    await store.close()
-  }
+  ).toBe(false)
+  expect(
+    await store.notices.complete(
+      notice.notice_id,
+      notice.claim_token,
+      true,
+      'https://github.com/example/example/issues/1#issuecomment-1'
+    )
+  ).toBe(true)
+  expect((await store.queries.getRun(runId))?.notices?.[0]?.status).toBe('delivered')
+  expect(await store.notices.claimNext()).toBe(null)
 })
 
-test('concurrent failure notice consumers cannot own the same outbox work', async () => {
+test('concurrent failure notice consumers cannot own the same outbox work', async ({
+  stores,
+  pool
+}) => {
   // The notice is created by the same terminal preparation transition production
   // uses. Its `FOR UPDATE ... SKIP LOCKED` claim must give only one connector
   // process the acknowledgement work.
   const sharedConnector = `notice:${randomUUID()}`
-  const producer = await createStore({
+  const producer = await stores.open({
     connectorId: sharedConnector,
     claimTimeoutMs: 0
   })
-  const first = await createStore({ connectorId: sharedConnector })
-  const second = await createStore({ connectorId: sharedConnector })
-  const observer = new Pool({ connectionString: requireTestDatabase() })
-  const runId = `run-concurrent-notice-${randomUUID()}`
-  try {
-    await producer.admissions.create({
-      workflow: 'issue-review',
-      run_id: runId,
-      publish_context: {}
-    })
-    await observer.query(
-      `UPDATE preparations SET attempt_count=8,
-        claimed_at=clock_timestamp()-interval '1 hour' WHERE run_id=$1`,
-      [runId]
-    )
-    expect((await producer.preparations.expireStale()).concluded).toBe(1)
+  const first = await stores.open({ connectorId: sharedConnector })
+  const second = await stores.open({ connectorId: sharedConnector })
 
-    const claims = await Promise.all([first.notices.claimNext(), second.notices.claimNext()])
-    expect(claims.filter((claim) => claim !== null)).toHaveLength(1)
-  } finally {
-    await Promise.all([observer.end(), producer.close(), first.close(), second.close()])
-  }
+  const runId = `run-concurrent-notice-${randomUUID()}`
+
+  await producer.admissions.create({
+    workflow: 'issue-review',
+    run_id: runId,
+    publish_context: {}
+  })
+  await pool.query(
+    `UPDATE preparations SET attempt_count=8,
+        claimed_at=clock_timestamp()-interval '1 hour' WHERE run_id=$1`,
+    [runId]
+  )
+  expect((await producer.preparations.expireStale()).concluded).toBe(1)
+
+  const claims = await Promise.all([first.notices.claimNext(), second.notices.claimNext()])
+  expect(claims.filter((claim) => claim !== null)).toHaveLength(1)
 })
 
-test('ReviewRunStore claims an expired preparation from its durable connector input', async () => {
-  const store = await createStore({ claimTimeoutMs: 0 })
+test('ReviewRunStore claims an expired preparation from its durable connector input', async ({
+  stores
+}) => {
+  const store = await stores.open({ claimTimeoutMs: 0 })
   const runId = `run-claimable-preparation-${randomUUID()}`
-  try {
-    const admission = await store.admissions.create({
-      workflow: 'issue-review',
-      run_id: runId,
-      publish_context: {},
-      preparation_input_version: 'v1',
-      preparation_input: { kind: 'connector_issue_review', issue_number: 12 }
-    })
-    expect.assert(admission.preparation_token)
-    await store.preparations.checkpointInput(runId, admission.preparation_token, {
+
+  const admission = await store.admissions.create({
+    workflow: 'issue-review',
+    run_id: runId,
+    publish_context: {},
+    preparation_input_version: 'v1',
+    preparation_input: { kind: 'connector_issue_review', issue_number: 12 }
+  })
+  expect.assert(admission.preparation_token)
+  await store.preparations.checkpointInput(runId, admission.preparation_token, {
+    kind: 'connector_issue_review',
+    issue_number: 12,
+    resolved: true
+  })
+  expect((await store.preparations.expireStale()).concluded).toBe(1)
+
+  const claimed = await store.preparations.claimNext()
+  expect.assert(claimed)
+  const token = claimed.claim_token
+  expect(claimed).toStrictEqual({
+    run_id: runId,
+    workflow: 'issue-review',
+    input_version: 'v1',
+    input: {
       kind: 'connector_issue_review',
       issue_number: 12,
       resolved: true
-    })
-    expect((await store.preparations.expireStale()).concluded).toBe(1)
-
-    const claimed = await store.preparations.claimNext()
-    expect.assert(claimed)
-    const token = claimed.claim_token
-    expect(claimed).toStrictEqual({
-      run_id: runId,
-      workflow: 'issue-review',
-      input_version: 'v1',
-      input: {
-        kind: 'connector_issue_review',
-        issue_number: 12,
-        resolved: true
-      },
-      claim_token: token,
-      attempt_count: 2
-    })
-    expect(token).not.toBe(admission.preparation_token)
-    expect(await store.preparations.renewClaim(runId, admission.preparation_token)).toBe(false)
-    expect(await store.preparations.renewClaim(runId, token)).toBe(false)
-  } finally {
-    await store.close()
-  }
+    },
+    claim_token: token,
+    attempt_count: 2
+  })
+  expect(token).not.toBe(admission.preparation_token)
+  expect(await store.preparations.renewClaim(runId, admission.preparation_token)).toBe(false)
+  expect(await store.preparations.renewClaim(runId, token)).toBe(false)
 })
 
-test('concurrent preparation consumers cannot own the same recovered work', async () => {
+test('concurrent preparation consumers cannot own the same recovered work', async ({ stores }) => {
   // Preparation recovery is a connector work queue just like publication. Its
   // `FOR UPDATE ... SKIP LOCKED` claim must give one of two real connections the
   // recovered input and leave the other empty.
   const sharedConnector = `preparer:${randomUUID()}`
-  const first = await createStore({
+  const first = await stores.open({
     connectorId: sharedConnector,
     claimTimeoutMs: 0
   })
-  const second = await createStore({
+  const second = await stores.open({
     connectorId: sharedConnector,
     claimTimeoutMs: 0
   })
-  try {
-    const admission = await first.admissions.create({
-      workflow: 'issue-review',
-      run_id: `run-concurrent-preparation-${randomUUID()}`,
-      publish_context: {},
-      preparation_input_version: 'v1',
-      preparation_input: { kind: 'connector_issue_review' }
-    })
-    expect.assert(admission.preparation_token)
-    expect((await first.preparations.expireStale()).concluded).toBe(1)
 
-    const claims = await Promise.all([
-      first.preparations.claimNext(),
-      second.preparations.claimNext()
-    ])
-    expect(claims.filter((claim) => claim !== null)).toHaveLength(1)
-  } finally {
-    await Promise.all([first.close(), second.close()])
-  }
+  const admission = await first.admissions.create({
+    workflow: 'issue-review',
+    run_id: `run-concurrent-preparation-${randomUUID()}`,
+    publish_context: {},
+    preparation_input_version: 'v1',
+    preparation_input: { kind: 'connector_issue_review' }
+  })
+  expect.assert(admission.preparation_token)
+  expect((await first.preparations.expireStale()).concluded).toBe(1)
+
+  const claims = await Promise.all([
+    first.preparations.claimNext(),
+    second.preparations.claimNext()
+  ])
+  expect(claims.filter((claim) => claim !== null)).toHaveLength(1)
 })
 
-test('ReviewRunStore does not let ingress replay bypass preparation backoff', async () => {
-  const store = await createStore()
+test('ReviewRunStore does not let ingress replay bypass preparation backoff', async ({ store }) => {
   const runId = `run-preparation-backoff-${randomUUID()}`
-  try {
-    const admission = await store.admissions.admit({
-      workflow: 'issue-review',
-      run_id: runId,
-      publish_context: {},
-      ingress_kind: 'github_webhook',
-      ingress_key: `delivery-${runId}`,
-      preparation_input_version: 'v1',
-      preparation_input: { kind: 'test' }
-    })
-    expect.assert(admission.preparation_token)
-    expect(
-      await store.preparations.fail(
-        runId,
-        admission.preparation_token,
-        { message: 'temporary' },
-        { retry: true, retryAfterMs: 60_000 }
-      )
-    ).toStrictEqual({ retry_scheduled: true })
-    const replay = await store.admissions.admit({
-      workflow: 'issue-review',
-      run_id: `other-${runId}`,
-      publish_context: {},
-      ingress_kind: 'github_webhook',
-      ingress_key: `delivery-${runId}`,
-      preparation_input_version: 'v1',
-      preparation_input: { kind: 'test' }
-    })
-    expect(replay.created).toBe(false)
-    expect(replay.preparation_token).toBe(null)
-    expect(await store.preparations.claimNext()).toBe(null)
-  } finally {
-    await store.close()
-  }
+
+  const admission = await store.admissions.admit({
+    workflow: 'issue-review',
+    run_id: runId,
+    publish_context: {},
+    ingress_kind: 'github_webhook',
+    ingress_key: `delivery-${runId}`,
+    preparation_input_version: 'v1',
+    preparation_input: { kind: 'test' }
+  })
+  expect.assert(admission.preparation_token)
+  expect(
+    await store.preparations.fail(
+      runId,
+      admission.preparation_token,
+      { message: 'temporary' },
+      { retry: true, retryAfterMs: 60_000 }
+    )
+  ).toStrictEqual({ retry_scheduled: true })
+  const replay = await store.admissions.admit({
+    workflow: 'issue-review',
+    run_id: `other-${runId}`,
+    publish_context: {},
+    ingress_kind: 'github_webhook',
+    ingress_key: `delivery-${runId}`,
+    preparation_input_version: 'v1',
+    preparation_input: { kind: 'test' }
+  })
+  expect(replay.created).toBe(false)
+  expect(replay.preparation_token).toBe(null)
+  expect(await store.preparations.claimNext()).toBe(null)
 })
 
-test('ReviewRunStore renews only the current preparation owner', async () => {
-  const store = await createStore({ claimTimeoutMs: 1_000 })
+test('ReviewRunStore renews only the current preparation owner', async ({ stores, pool }) => {
+  const store = await stores.open({ claimTimeoutMs: 1_000 })
   const runId = `run-renewed-preparation-${randomUUID()}`
-  const observer = new Pool({ connectionString: requireTestDatabase() })
-  try {
-    expect(store.preparations.heartbeatIntervalMs()).toBe(333)
-    const admission = await store.admissions.create({
-      workflow: 'issue-review',
-      run_id: runId,
-      publish_context: {}
-    })
-    expect.assert(admission.preparation_token)
-    await observer.query(
-      `UPDATE preparations SET claimed_at=clock_timestamp()-interval '100 milliseconds'
-       WHERE run_id=$1`,
-      [runId]
-    )
 
-    expect(await store.preparations.renewClaim(runId, admission.preparation_token)).toBe(true)
-    expect(await store.preparations.renewClaim(runId, randomUUID())).toBe(false)
-    expect((await store.preparations.expireStale()).concluded).toBe(0)
-
-    await observer.query(
-      `UPDATE preparations SET claimed_at=clock_timestamp()-interval '1 hour'
+  expect(store.preparations.heartbeatIntervalMs()).toBe(333)
+  const admission = await store.admissions.create({
+    workflow: 'issue-review',
+    run_id: runId,
+    publish_context: {}
+  })
+  expect.assert(admission.preparation_token)
+  await pool.query(
+    `UPDATE preparations SET claimed_at=clock_timestamp()-interval '100 milliseconds'
        WHERE run_id=$1`,
-      [runId]
-    )
-    expect(await store.preparations.renewClaim(runId, admission.preparation_token)).toBe(false)
-    expect((await store.preparations.expireStale()).concluded).toBe(1)
-  } finally {
-    await observer.end()
-    await store.close()
-  }
+    [runId]
+  )
+
+  expect(await store.preparations.renewClaim(runId, admission.preparation_token)).toBe(true)
+  expect(await store.preparations.renewClaim(runId, randomUUID())).toBe(false)
+  expect((await store.preparations.expireStale()).concluded).toBe(0)
+
+  await pool.query(
+    `UPDATE preparations SET claimed_at=clock_timestamp()-interval '1 hour'
+       WHERE run_id=$1`,
+    [runId]
+  )
+  expect(await store.preparations.renewClaim(runId, admission.preparation_token)).toBe(false)
+  expect((await store.preparations.expireStale()).concluded).toBe(1)
 })
 
-test('ReviewRunStore keeps an admitted run queryable after preparation fails', async () => {
-  const store = await createStore()
+test('ReviewRunStore keeps an admitted run queryable after preparation fails', async ({
+  store
+}) => {
   const runId = `run-preparation-failed-${randomUUID()}`
   const ingressKey = `delivery-${randomUUID()}`
-  try {
-    const admission = await store.admissions.admit({
-      workflow: 'pull-request-review',
-      run_id: runId,
-      publish_context: {},
-      ingress_kind: 'github_webhook',
-      ingress_key: ingressKey
-    })
-    expect.assert(admission.preparation_token)
 
-    // Input preparation happens after durable admission. Its failure must keep
-    // the original run and ingress identity available for diagnosis/replay.
-    await store.preparations.fail(runId, admission.preparation_token, {
-      code: 'REVIEW_START_FAILED',
-      message: 'input bundle upload failed'
-    })
+  const admission = await store.admissions.admit({
+    workflow: 'pull-request-review',
+    run_id: runId,
+    publish_context: {},
+    ingress_kind: 'github_webhook',
+    ingress_key: ingressKey
+  })
+  expect.assert(admission.preparation_token)
 
-    const failed = await store.queries.getRun(runId)
-    expect(failed?.execution.status).toBe('skipped')
-    expect(failed?.ingress_kind).toBe('github_webhook')
-    expect(failed?.ingress_key).toBe(ingressKey)
-    expect(failed?.failure_code).toBe('REVIEW_START_FAILED')
-    expect(failed?.failure_message).toBe('input bundle upload failed')
-    expect((await store.queries.listActiveRuns()).runs).toStrictEqual([])
-    expect(await store.publicationClaims.claim(runId)).toBe(null)
+  // Input preparation happens after durable admission. Its failure must keep
+  // the original run and ingress identity available for diagnosis/replay.
+  await store.preparations.fail(runId, admission.preparation_token, {
+    code: 'REVIEW_START_FAILED',
+    message: 'input bundle upload failed'
+  })
 
-    const replay = await store.admissions.admit({
-      workflow: 'pull-request-review',
-      run_id: `run-replay-${randomUUID()}`,
-      publish_context: {},
-      ingress_kind: 'github_webhook',
-      ingress_key: ingressKey
-    })
-    expect(replay.created).toBe(false)
-    expect(replay.record.run_id).toBe(runId)
-  } finally {
-    await store.close()
+  const failed = await store.queries.getRun(runId)
+  expect(failed?.execution.status).toBe('skipped')
+  expect(failed?.ingress_kind).toBe('github_webhook')
+  expect(failed?.ingress_key).toBe(ingressKey)
+  expect(failed?.failure_code).toBe('REVIEW_START_FAILED')
+  expect(failed?.failure_message).toBe('input bundle upload failed')
+  expect((await store.queries.listActiveRuns()).runs).toStrictEqual([])
+  expect(await store.publicationClaims.claim(runId)).toBe(null)
+
+  const replay = await store.admissions.admit({
+    workflow: 'pull-request-review',
+    run_id: `run-replay-${randomUUID()}`,
+    publish_context: {},
+    ingress_kind: 'github_webhook',
+    ingress_key: ingressKey
+  })
+  expect(replay.created).toBe(false)
+  expect(replay.record.run_id).toBe(runId)
+})
+
+test('ReviewRunStore records one immutable schema version across concurrent initialization', async ({
+  stores,
+  pool
+}) => {
+  await Promise.all([stores.open(), stores.open()])
+
+  const versions = (
+    await pool.query<{ version: number; name: string; checksum: string }>(
+      'SELECT version,name,checksum FROM schema_versions ORDER BY version'
+    )
+  ).rows
+
+  expect(versions.map((item) => [item.version, item.name])).toStrictEqual([
+    [1, 'initial_coordination_schema']
+  ])
+  for (const version of versions) {
+    expect(version.checksum).toMatch(/^[a-f0-9]{64}$/)
   }
 })
 
-test('ReviewRunStore records one immutable schema version across concurrent initialization', async () => {
-  const first = new ReviewRunStore({
-    connectionString: requireTestDatabase(),
-    connectorId: connectorId()
-  })
-  const second = new ReviewRunStore({
-    connectionString: requireTestDatabase(),
-    connectorId: connectorId()
-  })
-  try {
-    await Promise.all([first.initialize(), second.initialize()])
-    const observer = new Pool({ connectionString: requireTestDatabase() })
-    const versions = (
-      await observer.query<{ version: number; name: string; checksum: string }>(
-        'SELECT version,name,checksum FROM schema_versions ORDER BY version'
-      )
-    ).rows
-    await observer.end()
-    expect(versions.map((item) => [item.version, item.name])).toStrictEqual([
-      [1, 'initial_coordination_schema']
-    ])
-    for (const version of versions) {
-      expect(version.checksum).toMatch(/^[a-f0-9]{64}$/)
-    }
-  } finally {
-    await Promise.all([first.close(), second.close()])
-  }
-})
-
-test('ReviewRunStore initialization does not steal another replica preparation', async () => {
+test('ReviewRunStore initialization does not steal another replica preparation', async ({
+  stores
+}) => {
   const sharedConnector = connectorId()
   const runId = `run-${randomUUID()}`
-  const first = await createStore({ connectorId: sharedConnector })
+  const first = await stores.open({ connectorId: sharedConnector })
   await first.admissions.create({
     workflow: 'issue-review',
     run_id: runId,
     publish_context: {}
   })
-  await first.close()
+  const restarted = await stores.restart(first)
 
-  const restarted = await createStore({ connectorId: sharedConnector })
-  try {
-    const record = await restarted.queries.getRun(runId)
-    expect(record?.execution.status).toBe('pending')
-    expect(record?.failure_code).toBe(null)
-  } finally {
-    await restarted.close()
-  }
+  const record = await restarted.queries.getRun(runId)
+  expect(record?.execution.status).toBe('pending')
+  expect(record?.failure_code).toBe(null)
 })
 
-test('ReviewRunStore atomically deduplicates concurrent ingress across connections', async () => {
+test('ReviewRunStore atomically deduplicates concurrent ingress across connections', async ({
+  stores
+}) => {
   const sharedConnector = connectorId()
-  const first = await createStore({ connectorId: sharedConnector })
-  const second = await createStore({ connectorId: sharedConnector })
+  const first = await stores.open({ connectorId: sharedConnector })
+  const second = await stores.open({ connectorId: sharedConnector })
   const ingress = {
     workflow: 'issue-review' as const,
     publish_context: {},
     ingress_kind: 'github_webhook' as const,
     ingress_key: `delivery-${randomUUID()}`
   }
-  try {
-    const admissions = await Promise.all([
-      first.admissions.admit({ ...ingress, run_id: `run-${randomUUID()}` }),
-      second.admissions.admit({ ...ingress, run_id: `run-${randomUUID()}` })
-    ])
-    const created = admissions.find((item) => item.created)
-    const replay = admissions.find((item) => !item.created)
-    expect.assert(created?.preparation_token)
-    expect(replay).toStrictEqual({
-      record: created.record,
-      created: false,
-      preparation_token: null
-    })
-  } finally {
-    await Promise.all([first.close(), second.close()])
-  }
+
+  const admissions = await Promise.all([
+    first.admissions.admit({ ...ingress, run_id: `run-${randomUUID()}` }),
+    second.admissions.admit({ ...ingress, run_id: `run-${randomUUID()}` })
+  ])
+  const created = admissions.find((item) => item.created)
+  const replay = admissions.find((item) => !item.created)
+  expect.assert(created?.preparation_token)
+  expect(replay).toStrictEqual({
+    record: created.record,
+    created: false,
+    preparation_token: null
+  })
 })
 
-test('admission does not mistake a duplicate run id for an ingress replay race', async () => {
-  const store = await createStore()
+test('admission does not mistake a duplicate run id for an ingress replay race', async ({
+  store
+}) => {
   const runId = `run-${randomUUID()}`
-  try {
-    await store.admissions.admit({
+
+  await store.admissions.admit({
+    workflow: 'issue-review',
+    run_id: runId,
+    publish_context: {},
+    ingress_kind: 'github_webhook',
+    ingress_key: `delivery-${randomUUID()}`
+  })
+
+  await expect(
+    store.admissions.admit({
       workflow: 'issue-review',
       run_id: runId,
       publish_context: {},
       ingress_kind: 'github_webhook',
       ingress_key: `delivery-${randomUUID()}`
     })
-
-    await expect(
-      store.admissions.admit({
-        workflow: 'issue-review',
-        run_id: runId,
-        publish_context: {},
-        ingress_kind: 'github_webhook',
-        ingress_key: `delivery-${randomUUID()}`
-      })
-    ).rejects.toSatisfy(
-      (error: unknown) =>
-        typeof error === 'object' &&
-        error !== null &&
-        'code' in error &&
-        error.code === '23505' &&
-        'constraint' in error &&
-        error.constraint === 'review_runs_pkey'
-    )
-  } finally {
-    await store.close()
-  }
+  ).rejects.toMatchObject({ code: '23505', constraint: 'review_runs_pkey' })
 })
 
-test('ReviewRunStore leaves ingress replay read-only and lets the coordinator take over preparation', async () => {
+test('ReviewRunStore leaves ingress replay read-only and lets the coordinator take over preparation', async ({
+  stores
+}) => {
   const sharedConnector = connectorId()
-  const ownerA = await createStore({
+  const ownerA = await stores.open({
     connectorId: sharedConnector,
     claimTimeoutMs: 0
   })
-  const ownerB = await createStore({
+  const ownerB = await stores.open({
     connectorId: sharedConnector,
     claimTimeoutMs: 0
   })
@@ -944,364 +740,295 @@ test('ReviewRunStore leaves ingress replay read-only and lets the coordinator ta
     ingress_kind: 'github_webhook' as const,
     ingress_key: `delivery-${randomUUID()}`
   }
-  try {
-    const first = await ownerA.admissions.admit({
-      ...ingress,
-      run_id: `run-${randomUUID()}`
-    })
-    const replay = await ownerB.admissions.admit({
-      ...ingress,
-      run_id: `run-${randomUUID()}`
-    })
-    expect.assert(first.preparation_token)
-    expect(replay.created).toBe(false)
-    expect(replay.preparation_token).toBe(null)
-    expect(replay.record.run_id).toBe(first.record.run_id)
 
-    expect((await ownerB.preparations.expireStale()).concluded).toBe(1)
-    const takeover = await ownerB.preparations.claimNext()
-    expect.assert(takeover)
-    expect(takeover.run_id).toBe(first.record.run_id)
-    expect(takeover.claim_token).not.toBe(first.preparation_token)
+  const first = await ownerA.admissions.admit({
+    ...ingress,
+    run_id: `run-${randomUUID()}`
+  })
+  const replay = await ownerB.admissions.admit({
+    ...ingress,
+    run_id: `run-${randomUUID()}`
+  })
+  expect.assert(first.preparation_token)
+  expect(replay.created).toBe(false)
+  expect(replay.preparation_token).toBe(null)
+  expect(replay.record.run_id).toBe(first.record.run_id)
 
-    await expect(
-      ownerA.preparations.checkpointInput(first.record.run_id, first.preparation_token, {
-        stale: true
-      })
-    ).rejects.toThrow(/claim was lost before checkpointing input/)
-    await expect(
-      ownerA.submissionTransitions.savePreparedSubmission(
-        first.record.run_id,
-        first.preparation_token,
-        {},
-        {}
-      )
-    ).rejects.toThrow(/Preparation claim was lost/)
-    await expect(
-      ownerA.submissionTransitions.markQueued(first.record.run_id, first.preparation_token, {})
-    ).rejects.toThrow(/cannot transition/)
-    expect(
-      await ownerA.preparations.fail(first.record.run_id, first.preparation_token, {
-        message: 'late failure'
-      }),
-      'a stale owner must not turn a fenced no-op into an error'
-    ).toStrictEqual({ retry_scheduled: false })
-    await ownerB.submissionTransitions.markQueued(takeover.run_id, takeover.claim_token, {})
-    expect((await ownerA.queries.getRun(first.record.run_id))?.execution.status).toBe('queued')
-  } finally {
-    await Promise.all([ownerA.close(), ownerB.close()])
-  }
-})
+  expect((await ownerB.preparations.expireStale()).concluded).toBe(1)
+  const takeover = await ownerB.preparations.claimNext()
+  expect.assert(takeover)
+  expect(takeover.run_id).toBe(first.record.run_id)
+  expect(takeover.claim_token).not.toBe(first.preparation_token)
 
-test('ReviewRunStore recovers an uncertain submission with a fenced claim', async () => {
-  const store = await createStore({ claimTimeoutMs: 0 })
-  const runId = randomUUID()
-  try {
-    const admission = await store.admissions.create({
-      workflow: 'issue-review',
-      run_id: runId,
-      publish_context: {}
+  await expect(
+    ownerA.preparations.checkpointInput(first.record.run_id, first.preparation_token, {
+      stale: true
     })
-    expect.assert(admission.preparation_token)
-    await store.submissionTransitions.savePreparedSubmission(
-      runId,
-      admission.preparation_token,
+  ).rejects.toThrow(/claim was lost before checkpointing input/)
+  await expect(
+    ownerA.submissionTransitions.savePreparedSubmission(
+      first.record.run_id,
+      first.preparation_token,
       {},
-      await publishedInput(store, runId, admission.preparation_token, {
-        api_version: 'v1'
-      })
+      {}
     )
-    await store.preparations.fail(runId, admission.preparation_token, {
-      code: 'SUBMISSION_STATE_UNCERTAIN',
-      message: 'response lost'
-    })
-    const uncertain = await store.queries.getRun(runId)
-    expect(uncertain?.failure_code).toBe('SUBMISSION_STATE_UNCERTAIN')
-    expect(uncertain?.failure_message).toBe('response lost')
-    const staleToken = await store.executions.claimSubmissionRecovery(
-      runId,
-      MAX_UNRESOLVED_SUBMISSION_RECOVERIES
-    )
-    const currentToken = await store.executions.claimSubmissionRecovery(
-      runId,
-      MAX_UNRESOLVED_SUBMISSION_RECOVERIES
-    )
-    expect.assert(staleToken)
-    expect.assert(currentToken)
-    expect(staleToken).not.toBe(currentToken)
-    expect(await store.submissionTransitions.completeSubmissionRecovery(runId, staleToken)).toBe(
-      false
-    )
-    expect(await store.submissionTransitions.completeSubmissionRecovery(runId, currentToken)).toBe(
-      true
-    )
-    const recovered = await store.queries.getRun(runId)
-    expect(recovered?.execution.status).toBe('queued')
-    // An accepted replay proves the Execution did take the submission, so the execution phase
-    // began then. `uncertain` deliberately left `started_at` NULL (acceptance was unknown);
-    // resolving it without filling the start would leave a `queued` run with no beginning,
-    // which no other path can produce and which silently breaks phase timing.
-    expect.assert(
-      recovered?.execution.started_at,
-      'an accepted replay records when execution began'
-    )
-    expect(recovered?.execution.finished_at).toBe(null)
-    expect(
-      (await store.queries.listActiveRuns()).runs.some((entry) => entry.run_id === runId)
-    ).toBe(true)
+  ).rejects.toThrow(/Preparation claim was lost/)
+  await expect(
+    ownerA.submissionTransitions.markQueued(first.record.run_id, first.preparation_token, {})
+  ).rejects.toThrow(/cannot transition/)
+  expect(
+    await ownerA.preparations.fail(first.record.run_id, first.preparation_token, {
+      message: 'late failure'
+    }),
+    'a stale owner must not turn a fenced no-op into an error'
+  ).toStrictEqual({ retry_scheduled: false })
+  await ownerB.submissionTransitions.markQueued(takeover.run_id, takeover.claim_token, {})
+  expect((await ownerA.queries.getRun(first.record.run_id))?.execution.status).toBe('queued')
+})
 
-    expect.assert(recovered)
-    await store.executions.recordExecutionSuccess(
-      runId,
-      { run_id: runId },
-      { status: 'unavailable' }
-    )
-    const publicationToken = await store.publicationClaims.claim(runId)
-    expect.assert(publicationToken)
-    expect(await store.publications.complete(runId, publicationToken)).toBe(true)
-    const published = await store.queries.getRun(runId)
-    expect.assert(published)
-    for (const run of [recovered, published]) {
-      expect(run.preparation).toMatchObject({
-        status: 'failed',
-        failure_code: 'SUBMISSION_STATE_UNCERTAIN'
-      })
-      expect.soft(run.failure_code).toBeNull()
-      expect.soft(run.failure_message).toBeNull()
-    }
-  } finally {
-    await store.close()
+test('ReviewRunStore recovers an uncertain submission with a fenced claim', async ({
+  stores,
+  pool
+}) => {
+  const store = await stores.open({ claimTimeoutMs: 0 })
+
+  const { runId } = await createUncertainRun(store, pool)
+  const uncertain = await store.queries.getRun(runId)
+  expect(uncertain?.failure_code).toBe('SUBMISSION_STATE_UNCERTAIN')
+  expect(uncertain?.failure_message).toBe('response lost')
+  const staleToken = await store.executions.claimSubmissionRecovery(
+    runId,
+    MAX_UNRESOLVED_SUBMISSION_RECOVERIES
+  )
+  const currentToken = await store.executions.claimSubmissionRecovery(
+    runId,
+    MAX_UNRESOLVED_SUBMISSION_RECOVERIES
+  )
+  expect.assert(staleToken)
+  expect.assert(currentToken)
+  expect(staleToken).not.toBe(currentToken)
+  expect(await store.submissionTransitions.completeSubmissionRecovery(runId, staleToken)).toBe(
+    false
+  )
+  expect(await store.submissionTransitions.completeSubmissionRecovery(runId, currentToken)).toBe(
+    true
+  )
+  const recovered = await store.queries.getRun(runId)
+  expect(recovered?.execution.status).toBe('queued')
+  // An accepted replay proves the Execution did take the submission, so the execution phase
+  // began then. `uncertain` deliberately left `started_at` NULL (acceptance was unknown);
+  // resolving it without filling the start would leave a `queued` run with no beginning,
+  // which no other path can produce and which silently breaks phase timing.
+  expect.assert(recovered?.execution.started_at, 'an accepted replay records when execution began')
+  expect(recovered?.execution.finished_at).toBe(null)
+  expect((await store.queries.listActiveRuns()).runs.some((entry) => entry.run_id === runId)).toBe(
+    true
+  )
+
+  expect.assert(recovered)
+  await store.executions.recordExecutionSuccess(runId, { run_id: runId }, { status: 'unavailable' })
+  const publicationToken = await store.publicationClaims.claim(runId)
+  expect.assert(publicationToken)
+  expect(await store.publications.complete(runId, publicationToken)).toBe(true)
+  const published = await store.queries.getRun(runId)
+  expect.assert(published)
+  for (const run of [recovered, published]) {
+    expect(run.preparation).toMatchObject({
+      status: 'failed',
+      failure_code: 'SUBMISSION_STATE_UNCERTAIN'
+    })
+    expect.soft(run.failure_code).toBeNull()
+    expect.soft(run.failure_message).toBeNull()
   }
 })
 
-test('a restarted coordinator replays persisted uncertain submission input', async () => {
+test('a restarted coordinator replays persisted uncertain submission input', async ({
+  stores,
+  pool
+}) => {
   const sharedConnector = `recovery:${randomUUID()}`
-  const runId = `run-restarted-recovery-${randomUUID()}`
-  const input = { api_version: 'v1', replay: true }
-  const owner = await createStore({ connectorId: sharedConnector })
-  try {
-    const admission = await owner.admissions.create({
-      workflow: 'issue-review',
-      run_id: runId,
-      publish_context: {}
-    })
-    expect.assert(admission.preparation_token)
-    await expect(
-      submitPreparedRun(
-        owner,
-        {
-          runId,
-          preparationToken: admission.preparation_token,
-          publishContext: {},
-          input: await publishedInput(owner, runId, admission.preparation_token, input)
-        },
-        async () => {
-          throw new ExecutionSubmissionUncertainError('response lost')
-        }
-      )
-    ).rejects.toThrow(ExecutionSubmissionUncertainError)
-    // An uncertain submission may have reached the Execution, so execution is `uncertain` (a
-    // later recovery replays it) rather than skipped or failed.
-    expect((await owner.queries.getRun(runId))?.execution.status).toBe('uncertain')
-  } finally {
-    await owner.close()
-  }
-
-  const restarted = await createStore({ connectorId: sharedConnector })
+  const owner = await stores.open({ connectorId: sharedConnector })
+  const { runId, input } = await createUncertainRun(owner, pool)
+  const restarted = await stores.restart(owner)
   const submissions: Array<Record<string, unknown>> = []
-  try {
-    await coordinateReviewRunsOnce(restarted, {
-      recoverSubmission: async (run) => {
-        await recoverReviewRunSubmission(restarted, run, {
-          async submit(request) {
-            submissions.push(request)
-          },
-          classifyError: (error) => {
-            throw error
-          }
-        })
-      },
-      async readExecutionStatuses() {
-        return { runs: [], missing: [], byRunId: new Map() }
-      },
-      async observeActiveRun() {},
-      onDroppedRunRow(dropped) {
-        throw dropped.error
-      },
-      onBlockedPreparationExpiry(blocked) {
-        throw new Error(`unexpected blocked expiry: ${blocked.reason}`)
-      }
-    })
 
-    expect(submissions).toStrictEqual([{ workflow: 'issue-review', run_id: runId, input }])
-    expect((await restarted.queries.getRun(runId))?.execution.status).toBe('queued')
-  } finally {
-    await restarted.close()
-  }
+  await coordinateReviewRunsOnce(restarted, {
+    recoverSubmission: async (run) => {
+      await recoverReviewRunSubmission(restarted, run, {
+        async submit(request) {
+          submissions.push(request)
+        },
+        classifyError: (error) => {
+          throw error
+        }
+      })
+    },
+    async readExecutionStatuses() {
+      return { runs: [], missing: [], byRunId: new Map() }
+    },
+    async observeActiveRun() {},
+    onDroppedRunRow(dropped) {
+      throw dropped.error
+    },
+    onBlockedPreparationExpiry(blocked) {
+      throw new Error(`unexpected blocked expiry: ${blocked.reason}`)
+    }
+  })
+
+  expect(submissions).toStrictEqual([{ workflow: 'issue-review', run_id: runId, input }])
+  expect((await restarted.queries.getRun(runId))?.execution.status).toBe('queued')
 })
 
-test('ReviewRunStore fences a stale publisher after another connection takes over', async () => {
+test('ReviewRunStore fences a stale publisher after another connection takes over', async ({
+  stores
+}) => {
   const sharedConnector = connectorId()
-  const ownerA = await createStore({
+  const ownerA = await stores.open({
     connectorId: sharedConnector,
     claimTimeoutMs: 0
   })
-  const ownerB = await createStore({
+  const ownerB = await stores.open({
     connectorId: sharedConnector,
     claimTimeoutMs: 0
   })
   const runId = await createSuccessfulRun(ownerA)
-  try {
-    const staleToken = await ownerA.publicationClaims.claim(runId)
-    const currentToken = await ownerB.publicationClaims.claim(runId)
-    expect.assert(staleToken)
-    expect.assert(currentToken)
-    expect(staleToken).not.toBe(currentToken)
-    expect(await ownerA.publications.renewClaim(runId, staleToken)).toBe(false)
-    expect(await ownerB.publications.renewClaim(runId, currentToken)).toBe(true)
-    expect(await ownerA.publications.complete(runId, staleToken)).toBe(false)
-    expect(
-      await ownerA.publications.fail(
-        runId,
-        staleToken,
-        { message: 'late failure' },
-        { retry: true }
-      )
-    ).toBe(false)
-    expect(await ownerB.publications.complete(runId, currentToken)).toBe(true)
-    const record = await ownerA.queries.getRun(runId)
-    expect(record?.publication.status).toBe('published')
-  } finally {
-    await Promise.all([ownerA.close(), ownerB.close()])
-  }
+
+  const staleToken = await ownerA.publicationClaims.claim(runId)
+  const currentToken = await ownerB.publicationClaims.claim(runId)
+  expect.assert(staleToken)
+  expect.assert(currentToken)
+  expect(staleToken).not.toBe(currentToken)
+  expect(await ownerA.publications.renewClaim(runId, staleToken)).toBe(false)
+  expect(await ownerB.publications.renewClaim(runId, currentToken)).toBe(true)
+  expect(await ownerA.publications.complete(runId, staleToken)).toBe(false)
+  expect(
+    await ownerA.publications.fail(runId, staleToken, { message: 'late failure' }, { retry: true })
+  ).toBe(false)
+  expect(await ownerB.publications.complete(runId, currentToken)).toBe(true)
+  const record = await ownerA.queries.getRun(runId)
+  expect(record?.publication.status).toBe('published')
 })
 
-test('ReviewRunStore does not publish while a required step is incomplete', async () => {
-  const store = await createStore()
+test('ReviewRunStore does not publish while a required step is incomplete', async ({ store }) => {
   const runId = await createSuccessfulRun(store)
-  try {
-    const token = await store.publicationClaims.claim(runId)
-    expect.assert(token)
-    await store.publications.initializePublicationSteps(runId, token, ['issue:summary-comment'])
-    const [step] = await store.publications.listPublicationSteps(runId)
-    expect(step?.attempt_count).toBe(0)
-    expect(await store.publications.complete(runId, token)).toBe(false)
-    expect((await store.queries.getRun(runId))?.publication.status).toBe('publishing')
-  } finally {
-    await store.close()
-  }
+
+  const token = await store.publicationClaims.claim(runId)
+  expect.assert(token)
+  await store.publications.initializePublicationSteps(runId, token, ['issue:summary-comment'])
+  const [step] = await store.publications.listPublicationSteps(runId)
+  expect(step?.attempt_count).toBe(0)
+  expect(await store.publications.complete(runId, token)).toBe(false)
+  expect((await store.queries.getRun(runId))?.publication.status).toBe('publishing')
 })
 
-test('ReviewRunStore spends retry budget only for the current publication owner', async () => {
-  const store = await createStore()
+test('ReviewRunStore spends retry budget only for the current publication owner', async ({
+  store
+}) => {
   const runId = await createSuccessfulRun(store)
-  try {
-    const token = await store.publicationClaims.claim(runId)
-    expect.assert(token)
-    const claimed = await store.queries.getRun(runId)
-    expect(claimed?.publication.status).toBe('publishing')
-    const publicationStart = claimed?.publication.started_at
-    expect.assert(publicationStart, 'the claim starts the publication phase')
-    expect(claimed?.publication.finished_at).toBe(null)
 
-    expect(
-      await store.publications.fail(
-        runId,
-        token,
-        { code: 'HTTP_503', message: 'unavailable' },
-        { retry: true }
-      )
-    ).toBe(true)
-    const record = await store.queries.getRun(runId)
-    expect(record?.execution.status).toBe('succeeded')
-    // A retryable failure returns the row to pending, so the phase has not ended. `finished_at`
-    // is the one timestamp that is cleared rather than only ever set: leaving it behind would
-    // report a still-running publication as completed. The start, by contrast, must not move.
-    expect(record?.publication.status).toBe('pending')
-    expect(
-      record?.publication.finished_at,
-      'a retryable failure must not leave a phase end behind'
-    ).toBe(null)
-    expect(record?.publication.started_at, 'a retry keeps the original publication start').toBe(
-      publicationStart
+  const token = await store.publicationClaims.claim(runId)
+  expect.assert(token)
+  const claimed = await store.queries.getRun(runId)
+  expect(claimed?.publication.status).toBe('publishing')
+  const publicationStart = claimed?.publication.started_at
+  expect.assert(publicationStart, 'the claim starts the publication phase')
+  expect(claimed?.publication.finished_at).toBe(null)
+
+  expect(
+    await store.publications.fail(
+      runId,
+      token,
+      { code: 'HTTP_503', message: 'unavailable' },
+      { retry: true }
     )
-    expect((await store.queries.listActiveRuns()).runs).toStrictEqual([])
-  } finally {
-    await store.close()
-  }
+  ).toBe(true)
+  const record = await store.queries.getRun(runId)
+  expect(record?.execution.status).toBe('succeeded')
+  // A retryable failure returns the row to pending, so the phase has not ended. `finished_at`
+  // is the one timestamp that is cleared rather than only ever set: leaving it behind would
+  // report a still-running publication as completed. The start, by contrast, must not move.
+  expect(record?.publication.status).toBe('pending')
+  expect(
+    record?.publication.finished_at,
+    'a retryable failure must not leave a phase end behind'
+  ).toBe(null)
+  expect(record?.publication.started_at, 'a retry keeps the original publication start').toBe(
+    publicationStart
+  )
+  expect((await store.queries.listActiveRuns()).runs).toStrictEqual([])
 })
 
-test('the publication axis records an event only when its derived status actually changes', async () => {
+test('the publication axis records an event only when its derived status actually changes', async ({
+  store
+}) => {
   // The axis status is derived from its steps. That derivation decides two things at once: the
   // value written, and whether the write is a transition worth auditing. When those were two
   // copies of the same expression, editing one could make the row move without an event (a
   // silent timeline gap) or emit an event for a state no write produced. This pins the pair the
   // derivation must keep equal: a settlement that leaves the axis where it was writes nothing,
   // and one that moves it writes exactly one event naming the status the row now holds.
-  const store = await createStore()
   const runId = await createSuccessfulRun(store)
-  try {
-    const token = await store.publicationClaims.claim(runId)
-    expect.assert(token)
-    await store.publications.initializePublicationSteps(runId, token, [
-      'issue:summary-comment',
-      'issue:draft-pr'
-    ])
-    await store.publications.requirePublicationStepClaim(runId, token, 'issue:summary-comment')
 
-    const publicationEvents = async () =>
-      (await store.queries.listEvents(runId)).filter(
-        (event) => event.axis === 'publication' && event.step_key === null
-      )
+  const token = await store.publicationClaims.claim(runId)
+  expect.assert(token)
+  await store.publications.initializePublicationSteps(runId, token, [
+    'issue:summary-comment',
+    'issue:draft-pr'
+  ])
+  await store.publications.requirePublicationStepClaim(runId, token, 'issue:summary-comment')
 
-    // A retryable failure leaves the axis publishing: the step is still claimable, so the axis
-    // has nothing new to report and must not write an event.
-    const beforeRetry = (await publicationEvents()).length
-    await store.publications.failPublicationStep(
-      runId,
-      token,
-      'issue:summary-comment',
-      { message: 'retryable' },
-      { retry: true }
+  const publicationEvents = async () =>
+    (await store.queries.listEvents(runId)).filter(
+      (event) => event.axis === 'publication' && event.step_key === null
     )
-    expect(
-      await publicationEvents(),
-      'an unchanged derived status must not be audited as a transition'
-    ).toHaveLength(beforeRetry)
-    expect((await store.queries.getRun(runId))?.publication.status).toBe('publishing')
 
-    // A terminal step failure ends only the step; the axis is concluded by the owner's `fail`,
-    // whose event names the state the row actually left. The step write is fenced on the owner's
-    // claim, so the retried step is claimed again first, exactly as the publish path does.
-    await store.publications.requirePublicationStepClaim(runId, token, 'issue:summary-comment')
-    const before = (await publicationEvents()).length
-    await store.publications.failPublicationStep(
-      runId,
-      token,
-      'issue:summary-comment',
-      { code: 'GITHUB_REJECTED', message: 'rejected' },
-      { retry: false }
-    )
-    expect(
-      await publicationEvents(),
-      'a terminal step failure does not move the axis'
-    ).toHaveLength(before)
-    const axisBefore = (await store.queries.getRun(runId))?.publication.status
-    await store.publications.fail(
-      runId,
-      token,
-      { code: 'GITHUB_REJECTED', message: 'rejected' },
-      { retry: false }
-    )
-    const last = (await publicationEvents()).at(-1)
-    expect(last?.to_status).toBe('failed')
-    expect(last?.from_status).toBe(axisBefore)
-  } finally {
-    await store.close()
-  }
+  // A retryable failure leaves the axis publishing: the step is still claimable, so the axis
+  // has nothing new to report and must not write an event.
+  const beforeRetry = (await publicationEvents()).length
+  await store.publications.failPublicationStep(
+    runId,
+    token,
+    'issue:summary-comment',
+    { message: 'retryable' },
+    { retry: true }
+  )
+  expect(
+    await publicationEvents(),
+    'an unchanged derived status must not be audited as a transition'
+  ).toHaveLength(beforeRetry)
+  expect((await store.queries.getRun(runId))?.publication.status).toBe('publishing')
+
+  // A terminal step failure ends only the step; the axis is concluded by the owner's `fail`,
+  // whose event names the state the row actually left. The step write is fenced on the owner's
+  // claim, so the retried step is claimed again first, exactly as the publish path does.
+  await store.publications.requirePublicationStepClaim(runId, token, 'issue:summary-comment')
+  const before = (await publicationEvents()).length
+  await store.publications.failPublicationStep(
+    runId,
+    token,
+    'issue:summary-comment',
+    { code: 'GITHUB_REJECTED', message: 'rejected' },
+    { retry: false }
+  )
+  expect(await publicationEvents(), 'a terminal step failure does not move the axis').toHaveLength(
+    before
+  )
+  const axisBefore = (await store.queries.getRun(runId))?.publication.status
+  await store.publications.fail(
+    runId,
+    token,
+    { code: 'GITHUB_REJECTED', message: 'rejected' },
+    { retry: false }
+  )
+  const last = (await publicationEvents()).at(-1)
+  expect(last?.to_status).toBe('failed')
+  expect(last?.from_status).toBe(axisBefore)
 })
 
-test('a publication left uncertain by a dead publisher is reclaimed once its lease expires', async () => {
+test('a publication left uncertain by a dead publisher is reclaimed once its lease expires', async ({
+  stores,
+  pool
+}) => {
   // The axis reads `uncertain` while its owner reconciles a step. Before this, no claim
   // predicate accepted that row: `publishing` with an expired lease was reclaimable, `uncertain`
   // was not, so a run whose reconciling publisher died was unreachable for automated work and
@@ -1311,336 +1038,239 @@ test('a publication left uncertain by a dead publisher is reclaimed once its lea
   // by process: the reclaim has to come from outside the owning store, or the test would only
   // prove that a store can reclaim its own row.
   const ownerConnector = `publication-reclaim:${randomUUID()}`
-  const store = await createStore({ connectorId: ownerConnector })
+  const store = await stores.open({ connectorId: ownerConnector })
   const runId = await createSuccessfulRun(store)
-  const sibling = await createStore({ connectorId: ownerConnector })
-  try {
-    const token = await store.publicationClaims.claim(runId)
-    expect.assert(token)
-    await store.publications.initializePublicationSteps(runId, token, ['issue:summary-comment'])
-    // Drive the step to `uncertain` the way the publish path does: report an unanswered attempt,
-    // then ask for the next one, until the step has no attempt left. That final refused request
-    // is what parks the step.
-    let stepParked = false
-    for (let attempt = 0; attempt < 10 && !stepParked; attempt += 1) {
-      // Only a claimable step is claimed again: once it is `uncertain` the claim is refused with
-      // `not_claimable` (its outcome is being established, not retried), which is not the
-      // exhaustion the loop is looking for.
-      const status = (await store.publications.listPublicationSteps(runId))[0]?.status
-      if (status === 'pending' || status === 'failed') {
-        await store.publications.requirePublicationStepClaim(runId, token, 'issue:summary-comment')
-      }
-      await store.publications.failPublicationStep(
-        runId,
-        token,
-        'issue:summary-comment',
-        { message: 'response lost' },
-        { retry: true }
-      )
-      stepParked = await store.publications
-        .requirePublicationStepClaim(runId, token, 'issue:summary-comment')
-        .then(
-          () => false,
-          () => true
-        )
-    }
-    expect.assert(stepParked, 'the step must run out of attempts')
-    expect((await store.publications.listPublicationSteps(runId))[0]?.status).toBe('uncertain')
-    // The axis reports its strongest step, and the owner is alive, so it is `uncertain` too.
-    expect((await store.queries.getRun(runId))?.publication.status).toBe('uncertain')
+  const sibling = await stores.open({ connectorId: ownerConnector })
 
-    // A live lease is not stolen, by either claim path.
-    expect(await sibling.publicationClaims.claim(runId)).toBe(null)
-    expect(await sibling.publicationClaims.claimNext(0)).toBe(null)
+  const token = await store.publicationClaims.claim(runId)
+  expect.assert(token)
+  await store.publications.initializePublicationSteps(runId, token, ['issue:summary-comment'])
+  await exhaustStep(store, runId, token, 'issue:summary-comment')
+  // The axis reports its strongest step, and the owner is alive, so it is `uncertain` too.
+  expect((await store.queries.getRun(runId))?.publication.status).toBe('uncertain')
 
-    // The owner died. Its lease is moved past the default claim timeout (ten minutes), so the
-    // only thing that can admit the reclaim is the fence being expired.
-    const clock = new Pool({ connectionString: requireTestDatabase() })
-    try {
-      await clock.query(
-        `UPDATE publications SET claimed_at=clock_timestamp()-interval '1 hour'
+  // A live lease is not stolen, by either claim path.
+  expect(await sibling.publicationClaims.claim(runId)).toBe(null)
+  expect(await sibling.publicationClaims.claimNext(0)).toBe(null)
+
+  // The owner died. Its lease is moved past the default claim timeout (ten minutes), so the
+  // only thing that can admit the reclaim is the fence being expired.
+  await pool.query(
+    `UPDATE publications SET claimed_at=clock_timestamp()-interval '1 hour'
          WHERE run_id=$1`,
-        [runId]
-      )
-      const expired = await clock.query<{ expired: boolean }>(
-        `SELECT claimed_at <= clock_timestamp()-($2*interval '1 millisecond') AS expired
+    [runId]
+  )
+  const expired = await pool.query<{ expired: boolean }>(
+    `SELECT claimed_at <= clock_timestamp()-($2*interval '1 millisecond') AS expired
          FROM publications WHERE run_id=$1`,
-        [runId, 10 * 60 * 1000]
-      )
-      expect(expired.rows[0]?.expired).toBe(true)
-    } finally {
-      await clock.end()
-    }
+    [runId, 10 * 60 * 1000]
+  )
+  expect(expired.rows[0]?.expired).toBe(true)
 
-    const reclaimed = await sibling.publicationClaims.claim(runId)
-    expect.assert(reclaimed, 'an expired uncertain lease must be reclaimable')
-    expect(reclaimed).not.toBe(token)
-    expect((await store.queries.getRun(runId))?.publication.status).toBe('uncertain')
-    const event = (await store.queries.listEvents(runId))
-      .filter((item) => item.axis === 'publication' && item.step_key === null)
-      .at(-1)
-    expect(event?.from_status).toBe('uncertain')
-    expect(event?.to_status).toBe('uncertain')
-    expect(event?.reason_code).toBe('PUBLICATION_LEASE_EXPIRED')
-  } finally {
-    await sibling.close()
-    await store.close()
-  }
+  const reclaimed = await sibling.publicationClaims.claim(runId)
+  expect.assert(reclaimed, 'an expired uncertain lease must be reclaimable')
+  expect(reclaimed).not.toBe(token)
+  expect((await store.queries.getRun(runId))?.publication.status).toBe('uncertain')
+  const event = (await store.queries.listEvents(runId))
+    .filter((item) => item.axis === 'publication' && item.step_key === null)
+    .at(-1)
+  expect(event?.from_status).toBe('uncertain')
+  expect(event?.to_status).toBe('uncertain')
+  expect(event?.reason_code).toBe('PUBLICATION_LEASE_EXPIRED')
 })
 
-test('ReviewRunStore fences publication step commits with the current publication token', async () => {
-  const store = await createStore({ claimTimeoutMs: 0 })
+test('ReviewRunStore fences publication step commits with the current publication token', async ({
+  stores
+}) => {
+  const store = await stores.open({ claimTimeoutMs: 0 })
   const runId = await createSuccessfulRun(store)
-  try {
-    const staleToken = await store.publicationClaims.claim(runId)
-    expect.assert(staleToken)
-    await store.publications.initializePublicationSteps(runId, staleToken, [
-      'repository:summary-issue'
-    ])
-    await store.publications.requirePublicationStepClaim(
+
+  const staleToken = await store.publicationClaims.claim(runId)
+  expect.assert(staleToken)
+  await store.publications.initializePublicationSteps(runId, staleToken, [
+    'repository:summary-issue'
+  ])
+  await store.publications.requirePublicationStepClaim(
+    runId,
+    staleToken,
+    'repository:summary-issue'
+  )
+
+  const currentToken = await store.publicationClaims.claim(runId)
+  expect.assert(currentToken)
+  expect(
+    await store.publications.completePublicationStep(
       runId,
       staleToken,
-      'repository:summary-issue'
+      'repository:summary-issue',
+      {
+        id: '7'
+      }
     )
-
-    const currentToken = await store.publicationClaims.claim(runId)
-    expect.assert(currentToken)
-    expect(
-      await store.publications.completePublicationStep(
-        runId,
-        staleToken,
-        'repository:summary-issue',
-        {
-          id: '7'
-        }
-      )
-    ).toBe(false)
-    expect(
-      await store.publications.failPublicationStep(runId, staleToken, 'repository:summary-issue', {
-        message: 'late failure'
-      })
-    ).toBe(false)
-  } finally {
-    await store.close()
-  }
+  ).toBe(false)
+  expect(
+    await store.publications.failPublicationStep(runId, staleToken, 'repository:summary-issue', {
+      message: 'late failure'
+    })
+  ).toBe(false)
 })
 
-test('ReviewRunStore reports an exhausted publication step as deterministic', async () => {
-  const store = await createStore()
-  const runId = await createSuccessfulRun(store)
-  try {
-    for (let attempt = 0; attempt < 3; attempt += 1) {
+// A publisher may retry the publication after each unanswered write. After three
+// writes the connector must look for the remote object before deciding the outcome.
+test.for([true, false])(
+  'settle an exhausted step after a remote lookup (found=%s)',
+  async (found, { store }) => {
+    const key = 'issue:summary-comment'
+
+    const runId = await createSuccessfulRun(store)
+    for (let attempt = 1; attempt <= 3; attempt++) {
       const token = await store.publicationClaims.claim(runId)
       expect.assert(token)
-      if (attempt === 0) {
-        await store.publications.initializePublicationSteps(runId, token, ['issue:summary-comment'])
+      if (attempt === 1) {
+        await store.publications.initializePublicationSteps(runId, token, [key])
       }
-      await store.publications.requirePublicationStepClaim(runId, token, 'issue:summary-comment')
+      await store.publications.requirePublicationStepClaim(runId, token, key)
+      const failure = { code: 'WRITE_LOST', message: 'response lost after posting' }
+      expect(await store.publications.failPublicationStep(runId, token, key, failure)).toBe(true)
+      expect(await store.publications.listPublicationSteps(runId)).toMatchObject([
+        { status: 'failed', attempt_count: attempt, unresolved_recovery_count: 0 }
+      ])
       expect(
-        await store.publications.failPublicationStep(runId, token, 'issue:summary-comment', {
-          message: 'temporary failure'
+        await store.publications.settleExhaustedPublicationStep(runId, token, key, {
+          found: false
         })
-      ).toBe(true)
-      expect((await store.publications.listPublicationSteps(runId))[0]?.attempt_count).toBe(
-        attempt + 1
-      )
-      expect(
-        await store.publications.fail(
-          runId,
-          token,
-          { message: 'temporary failure' },
-          { retry: true }
-        )
-      ).toBe(true)
+      ).toBe(false)
+      expect(await store.publications.fail(runId, token, failure, { retry: true })).toBe(true)
     }
-
-    const finalToken = await store.publicationClaims.claim(runId)
-    expect.assert(finalToken)
-    await expect(
-      store.publications.requirePublicationStepClaim(runId, finalToken, 'issue:summary-comment')
-    ).rejects.toSatisfy(
-      (error: unknown) =>
-        error instanceof Error &&
-        'code' in error &&
-        error.code === 'PUBLICATION_STEP_RETRY_EXHAUSTED'
-    )
-    // Exhaustion alone does NOT conclude the step. The last attempt may have taken effect
-    // remotely before its response was lost, and Review Runs cannot see GitHub, so the step is
-    // left for the connector to reconcile.
-    const [exhaustedStep] = await store.publications.listPublicationSteps(runId)
-    expect(exhaustedStep?.status).toBe('uncertain')
-    expect(exhaustedStep?.attempt_count).toBe(3)
-
-    // A reconciliation that confirms nothing was published is what makes it terminal.
-    expect(
-      await store.publications.settleExhaustedPublicationStep(
-        runId,
-        finalToken,
-        'issue:summary-comment',
-        { found: false }
-      )
-    ).toBe(true)
-    const [step] = await store.publications.listPublicationSteps(runId)
-    expect(step?.status).toBe('terminal_failed')
-    expect(step?.attempt_count).toBe(3)
-  } finally {
-    await store.close()
-  }
-})
-
-test('a reconciliation that finds the side effect completes an exhausted step', async () => {
-  // The failure this prevents: a publisher posted the comment and died before recording it. The
-  // step spends its budget, and reporting it as failed would tell the requester nothing was
-  // published while the comment is on GitHub. Finding it turns the step into a success instead.
-  const store = await createStore()
-  const runId = await createSuccessfulRun(store)
-  try {
-    for (let attempt = 0; attempt < 3; attempt += 1) {
-      const token = await store.publicationClaims.claim(runId)
-      expect.assert(token)
-      if (attempt === 0) {
-        await store.publications.initializePublicationSteps(runId, token, ['issue:summary-comment'])
-      }
-      await store.publications.requirePublicationStepClaim(runId, token, 'issue:summary-comment')
-      await store.publications.failPublicationStep(runId, token, 'issue:summary-comment', {
-        message: 'response lost after posting'
-      })
-      await store.publications.fail(
-        runId,
-        token,
-        { message: 'response lost after posting' },
-        { retry: true }
-      )
-    }
-
     const token = await store.publicationClaims.claim(runId)
     expect.assert(token)
     await expect(
-      store.publications.requirePublicationStepClaim(runId, token, 'issue:summary-comment')
-    ).rejects.toSatisfy(() => true)
+      store.publications.requirePublicationStepClaim(runId, token, key)
+    ).rejects.toMatchObject({ code: 'PUBLICATION_STEP_RETRY_EXHAUSTED' })
+    expect(await store.publications.listPublicationSteps(runId)).toMatchObject([
+      { status: 'uncertain', attempt_count: 3 }
+    ])
+    const remote = { id: '4242', url: 'https://github.com/octo/example/issues/1#c' }
     expect(
       await store.publications.settleExhaustedPublicationStep(
         runId,
         token,
-        'issue:summary-comment',
-        {
-          found: true,
-          remote: {
-            id: '4242',
-            url: 'https://github.com/octo/example/issues/1#c'
-          }
-        }
+        key,
+        found ? { found: true, remote } : { found: false }
       )
     ).toBe(true)
-    const [step] = await store.publications.listPublicationSteps(runId)
-    expect(step?.status).toBe('succeeded')
-    expect(step?.remote_object_id).toBe('4242')
-    // The publication can now finish: the run is not failed for work that was done.
-    expect(await store.publications.complete(runId, token)).toBe(true)
-    expect((await store.queries.getRun(runId))?.publication.status).toBe('published')
-  } finally {
-    await store.close()
+    const status = found ? 'succeeded' : 'terminal_failed'
+    expect(await store.publications.listPublicationSteps(runId)).toMatchObject([
+      {
+        status,
+        attempt_count: 3,
+        remote_object_id: found ? remote.id : null,
+        remote_object_url: found ? remote.url : null,
+        failure_code: found ? null : 'WRITE_LOST',
+        failure_message: found ? null : 'response lost after posting'
+      }
+    ])
+    const settlements = (await store.queries.listEvents(runId)).filter(
+      (e) => e.step_key === key && e.to_status === status
+    )
+    expect(settlements).toMatchObject([{ from_status: 'uncertain' }])
+    expect(await store.publications.complete(runId, token)).toBe(found)
+    expect((await store.queries.getRun(runId))?.publication.status).toBe(
+      found ? 'published' : 'publishing'
+    )
   }
-})
+)
 
-test('ReviewRunStore records execution failure without publication failure', async () => {
-  const store = await createStore()
+test('ReviewRunStore records execution failure without publication failure', async ({ store }) => {
   const runId = await createQueuedRun(store)
-  try {
-    expect(
-      await store.failExecution(runId, {
-        code: 'EXECUTION_FAILED',
-        message: 'Agent execution failed.'
-      })
-    ).toBe(true)
-    const record = await store.queries.getRun(runId)
-    expect(record?.execution.status).toBe('failed')
-    expect(record?.failure_code).toBe('EXECUTION_FAILED')
-    expect(await store.publicationClaims.claim(runId)).toBe(null)
 
-    // An execution failure ends the run, so the requester has to be told. The notice names the
-    // axis that failed, because the reply says the review started but could not finish rather
-    // than claiming it never started.
-    const notice = await store.notices.claimNext()
-    expect(notice).not.toBe(null)
-    expect(notice?.run_id).toBe(runId)
-    expect(notice?.axis).toBe('execution')
-    expect(notice?.reason_code).toBe('EXECUTION_FAILED')
-    expect(
-      await store.notices.complete(
-        notice?.notice_id ?? '',
-        notice?.claim_token ?? '',
-        true,
-        'https://github.com/example/example/issues/1#issuecomment-1'
-      )
-    ).toBe(true)
-  } finally {
-    await store.close()
-  }
+  expect(
+    await store.failExecution(runId, {
+      code: 'EXECUTION_FAILED',
+      message: 'Agent execution failed.'
+    })
+  ).toBe(true)
+  const record = await store.queries.getRun(runId)
+  expect(record?.execution.status).toBe('failed')
+  expect(record?.failure_code).toBe('EXECUTION_FAILED')
+  expect(await store.publicationClaims.claim(runId)).toBe(null)
+
+  // An execution failure ends the run, so the requester has to be told. The notice names the
+  // axis that failed, because the reply says the review started but could not finish rather
+  // than claiming it never started.
+  const notice = await store.notices.claimNext()
+  expect(notice).not.toBe(null)
+  expect(notice?.run_id).toBe(runId)
+  expect(notice?.axis).toBe('execution')
+  expect(notice?.reason_code).toBe('EXECUTION_FAILED')
+  expect(
+    await store.notices.complete(
+      notice?.notice_id ?? '',
+      notice?.claim_token ?? '',
+      true,
+      'https://github.com/example/example/issues/1#issuecomment-1'
+    )
+  ).toBe(true)
 })
 
-test('ReviewRunStore stores the comment a delivered notice points at', async () => {
-  const store = await createStore()
+test('ReviewRunStore stores the comment a delivered notice points at', async ({ store }) => {
   const runId = await createQueuedRun(store)
   const commentUrl = 'https://github.com/example/example/issues/1#issuecomment-99'
-  try {
-    expect(
-      await store.failExecution(runId, {
-        code: 'EXECUTION_FAILED',
-        message: 'Agent execution failed.'
-      })
-    ).toBe(true)
-    const notice = await store.notices.claimNext()
-    expect.assert(notice)
 
-    // A delivery has to name where the requester can read it. Storing `delivered` with no URL
-    // would claim someone was told while giving no way to check.
-    await expect(
-      store.notices.complete(notice.notice_id, notice.claim_token, true)
-    ).rejects.toThrow(/cannot be delivered without a comment_url/)
+  expect(
+    await store.failExecution(runId, {
+      code: 'EXECUTION_FAILED',
+      message: 'Agent execution failed.'
+    })
+  ).toBe(true)
+  const notice = await store.notices.claimNext()
+  expect.assert(notice)
 
-    expect(
-      await store.notices.complete(notice.notice_id, notice.claim_token, true, commentUrl)
-    ).toBe(true)
-    expect((await store.queries.getRun(runId))?.notices?.[0]?.comment_url).toBe(commentUrl)
-  } finally {
-    await store.close()
-  }
+  // A delivery has to name where the requester can read it. Storing `delivered` with no URL
+  // would claim someone was told while giving no way to check.
+  await expect(store.notices.complete(notice.notice_id, notice.claim_token, true)).rejects.toThrow(
+    /cannot be delivered without a comment_url/
+  )
+
+  expect(await store.notices.complete(notice.notice_id, notice.claim_token, true, commentUrl)).toBe(
+    true
+  )
+  expect((await store.queries.getRun(runId))?.notices?.[0]?.comment_url).toBe(commentUrl)
 })
 
-test('ReviewRunStore records an undeliverable notice as failed, not skipped', async () => {
-  const store = await createStore({ claimTimeoutMs: 0 })
+test('ReviewRunStore records an undeliverable notice as failed, not skipped', async ({
+  stores
+}) => {
+  const store = await stores.open({ claimTimeoutMs: 0 })
   const runId = await createQueuedRun(store)
-  try {
-    expect(
-      await store.failExecution(runId, {
-        code: 'EXECUTION_FAILED',
-        message: 'Agent execution failed.'
-      })
-    ).toBe(true)
-    const notice = await store.notices.claimNext()
-    expect.assert(notice)
-    // The connector could not reach the provider. That is a failed delivery, not a decision to
-    // skip one, and the two must not share a state: an operator reading `skipped` would think
-    // nothing was attempted.
-    expect(await store.notices.complete(notice.notice_id, notice.claim_token, false)).toBe(true)
-    expect((await store.queries.getRun(runId))?.notices?.[0]?.status).toBe('failed')
-    // The notice stays terminal: nothing retries it, by design. Reaching the provider is an
-    // operator problem, not one this loop can solve by trying again.
-    expect(await store.notices.claimNext()).toBe(null)
-  } finally {
-    await store.close()
-  }
+
+  expect(
+    await store.failExecution(runId, {
+      code: 'EXECUTION_FAILED',
+      message: 'Agent execution failed.'
+    })
+  ).toBe(true)
+  const notice = await store.notices.claimNext()
+  expect.assert(notice)
+  // The connector could not reach the provider. That is a failed delivery, not a decision to
+  // skip one, and the two must not share a state: an operator reading `skipped` would think
+  // nothing was attempted.
+  expect(await store.notices.complete(notice.notice_id, notice.claim_token, false)).toBe(true)
+  expect((await store.queries.getRun(runId))?.notices?.[0]?.status).toBe('failed')
+  // The notice stays terminal: nothing retries it, by design. Reaching the provider is an
+  // operator problem, not one this loop can solve by trying again.
+  expect(await store.notices.claimNext()).toBe(null)
 })
 
-test('every terminal path that concludes a run queues a failure notice', async () => {
+test('every terminal path that concludes a run queues a failure notice', async ({
+  store,
+  pool
+}) => {
   // The edges test proves the recorded transitions are declared; it cannot prove a terminal
   // path also told the requester. This pins the other half: whichever way a run ends, a notice
   // exists, and it names the axis that failed. Without it, a conclusion path could silently
   // leave the requester uninformed, which is how the publication coordinator's terminal path
   // and the unconfirmed-replay path both went unnoticed.
-  const store = await createStore()
-
   const noticeFor = async (runId: string): Promise<string | null> => {
     const run = await store.queries.getRun(runId)
     const failure = run?.notices.find((notice) => notice.kind === 'failure')
@@ -1648,343 +1278,317 @@ test('every terminal path that concludes a run queues a failure notice', async (
     return failure?.axis ?? null
   }
 
-  try {
-    // preparation failure
-    const preparationRun = `run-${randomUUID()}`
-    const admission = await store.admissions.create({
-      workflow: 'issue-review',
-      run_id: preparationRun,
-      publish_context: {}
+  // preparation failure
+  const preparationRun = `run-${randomUUID()}`
+  const admission = await store.admissions.create({
+    workflow: 'issue-review',
+    run_id: preparationRun,
+    publish_context: {}
+  })
+  expect.assert(admission.preparation_token)
+  await store.preparations.fail(
+    preparationRun,
+    admission.preparation_token,
+    { code: 'PREPARATION_RETRY_EXHAUSTED', message: 'exhausted' },
+    { retry: false }
+  )
+  expect(await noticeFor(preparationRun)).toBe('preparation')
+
+  // execution failure
+  const executionRun = await createQueuedRun(store)
+  expect(
+    await store.failExecution(executionRun, {
+      code: 'EXECUTION_FAILED',
+      message: 'boom'
     })
-    expect.assert(admission.preparation_token)
-    await store.preparations.fail(
-      preparationRun,
-      admission.preparation_token,
-      { code: 'PREPARATION_RETRY_EXHAUSTED', message: 'exhausted' },
+  ).toBe(true)
+  expect(await noticeFor(executionRun)).toBe('execution')
+
+  // publication failure concluded by the coordinator, not by a terminal step
+  const publicationRun = await createSuccessfulRun(store)
+  const publicationToken = await store.publicationClaims.claim(publicationRun)
+  expect.assert(publicationToken)
+  await store.publications.initializePublicationSteps(publicationRun, publicationToken, [
+    'issue:summary-comment'
+  ])
+  expect(
+    await store.publications.fail(
+      publicationRun,
+      publicationToken,
+      { code: 'PUBLICATION_STEPS_INCOMPLETE', message: 'steps missing' },
       { retry: false }
     )
-    expect(await noticeFor(preparationRun)).toBe('preparation')
+  ).toBe(true)
+  expect(await noticeFor(publicationRun)).toBe('publication')
 
-    // execution failure
-    const executionRun = await createQueuedRun(store)
-    expect(
-      await store.failExecution(executionRun, {
-        code: 'EXECUTION_FAILED',
-        message: 'boom'
-      })
-    ).toBe(true)
-    expect(await noticeFor(executionRun)).toBe('execution')
+  // an operator's decision to abandon a blocked run
+  const blockedRun = `run-${randomUUID()}`
+  const blockedAdmission = await store.admissions.create({
+    workflow: 'issue-review',
+    run_id: blockedRun,
+    publish_context: {}
+  })
+  expect.assert(blockedAdmission.preparation_token)
 
-    // publication failure concluded by the coordinator, not by a terminal step
-    const publicationRun = await createSuccessfulRun(store)
-    const publicationToken = await store.publicationClaims.claim(publicationRun)
-    expect.assert(publicationToken)
-    await store.publications.initializePublicationSteps(publicationRun, publicationToken, [
-      'issue:summary-comment'
-    ])
-    expect(
-      await store.publications.fail(
-        publicationRun,
-        publicationToken,
-        { code: 'PUBLICATION_STEPS_INCOMPLETE', message: 'steps missing' },
-        { retry: false }
-      )
-    ).toBe(true)
-    expect(await noticeFor(publicationRun)).toBe('publication')
-
-    // an operator's decision to abandon a blocked run
-    const blockedRun = `run-${randomUUID()}`
-    const blockedAdmission = await store.admissions.create({
-      workflow: 'issue-review',
-      run_id: blockedRun,
-      publish_context: {}
-    })
-    expect.assert(blockedAdmission.preparation_token)
-    const observer = new Pool({ connectionString: requireTestDatabase() })
-    try {
-      await observer.query(
-        `UPDATE preparations SET attempt_count=8,
+  await pool.query(
+    `UPDATE preparations SET attempt_count=8,
            claimed_at=clock_timestamp()-interval '1 hour' WHERE run_id=$1`,
-        [blockedRun]
-      )
-      await observer.query(
-        `UPDATE executions SET status='succeeded', started_at=clock_timestamp(),
+    [blockedRun]
+  )
+  await pool.query(
+    `UPDATE executions SET status='succeeded', started_at=clock_timestamp(),
            finished_at=clock_timestamp(), workflow_result='{}'::jsonb WHERE run_id=$1`,
-        [blockedRun]
-      )
-    } finally {
-      await observer.end()
-    }
-    const expiry = await store.preparations.expireStale()
-    expect(expiry.blocked).toHaveLength(1)
-    // Disconnecting is a conclusion about automation, not about the run: it asks a person to
-    // look, so it queues an attention notice rather than reporting a failure.
-    const disconnectedNotice = (await store.queries.getRun(blockedRun))?.notices
-    expect(
-      disconnectedNotice?.map((notice) => [notice.kind, notice.axis]),
-      'disconnecting queues an attention notice, never a failure report'
-    ).toStrictEqual([['attention', 'preparation']])
-    await store.operatorDecisions.abandonBlockedPreparation(blockedRun, 'operator decision')
-    expect(await noticeFor(blockedRun)).toBe('preparation')
-    // The execution this run had already advanced is concluded with it. Leaving it `running`
-    // let a later observation record `succeeded` with publication `skipped`, an outcome that
-    // looks normal while the notice says the run failed.
-    const concluded = await store.queries.getRun(blockedRun)
-    expect(concluded?.execution.status).toBe('succeeded')
-    expect(concluded?.publication.status).toBe('skipped')
-  } finally {
-    await store.close()
-  }
+    [blockedRun]
+  )
+
+  const expiry = await store.preparations.expireStale()
+  expect(expiry.blocked).toHaveLength(1)
+  // Disconnecting is a conclusion about automation, not about the run: it asks a person to
+  // look, so it queues an attention notice rather than reporting a failure.
+  const disconnectedNotice = (await store.queries.getRun(blockedRun))?.notices
+  expect(
+    disconnectedNotice?.map((notice) => [notice.kind, notice.axis]),
+    'disconnecting queues an attention notice, never a failure report'
+  ).toStrictEqual([['attention', 'preparation']])
+  await store.operatorDecisions.abandonBlockedPreparation(blockedRun, 'operator decision')
+  expect(await noticeFor(blockedRun)).toBe('preparation')
+  // The execution this run had already advanced is concluded with it. Leaving it `running`
+  // let a later observation record `succeeded` with publication `skipped`, an outcome that
+  // looks normal while the notice says the run failed.
+  const concluded = await store.queries.getRun(blockedRun)
+  expect(concluded?.execution.status).toBe('succeeded')
+  expect(concluded?.publication.status).toBe('skipped')
 })
 
-test('abandoning a blocked run concludes an execution that is still in flight', async () => {
+test('abandoning a blocked run concludes an execution that is still in flight', async ({
+  stores,
+  pool
+}) => {
   // A blocked run is blocked because execution already advanced, which includes `running`. That
   // execution cannot deliver anything once the run is abandoned, and leaving it live let a later
   // observation record `succeeded` beside a `skipped` publication - an outcome that reads as a
   // normal one while the failure notice says the run ended. It is failed here instead; an
   // execution that already succeeded is a real result and is left alone.
-  const store = await createStore({ claimTimeoutMs: 1 })
-  const observer = new Pool({ connectionString: requireTestDatabase() })
-  try {
-    for (const status of ['running', 'succeeded'] as const) {
-      const runId = `run-${randomUUID()}`
-      await store.admissions.create({
-        workflow: 'issue-review',
-        run_id: runId,
-        publish_context: {}
-      })
-      await observer.query(
-        `UPDATE preparations SET status='preparing', claim_token=$2,
+  const store = await stores.open({ claimTimeoutMs: 1 })
+
+  for (const status of ['running', 'succeeded'] as const) {
+    const runId = `run-${randomUUID()}`
+    await store.admissions.create({
+      workflow: 'issue-review',
+      run_id: runId,
+      publish_context: {}
+    })
+    await pool.query(
+      `UPDATE preparations SET status='preparing', claim_token=$2,
            claimed_at=clock_timestamp()-interval '1 hour', attempt_count=8,
            started_at=clock_timestamp(), finished_at=NULL WHERE run_id=$1`,
-        [runId, randomUUID()]
-      )
-      await observer.query(
-        `UPDATE executions SET status=$2, started_at=clock_timestamp(),
+      [runId, randomUUID()]
+    )
+    await pool.query(
+      `UPDATE executions SET status=$2, started_at=clock_timestamp(),
            finished_at=CASE WHEN $2='succeeded' THEN clock_timestamp() END,
            workflow_result=CASE WHEN $2='succeeded' THEN '{}'::jsonb END
          WHERE run_id=$1`,
-        [runId, status]
+      [runId, status]
+    )
+    expect((await store.preparations.expireStale()).blocked).toHaveLength(1)
+    const abandoned = await store.operatorDecisions.abandonBlockedPreparation(runId, 'operator')
+    expect(
+      abandoned.execution.status,
+      `an execution that was ${status} is ${
+        status === 'running' ? 'failed' : 'left as the real result'
+      }`
+    ).toBe(status === 'running' ? 'failed' : 'succeeded')
+    expect(abandoned.publication.status).toBe('skipped')
+    // Nothing can move it afterwards, whichever way it was concluded.
+    expect(
+      await store.executions.recordExecutionSuccess(
+        runId,
+        { run_id: runId },
+        { status: 'unavailable' }
       )
-      expect((await store.preparations.expireStale()).blocked).toHaveLength(1)
-      const abandoned = await store.operatorDecisions.abandonBlockedPreparation(runId, 'operator')
-      expect(
-        abandoned.execution.status,
-        `an execution that was ${status} is ${
-          status === 'running' ? 'failed' : 'left as the real result'
-        }`
-      ).toBe(status === 'running' ? 'failed' : 'succeeded')
-      expect(abandoned.publication.status).toBe('skipped')
-      // Nothing can move it afterwards, whichever way it was concluded.
-      expect(
-        await store.executions.recordExecutionSuccess(
-          runId,
-          { run_id: runId },
-          { status: 'unavailable' }
-        )
-      ).toBe(false)
-    }
-  } finally {
-    await observer.end()
-    await store.close()
+    ).toBe(false)
   }
 })
 
-test('ReviewRunStore announces only a publication failure that ends the run', async () => {
-  const store = await createStore()
+test('ReviewRunStore announces only a publication failure that ends the run', async ({ store }) => {
   const runId = await createSuccessfulRun(store)
-  try {
-    const token = await store.publicationClaims.claim(runId)
-    expect.assert(token)
-    await store.publications.initializePublicationSteps(runId, token, ['issue:summary-comment'])
-    await store.publications.requirePublicationStepClaim(runId, token, 'issue:summary-comment')
-    // A step that will be retried is not yet news for the requester: announcing it would post a
-    // reply per attempt for a run that may still succeed.
-    expect(
-      await store.publications.failPublicationStep(
-        runId,
-        token,
-        'issue:summary-comment',
-        { code: 'GITHUB_RATE_LIMITED', message: 'slow down' },
-        { retry: true }
-      )
-    ).toBe(true)
-    expect(
-      await store.publications.fail(runId, token, { message: 'slow down' }, { retry: true })
-    ).toBe(true)
-    expect(
-      await store.notices.claimNext(),
-      'a retryable step failure must not produce a notice'
-    ).toBe(null)
 
-    // The same step failing for a reason that cannot be retried ends only the step; the
-    // publication failure that ends the run is what is announced.
-    const terminalToken = await store.publicationClaims.claim(runId)
-    expect.assert(terminalToken)
-    await store.publications.requirePublicationStepClaim(
+  const token = await store.publicationClaims.claim(runId)
+  expect.assert(token)
+  await store.publications.initializePublicationSteps(runId, token, ['issue:summary-comment'])
+  await store.publications.requirePublicationStepClaim(runId, token, 'issue:summary-comment')
+  // A step that will be retried is not yet news for the requester: announcing it would post a
+  // reply per attempt for a run that may still succeed.
+  expect(
+    await store.publications.failPublicationStep(
+      runId,
+      token,
+      'issue:summary-comment',
+      { code: 'GITHUB_RATE_LIMITED', message: 'slow down' },
+      { retry: true }
+    )
+  ).toBe(true)
+  expect(
+    await store.publications.fail(runId, token, { message: 'slow down' }, { retry: true })
+  ).toBe(true)
+  expect(
+    await store.notices.claimNext(),
+    'a retryable step failure must not produce a notice'
+  ).toBe(null)
+
+  // The same step failing for a reason that cannot be retried ends only the step; the
+  // publication failure that ends the run is what is announced.
+  const terminalToken = await store.publicationClaims.claim(runId)
+  expect.assert(terminalToken)
+  await store.publications.requirePublicationStepClaim(
+    runId,
+    terminalToken,
+    'issue:summary-comment'
+  )
+  expect(
+    await store.publications.failPublicationStep(
       runId,
       terminalToken,
-      'issue:summary-comment'
+      'issue:summary-comment',
+      { code: 'GITHUB_VALIDATION_REJECTED', message: 'rejected' },
+      { retry: false }
     )
-    expect(
-      await store.publications.failPublicationStep(
-        runId,
-        terminalToken,
-        'issue:summary-comment',
-        { code: 'GITHUB_VALIDATION_REJECTED', message: 'rejected' },
-        { retry: false }
-      )
-    ).toBe(true)
-    expect(
-      await store.notices.claimNext(),
-      'a terminal step failure alone does not end the run'
-    ).toBe(null)
-    expect(
-      await store.publications.fail(
-        runId,
-        terminalToken,
-        { code: 'GITHUB_VALIDATION_REJECTED', message: 'rejected' },
-        { retry: false }
-      )
-    ).toBe(true)
-    const notice = await store.notices.claimNext()
-    expect(notice?.run_id).toBe(runId)
-    expect(notice?.axis).toBe('publication')
-    expect(notice?.reason_code).toBe('GITHUB_VALIDATION_REJECTED')
-  } finally {
-    await store.close()
-  }
+  ).toBe(true)
+  expect(
+    await store.notices.claimNext(),
+    'a terminal step failure alone does not end the run'
+  ).toBe(null)
+  expect(
+    await store.publications.fail(
+      runId,
+      terminalToken,
+      { code: 'GITHUB_VALIDATION_REJECTED', message: 'rejected' },
+      { retry: false }
+    )
+  ).toBe(true)
+  const notice = await store.notices.claimNext()
+  expect(notice?.run_id).toBe(runId)
+  expect(notice?.axis).toBe('publication')
+  expect(notice?.reason_code).toBe('GITHUB_VALIDATION_REJECTED')
 })
 
-test('ReviewRunStore renews a publication claim before another owner can take it', async () => {
+test('ReviewRunStore renews a publication claim before another owner can take it', async ({
+  stores,
+  pool
+}) => {
   const sharedConnector = connectorId()
-  const ownerA = await createStore({
+  const ownerA = await stores.open({
     connectorId: sharedConnector,
     claimTimeoutMs: 1_000
   })
-  const ownerB = await createStore({
+  const ownerB = await stores.open({
     connectorId: sharedConnector,
     claimTimeoutMs: 1_000
   })
   const runId = await createSuccessfulRun(ownerA)
-  const observer = new Pool({ connectionString: requireTestDatabase() })
-  try {
-    const token = await ownerA.publicationClaims.claim(runId)
-    expect.assert(token)
-    await observer.query(
-      "UPDATE publications SET claimed_at=clock_timestamp()-interval '2 seconds' WHERE run_id=$1 AND connector_id=$2",
-      [runId, sharedConnector]
-    )
-    expect(await ownerA.publications.renewClaim(runId, token)).toBe(true)
-    expect(await ownerB.publicationClaims.claim(runId)).toBe(null)
-  } finally {
-    await observer.end()
-    await Promise.all([ownerA.close(), ownerB.close()])
-  }
+
+  const token = await ownerA.publicationClaims.claim(runId)
+  expect.assert(token)
+  await pool.query(
+    "UPDATE publications SET claimed_at=clock_timestamp()-interval '2 seconds' WHERE run_id=$1 AND connector_id=$2",
+    [runId, sharedConnector]
+  )
+  expect(await ownerA.publications.renewClaim(runId, token)).toBe(true)
+  expect(await ownerB.publicationClaims.claim(runId)).toBe(null)
 })
 
-test('ReviewRunStore accepts an identical publication step set under a case-insensitive collation', async () => {
+test('ReviewRunStore accepts an identical publication step set under a case-insensitive collation', async ({
+  store
+}) => {
   // Regression guard for the #96 wedge. Persisted step keys come back in the
   // database collation order (`en_US.utf8` orders `case-7` before
   // `CVE-2024-1008`, while JavaScript sorts by UTF-16 code unit). Comparing the
   // two raw orders made the second call with an identical key set throw
   // 'Publication step set changed', and the publication could never leave
   // 'pending'.
-  const store = await createStore()
   const runId = await createSuccessfulRun(store)
   const stepKeys = [
     'repository:delivery:CVE-2024-1008',
     'repository:delivery:case-7',
     'repository:summary-issue'
   ]
-  try {
-    const firstToken = await store.publicationClaims.claim(runId)
-    expect.assert(firstToken)
-    await store.publications.initializePublicationSteps(runId, firstToken, stepKeys)
-    expect(
-      await store.publications.fail(
-        runId,
-        firstToken,
-        { message: 'temporary failure' },
-        { retry: true }
-      )
-    ).toBe(true)
 
-    const secondToken = await store.publicationClaims.claim(runId)
-    expect.assert(secondToken)
-    await store.publications.initializePublicationSteps(runId, secondToken, stepKeys)
-
-    const persisted = (await store.publications.listPublicationSteps(runId)).map(
-      (step) => step.step_key
+  const firstToken = await store.publicationClaims.claim(runId)
+  expect.assert(firstToken)
+  await store.publications.initializePublicationSteps(runId, firstToken, stepKeys)
+  expect(
+    await store.publications.fail(
+      runId,
+      firstToken,
+      { message: 'temporary failure' },
+      { retry: true }
     )
-    expect(persisted.sort()).toStrictEqual([...stepKeys].sort())
-  } finally {
-    await store.close()
-  }
+  ).toBe(true)
+
+  const secondToken = await store.publicationClaims.claim(runId)
+  expect.assert(secondToken)
+  await store.publications.initializePublicationSteps(runId, secondToken, stepKeys)
+
+  const persisted = (await store.publications.listPublicationSteps(runId)).map(
+    (step) => step.step_key
+  )
+  expect(persisted.sort()).toStrictEqual([...stepKeys].sort())
 })
 
-test('ReviewRunStore reports a duplicate publication step set as deterministic', async () => {
-  const store = await createStore()
+test('ReviewRunStore reports a duplicate publication step set as deterministic', async ({
+  store
+}) => {
   const runId = await createSuccessfulRun(store)
-  try {
-    const token = await store.publicationClaims.claim(runId)
-    expect.assert(token)
-    await expect(
-      store.publications.initializePublicationSteps(runId, token, [
-        'repository:summary-issue',
-        'repository:summary-issue'
-      ])
-    ).rejects.toSatisfy(
-      (error: unknown) =>
-        error instanceof Error && 'code' in error && error.code === 'PUBLICATION_STEP_SET_DUPLICATE'
-    )
-  } finally {
-    await store.close()
-  }
-})
 
-test('ReviewRunStore reports a changed publication step set as deterministic', async () => {
-  // A stored run's step set is fixed, so a genuine change can never be repaired
-  // by re-claiming the publication; it must reach a terminal state instead.
-  const store = await createStore()
-  const runId = await createSuccessfulRun(store)
-  try {
-    const firstToken = await store.publicationClaims.claim(runId)
-    expect.assert(firstToken)
-    await store.publications.initializePublicationSteps(runId, firstToken, [
+  const token = await store.publicationClaims.claim(runId)
+  expect.assert(token)
+  await expect(
+    store.publications.initializePublicationSteps(runId, token, [
+      'repository:summary-issue',
       'repository:summary-issue'
     ])
-    expect(
-      await store.publications.fail(
-        runId,
-        firstToken,
-        { message: 'temporary failure' },
-        { retry: true }
-      )
-    ).toBe(true)
-
-    const secondToken = await store.publicationClaims.claim(runId)
-    expect.assert(secondToken)
-    await expect(
-      store.publications.initializePublicationSteps(runId, secondToken, [
-        'repository:summary-issue',
-        'repository:summary-comment'
-      ])
-    ).rejects.toSatisfy(
-      (error: unknown) =>
-        error instanceof Error && 'code' in error && error.code === 'PUBLICATION_STEP_SET_CHANGED'
-    )
-  } finally {
-    await store.close()
-  }
+  ).rejects.toThrow(expect.objectContaining({ code: 'PUBLICATION_STEP_SET_DUPLICATE' }))
 })
 
-test('claimNextPublication returns the persisted result, context, and artifact', async () => {
+test('ReviewRunStore reports a changed publication step set as deterministic', async ({
+  store
+}) => {
+  // A stored run's step set is fixed, so a genuine change can never be repaired
+  // by re-claiming the publication; it must reach a terminal state instead.
+  const runId = await createSuccessfulRun(store)
+
+  const firstToken = await store.publicationClaims.claim(runId)
+  expect.assert(firstToken)
+  await store.publications.initializePublicationSteps(runId, firstToken, [
+    'repository:summary-issue'
+  ])
+  expect(
+    await store.publications.fail(
+      runId,
+      firstToken,
+      { message: 'temporary failure' },
+      { retry: true }
+    )
+  ).toBe(true)
+
+  const secondToken = await store.publicationClaims.claim(runId)
+  expect.assert(secondToken)
+  await expect(
+    store.publications.initializePublicationSteps(runId, secondToken, [
+      'repository:summary-issue',
+      'repository:summary-comment'
+    ])
+  ).rejects.toThrow(expect.objectContaining({ code: 'PUBLICATION_STEP_SET_CHANGED' }))
+})
+
+test('claimNextPublication returns the persisted result, context, and artifact', async ({
+  store
+}) => {
   // `claimNextPublication` hands the publisher everything it needs to publish: the Execution's
   // opaque result, the publish context, and the artifact reference, alongside the claim
   // token. `claimPublication` (covered above) only returns a token, so this is the shape a
   // publisher actually receives and must match what was persisted.
-  const store = await createStore()
   const runId = `run-${randomUUID()}`
   const context = { repository: 'octo/example' }
   const admission = await store.admissions.create({
@@ -2003,475 +1607,379 @@ test('claimNextPublication returns the persisted result, context, and artifact',
       status: 'unavailable'
     })
   ).toBe(true)
-  try {
-    const work = await store.publicationClaims.claimNext()
-    expect(work?.run_id).toBe(runId)
-    expect(work?.claim_token).toHaveLength(36)
-    expect(work?.artifact_storage).toStrictEqual({ status: 'unavailable' })
-    expect(work?.workflow_result).toStrictEqual(workflowResult)
-    expect(work?.publish_context).toStrictEqual(context)
-  } finally {
-    await store.close()
-  }
+
+  const work = await store.publicationClaims.claimNext()
+  expect(work?.run_id).toBe(runId)
+  expect(work?.claim_token).toHaveLength(36)
+  expect(work?.artifact_storage).toStrictEqual({ status: 'unavailable' })
+  expect(work?.workflow_result).toStrictEqual(workflowResult)
+  expect(work?.publish_context).toStrictEqual(context)
 })
 
-test('a restarted publisher can claim persisted publication work', async () => {
+test('a restarted publisher can claim persisted publication work', async ({ stores }) => {
   const sharedConnector = `publisher-restart:${randomUUID()}`
   const runId = `run-restarted-publication-${randomUUID()}`
-  const first = await createStore({ connectorId: sharedConnector })
-  try {
-    await createSuccessfulRun(first, runId)
-  } finally {
-    await first.close()
-  }
+  const first = await stores.open({ connectorId: sharedConnector })
 
-  const restarted = await createStore({ connectorId: sharedConnector })
-  try {
-    const work = await restarted.publicationClaims.claimNext()
-    expect(work?.run_id).toBe(runId)
-    expect.assert(work?.claim_token)
-  } finally {
-    await restarted.close()
-  }
+  await createSuccessfulRun(first, runId)
+
+  const restarted = await stores.restart(first)
+
+  const work = await restarted.publicationClaims.claimNext()
+  expect(work?.run_id).toBe(runId)
+  expect.assert(work?.claim_token)
 })
 
-test('concurrent claimNextPublication consumers cannot own the same ready run', async () => {
+test('concurrent claimNextPublication consumers cannot own the same ready run', async ({
+  stores
+}) => {
   // Two publishers polling the same connector must not both claim the ready run: the claim is
   // `FOR UPDATE ... SKIP LOCKED`, so one wins and the other finds nothing. Asserting this with
   // real concurrent connections (rather than sequential calls) is what exercises the lock.
   const connectorId = `publisher:${randomUUID()}`
-  const first = await createStore({ connectorId })
-  const second = await createStore({ connectorId })
-  try {
-    await createSuccessfulRun(first)
-    const claims = await Promise.all([
-      first.publicationClaims.claimNext(),
-      second.publicationClaims.claimNext()
-    ])
-    expect(claims.filter((claim) => claim !== null)).toHaveLength(1)
-  } finally {
-    await first.close()
-    await second.close()
-  }
+  const first = await stores.open({ connectorId })
+  const second = await stores.open({ connectorId })
+
+  await createSuccessfulRun(first)
+  const claims = await Promise.all([
+    first.publicationClaims.claimNext(),
+    second.publicationClaims.claimNext()
+  ])
+  expect(claims.filter((claim) => claim !== null)).toHaveLength(1)
 })
 
-test('claimNextPublication does not treat an execution that left succeeded as publishable', async () => {
+test('claimNextPublication does not treat an execution that left succeeded as publishable', async ({
+  stores,
+  pool
+}) => {
   // The claim's UPDATE re-states the full publishable predicate (execution succeeded with a
   // result), not only the publication status. This pins the observable consequence: a run whose
   // execution axis is no longer successful is never selected as publishable work, and its
   // publication stays untouched.
   const connectorId = `publisher:${randomUUID()}`
-  const store = await createStore({ connectorId })
-  const observer = new Pool({ connectionString: requireTestDatabase() })
+  const store = await stores.open({ connectorId })
+
   const runId = await createSuccessfulRun(store, `run-${randomUUID()}`)
-  try {
-    await observer.query(
-      `UPDATE executions SET status='failed' WHERE run_id=$1 AND connector_id=$2`,
-      [runId, connectorId]
-    )
-    expect(
-      await store.publicationClaims.claimNext(),
-      'an execution that is not succeeded is not publishable'
-    ).toBe(null)
-    expect((await store.queries.getRun(runId))?.publication.status).toBe('pending')
-  } finally {
-    await observer.end()
-    await store.close()
-  }
+
+  await pool.query(`UPDATE executions SET status='failed' WHERE run_id=$1 AND connector_id=$2`, [
+    runId,
+    connectorId
+  ])
+  expect(
+    await store.publicationClaims.claimNext(),
+    'an execution that is not succeeded is not publishable'
+  ).toBe(null)
+  expect((await store.queries.getRun(runId))?.publication.status).toBe('pending')
 })
 
-test('a retryable publication failure makes the run claimable again', async () => {
+test('a retryable publication failure makes the run claimable again', async ({ store }) => {
   // The counterpart to `spends retry budget only for the current publication owner`, which
   // asserts the retryable failure is accepted: this asserts the run becomes claimable again
   // afterwards, so the retry the budget allowed actually happens.
-  const store = await createStore()
   const runId = await createSuccessfulRun(store)
-  try {
-    const work = await store.publicationClaims.claimNext()
-    expect.assert(work)
-    expect(
-      await store.publications.fail(
-        runId,
-        work.claim_token,
-        { message: 'GitHub unavailable' },
-        { retry: true }
-      )
-    ).toBe(true)
-    expect((await store.publicationClaims.claimNext())?.run_id).toBe(runId)
-  } finally {
-    await store.close()
-  }
+
+  const work = await store.publicationClaims.claimNext()
+  expect.assert(work)
+  expect(
+    await store.publications.fail(
+      runId,
+      work.claim_token,
+      { message: 'GitHub unavailable' },
+      { retry: true }
+    )
+  ).toBe(true)
+  expect((await store.publicationClaims.claimNext())?.run_id).toBe(runId)
 })
 
-test('the write path refuses an artifact storage value the contract forbids', async () => {
+test('the write path refuses an artifact storage value the contract forbids', async ({ store }) => {
   // Every `artifact_storage` write narrows the value through `normalizeArtifactStorage`, so a
   // shape the contract cannot represent (an `available` record without its artifact) is
   // rejected before it is persisted rather than being discovered later by a read. The run id
   // is in the message, so the fault names the record.
-  const store = await createStore()
   const runId = await createQueuedRun(store)
-  try {
-    await expect(
-      store.executions.recordArtifactStorage(runId, { status: 'available' })
-    ).rejects.toThrow(
-      new RegExp(`run ${runId} is an available artifact storage record without its artifact`)
-    )
-    await expect(
-      store.executions.recordExecutionSuccess(runId, { run_id: runId }, { status: 'available' })
-    ).rejects.toThrow(/without its artifact reference/)
-    await expect(
-      store.failExecution(runId, { message: 'failed' }, { status: 'available' })
-    ).rejects.toThrow(/without its artifact reference/)
-    // Nothing was written: the run is still exactly as it was queued.
-    expect((await store.queries.getRun(runId))?.artifact_storage).toBe(null)
-  } finally {
-    await store.close()
-  }
+
+  await expect(
+    store.executions.recordArtifactStorage(runId, { status: 'available' })
+  ).rejects.toThrow(
+    new RegExp(`run ${runId} is an available artifact storage record without its artifact`)
+  )
+  await expect(
+    store.executions.recordExecutionSuccess(runId, { run_id: runId }, { status: 'available' })
+  ).rejects.toThrow(/without its artifact reference/)
+  await expect(
+    store.failExecution(runId, { message: 'failed' }, { status: 'available' })
+  ).rejects.toThrow(/without its artifact reference/)
+  // Nothing was written: the run is still exactly as it was queued.
+  expect((await store.queries.getRun(runId))?.artifact_storage).toBe(null)
 })
 
-test('every publication transition writes exactly one audit event', async () => {
+test('every publication transition writes exactly one audit event', async ({ store }) => {
   // The audit log is the operator's timeline of a run. A publication state change that is
   // not logged makes the History view claim the publication never started (or never got
   // skipped), so each write path below must leave one matching publication event.
-  const store = await createStore()
   const publicationEvents = async (runId: string) =>
     (await store.queries.listEvents(runId))
       .filter((event) => event.axis === 'publication' && event.step_key === null)
       .map((event) => `${event.from_status}->${event.to_status}`)
-  try {
-    // Terminal execution failure skips publication.
-    const failedRun = await createQueuedRun(store)
-    expect(
-      await store.failExecution(failedRun, {
-        code: 'EXECUTION_FAILED',
-        message: 'boom'
-      })
-    ).toBe(true)
-    expect(await publicationEvents(failedRun)).toStrictEqual(['null->pending', 'pending->skipped'])
 
-    // Claiming publishable work starts publishing.
-    const claimedRun = await createSuccessfulRun(store)
-    expect.assert(await store.publicationClaims.claim(claimedRun))
-    expect(await publicationEvents(claimedRun)).toStrictEqual([
-      'null->pending',
-      'pending->publishing'
-    ])
-
-    // An uncertain submission may still be accepted, so publication must NOT be ruled out yet:
-    // it stays `pending` until execution is conclusively skipped or failed.
-    const recoveredRun = `run-${randomUUID()}`
-    const admitted = await store.admissions.create({
-      workflow: 'issue-review',
-      run_id: recoveredRun,
-      publish_context: {}
+  // Terminal execution failure skips publication.
+  const failedRun = await createQueuedRun(store)
+  expect(
+    await store.failExecution(failedRun, {
+      code: 'EXECUTION_FAILED',
+      message: 'boom'
     })
-    expect.assert(admitted.preparation_token)
-    await store.preparations.fail(
-      recoveredRun,
-      admitted.preparation_token,
-      { code: 'SUBMISSION_STATE_UNCERTAIN', message: 'unknown' },
-      { retry: false }
-    )
-    expect(
-      (await store.queries.getRun(recoveredRun))?.publication.status,
-      'an uncertain submission must not skip publication'
-    ).toBe('pending')
-    const recoveryToken = await store.executions.claimSubmissionRecovery(
-      recoveredRun,
-      MAX_UNRESOLVED_SUBMISSION_RECOVERIES
-    )
-    expect.assert(recoveryToken)
-    expect(
-      await store.submissionTransitions.completeSubmissionRecovery(recoveredRun, recoveryToken)
-    ).toBe(true)
-    expect(await publicationEvents(recoveredRun)).toStrictEqual(['null->pending'])
+  ).toBe(true)
+  expect(await publicationEvents(failedRun)).toStrictEqual(['null->pending', 'pending->skipped'])
 
-    // Only a rejected replay proves there is nothing to publish.
-    const rejectedRun = `run-${randomUUID()}`
-    const rejectedAdmission = await store.admissions.create({
-      workflow: 'issue-review',
-      run_id: rejectedRun,
-      publish_context: {}
+  // Claiming publishable work starts publishing.
+  const claimedRun = await createSuccessfulRun(store)
+  expect.assert(await store.publicationClaims.claim(claimedRun))
+  expect(await publicationEvents(claimedRun)).toStrictEqual([
+    'null->pending',
+    'pending->publishing'
+  ])
+
+  // An uncertain submission may still be accepted, so publication must NOT be ruled out yet:
+  // it stays `pending` until execution is conclusively skipped or failed.
+  const recoveredRun = `run-${randomUUID()}`
+  const admitted = await store.admissions.create({
+    workflow: 'issue-review',
+    run_id: recoveredRun,
+    publish_context: {}
+  })
+  expect.assert(admitted.preparation_token)
+  await store.preparations.fail(
+    recoveredRun,
+    admitted.preparation_token,
+    { code: 'SUBMISSION_STATE_UNCERTAIN', message: 'unknown' },
+    { retry: false }
+  )
+  expect(
+    (await store.queries.getRun(recoveredRun))?.publication.status,
+    'an uncertain submission must not skip publication'
+  ).toBe('pending')
+  const recoveryToken = await store.executions.claimSubmissionRecovery(
+    recoveredRun,
+    MAX_UNRESOLVED_SUBMISSION_RECOVERIES
+  )
+  expect.assert(recoveryToken)
+  expect(
+    await store.submissionTransitions.completeSubmissionRecovery(recoveredRun, recoveryToken)
+  ).toBe(true)
+  expect(await publicationEvents(recoveredRun)).toStrictEqual(['null->pending'])
+
+  // Only a rejected replay proves there is nothing to publish.
+  const rejectedRun = `run-${randomUUID()}`
+  const rejectedAdmission = await store.admissions.create({
+    workflow: 'issue-review',
+    run_id: rejectedRun,
+    publish_context: {}
+  })
+  expect.assert(rejectedAdmission.preparation_token)
+  await store.preparations.fail(
+    rejectedRun,
+    rejectedAdmission.preparation_token,
+    { code: 'SUBMISSION_STATE_UNCERTAIN', message: 'unknown' },
+    { retry: false }
+  )
+  const rejectedToken = await store.executions.claimSubmissionRecovery(
+    rejectedRun,
+    MAX_UNRESOLVED_SUBMISSION_RECOVERIES
+  )
+  expect.assert(rejectedToken)
+  expect(
+    await store.submissionTransitions.failSubmissionRecovery(rejectedRun, rejectedToken, {
+      code: 'SUBMISSION_FAILED',
+      message: 'no'
     })
-    expect.assert(rejectedAdmission.preparation_token)
-    await store.preparations.fail(
-      rejectedRun,
-      rejectedAdmission.preparation_token,
-      { code: 'SUBMISSION_STATE_UNCERTAIN', message: 'unknown' },
-      { retry: false }
-    )
-    const rejectedToken = await store.executions.claimSubmissionRecovery(
-      rejectedRun,
-      MAX_UNRESOLVED_SUBMISSION_RECOVERIES
-    )
-    expect.assert(rejectedToken)
-    expect(
-      await store.submissionTransitions.failSubmissionRecovery(rejectedRun, rejectedToken, {
-        code: 'SUBMISSION_FAILED',
-        message: 'no'
-      })
-    ).toBe(true)
-    expect(await publicationEvents(rejectedRun)).toStrictEqual([
-      'null->pending',
-      'pending->skipped'
-    ])
-  } finally {
-    await store.close()
-  }
+  ).toBe(true)
+  expect(await publicationEvents(rejectedRun)).toStrictEqual(['null->pending', 'pending->skipped'])
 })
 
-test('each lifecycle axis records an immutable start and end', async () => {
-  // The three axes used to borrow times: preparation had no end (its `updated_at` also moved on
-  // heartbeats and input checkpoints), execution had no explicit end (its `observed_at` happened
-  // to freeze), and publication had no start at all (the console borrowed the execution end).
-  // Every phase is now timed by two fields that are written once, so this test pins the one
-  // property that makes them usable: they never move after being set.
-  const store = await createStore()
+test('phase timestamps survive later writes and publication retries', async ({ store }) => {
   const runId = `run-${randomUUID()}`
-  try {
-    const admission = await store.admissions.create({
-      workflow: 'issue-review',
-      run_id: runId,
-      publish_context: {}
-    })
-    expect.assert(admission.preparation_token)
 
-    // Admitted but not claimed again: the preparation claim taken at admission started the
-    // phase, and nothing has ended yet.
-    const admitted = await store.queries.getRun(runId)
-    expect.assert(admitted?.preparation?.started_at, 'admission starts preparation')
-    expect(admitted?.preparation?.finished_at).toBe(null)
-    expect(admitted?.execution.started_at, 'execution has not begun').toBe(null)
-    expect(admitted?.execution.finished_at).toBe(null)
-    expect(admitted?.publication.started_at).toBe(null)
+  const admission = await store.admissions.create({
+    workflow: 'issue-review',
+    run_id: runId,
+    publish_context: {}
+  })
+  expect.assert(admission.preparation_token)
 
-    // Preparation ends when the input is handed over; execution starts at the same moment.
-    await store.submissionTransitions.markQueued(runId, admission.preparation_token, {})
-    const queued = await store.queries.getRun(runId)
-    expect(queued?.preparation?.status).toBe('submitted')
-    expect.assert(queued?.preparation?.finished_at, 'submission ends preparation')
-    expect.assert(queued?.execution.started_at, 'submission starts execution')
-    expect(queued?.execution.finished_at, 'execution still in flight').toBe(null)
-    const preparationStart = queued?.preparation?.started_at
-    const preparationEnd = queued?.preparation?.finished_at
-    expect.assert(
-      Date.parse(preparationEnd) >= Date.parse(preparationStart!),
-      'preparation end is not before its start'
+  // Admitted but not claimed again: the preparation claim taken at admission started the
+  // phase, and nothing has ended yet.
+  const admitted = await store.queries.getRun(runId)
+  expect.assert(admitted?.preparation?.started_at, 'admission starts preparation')
+  expect(admitted?.preparation?.finished_at).toBe(null)
+  expect(admitted?.execution.started_at, 'execution has not begun').toBe(null)
+  expect(admitted?.execution.finished_at).toBe(null)
+  expect(admitted?.publication.started_at).toBe(null)
+
+  // Preparation ends when the input is handed over; execution starts at the same moment.
+  await store.submissionTransitions.markQueued(runId, admission.preparation_token, {})
+  const queued = await store.queries.getRun(runId)
+  expect(queued?.preparation?.status).toBe('submitted')
+  expect.assert(queued?.preparation?.finished_at, 'submission ends preparation')
+  expect.assert(queued?.execution.started_at, 'submission starts execution')
+  expect(queued?.execution.finished_at, 'execution still in flight').toBe(null)
+  expect(queued.preparation.started_at).toBe(admitted.preparation.started_at)
+  expect(Date.parse(queued.preparation.finished_at)).toBeGreaterThanOrEqual(
+    Date.parse(admitted.preparation.started_at)
+  )
+
+  // Artifact writes during execution must not change the start or count as a poll.
+  await store.executions.recordArtifactStorage(runId, { status: 'unavailable' })
+  expect((await store.queries.getRun(runId))?.execution).toMatchObject({
+    started_at: queued.execution.started_at,
+    updated_at: queued.execution.updated_at
+  })
+
+  // Execution ends on the terminal result; publication has not started, so it has no start.
+  expect(
+    await store.executions.recordExecutionSuccess(
+      runId,
+      { run_id: runId },
+      { status: 'unavailable' }
     )
+  ).toBe(true)
+  const succeeded = await store.queries.getRun(runId)
+  expect.assert(succeeded?.execution.finished_at, 'success ends execution')
+  expect(succeeded?.publication.started_at).toBe(null)
+  expect(succeeded.execution.started_at).toBe(queued.execution.started_at)
+  // PostgreSQL evaluates clock_timestamp() separately for these two fields.
+  expect(Date.parse(succeeded.execution.updated_at)).toBeGreaterThanOrEqual(
+    Date.parse(succeeded.execution.finished_at)
+  )
 
-    // Execution ends on the terminal result; publication has not started, so it has no start.
-    expect(
-      await store.executions.recordExecutionSuccess(
-        runId,
-        { run_id: runId },
-        { status: 'unavailable' }
-      )
-    ).toBe(true)
-    const succeeded = await store.queries.getRun(runId)
-    expect.assert(succeeded?.execution.finished_at, 'success ends execution')
-    expect(succeeded?.publication.started_at).toBe(null)
-    // `observed_at` and `finished_at` are written in the same UPDATE, so the end of the phase
-    // and the last observation agree at this instant.
-    expect(succeeded?.execution.finished_at).toBe(succeeded?.execution.updated_at)
+  // Publication starts on the first claim, and a retryable failure that re-pends the row and
+  // claims it again must not move the start.
+  const token = await store.publicationClaims.claim(runId)
+  expect.assert(token)
+  const publishing = await store.queries.getRun(runId)
+  expect(publishing?.publication.status).toBe('publishing')
+  const publicationStart = publishing?.publication.started_at
+  expect.assert(publicationStart, 'first claim starts publication')
 
-    // Publication starts on the first claim, and a retryable failure that re-pends the row and
-    // claims it again must not move the start.
-    const token = await store.publicationClaims.claim(runId)
-    expect.assert(token)
-    const publishing = await store.queries.getRun(runId)
-    expect(publishing?.publication.status).toBe('publishing')
-    const publicationStart = publishing?.publication.started_at
-    expect.assert(publicationStart, 'first claim starts publication')
+  await store.publications.initializePublicationSteps(runId, token, ['repository:comment'])
+  expect(
+    await store.publications.fail(
+      runId,
+      token,
+      { code: 'GITHUB_RATE_LIMITED', message: 'slow down' },
+      { retry: true }
+    )
+  ).toBe(true)
+  const retried = await store.queries.getRun(runId)
+  expect(retried?.publication.status).toBe('pending')
+  expect(
+    retried?.publication.started_at,
+    'a retryable failure keeps the original publication start'
+  ).toBe(publicationStart)
 
-    await store.publications.initializePublicationSteps(runId, token, ['repository:comment'])
-    expect(
-      await store.publications.fail(
-        runId,
-        token,
-        { code: 'GITHUB_RATE_LIMITED', message: 'slow down' },
-        { retry: true }
-      )
-    ).toBe(true)
-    const retried = await store.queries.getRun(runId)
-    expect(retried?.publication.status).toBe('pending')
-    expect(
-      retried?.publication.started_at,
-      'a retryable failure keeps the original publication start'
-    ).toBe(publicationStart)
+  const secondToken = await store.publicationClaims.claim(runId)
+  expect.assert(secondToken)
+  expect(
+    (await store.queries.getRun(runId))?.publication.started_at,
+    're-claiming keeps the original publication start'
+  ).toBe(publicationStart)
 
-    const secondToken = await store.publicationClaims.claim(runId)
-    expect.assert(secondToken)
-    expect(
-      (await store.queries.getRun(runId))?.publication.started_at,
-      're-claiming keeps the original publication start'
-    ).toBe(publicationStart)
-
-    // The end of each phase is stable across later writes.
-    const before = await store.queries.getRun(runId)
-    await store.executions.touchObservation(runId)
-    await store.executions.recordArtifactStorage(runId, {
-      status: 'unavailable'
-    })
-    const after = await store.queries.getRun(runId)
-    expect(after?.execution.finished_at).toBe(before?.execution.finished_at)
-    expect(after?.preparation?.finished_at).toBe(before?.preparation?.finished_at)
-    expect(after?.publication.started_at).toBe(before?.publication.started_at)
-  } finally {
-    await store.close()
-  }
+  await store.executions.touchObservation(runId)
+  await store.executions.recordArtifactStorage(runId, { status: 'unavailable' })
+  const after = await store.queries.getRun(runId)
+  expect(after?.execution.started_at).toBe(queued.execution.started_at)
+  expect(after?.execution.finished_at).toBe(succeeded.execution.finished_at)
+  expect(after?.preparation?.finished_at).toBe(queued.preparation.finished_at)
+  expect(after?.publication.started_at).toBe(publicationStart)
 })
 
-test('a preparation retry does not move the phase start', async () => {
+test('a preparation retry does not move the phase start', async ({ stores }) => {
   // `started_at` answers "when did this phase begin", not "when was it last claimed". A retry
   // returns the row to pending and it is claimed again; moving the start there would silently
   // shrink every retried preparation's measured duration.
-  const store = await createStore({ claimTimeoutMs: 0 })
+  const store = await stores.open({ claimTimeoutMs: 0 })
   const runId = `run-${randomUUID()}`
-  try {
-    const admission = await store.admissions.create({
-      workflow: 'issue-review',
-      run_id: runId,
-      publish_context: {}
-    })
-    expect.assert(admission.preparation_token)
-    const started = (await store.queries.getRun(runId))?.preparation?.started_at
-    expect.assert(started)
 
-    // A retryable failure returns the row to pending for another attempt.
-    const result = await store.preparations.fail(
-      runId,
-      admission.preparation_token,
-      { code: 'PREPARATION_TRANSIENT', message: 'try again' },
-      { retry: true, retryAfterMs: 0 }
-    )
-    expect(result).toStrictEqual({ retry_scheduled: true })
-    expect(
-      (await store.queries.getRun(runId))?.preparation?.started_at,
-      'a re-pend keeps the original start'
-    ).toBe(started)
+  const admission = await store.admissions.create({
+    workflow: 'issue-review',
+    run_id: runId,
+    publish_context: {}
+  })
+  expect.assert(admission.preparation_token)
+  const started = (await store.queries.getRun(runId))?.preparation?.started_at
+  expect.assert(started)
 
-    const next = await store.preparations.claimNext()
-    expect.assert(next)
-    expect(
-      (await store.queries.getRun(runId))?.preparation?.started_at,
-      'claiming again keeps the original start'
-    ).toBe(started)
-  } finally {
-    await store.close()
-  }
+  // A retryable failure returns the row to pending for another attempt.
+  const result = await store.preparations.fail(
+    runId,
+    admission.preparation_token,
+    { code: 'PREPARATION_TRANSIENT', message: 'try again' },
+    { retry: true, retryAfterMs: 0 }
+  )
+  expect(result).toStrictEqual({ retry_scheduled: true })
+  expect(
+    (await store.queries.getRun(runId))?.preparation?.started_at,
+    'a re-pend keeps the original start'
+  ).toBe(started)
+
+  const next = await store.preparations.claimNext()
+  expect.assert(next)
+  expect(
+    (await store.queries.getRun(runId))?.preparation?.started_at,
+    'claiming again keeps the original start'
+  ).toBe(started)
 })
 
-test.each([
+test.for([
   { code: 'GITHUB_RATE_LIMITED', message: 'rate limited' },
   { code: 'SUBMISSION_STATE_UNCERTAIN', message: 'response lost' }
 ])(
   'a retry keeps $code until reclaimed and restores it on final lease expiry',
-  async ({ code, message }) => {
+  async ({ code, message }, { stores, pool }) => {
     // Walks the real coordinator path, because the interesting step is the one a bare SQL fixture
     // would skip: a retryable failure records the reason, then `claimNext` starts the next
     // attempt and clears the per-attempt failure fields. If that attempt's lease expires on the
     // final allowed attempt, the only surviving record of the real cause is
     // `last_failure_code`; without it the user is told "lease expired" and loses the actionable
     // reason.
-    const store = await createStore({ claimTimeoutMs: 1 })
+    const store = await stores.open({ claimTimeoutMs: 1 })
     const runId = `run-${randomUUID()}`
-    const pool = new Pool({ connectionString: requireTestDatabase() })
-    try {
-      const admission = await store.admissions.create({
-        workflow: 'issue-review',
-        run_id: runId,
-        publish_context: {}
-      })
-      expect.assert(admission.preparation_token)
-      await store.preparations.fail(
-        runId,
-        admission.preparation_token,
-        { code, message },
-        { retry: true }
-      )
 
-      expect(await store.queries.getRun(runId)).toMatchObject({
-        execution: { status: 'pending' },
-        failure_code: code,
-        failure_message: message
-      })
-
-      // The coordinator claims the retry. This is the step that erases `failure_code`.
-      const work = await store.preparations.claimNext()
-      expect(work?.run_id).toBe(runId)
-      const afterClaim = await pool.query<{
-        failure_code: string | null
-        last_failure_code: string | null
-      }>('SELECT failure_code, last_failure_code FROM preparations WHERE run_id=$1', [runId])
-      expect(
-        afterClaim.rows[0]?.failure_code,
-        'a new attempt starts without a current failure'
-      ).toBe(null)
-      expect(
-        afterClaim.rows[0]?.last_failure_code,
-        'the durable reason must survive the claim that clears failure_code'
-      ).toBe(code)
-
-      // That attempt dies on its final allowed lease.
-      await pool.query(
-        `UPDATE preparations
-         SET attempt_count=8, claimed_at=clock_timestamp()-interval '1 hour'
-       WHERE run_id=$1`,
-        [runId]
-      )
-      await store.preparations.expireStale()
-
-      expect(await store.queries.getRun(runId)).toMatchObject({
-        execution: { status: 'skipped' },
-        failure_code: code,
-        failure_message: message
-      })
-
-      const preparation = await pool.query<{
-        status: string
-        failure_code: string | null
-        failure_message: string | null
-      }>('SELECT status, failure_code, failure_message FROM preparations WHERE run_id=$1', [runId])
-      expect(preparation.rows[0]?.status).toBe('failed')
-      expect(
-        preparation.rows[0]?.failure_code,
-        'the real failure reason must survive the lease expiry'
-      ).toBe(code)
-      expect(preparation.rows[0]?.failure_message).toBe(message)
-
-      // The publication axis moved in the same pass, and its event names the state it actually
-      // left. On this path that is always `pending`: a publication only reaches `publishing` after
-      // execution succeeded, and this pass only concludes runs whose execution is still pending.
-      // The helper still reports the origin instead of assuming it, so an in-flight publication
-      // converged through some other write path cannot be misreported - but that case is not
-      // reachable here, so this assertion pins the reachable behaviour only.
-      const publicationEvents = (await store.queries.listEvents(runId))
-        .filter((event) => event.axis === 'publication' && event.step_key === null)
-        .map((event) => `${event.from_status}->${event.to_status}`)
-      expect(publicationEvents).toStrictEqual(['null->pending', 'pending->skipped'])
-
-      const notice = await store.notices.claimNext()
-      expect.assert(notice)
-      expect(notice.reason_code).toBe(code)
-    } finally {
-      await pool.end()
-      await store.close()
-    }
-  }
-)
-
-test('a preparation failure with no recorded reason still reports the exhaustion code', async () => {
-  // The complement of the test above: when no attempt ever recorded a code, the generic
-  // exhaustion reason is the honest answer.
-  const store = await createStore({ claimTimeoutMs: 1 })
-  const runId = `run-${randomUUID()}`
-  const pool = new Pool({ connectionString: requireTestDatabase() })
-  try {
-    await store.admissions.create({
+    const admission = await store.admissions.create({
       workflow: 'issue-review',
       run_id: runId,
       publish_context: {}
     })
+    expect.assert(admission.preparation_token)
+    await store.preparations.fail(
+      runId,
+      admission.preparation_token,
+      { code, message },
+      { retry: true }
+    )
+
+    expect(await store.queries.getRun(runId)).toMatchObject({
+      execution: { status: 'pending' },
+      failure_code: code,
+      failure_message: message
+    })
+
+    // The coordinator claims the retry. This is the step that erases `failure_code`.
+    const work = await store.preparations.claimNext()
+    expect(work?.run_id).toBe(runId)
+    const afterClaim = await pool.query<{
+      failure_code: string | null
+      last_failure_code: string | null
+    }>('SELECT failure_code, last_failure_code FROM preparations WHERE run_id=$1', [runId])
+    expect(afterClaim.rows[0]?.failure_code, 'a new attempt starts without a current failure').toBe(
+      null
+    )
+    expect(
+      afterClaim.rows[0]?.last_failure_code,
+      'the durable reason must survive the claim that clears failure_code'
+    ).toBe(code)
+
+    // That attempt dies on its final allowed lease.
     await pool.query(
       `UPDATE preparations
          SET attempt_count=8, claimed_at=clock_timestamp()-interval '1 hour'
@@ -2480,268 +1988,297 @@ test('a preparation failure with no recorded reason still reports the exhaustion
     )
     await store.preparations.expireStale()
 
+    expect(await store.queries.getRun(runId)).toMatchObject({
+      execution: { status: 'skipped' },
+      failure_code: code,
+      failure_message: message
+    })
+
+    const preparation = await pool.query<{
+      status: string
+      failure_code: string | null
+      failure_message: string | null
+    }>('SELECT status, failure_code, failure_message FROM preparations WHERE run_id=$1', [runId])
+    expect(preparation.rows[0]?.status).toBe('failed')
+    expect(
+      preparation.rows[0]?.failure_code,
+      'the real failure reason must survive the lease expiry'
+    ).toBe(code)
+    expect(preparation.rows[0]?.failure_message).toBe(message)
+
+    // The publication axis moved in the same pass, and its event names the state it actually
+    // left. On this path that is always `pending`: a publication only reaches `publishing` after
+    // execution succeeded, and this pass only concludes runs whose execution is still pending.
+    // The helper still reports the origin instead of assuming it, so an in-flight publication
+    // converged through some other write path cannot be misreported - but that case is not
+    // reachable here, so this assertion pins the reachable behaviour only.
+    const publicationEvents = (await store.queries.listEvents(runId))
+      .filter((event) => event.axis === 'publication' && event.step_key === null)
+      .map((event) => `${event.from_status}->${event.to_status}`)
+    expect(publicationEvents).toStrictEqual(['null->pending', 'pending->skipped'])
+
     const notice = await store.notices.claimNext()
     expect.assert(notice)
-    expect(notice.reason_code).toBe('PREPARATION_RETRY_EXHAUSTED')
-  } finally {
-    await pool.end()
-    await store.close()
+    expect(notice.reason_code).toBe(code)
   }
+)
+
+test('a preparation failure with no recorded reason still reports the exhaustion code', async ({
+  stores,
+  pool
+}) => {
+  // The complement of the test above: when no attempt ever recorded a code, the generic
+  // exhaustion reason is the honest answer.
+  const store = await stores.open({ claimTimeoutMs: 1 })
+  const runId = `run-${randomUUID()}`
+
+  await store.admissions.create({
+    workflow: 'issue-review',
+    run_id: runId,
+    publish_context: {}
+  })
+  await pool.query(
+    `UPDATE preparations
+         SET attempt_count=8, claimed_at=clock_timestamp()-interval '1 hour'
+       WHERE run_id=$1`,
+    [runId]
+  )
+  await store.preparations.expireStale()
+
+  const notice = await store.notices.claimNext()
+  expect.assert(notice)
+  expect(notice.reason_code).toBe('PREPARATION_RETRY_EXHAUSTED')
 })
 
-test('a terminal execution failure converges an in-flight publication', async () => {
+test('a terminal execution failure converges an in-flight publication', async ({ store, pool }) => {
   // Publication is only claimed after execution succeeded, so this combination needs a forced
   // repair (or a future write path) to occur. If it did, leaving publication `publishing` would
   // strand the row forever: complete and fail both require the claim token, and the axis has no
   // writer left. The execution-failure path must converge it to `skipped` and fence the claim.
-  const store = await createStore()
   const runId = await createSuccessfulRun(store)
-  try {
-    const token = await store.publicationClaims.claim(runId)
-    expect(token).not.toBe(null)
 
-    // Force execution back to a non-terminal-but-failable state, then fail it.
-    const pool = new Pool({ connectionString: requireTestDatabase() })
-    try {
-      await pool.query(`UPDATE executions SET status='running', finished_at=NULL WHERE run_id=$1`, [
-        runId
-      ])
-    } finally {
-      await pool.end()
-    }
-    expect(
-      await store.failExecution(runId, {
-        code: 'EXECUTION_LOST',
-        message: 'expected output'
-      })
-    ).toBe(true)
+  const token = await store.publicationClaims.claim(runId)
+  expect.assert(token)
 
-    const record = await store.queries.getRun(runId)
-    expect(record?.execution.status).toBe('failed')
-    expect(
-      record?.publication.status,
-      'a publication in flight must not be stranded when execution fails'
-    ).toBe('skipped')
-    expect(record?.publication.finished_at !== null).toBe(true)
+  // Force execution back to a non-terminal-but-failable state, then fail it.
+  await pool.query(`UPDATE executions SET status='running', finished_at=NULL WHERE run_id=$1`, [
+    runId
+  ])
 
-    const events = await store.queries.listEvents(runId)
-    const abandoned = events.find(
-      (event) =>
-        event.axis === 'publication' &&
-        event.step_key === null &&
-        event.from_status === 'publishing' &&
-        event.to_status === 'skipped'
-    )
-    expect.assert(abandoned, 'the abandonment must be audited')
-    expect(abandoned.reason_code).toBe('PUBLICATION_ABANDONED')
-  } finally {
-    await store.close()
-  }
+  expect(
+    await store.failExecution(runId, {
+      code: 'EXECUTION_LOST',
+      message: 'expected output'
+    })
+  ).toBe(true)
+
+  const record = await store.queries.getRun(runId)
+  expect(record?.execution.status).toBe('failed')
+  expect(
+    record?.publication.status,
+    'a publication in flight must not be stranded when execution fails'
+  ).toBe('skipped')
+  expect(record?.publication.finished_at !== null).toBe(true)
+
+  const events = await store.queries.listEvents(runId)
+  const abandoned = events.find(
+    (event) =>
+      event.axis === 'publication' &&
+      event.step_key === null &&
+      event.from_status === 'publishing' &&
+      event.to_status === 'skipped'
+  )
+  expect.assert(abandoned, 'the abandonment must be audited')
+  expect(abandoned.reason_code).toBe('PUBLICATION_ABANDONED')
 })
 
-test('a rejected submission replay converges an in-flight publication', async () => {
-  const store = await createStore()
+test('a rejected submission replay converges an in-flight publication', async ({ store, pool }) => {
   const runId = await createSuccessfulRun(store)
-  try {
-    const token = await store.publicationClaims.claim(runId)
-    expect(token).not.toBe(null)
 
-    const pool = new Pool({ connectionString: requireTestDatabase() })
-    try {
-      await pool.query(
-        // `uncertain` has neither bound: the submission may never have been accepted. No claim
-        // is needed either; a missing claim is exactly the recoverable state.
-        `UPDATE executions
+  const token = await store.publicationClaims.claim(runId)
+  expect.assert(token)
+
+  await pool.query(
+    // `uncertain` has neither bound: the submission may never have been accepted. No claim
+    // is needed either; a missing claim is exactly the recoverable state.
+    `UPDATE executions
            SET status='uncertain', started_at=NULL, finished_at=NULL,
                workflow_result=NULL, claim_token=NULL, claimed_at=NULL
          WHERE run_id=$1`,
-        [runId]
-      )
-    } finally {
-      await pool.end()
-    }
-    const claimToken = await store.executions.claimSubmissionRecovery(
-      runId,
-      MAX_UNRESOLVED_SUBMISSION_RECOVERIES
-    )
-    expect(claimToken).not.toBe(null)
-    expect(
-      await store.submissionTransitions.failSubmissionRecovery(runId, claimToken as string, {
-        code: 'SUBMISSION_REJECTED',
-        message: 'replay rejected'
-      })
-    ).toBe(true)
+    [runId]
+  )
 
-    const record = await store.queries.getRun(runId)
-    expect(record?.execution.status).toBe('failed')
-    expect(record?.publication.status).toBe('skipped')
-  } finally {
-    await store.close()
-  }
+  const claimToken = await store.executions.claimSubmissionRecovery(
+    runId,
+    MAX_UNRESOLVED_SUBMISSION_RECOVERIES
+  )
+  expect.assert(claimToken)
+  expect(
+    await store.submissionTransitions.failSubmissionRecovery(runId, claimToken, {
+      code: 'SUBMISSION_REJECTED',
+      message: 'replay rejected'
+    })
+  ).toBe(true)
+
+  const record = await store.queries.getRun(runId)
+  expect(record?.execution.status).toBe('failed')
+  expect(record?.publication.status).toBe('skipped')
 })
 
-test('a failed publication reports its own reason, never another axis', async () => {
+test('a failed publication reports its own reason, never another axis', async ({
+  store,
+  stores
+}) => {
   // `publication: failed` is the terminal outcome. Its run-level failure code must come from
   // the publication row: borrowing an execution or preparation code would name a cause that
   // did not stop the run, and a publication with no code must read as "no code", not as
   // somebody else's failure.
-  const store = await createStore()
   const runId = await createSuccessfulRun(store)
-  try {
-    const token = await store.publicationClaims.claim(runId)
-    expect(token).not.toBe(null)
-    expect(
-      await store.publications.fail(
-        runId,
-        token as string,
-        { code: null, message: 'no code' },
-        { retry: false }
-      )
-    ).toBe(true)
-    const noCode = await store.queries.getRun(runId)
-    expect(noCode?.publication.status).toBe('failed')
-    expect(noCode?.failure_code).toBe(null)
-  } finally {
-    await store.close()
-  }
 
-  const second = await createStore()
-  const secondRunId = await createSuccessfulRun(second)
-  try {
-    const token = await second.publicationClaims.claim(secondRunId)
-    expect(token).not.toBe(null)
-    await second.publications.fail(
-      secondRunId,
-      token as string,
-      { code: 'GITHUB_FORBIDDEN', message: 'forbidden' },
+  const token = await store.publicationClaims.claim(runId)
+  expect.assert(token)
+  expect(
+    await store.publications.fail(
+      runId,
+      token,
+      { code: null, message: 'no code' },
       { retry: false }
     )
-    const record = await second.queries.getRun(secondRunId)
-    expect(record?.failure_code).toBe('GITHUB_FORBIDDEN')
-  } finally {
-    await second.close()
-  }
+  ).toBe(true)
+  const noCode = await store.queries.getRun(runId)
+  expect(noCode?.publication.status).toBe('failed')
+  expect(noCode?.failure_code).toBe(null)
+
+  const second = await stores.open()
+  const secondRunId = await createSuccessfulRun(second)
+
+  const secondToken = await second.publicationClaims.claim(secondRunId)
+  expect.assert(secondToken)
+  await second.publications.fail(
+    secondRunId,
+    secondToken,
+    { code: 'GITHUB_FORBIDDEN', message: 'forbidden' },
+    { retry: false }
+  )
+  const record = await second.queries.getRun(secondRunId)
+  expect(record?.failure_code).toBe('GITHUB_FORBIDDEN')
 })
 
-test('an accepted replay refuses to queue an execution whose publication already ended', async () => {
+test('an accepted replay refuses to queue an execution whose publication already ended', async ({
+  store,
+  pool
+}) => {
   // `completeSubmissionRecovery` moves only the execution axis because an uncertain submission
   // keeps publication `pending`. That used to be an assumption, not a checked precondition: if a
   // publication were concluded by any path before the replay resolved, queueing the execution
   // would produce a run that is running while its result can never be delivered. The write path
   // now asserts the premise and reports a lost claim instead of committing that snapshot.
-  const store = await createStore()
   const runId = `run-${randomUUID()}`
-  const pool = new Pool({ connectionString: requireTestDatabase() })
-  try {
-    const admitted = await store.admissions.create({
-      workflow: 'issue-review',
-      run_id: runId,
-      publish_context: {}
-    })
-    expect.assert(admitted.preparation_token)
-    await store.preparations.fail(
-      runId,
-      admitted.preparation_token,
-      { code: 'SUBMISSION_STATE_UNCERTAIN', message: 'unknown' },
-      { retry: false }
-    )
-    // Force the inconsistent state a stable write path cannot reach: publication is concluded
-    // while the execution is still `uncertain`.
-    await pool.query(
-      `UPDATE publications SET status='skipped', finished_at=clock_timestamp()
-       WHERE run_id=$1`,
-      [runId]
-    )
 
-    const token = await store.executions.claimSubmissionRecovery(
-      runId,
-      MAX_UNRESOLVED_SUBMISSION_RECOVERIES
-    )
-    expect.assert(token)
-    expect(
-      await store.submissionTransitions.completeSubmissionRecovery(runId, token),
-      'an accepted replay must not queue an execution whose publication is gone'
-    ).toBe(false)
-    const record = await store.queries.getRun(runId)
-    expect(
-      record?.execution.status,
-      'a refused replay must leave the execution axis untouched'
-    ).toBe('uncertain')
-  } finally {
-    await pool.end()
-    await store.close()
-  }
+  const admitted = await store.admissions.create({
+    workflow: 'issue-review',
+    run_id: runId,
+    publish_context: {}
+  })
+  expect.assert(admitted.preparation_token)
+  await store.preparations.fail(
+    runId,
+    admitted.preparation_token,
+    { code: 'SUBMISSION_STATE_UNCERTAIN', message: 'unknown' },
+    { retry: false }
+  )
+  // Force the inconsistent state a stable write path cannot reach: publication is concluded
+  // while the execution is still `uncertain`.
+  await pool.query(
+    `UPDATE publications SET status='skipped', finished_at=clock_timestamp()
+       WHERE run_id=$1`,
+    [runId]
+  )
+
+  const token = await store.executions.claimSubmissionRecovery(
+    runId,
+    MAX_UNRESOLVED_SUBMISSION_RECOVERIES
+  )
+  expect.assert(token)
+  expect(
+    await store.submissionTransitions.completeSubmissionRecovery(runId, token),
+    'an accepted replay must not queue an execution whose publication is gone'
+  ).toBe(false)
+  const record = await store.queries.getRun(runId)
+  expect(record?.execution.status, 'a refused replay must leave the execution axis untouched').toBe(
+    'uncertain'
+  )
 })
 
-test('markQueued refuses to submit into a publication that already ended', async () => {
+test('markQueued refuses to submit into a publication that already ended', async ({
+  stores,
+  pool
+}) => {
   // `markQueued` is the normal submission entry point, so it must hold the same invariant the
   // replay path asserts: an execution may only be queued while publication is still `pending`.
   // It used to check the workflow but not the publication status, so an out-of-band conclusion
   // (forced repair, or a future write path) let it record `execution=queued` next to a terminal
   // publication — a run that is running while its result can never be delivered.
-  const store = await createStore({ claimTimeoutMs: 60_000 })
-  const pool = new Pool({ connectionString: requireTestDatabase() })
-  try {
-    // A late acknowledgement still belongs to the original owner until expiry is processed.
-    const admitted = `run-${randomUUID()}`
-    const admission = await store.admissions.create({
-      workflow: 'issue-review',
-      run_id: admitted,
-      publish_context: {}
-    })
-    expect.assert(admission.preparation_token)
-    await pool.query(
-      `UPDATE preparations SET claimed_at = clock_timestamp() - interval '2 minutes' WHERE run_id = $1`,
-      [admitted]
-    )
-    await store.submissionTransitions.markQueued(admitted, admission.preparation_token, {})
-    const queued = await store.queries.getRun(admitted)
-    expect(queued?.execution.status).toBe('queued')
-    expect(queued?.preparation.status).toBe('submitted')
-    expect.assert(queued?.preparation.finished_at)
-    expect.assert(queued?.execution.started_at)
-    expect(Date.parse(queued.preparation.finished_at)).toBeLessThanOrEqual(
-      Date.parse(queued.execution.started_at)
-    )
+  const store = await stores.open({ claimTimeoutMs: 60_000 })
 
-    // Negative: once publication is concluded, the same submit must fail and roll back whole.
-    const refused = `run-${randomUUID()}`
-    const refusedAdmission = await store.admissions.create({
-      workflow: 'issue-review',
-      run_id: refused,
-      publish_context: {}
-    })
-    expect.assert(refusedAdmission.preparation_token)
-    await pool.query(
-      `UPDATE publications SET status='skipped', finished_at=clock_timestamp()
+  // A late acknowledgement still belongs to the original owner until expiry is processed.
+  const admitted = `run-${randomUUID()}`
+  const admission = await store.admissions.create({
+    workflow: 'issue-review',
+    run_id: admitted,
+    publish_context: {}
+  })
+  expect.assert(admission.preparation_token)
+  await pool.query(
+    `UPDATE preparations SET claimed_at = clock_timestamp() - interval '2 minutes' WHERE run_id = $1`,
+    [admitted]
+  )
+  await store.submissionTransitions.markQueued(admitted, admission.preparation_token, {})
+  const queued = await store.queries.getRun(admitted)
+  expect(queued?.execution.status).toBe('queued')
+  expect(queued?.preparation.status).toBe('submitted')
+  expect.assert(queued?.preparation.finished_at)
+  expect.assert(queued?.execution.started_at)
+  expect(Date.parse(queued.preparation.finished_at)).toBeLessThanOrEqual(
+    Date.parse(queued.execution.started_at)
+  )
+
+  // Negative: once publication is concluded, the same submit must fail and roll back whole.
+  const refused = `run-${randomUUID()}`
+  const refusedAdmission = await store.admissions.create({
+    workflow: 'issue-review',
+    run_id: refused,
+    publish_context: {}
+  })
+  expect.assert(refusedAdmission.preparation_token)
+  await pool.query(
+    `UPDATE publications SET status='skipped', finished_at=clock_timestamp()
        WHERE run_id=$1`,
-      [refused]
-    )
-    const events = await store.queries.listEvents(refused)
-    await expect(
-      store.submissionTransitions.markQueued(refused, refusedAdmission.preparation_token, {}),
-      'a concluded publication must reject the submission'
-    ).rejects.toThrow(/cannot transition from pending to queued/)
-    const record = await store.queries.getRun(refused)
-    expect(
-      record?.execution.status,
-      'the refused submission must leave the execution unqueued'
-    ).toBe('pending')
-    expect(
-      record?.preparation.status,
-      'the refused submission must leave the preparation claim intact'
-    ).toBe('preparing')
-    expect(await store.queries.listEvents(refused)).toStrictEqual(events)
-    expect(await store.preparations.renewClaim(refused, refusedAdmission.preparation_token)).toBe(
-      true
-    )
-  } finally {
-    await pool.end()
-    await store.close()
-  }
+    [refused]
+  )
+  const events = await store.queries.listEvents(refused)
+  await expect(
+    store.submissionTransitions.markQueued(refused, refusedAdmission.preparation_token, {}),
+    'a concluded publication must reject the submission'
+  ).rejects.toThrow(/cannot transition from pending to queued/)
+  const record = await store.queries.getRun(refused)
+  expect(record?.execution.status, 'the refused submission must leave the execution unqueued').toBe(
+    'pending'
+  )
+  expect(
+    record?.preparation.status,
+    'the refused submission must leave the preparation claim intact'
+  ).toBe('preparing')
+  expect(await store.queries.listEvents(refused)).toStrictEqual(events)
+  expect(await store.preparations.renewClaim(refused, refusedAdmission.preparation_token)).toBe(
+    true
+  )
 })
 
-test('a preparation failure becomes a no-op when its claim is fenced mid-transaction', async () => {
+test('a preparation failure becomes a no-op when its claim is fenced mid-transaction', async ({
+  store,
+  pool
+}) => {
   // `failPreparation` closes the preparation row first, and that UPDATE doubles as the claim
   // check: it only matches while the row is still `preparing` under our token. If another writer
   // (an expired lease in `expireStale`) replaces the row before it runs, the UPDATE matches
@@ -2751,17 +2288,15 @@ test('a preparation failure becomes a no-op when its claim is fenced mid-transac
   // A trigger stands in for that writer by rewriting the row just before the statement that
   // checks it, which is exactly the window a concurrent lease expiry occupies. A normal call
   // cannot produce this interleaving, so the trigger is what makes the race deterministic.
-  const store = await createStore()
   const runId = `run-${randomUUID()}`
-  const pool = new Pool({ connectionString: requireTestDatabase() })
-  try {
-    const admission = await store.admissions.create({
-      workflow: 'issue-review',
-      run_id: runId,
-      publish_context: {}
-    })
-    expect.assert(admission.preparation_token)
-    await pool.query(`
+
+  const admission = await store.admissions.create({
+    workflow: 'issue-review',
+    run_id: runId,
+    publish_context: {}
+  })
+  expect.assert(admission.preparation_token)
+  await pool.query(`
       CREATE OR REPLACE FUNCTION test_steal_preparation_claim() RETURNS trigger AS $$
       BEGIN
         -- Skip the caller's update, which is what happens when another connection replaced the
@@ -2774,196 +2309,186 @@ test('a preparation failure becomes a no-op when its claim is fenced mid-transac
       END;
       $$ LANGUAGE plpgsql;
     `)
-    await pool.query(`
+  await pool.query(`
       CREATE TRIGGER test_steal_preparation_claim_trigger
       BEFORE UPDATE ON preparations
       FOR EACH ROW EXECUTE FUNCTION test_steal_preparation_claim();
     `)
-    try {
-      expect(
-        await store.preparations.fail(
-          runId,
-          admission.preparation_token,
-          { code: 'PREPARATION_INPUT_INVALID', message: 'cannot build input' },
-          { retry: false }
-        ),
-        'a fenced owner must report that it scheduled no retry'
-      ).toStrictEqual({ retry_scheduled: false })
-      // The preparation keeps the state the competing writer left, and no audit event claims a
-      // transition this invocation did not make.
-      const record = await store.queries.getRun(runId)
-      expect(
-        record?.preparation.status,
-        'a lost claim must not be recorded as a terminal failure'
-      ).toBe('preparing')
-      expect(record?.execution.status).toBe('pending')
-      expect(
-        (await store.queries.listEvents(runId)).map((event) => `${event.axis}:${event.to_status}`),
-        'the refused failure must not append a misleading event'
-      ).toStrictEqual(['execution:pending', 'preparation:preparing', 'publication:pending'])
-    } finally {
-      await pool.query(
-        'DROP TRIGGER IF EXISTS test_steal_preparation_claim_trigger ON preparations'
-      )
-      await pool.query('DROP FUNCTION IF EXISTS test_steal_preparation_claim()')
-    }
+  try {
+    expect(
+      await store.preparations.fail(
+        runId,
+        admission.preparation_token,
+        { code: 'PREPARATION_INPUT_INVALID', message: 'cannot build input' },
+        { retry: false }
+      ),
+      'a fenced owner must report that it scheduled no retry'
+    ).toStrictEqual({ retry_scheduled: false })
+    // The preparation keeps the state the competing writer left, and no audit event claims a
+    // transition this invocation did not make.
+    const record = await store.queries.getRun(runId)
+    expect(
+      record?.preparation.status,
+      'a lost claim must not be recorded as a terminal failure'
+    ).toBe('preparing')
+    expect(record?.execution.status).toBe('pending')
+    expect(
+      (await store.queries.listEvents(runId)).map((event) => `${event.axis}:${event.to_status}`),
+      'the refused failure must not append a misleading event'
+    ).toStrictEqual(['execution:pending', 'preparation:preparing', 'publication:pending'])
   } finally {
-    await pool.end()
-    await store.close()
+    await pool.query('DROP TRIGGER IF EXISTS test_steal_preparation_claim_trigger ON preparations')
+    await pool.query('DROP FUNCTION IF EXISTS test_steal_preparation_claim()')
   }
 })
 
-test('savePreparedSubmission rolls the publication write back when the execution arm misses', async () => {
+test('savePreparedSubmission rolls the publication write back when the execution arm misses', async ({
+  store,
+  pool
+}) => {
   // The statement is one data-modifying CTE, but a single statement is not atomic across its
   // arms: the publication UPDATE runs even when the execution UPDATE matches nothing, and the
   // trailing SELECT only decides how many rows come back. Checking the row count on a bare
   // `pool.query` therefore threw after the publication's new input had already committed,
   // leaving a publication carrying input for a run whose execution never got it. The write is
   // now wrapped in a transaction so the failed check undoes the publication arm too.
-  const store = await createStore()
   const runId = `run-${randomUUID()}`
-  const pool = new Pool({ connectionString: requireTestDatabase() })
-  try {
-    const admission = await store.admissions.create({
-      workflow: 'issue-review',
-      run_id: runId,
-      publish_context: { target: 'original' }
-    })
-    expect.assert(admission.preparation_token)
-    // Make the execution arm miss while the publication arm still matches: the preparation is no
-    // longer `preparing`, so its EXISTS is false, but the run trunk still authorizes the update.
-    await pool.query(
-      `UPDATE preparations SET status='failed', claim_token=NULL, claimed_at=NULL,
+
+  const admission = await store.admissions.create({
+    workflow: 'issue-review',
+    run_id: runId,
+    publish_context: { target: 'original' }
+  })
+  expect.assert(admission.preparation_token)
+  // Make the execution arm miss while the publication arm still matches: the preparation is no
+  // longer `preparing`, so its EXISTS is false, but the run trunk still authorizes the update.
+  await pool.query(
+    `UPDATE preparations SET status='failed', claim_token=NULL, claimed_at=NULL,
          failure_code='PREPARATION_FAILED', failure_message='x',
          finished_at=clock_timestamp()
        WHERE run_id=$1`,
-      [runId]
-    )
-    const before = await pool.query<{ input: Record<string, unknown> }>(
-      'SELECT input FROM publications WHERE run_id=$1',
-      [runId]
-    )
+    [runId]
+  )
+  const before = await pool.query<{ input: Record<string, unknown> }>(
+    'SELECT input FROM publications WHERE run_id=$1',
+    [runId]
+  )
 
-    await expect(
-      store.submissionTransitions.savePreparedSubmission(
-        runId,
-        admission.preparation_token,
-        { target: 'overwritten' },
-        { api_version: 'v1' }
-      ),
-      'a missed execution arm must reject the save'
-    ).rejects.toThrow(/Preparation claim was lost/)
+  await expect(
+    store.submissionTransitions.savePreparedSubmission(
+      runId,
+      admission.preparation_token,
+      { target: 'overwritten' },
+      { api_version: 'v1' }
+    ),
+    'a missed execution arm must reject the save'
+  ).rejects.toThrow(/Preparation claim was lost/)
 
-    const after = await pool.query<{ input: Record<string, unknown> }>(
-      'SELECT input FROM publications WHERE run_id=$1',
-      [runId]
-    )
-    expect(
-      after.rows[0]?.input,
-      'the rejected save must not leave the publication input half-written'
-    ).toStrictEqual(before.rows[0]?.input)
-  } finally {
-    await pool.end()
-    await store.close()
-  }
+  const after = await pool.query<{ input: Record<string, unknown> }>(
+    'SELECT input FROM publications WHERE run_id=$1',
+    [runId]
+  )
+  expect(
+    after.rows[0]?.input,
+    'the rejected save must not leave the publication input half-written'
+  ).toStrictEqual(before.rows[0]?.input)
 })
 
-test('a publisher that died mid-publication is taken over once its lease expires', async () => {
+test('a publisher that died mid-publication is taken over once its lease expires', async ({
+  stores,
+  pool
+}) => {
   // A publication is not stranded by a crashed publisher: `publishing` with an expired
   // `claimed_at` is claimable again, which is the only reason the claim token exists. This pins
   // that self-healing path - including the takeover event and the stale owner being fenced out -
   // because it is what makes an operator repair unnecessary in the common case.
-  const store = await createStore({ claimTimeoutMs: 30_000 })
+  const store = await stores.open({ claimTimeoutMs: 30_000 })
   const runId = await createSuccessfulRun(store)
-  const pool = new Pool({ connectionString: requireTestDatabase() })
-  try {
-    const firstToken = await store.publicationClaims.claim(runId)
-    expect.assert(firstToken)
-    // The lease is still fresh, so nobody else may take it.
-    expect(await store.publicationClaims.claim(runId)).toBe(null)
 
-    await pool.query(
-      `UPDATE publications SET claimed_at=clock_timestamp()-interval '1 minute' WHERE run_id=$1`,
-      [runId]
-    )
-    const secondToken = await store.publicationClaims.claim(runId)
-    expect.assert(secondToken, 'an expired lease must be reclaimable')
-    expect(secondToken).not.toBe(firstToken)
+  const firstToken = await store.publicationClaims.claim(runId)
+  expect.assert(firstToken)
+  // The lease is still fresh, so nobody else may take it.
+  expect(await store.publicationClaims.claim(runId)).toBe(null)
 
-    // The old owner is fenced out at every write.
-    expect(await store.publications.complete(runId, firstToken)).toBe(false)
-    await expect(
-      store.publications.requirePublicationStepClaim(runId, firstToken, 'x')
-    ).rejects.toSatisfy(() => true)
+  await pool.query(
+    `UPDATE publications SET claimed_at=clock_timestamp()-interval '1 minute' WHERE run_id=$1`,
+    [runId]
+  )
+  const secondToken = await store.publicationClaims.claim(runId)
+  expect.assert(secondToken, 'an expired lease must be reclaimable')
+  expect(secondToken).not.toBe(firstToken)
 
-    // The new owner finishes the publication.
-    await store.publications.initializePublicationSteps(runId, secondToken, ['x'])
-    await store.publications.requirePublicationStepClaim(runId, secondToken, 'x')
-    await store.publications.completePublicationStep(runId, secondToken, 'x')
-    expect(await store.publications.complete(runId, secondToken)).toBe(true)
-    expect((await store.queries.getRun(runId))?.publication.status).toBe('published')
+  // The old owner is fenced out at every write.
+  expect(await store.publications.complete(runId, firstToken)).toBe(false)
+  await expect(
+    store.publications.requirePublicationStepClaim(runId, firstToken, 'x')
+  ).rejects.toMatchObject({ code: 'PUBLICATION_STEP_NOT_CLAIMABLE' })
 
-    // The takeover is auditable, not silent.
-    const publicationEvents = (await store.queries.listEvents(runId))
-      .filter((event) => event.axis === 'publication' && event.step_key === null)
-      .map((event) => `${event.from_status}->${event.to_status}`)
-    expect(publicationEvents).toStrictEqual([
-      'null->pending',
-      'pending->publishing',
-      'publishing->publishing',
-      'publishing->published'
-    ])
-  } finally {
-    await pool.end()
-    await store.close()
-  }
+  // The new owner finishes the publication.
+  await store.publications.initializePublicationSteps(runId, secondToken, ['x'])
+  await store.publications.requirePublicationStepClaim(runId, secondToken, 'x')
+  await store.publications.completePublicationStep(runId, secondToken, 'x')
+  expect(await store.publications.complete(runId, secondToken)).toBe(true)
+  expect((await store.queries.getRun(runId))?.publication.status).toBe('published')
+
+  // The takeover is auditable, not silent.
+  const publicationEvents = (await store.queries.listEvents(runId))
+    .filter((event) => event.axis === 'publication' && event.step_key === null)
+    .map((event) => `${event.from_status}->${event.to_status}`)
+  expect(publicationEvents).toStrictEqual([
+    'null->pending',
+    'pending->publishing',
+    'publishing->publishing',
+    'publishing->published'
+  ])
 })
 
-test('reclaiming a running publication step records that another attempt started', async () => {
+test('reclaiming a running publication step records that another attempt started', async ({
+  stores,
+  pool
+}) => {
   // A step found `running` belongs to a publisher that may have died mid-effect. Review Runs
   // cannot know whether the side effect happened, so it must not let a reclaim look like a first
   // attempt: `attempt_count` and `last_attempt_at` are what let the connector treat a reclaim as
   // a retry and reconcile against the remote object instead of repeating the call blindly.
-  const store = await createStore({ claimTimeoutMs: 30_000 })
+  const store = await stores.open({ claimTimeoutMs: 30_000 })
   const runId = await createSuccessfulRun(store)
-  const pool = new Pool({ connectionString: requireTestDatabase() })
-  try {
-    const token = await store.publicationClaims.claim(runId)
-    expect.assert(token)
-    await store.publications.initializePublicationSteps(runId, token, ['comment'])
-    expect(
-      (await store.publications.listPublicationSteps(runId))[0]?.attempt_count,
-      'an untouched step has never been attempted'
-    ).toBe(0)
 
-    await store.publications.requirePublicationStepClaim(runId, token, 'comment')
-    const first = (await store.publications.listPublicationSteps(runId))[0]
-    expect(first?.attempt_count).toBe(1)
-    expect.assert(first?.last_attempt_at, 'the first attempt records when it started')
+  const token = await store.publicationClaims.claim(runId)
+  expect.assert(token)
+  await store.publications.initializePublicationSteps(runId, token, ['comment'])
+  expect(
+    (await store.publications.listPublicationSteps(runId))[0]?.attempt_count,
+    'an untouched step has never been attempted'
+  ).toBe(0)
 
-    // The publisher "dies" here: the step stays `running`. A new owner reclaims it once the
-    // publication lease expires.
-    await pool.query(
-      `UPDATE publications SET claimed_at=clock_timestamp()-interval '1 minute' WHERE run_id=$1`,
-      [runId]
-    )
-    const secondToken = await store.publicationClaims.claim(runId)
-    expect.assert(secondToken)
-    await store.publications.requirePublicationStepClaim(runId, secondToken, 'comment')
-    const second = (await store.publications.listPublicationSteps(runId))[0]
-    expect(
-      second?.attempt_count,
-      'a reclaim must be visible as a second attempt, not a first one'
-    ).toBe(2)
-    expect(second?.status).toBe('running')
-    expect(second?.last_attempt_at).not.toBe(null)
-  } finally {
-    await pool.end()
-    await store.close()
-  }
+  await store.publications.requirePublicationStepClaim(runId, token, 'comment')
+  const first = (await store.publications.listPublicationSteps(runId))[0]
+  expect(first?.attempt_count).toBe(1)
+  expect.assert(first?.last_attempt_at, 'the first attempt records when it started')
+
+  // The publisher "dies" here: the step stays `running`. A new owner reclaims it once the
+  // publication lease expires.
+  await pool.query(
+    `UPDATE publications SET claimed_at=clock_timestamp()-interval '1 minute' WHERE run_id=$1`,
+    [runId]
+  )
+  const secondToken = await store.publicationClaims.claim(runId)
+  expect.assert(secondToken)
+  await store.publications.requirePublicationStepClaim(runId, secondToken, 'comment')
+  const second = (await store.publications.listPublicationSteps(runId))[0]
+  expect(
+    second?.attempt_count,
+    'a reclaim must be visible as a second attempt, not a first one'
+  ).toBe(2)
+  expect(second?.status).toBe('running')
+  expect(second?.last_attempt_at).not.toBe(null)
 })
 
-test('an unreconcilable expiry blocks one run instead of aborting the pass forever', async () => {
+test('an unreconcilable expiry blocks one run instead of aborting the pass forever', async ({
+  stores,
+  pool
+}) => {
   // A run whose execution already reached a terminal state while its preparation still holds an
   // expired `preparing` lease cannot be concluded: a preparation failure would have to overwrite
   // a real Execution result. The old behaviour threw from inside the shared expiry transaction, and
@@ -2971,772 +2496,615 @@ test('an unreconcilable expiry blocks one run instead of aborting the pass forev
   // submissions or observing active runs. One corrupt run therefore starved every other run, on
   // every tick, with the same error. This pins the fix: the bad run is marked and skipped, the
   // healthy run is still concluded, and the next pass does not retry the bad one.
-  const store = await createStore({ claimTimeoutMs: 0 })
-  const pool = new Pool({ connectionString: requireTestDatabase() })
+  const store = await stores.open({ claimTimeoutMs: 0 })
+
   const corruptRunId = `run-corrupt-${randomUUID()}`
   const healthyRunId = `run-healthy-${randomUUID()}`
-  try {
-    for (const runId of [corruptRunId, healthyRunId]) {
-      await store.admissions.create({
-        workflow: 'issue-review',
-        run_id: runId,
-        publish_context: {}
-      })
-      await pool.query(
-        `UPDATE preparations SET attempt_count=8,
-           claimed_at=clock_timestamp()-interval '1 hour' WHERE run_id=$1`,
-        [runId]
-      )
-    }
-    // Give the corrupt run an execution that preparation failure can no longer explain. Its
-    // publication is left in flight too, so a naive repair would also have to fence it.
+
+  for (const runId of [corruptRunId, healthyRunId]) {
+    await store.admissions.create({
+      workflow: 'issue-review',
+      run_id: runId,
+      publish_context: {}
+    })
     await pool.query(
-      `UPDATE executions SET status='succeeded', started_at=clock_timestamp(),
+      `UPDATE preparations SET attempt_count=8,
+           claimed_at=clock_timestamp()-interval '1 hour' WHERE run_id=$1`,
+      [runId]
+    )
+  }
+  // Give the corrupt run an execution that preparation failure can no longer explain. Its
+  // publication is left in flight too, so a naive repair would also have to fence it.
+  await pool.query(
+    `UPDATE executions SET status='succeeded', started_at=clock_timestamp(),
          finished_at=clock_timestamp(), workflow_result='{"ok":true}'::jsonb
        WHERE run_id=$1`,
-      [corruptRunId]
-    )
-    const livePublicationToken = randomUUID()
-    await pool.query(
-      `UPDATE publications SET status='publishing', claim_token=$2,
+    [corruptRunId]
+  )
+  const livePublicationToken = randomUUID()
+  await pool.query(
+    `UPDATE publications SET status='publishing', claim_token=$2,
          claimed_at=clock_timestamp(), started_at=clock_timestamp() WHERE run_id=$1`,
-      [corruptRunId, livePublicationToken]
-    )
+    [corruptRunId, livePublicationToken]
+  )
 
-    const first = await store.preparations.expireStale()
-    expect(first.concluded, 'the healthy run is still concluded').toBe(1)
-    expect(first.blocked).toStrictEqual([
-      { run_id: corruptRunId, reason: 'EXECUTION_ALREADY_ADVANCED' }
-    ])
+  const first = await store.preparations.expireStale()
+  expect(first.concluded, 'the healthy run is still concluded').toBe(1)
+  expect(first.blocked).toStrictEqual([
+    { run_id: corruptRunId, reason: 'EXECUTION_ALREADY_ADVANCED' }
+  ])
 
-    // The healthy run is fully concluded even though a sibling failed.
-    const healthy = await store.queries.getRun(healthyRunId)
-    expect(healthy?.preparation?.status).toBe('failed')
-    expect(healthy?.execution.status).toBe('skipped')
-    expect(healthy?.publication.status).toBe('skipped')
+  // The healthy run is fully concluded even though a sibling failed.
+  const healthy = await store.queries.getRun(healthyRunId)
+  expect(healthy?.preparation?.status).toBe('failed')
+  expect(healthy?.execution.status).toBe('skipped')
+  expect(healthy?.publication.status).toBe('skipped')
 
-    // The corrupt run becomes `disconnected` and nothing else about it is rewritten: the
-    // contradiction stays visible, and the state itself is what tells an operator to look.
-    const corrupt = await store.queries.getRun(corruptRunId)
-    expect(corrupt?.preparation?.status).toBe('disconnected')
-    expect(corrupt?.preparation?.disconnect_reason).toBe('EXECUTION_ALREADY_ADVANCED')
-    expect(corrupt?.execution.status).toBe('succeeded')
-    expect(corrupt?.publication.status).toBe('publishing')
+  // The corrupt run becomes `disconnected` and nothing else about it is rewritten: the
+  // contradiction stays visible, and the state itself is what tells an operator to look.
+  const corrupt = await store.queries.getRun(corruptRunId)
+  expect(corrupt?.preparation?.status).toBe('disconnected')
+  expect(corrupt?.preparation?.disconnect_reason).toBe('EXECUTION_ALREADY_ADVANCED')
+  expect(corrupt?.execution.status).toBe('succeeded')
+  expect(corrupt?.publication.status).toBe('publishing')
 
-    // The block is durable: a later pass neither retries nor re-reports the same row. Without
-    // this, every tick would repeat the failing transition forever.
-    const second = await store.preparations.expireStale()
-    expect(second.concluded).toBe(0)
-    expect(second.blocked).toStrictEqual([])
+  // The block is durable: a later pass neither retries nor re-reports the same row. Without
+  // this, every tick would repeat the failing transition forever.
+  const second = await store.preparations.expireStale()
+  expect(second.concluded).toBe(0)
+  expect(second.blocked).toStrictEqual([])
 
-    const marker = await pool.query<{
-      status: string
-      disconnect_reason: string | null
-    }>(`SELECT status, disconnect_reason FROM preparations WHERE run_id=$1`, [corruptRunId])
-    expect(marker.rows[0]?.status).toBe('disconnected')
-    expect(marker.rows[0]?.disconnect_reason).toBe('EXECUTION_ALREADY_ADVANCED')
-  } finally {
-    await pool.end()
-    await store.close()
-  }
+  const marker = await pool.query<{
+    status: string
+    disconnect_reason: string | null
+  }>(`SELECT status, disconnect_reason FROM preparations WHERE run_id=$1`, [corruptRunId])
+  expect(marker.rows[0]?.status).toBe('disconnected')
+  expect(marker.rows[0]?.disconnect_reason).toBe('EXECUTION_ALREADY_ADVANCED')
 })
 
-test('a blocked expiry does not stop the rest of the coordination pass', async () => {
+test('a blocked expiry does not stop the rest of the coordination pass', async ({
+  stores,
+  pool
+}) => {
   // The expiry call is the first step of a pass. Before per-row isolation it could throw, which
   // took submission recovery and active observation down with it. This drives a real pass with a
   // blocked run present and asserts the pass still reaches the later steps.
   const sharedConnector = `blocked-pass:${randomUUID()}`
-  const store = await createStore({
+  const store = await stores.open({
     connectorId: sharedConnector,
     claimTimeoutMs: 0
   })
-  const pool = new Pool({ connectionString: requireTestDatabase() })
+
   const corruptRunId = `run-corrupt-${randomUUID()}`
   const activeRunId = `run-active-${randomUUID()}`
-  try {
-    // Keep the active run's admission token: `claimNextPreparation` would hand back whichever
-    // run sorted first, and the corrupt one must stay unclaimed to keep its expiry pending.
-    const activeAdmission = await store.admissions.create({
-      workflow: 'issue-review',
-      run_id: activeRunId,
-      publish_context: {}
-    })
-    await store.submissionTransitions.markQueued(
-      activeRunId,
-      activeAdmission.preparation_token!,
-      {}
-    )
-    await store.admissions.create({
-      workflow: 'issue-review',
-      run_id: corruptRunId,
-      publish_context: {}
-    })
-    await pool.query(
-      `UPDATE executions SET status='succeeded', started_at=clock_timestamp(),
+
+  // Keep the active run's admission token: `claimNextPreparation` would hand back whichever
+  // run sorted first, and the corrupt one must stay unclaimed to keep its expiry pending.
+  const activeAdmission = await store.admissions.create({
+    workflow: 'issue-review',
+    run_id: activeRunId,
+    publish_context: {}
+  })
+  await store.submissionTransitions.markQueued(activeRunId, activeAdmission.preparation_token!, {})
+  await store.admissions.create({
+    workflow: 'issue-review',
+    run_id: corruptRunId,
+    publish_context: {}
+  })
+  await pool.query(
+    `UPDATE executions SET status='succeeded', started_at=clock_timestamp(),
          finished_at=clock_timestamp(), workflow_result='{"ok":true}'::jsonb
        WHERE run_id=$1`,
-      [corruptRunId]
-    )
-    await pool.query(
-      `UPDATE preparations SET attempt_count=8,
+    [corruptRunId]
+  )
+  await pool.query(
+    `UPDATE preparations SET attempt_count=8,
          claimed_at=clock_timestamp()-interval '1 hour' WHERE run_id=$1`,
-      [corruptRunId]
-    )
+    [corruptRunId]
+  )
 
-    const blocked: string[] = []
-    const observed: string[] = []
-    await coordinateReviewRunsOnce(store, {
-      async recoverSubmission() {},
-      async readExecutionStatuses() {
-        return { runs: [], missing: [], byRunId: new Map() }
-      },
-      async observeActiveRun(run) {
-        observed.push(run.run_id)
-      },
-      onDroppedRunRow(dropped) {
-        throw dropped.error
-      },
-      onBlockedPreparationExpiry(report) {
-        blocked.push(`${report.run_id}:${report.reason}`)
-      }
-    })
+  const blocked: string[] = []
+  const observed: string[] = []
+  await coordinateReviewRunsOnce(store, {
+    async recoverSubmission() {},
+    async readExecutionStatuses() {
+      return { runs: [], missing: [], byRunId: new Map() }
+    },
+    async observeActiveRun(run) {
+      observed.push(run.run_id)
+    },
+    onDroppedRunRow(dropped) {
+      throw dropped.error
+    },
+    onBlockedPreparationExpiry(report) {
+      blocked.push(`${report.run_id}:${report.reason}`)
+    }
+  })
 
-    expect(blocked).toStrictEqual([`${corruptRunId}:EXECUTION_ALREADY_ADVANCED`])
-    expect(observed, 'the pass still observes active runs after a blocked expiry').toStrictEqual([
-      activeRunId
-    ])
-  } finally {
-    await pool.end()
-    await store.close()
-  }
+  expect(blocked).toStrictEqual([`${corruptRunId}:EXECUTION_ALREADY_ADVANCED`])
+  expect(observed, 'the pass still observes active runs after a blocked expiry').toStrictEqual([
+    activeRunId
+  ])
 })
 
-test('abandoning a disconnected run concludes its open axes and keeps the execution evidence', async () => {
+test('abandoning a disconnected run concludes its open axes and keeps the execution evidence', async ({
+  stores,
+  pool
+}) => {
   // The operator path for a disconnected run. It is an abandonment, not a repair: the open axes are
   // concluded so the run stops holding work nobody can conclude, while the execution axis keeps
   // the result the Execution actually produced. Nothing is deleted, and the ingress identity stays,
   // so a replay of the same webhook resolves to this run instead of starting a second one.
-  const store = await createStore({ claimTimeoutMs: 0 })
-  const pool = new Pool({ connectionString: requireTestDatabase() })
+  const store = await stores.open({ claimTimeoutMs: 0 })
+
   const runId = `run-blocked-${randomUUID()}`
   const ingress = {
     kind: 'github_webhook' as const,
     key: `delivery-${randomUUID()}`
   }
-  try {
-    await store.admissions.admit({
-      workflow: 'issue-review',
-      run_id: runId,
-      publish_context: {},
-      ingress_kind: ingress.kind,
-      ingress_key: ingress.key
-    })
-    await pool.query(
-      `UPDATE preparations SET attempt_count=8,
+
+  await store.admissions.admit({
+    workflow: 'issue-review',
+    run_id: runId,
+    publish_context: {},
+    ingress_kind: ingress.kind,
+    ingress_key: ingress.key
+  })
+  await pool.query(
+    `UPDATE preparations SET attempt_count=8,
          claimed_at=clock_timestamp()-interval '1 hour' WHERE run_id=$1`,
-      [runId]
-    )
-    await pool.query(
-      `UPDATE executions SET status='succeeded', started_at=clock_timestamp(),
+    [runId]
+  )
+  await pool.query(
+    `UPDATE executions SET status='succeeded', started_at=clock_timestamp(),
          finished_at=clock_timestamp(), workflow_result='{"keep":true}'::jsonb
        WHERE run_id=$1`,
-      [runId]
-    )
-    await pool.query(
-      `UPDATE publications SET status='publishing', claim_token=$2,
+    [runId]
+  )
+  await pool.query(
+    `UPDATE publications SET status='publishing', claim_token=$2,
          claimed_at=clock_timestamp(), started_at=clock_timestamp() WHERE run_id=$1`,
-      [runId, randomUUID()]
-    )
-    const expiry = await store.preparations.expireStale()
-    expect(expiry.blocked).toStrictEqual([{ run_id: runId, reason: 'EXECUTION_ALREADY_ADVANCED' }])
-    const parked = await store.queries.listParkedRuns()
-    expect(parked).toHaveLength(1)
-    expect(parked[0]?.run_id).toBe(runId)
-    expect(parked[0]?.axis).toBe('preparation')
-    expect(parked[0]?.reason).toBe('EXECUTION_ALREADY_ADVANCED')
-    const disconnectEvent = (await store.queries.listEvents(runId)).find(
-      (event) => event.axis === 'preparation' && event.to_status === 'disconnected'
-    )
-    expect.assert(disconnectEvent, 'the park must leave a transition event')
-    expect(
-      parked[0]?.parked_at,
-      'parked_at must be the transition instant, not a later activity timestamp'
-    ).toBe(new Date(disconnectEvent.occurred_at).toISOString())
+    [runId, randomUUID()]
+  )
+  const expiry = await store.preparations.expireStale()
+  expect(expiry.blocked).toStrictEqual([{ run_id: runId, reason: 'EXECUTION_ALREADY_ADVANCED' }])
+  const parked = await store.queries.listParkedRuns()
+  expect(parked).toHaveLength(1)
+  expect(parked[0]?.run_id).toBe(runId)
+  expect(parked[0]?.axis).toBe('preparation')
+  expect(parked[0]?.reason).toBe('EXECUTION_ALREADY_ADVANCED')
+  const disconnectEvent = (await store.queries.listEvents(runId)).find(
+    (event) => event.axis === 'preparation' && event.to_status === 'disconnected'
+  )
+  expect.assert(disconnectEvent, 'the park must leave a transition event')
+  expect(
+    parked[0]?.parked_at,
+    'parked_at must be the transition instant, not a later activity timestamp'
+  ).toBe(new Date(disconnectEvent.occurred_at).toISOString())
 
-    // A blank reason is refused: an abandonment must always say why it happened.
-    await expect(store.operatorDecisions.abandonBlockedPreparation(runId, '   ')).rejects.toThrow(
-      /reason is required/
-    )
-    // A run that is not blocked cannot be abandoned through this path, which is what keeps it
-    // from becoming a general state-jumping endpoint.
-    await expect(
-      store.operatorDecisions.abandonBlockedPreparation(`run-${randomUUID()}`, 'not blocked')
-    ).rejects.toThrow(/is not a disconnected preparation/)
+  // A blank reason is refused: an abandonment must always say why it happened.
+  await expect(store.operatorDecisions.abandonBlockedPreparation(runId, '   ')).rejects.toThrow(
+    /reason is required/
+  )
+  // A run that is not blocked cannot be abandoned through this path, which is what keeps it
+  // from becoming a general state-jumping endpoint.
+  await expect(
+    store.operatorDecisions.abandonBlockedPreparation(`run-${randomUUID()}`, 'not blocked')
+  ).rejects.toThrow(/is not a disconnected preparation/)
 
-    const abandoned = await store.operatorDecisions.abandonBlockedPreparation(
-      runId,
-      'execution result will not be delivered'
-    )
-    expect(abandoned.notices).toMatchObject([
-      { kind: 'attention', status: 'superseded' },
-      { kind: 'failure', status: 'pending' }
-    ])
-    expect(abandoned.preparation.status).toBe('failed')
-    // The abandonment is recorded as the operator's decision, not as the contradiction that
-    // parked the row, so the audit log tells the two apart.
-    expect(abandoned.preparation.failure_code).toBe('PREPARATION_ABANDONED_BY_OPERATOR')
-    expect(abandoned.publication.status).toBe('skipped')
-    // The execution result is evidence, not an error to clear.
-    expect(abandoned.execution.status).toBe('succeeded')
+  const abandoned = await store.operatorDecisions.abandonBlockedPreparation(
+    runId,
+    'execution result will not be delivered'
+  )
+  expect(abandoned.notices).toMatchObject([
+    { kind: 'attention', status: 'superseded' },
+    { kind: 'failure', status: 'pending' }
+  ])
+  expect(abandoned.preparation.status).toBe('failed')
+  // The abandonment is recorded as the operator's decision, not as the contradiction that
+  // parked the row, so the audit log tells the two apart.
+  expect(abandoned.preparation.failure_code).toBe('PREPARATION_ABANDONED_BY_OPERATOR')
+  expect(abandoned.publication.status).toBe('skipped')
+  // The execution result is evidence, not an error to clear.
+  expect(abandoned.execution.status).toBe('succeeded')
 
-    const stored = await pool.query<{ workflow_result: unknown }>(
-      'SELECT workflow_result FROM executions WHERE run_id=$1',
-      [runId]
-    )
-    expect(stored.rows[0]?.workflow_result).toStrictEqual({ keep: true })
+  const stored = await pool.query<{ workflow_result: unknown }>(
+    'SELECT workflow_result FROM executions WHERE run_id=$1',
+    [runId]
+  )
+  expect(stored.rows[0]?.workflow_result).toStrictEqual({ keep: true })
 
-    // The block marker is gone, so coordination no longer skips the run, and the abandonment is
-    // on the record with its reason.
-    expect(await store.queries.listParkedRuns()).toStrictEqual([])
-    const events = await store.queries.listEvents(runId)
-    expect.assert(
-      events.some(
-        (event) =>
-          event.axis === 'preparation' &&
-          event.to_status === 'failed' &&
-          event.reason_code === 'PREPARATION_ABANDONED_BY_OPERATOR'
-      )
+  // The block marker is gone, so coordination no longer skips the run, and the abandonment is
+  // on the record with its reason.
+  expect(await store.queries.listParkedRuns()).toStrictEqual([])
+  const events = await store.queries.listEvents(runId)
+  expect.assert(
+    events.some(
+      (event) =>
+        event.axis === 'preparation' &&
+        event.to_status === 'failed' &&
+        event.reason_code === 'PREPARATION_ABANDONED_BY_OPERATOR'
     )
-    expect.assert(
-      events.some(
-        (event) =>
-          event.axis === 'publication' &&
-          event.step_key === null &&
-          event.step_key === null &&
-          (event.from_status === 'publishing' || event.from_status === 'pending') &&
-          event.to_status === 'skipped'
-      )
+  )
+  expect.assert(
+    events.some(
+      (event) =>
+        event.axis === 'publication' &&
+        event.step_key === null &&
+        event.step_key === null &&
+        (event.from_status === 'publishing' || event.from_status === 'pending') &&
+        event.to_status === 'skipped'
     )
+  )
 
-    // Nothing was deleted: the same ingress identity still resolves to this run.
-    const replay = await store.admissions.admit({
-      workflow: 'issue-review',
-      run_id: `run-${randomUUID()}`,
-      publish_context: {},
-      ingress_kind: ingress.kind,
-      ingress_key: ingress.key
-    })
-    expect(replay.created).toBe(false)
-    expect(replay.record.run_id).toBe(runId)
-    expect(replay.record.preparation.status).toBe('failed')
-  } finally {
-    await pool.end()
-    await store.close()
-  }
+  // Nothing was deleted: the same ingress identity still resolves to this run.
+  const replay = await store.admissions.admit({
+    workflow: 'issue-review',
+    run_id: `run-${randomUUID()}`,
+    publish_context: {},
+    ingress_kind: ingress.kind,
+    ingress_key: ingress.key
+  })
+  expect(replay.created).toBe(false)
+  expect(replay.record.run_id).toBe(runId)
+  expect(replay.record.preparation.status).toBe('failed')
 })
 
-test('resuming a disconnected run grants a fresh attempt budget, not just a fresh status', async () => {
+test('resuming a disconnected run grants a fresh attempt budget, not just a fresh status', async ({
+  store,
+  pool
+}) => {
   // The regression this prevents: disconnection is reached exactly when the attempt budget is
   // spent, so a resumed row that kept its count would be concluded as `failed` by the very next
   // expired lease, and the operator's decision would never get a single attempt. Resuming must
   // therefore move the row to `uncertain` AND zero `attempt_count`.
-  const store = await createStore()
-  const pool = new Pool({ connectionString: requireTestDatabase() })
-  try {
-    const runId = `run-${randomUUID()}`
-    await store.admissions.create({
-      workflow: 'issue-review',
-      run_id: runId,
-      publish_context: {}
-    })
-    // Arrange the contradictory state disconnection exists for: an expired `preparing` lease
-    // whose execution has already left `pending`, with the budget fully spent.
-    await pool.query(
-      `UPDATE preparations SET attempt_count=8,
+  const runId = `run-${randomUUID()}`
+  await store.admissions.create({
+    workflow: 'issue-review',
+    run_id: runId,
+    publish_context: {}
+  })
+  // Arrange the contradictory state disconnection exists for: an expired `preparing` lease
+  // whose execution has already left `pending`, with the budget fully spent.
+  await pool.query(
+    `UPDATE preparations SET attempt_count=8,
          claimed_at=clock_timestamp()-interval '1 hour' WHERE run_id=$1`,
-      [runId]
-    )
-    await pool.query(
-      `UPDATE executions SET status='succeeded', started_at=clock_timestamp(),
+    [runId]
+  )
+  await pool.query(
+    `UPDATE executions SET status='succeeded', started_at=clock_timestamp(),
          finished_at=clock_timestamp(), workflow_result='{}'::jsonb WHERE run_id=$1`,
-      [runId]
-    )
-    expect((await store.preparations.expireStale()).blocked).toHaveLength(1)
-    const attention = await store.notices.claimNext()
-    expect.assert(attention)
-    expect(attention.run_id).toBe(runId)
-    expect(attention.axis).toBe('preparation')
-    expect(attention.kind).toBe('attention')
+    [runId]
+  )
+  expect((await store.preparations.expireStale()).blocked).toHaveLength(1)
+  const attention = await store.notices.claimNext()
+  expect.assert(attention)
+  expect(attention.run_id).toBe(runId)
+  expect(attention.axis).toBe('preparation')
+  expect(attention.kind).toBe('attention')
 
-    // A run that never disconnected is refused the same way abandonment refuses one.
-    await expect(
-      store.operatorDecisions.resumeDisconnectedPreparation(`run-${randomUUID()}`)
-    ).rejects.toSatisfy((error: unknown) => {
-      expect((error as { statusCode?: number }).statusCode).toBe(409)
-      return true
-    })
+  // A run that never disconnected is refused the same way abandonment refuses one.
+  await expect(
+    store.operatorDecisions.resumeDisconnectedPreparation(`run-${randomUUID()}`)
+  ).rejects.toMatchObject({ statusCode: 409 })
 
-    const resumed = await store.operatorDecisions.resumeDisconnectedPreparation(runId)
-    expect(resumed.preparation.status).toBe('uncertain')
-    expect(resumed.preparation.disconnect_reason).toBe(null)
-    expect(
-      resumed.preparation.attempt_count,
-      'a resumed row must get a budget it can actually act on'
-    ).toBe(0)
-    const superseded = await pool.query<{
-      status: string
-      claim_token: string | null
-      claimed_at: string | null
-    }>(
-      `SELECT status,claim_token,claimed_at FROM run_notices
+  const resumed = await store.operatorDecisions.resumeDisconnectedPreparation(runId)
+  expect(resumed.preparation.status).toBe('uncertain')
+  expect(resumed.preparation.disconnect_reason).toBe(null)
+  expect(
+    resumed.preparation.attempt_count,
+    'a resumed row must get a budget it can actually act on'
+  ).toBe(0)
+  const superseded = await pool.query<{
+    status: string
+    claim_token: string | null
+    claimed_at: string | null
+  }>(
+    `SELECT status,claim_token,claimed_at FROM run_notices
        WHERE notice_id=$1 AND run_id=$2`,
-      [attention.notice_id, runId]
+    [attention.notice_id, runId]
+  )
+  expect(superseded.rows[0]).toStrictEqual({
+    status: 'superseded',
+    claim_token: null,
+    claimed_at: null
+  })
+  expect(
+    await store.notices.renewClaim(attention.notice_id, attention.claim_token),
+    'resuming fences the connector that claimed the old attention notice'
+  ).toBe(false)
+  expect(
+    await store.notices.complete(
+      attention.notice_id,
+      attention.claim_token,
+      true,
+      'https://github.com/example/example/issues/1#issuecomment-1'
     )
-    expect(superseded.rows[0]).toStrictEqual({
-      status: 'superseded',
-      claim_token: null,
-      claimed_at: null
-    })
-    expect(
-      await store.notices.renewClaim(attention.notice_id, attention.claim_token),
-      'resuming fences the connector that claimed the old attention notice'
-    ).toBe(false)
-    expect(
-      await store.notices.complete(
-        attention.notice_id,
-        attention.claim_token,
-        true,
-        'https://github.com/example/example/issues/1#issuecomment-1'
-      )
-    ).toBe(false)
-    // The run left the operator queue, and the decision is on the record.
-    expect(await store.queries.listParkedRuns()).toStrictEqual([])
-    const events = await store.queries.listEvents(runId)
-    expect.assert(
-      events.some(
-        (event) =>
-          event.axis === 'preparation' &&
-          event.from_status === 'disconnected' &&
-          event.to_status === 'uncertain' &&
-          event.reason_code === 'PREPARATION_RESUMED_BY_OPERATOR'
-      )
+  ).toBe(false)
+  // The run left the operator queue, and the decision is on the record.
+  expect(await store.queries.listParkedRuns()).toStrictEqual([])
+  const events = await store.queries.listEvents(runId)
+  expect.assert(
+    events.some(
+      (event) =>
+        event.axis === 'preparation' &&
+        event.from_status === 'disconnected' &&
+        event.to_status === 'uncertain' &&
+        event.reason_code === 'PREPARATION_RESUMED_BY_OPERATOR'
     )
-  } finally {
-    await pool.end()
-    await store.close()
-  }
+  )
 })
 
-test('a disconnected execution has no automatic way out, so an operator resumes it', async () => {
+test('a disconnected execution has no automatic way out, so an operator resumes it', async ({
+  store,
+  pool
+}) => {
   // Regression: once execution disconnects, `claimSubmissionRecovery` no longer matches it (it
   // only takes `uncertain`) and no automatic selector picks a `disconnected` execution, so
   // without an operator resume the run would be stuck forever with no owner and no writer. The
   // resume must also reset the replay budget, or the next coordination pass would disconnect it
   // again before a single replay happened.
-  const store = await createStore()
-  const pool = new Pool({ connectionString: requireTestDatabase() })
-  try {
+  const runId = `run-${randomUUID()}`
+  const admission = await store.admissions.create({
+    workflow: 'issue-review',
+    run_id: runId,
+    publish_context: {}
+  })
+  expect.assert(admission.preparation_token)
+  await store.preparations.fail(runId, admission.preparation_token, {
+    code: 'SUBMISSION_STATE_UNCERTAIN',
+    message: 'unknown'
+  })
+  expect((await store.queries.getRun(runId))?.execution.status).toBe('uncertain')
+
+  // A budget that has not been spent leaves the run to normal replay; only a spent budget
+  // disconnects it.
+  expect(
+    await store.executions.disconnectExhaustedSubmissionRecovery(runId, 8),
+    'a run that has not spent its budget is not disconnected'
+  ).toBe(false)
+  expect(
+    await store.executions.disconnectExhaustedSubmissionRecovery(runId, 0),
+    'a spent budget disconnects the run'
+  ).toBe(true)
+  const attention = await store.notices.claimNext()
+  expect.assert(attention)
+  expect(attention.run_id).toBe(runId)
+  expect(attention.axis).toBe('execution')
+  expect(attention.kind).toBe('attention')
+  expect((await store.queries.getRun(runId))?.execution.status).toBe('disconnected')
+  expect(
+    await store.executions.claimSubmissionRecovery(runId, MAX_UNRESOLVED_SUBMISSION_RECOVERIES),
+    'a disconnected execution is not claimable by automatic recovery'
+  ).toBe(null)
+
+  const resumed = await store.operatorDecisions.resumeDisconnectedRun(runId)
+  expect(resumed.execution.status).toBe('uncertain')
+  const superseded = await pool.query<{
+    status: string
+    claim_token: string | null
+    claimed_at: string | null
+  }>(
+    `SELECT status,claim_token,claimed_at FROM run_notices
+       WHERE notice_id=$1 AND run_id=$2`,
+    [attention.notice_id, runId]
+  )
+  expect(superseded.rows[0]).toStrictEqual({
+    status: 'superseded',
+    claim_token: null,
+    claimed_at: null
+  })
+  expect(await store.notices.renewClaim(attention.notice_id, attention.claim_token)).toBe(false)
+  expect(
+    (
+      await pool.query<{ unresolved_recovery_count: number }>(
+        'SELECT unresolved_recovery_count FROM executions WHERE run_id=$1',
+        [runId]
+      )
+    ).rows[0]?.unresolved_recovery_count,
+    'resuming grants a replay budget the run can act on'
+  ).toBe(0)
+  expect(
+    await store.executions.claimSubmissionRecovery(runId, MAX_UNRESOLVED_SUBMISSION_RECOVERIES),
+    'the resumed run is claimable again'
+  ).not.toBe(null)
+  const events = await store.queries.listEvents(runId)
+  expect.assert(
+    events.some(
+      (event) =>
+        event.axis === 'execution' &&
+        event.from_status === 'disconnected' &&
+        event.to_status === 'uncertain' &&
+        event.reason_code === 'SUBMISSION_RECOVERY_RESUMED_BY_OPERATOR'
+    )
+  )
+})
+
+test.for(['delivering', 'delivered'])(
+  'giving up on a disconnected execution preserves history for a %s notice',
+  async (status, { store }) => {
+    // The decision this covers is "we will not wait for this outcome", not "the task never ran".
+    // The Execution may have accepted and be executing the task right now, so the failure code has to
+    // name the decision, and publication must be skipped for "no result to deliver" rather than
+    // for "nothing was produced".
     const runId = `run-${randomUUID()}`
     const admission = await store.admissions.create({
       workflow: 'issue-review',
       run_id: runId,
       publish_context: {}
     })
-    await store.preparations.fail(runId, admission.preparation_token as string, {
+    expect.assert(admission.preparation_token)
+    await store.preparations.fail(runId, admission.preparation_token, {
       code: 'SUBMISSION_STATE_UNCERTAIN',
       message: 'unknown'
     })
-    expect((await store.queries.getRun(runId))?.execution.status).toBe('uncertain')
+    expect(await store.executions.disconnectExhaustedSubmissionRecovery(runId, 0)).toBe(true)
 
-    // A budget that has not been spent leaves the run to normal replay; only a spent budget
-    // disconnects it.
-    expect(
-      await store.executions.disconnectExhaustedSubmissionRecovery(runId, 8),
-      'a run that has not spent its budget is not disconnected'
-    ).toBe(false)
-    expect(
-      await store.executions.disconnectExhaustedSubmissionRecovery(runId, 0),
-      'a spent budget disconnects the run'
-    ).toBe(true)
+    await expect(store.operatorDecisions.giveUpDisconnectedRun(runId, '   ')).rejects.toMatchObject(
+      { statusCode: 400 }
+    )
+
     const attention = await store.notices.claimNext()
     expect.assert(attention)
-    expect(attention.run_id).toBe(runId)
-    expect(attention.axis).toBe('execution')
-    expect(attention.kind).toBe('attention')
-    expect((await store.queries.getRun(runId))?.execution.status).toBe('disconnected')
-    expect(
-      await store.executions.claimSubmissionRecovery(runId, MAX_UNRESOLVED_SUBMISSION_RECOVERIES),
-      'a disconnected execution is not claimable by automatic recovery'
-    ).toBe(null)
-
-    const resumed = await store.operatorDecisions.resumeDisconnectedRun(runId)
-    expect(resumed.execution.status).toBe('uncertain')
-    const superseded = await pool.query<{
-      status: string
-      claim_token: string | null
-      claimed_at: string | null
-    }>(
-      `SELECT status,claim_token,claimed_at FROM run_notices
-       WHERE notice_id=$1 AND run_id=$2`,
-      [attention.notice_id, runId]
-    )
-    expect(superseded.rows[0]).toStrictEqual({
-      status: 'superseded',
-      claim_token: null,
-      claimed_at: null
-    })
-    expect(await store.notices.renewClaim(attention.notice_id, attention.claim_token)).toBe(false)
-    expect(
-      (
-        await pool.query<{ unresolved_recovery_count: number }>(
-          'SELECT unresolved_recovery_count FROM executions WHERE run_id=$1',
-          [runId]
+    if (status === 'delivered') {
+      expect(
+        await store.notices.complete(
+          attention.notice_id,
+          attention.claim_token,
+          true,
+          'https://example.test/comment'
         )
-      ).rows[0]?.unresolved_recovery_count,
-      'resuming grants a replay budget the run can act on'
-    ).toBe(0)
-    expect(
-      await store.executions.claimSubmissionRecovery(runId, MAX_UNRESOLVED_SUBMISSION_RECOVERIES),
-      'the resumed run is claimable again'
-    ).not.toBe(null)
-    const events = await store.queries.listEvents(runId)
-    expect.assert(
-      events.some(
-        (event) =>
-          event.axis === 'execution' &&
-          event.from_status === 'disconnected' &&
-          event.to_status === 'uncertain' &&
-          event.reason_code === 'SUBMISSION_RECOVERY_RESUMED_BY_OPERATOR'
-      )
-    )
-  } finally {
-    await pool.end()
-    await store.close()
-  }
-})
-
-test.each(['delivering', 'delivered'])(
-  'giving up on a disconnected execution preserves history for a %s notice',
-  async (status) => {
-    // The decision this covers is "we will not wait for this outcome", not "the task never ran".
-    // The Execution may have accepted and be executing the task right now, so the failure code has to
-    // name the decision, and publication must be skipped for "no result to deliver" rather than
-    // for "nothing was produced".
-    const store = await createStore()
-    try {
-      const runId = `run-${randomUUID()}`
-      const admission = await store.admissions.create({
-        workflow: 'issue-review',
-        run_id: runId,
-        publish_context: {}
-      })
-      await store.preparations.fail(runId, admission.preparation_token as string, {
-        code: 'SUBMISSION_STATE_UNCERTAIN',
-        message: 'unknown'
-      })
-      expect(await store.executions.disconnectExhaustedSubmissionRecovery(runId, 0)).toBe(true)
-
-      await expect(store.operatorDecisions.giveUpDisconnectedRun(runId, '   ')).rejects.toSatisfy(
-        (error: unknown) => {
-          expect((error as { statusCode?: number }).statusCode).toBe(400)
-          return true
-        }
-      )
-
-      const attention = await store.notices.claimNext()
-      expect.assert(attention)
-      if (status === 'delivered') {
-        expect(
-          await store.notices.complete(
-            attention.notice_id,
-            attention.claim_token,
-            true,
-            'https://example.test/comment'
-          )
-        ).toBe(true)
-      }
-      const givenUp = await store.operatorDecisions.giveUpDisconnectedRun(runId, 'operator stopped')
-      expect(givenUp.execution.status).toBe('failed')
-      expect(givenUp.failure_code, 'the code names the decision, not an unproven "never ran"').toBe(
-        'SUBMISSION_RECOVERY_GIVEN_UP_BY_OPERATOR'
-      )
-      expect(givenUp.publication.status).toBe('skipped')
-      expect(givenUp.notices).toMatchObject([
-        {
-          kind: 'attention',
-          status: status === 'delivered' ? 'delivered' : 'superseded',
-          axis: 'execution'
-        },
-        { kind: 'failure', status: 'pending', axis: 'execution' }
-      ])
-      expect(await store.notices.renewClaim(attention.notice_id, attention.claim_token)).toBe(false)
-      expect(await store.notices.complete(attention.notice_id, attention.claim_token, false)).toBe(
-        false
-      )
-      // The decision is final: neither resuming nor giving up again applies.
-      await expect(store.operatorDecisions.resumeDisconnectedRun(runId)).rejects.toSatisfy(
-        (error: unknown) => {
-          expect((error as { statusCode?: number }).statusCode).toBe(409)
-          return true
-        }
-      )
-    } finally {
-      await store.close()
+      ).toBe(true)
     }
+    const givenUp = await store.operatorDecisions.giveUpDisconnectedRun(runId, 'operator stopped')
+    expect(givenUp.execution.status).toBe('failed')
+    expect(givenUp.failure_code, 'the code names the decision, not an unproven "never ran"').toBe(
+      'SUBMISSION_RECOVERY_GIVEN_UP_BY_OPERATOR'
+    )
+    expect(givenUp.publication.status).toBe('skipped')
+    expect(givenUp.notices).toMatchObject([
+      {
+        kind: 'attention',
+        status: status === 'delivered' ? 'delivered' : 'superseded',
+        axis: 'execution'
+      },
+      { kind: 'failure', status: 'pending', axis: 'execution' }
+    ])
+    expect(await store.notices.renewClaim(attention.notice_id, attention.claim_token)).toBe(false)
+    expect(await store.notices.complete(attention.notice_id, attention.claim_token, false)).toBe(
+      false
+    )
+    // The decision is final: neither resuming nor giving up again applies.
+    await expect(store.operatorDecisions.resumeDisconnectedRun(runId)).rejects.toMatchObject({
+      statusCode: 409
+    })
   }
 )
 
-test('giving up on a disconnected publication fails rather than skipping', async () => {
+test('giving up on a disconnected publication preserves the unresolved step', async ({ store }) => {
   // A step in this state may already have taken effect on GitHub, so the axis must not report
   // "skipped" — that reads as "nothing was published". It fails, which says publishing stopped
   // while what is actually on the remote system remains unknown, and the step keeps its own
   // status as the record of that.
-  const store = await createStore()
-  const pool = new Pool({ connectionString: requireTestDatabase() })
-  try {
-    const runId = await createSuccessfulRun(store)
-    const token = await store.publicationClaims.claim(runId)
-    await store.publications.initializePublicationSteps(runId, token as string, [
-      'issue:summary-comment'
-    ])
-    await store.publications.requirePublicationStepClaim(
-      runId,
-      token as string,
-      'issue:summary-comment'
-    )
-    const claim = async (): Promise<void> => {
-      await store.publications
-        .requirePublicationStepClaim(runId, token as string, 'issue:summary-comment')
-        .catch(() => undefined)
-    }
-    for (let attempt = 0; attempt < 10; attempt += 1) {
-      await store.publications.failPublicationStep(
-        runId,
-        token as string,
-        'issue:summary-comment',
-        { code: 'GITHUB_TIMEOUT', message: 'no answer' },
-        { retry: true }
-      )
-      const status = (
-        (await store.publications.listPublicationSteps(runId))[0] as {
-          status: string
-        }
-      ).status
-      if (status === 'disconnected') {
-        break
-      }
-      await claim()
-    }
-    expect((await store.queries.getRun(runId))?.publication.status).toBe('disconnected')
+  const runId = await createSuccessfulRun(store)
+  const token = await store.publicationClaims.claim(runId)
+  expect.assert(token)
+  const step = 'issue:summary-comment'
+  await store.publications.initializePublicationSteps(runId, token, [step])
+  await parkStep(store, runId, token, step)
+  const parked = await store.publications.listPublicationSteps(runId)
+  expect((await store.queries.getRun(runId))?.publication.status).toBe('disconnected')
 
-    const givenUp = await store.operatorDecisions.giveUpDisconnectedRun(runId, 'operator stopped')
-    expect(givenUp.notices).toMatchObject([
-      { kind: 'attention', status: 'superseded', axis: 'publication' },
-      { kind: 'failure', status: 'pending', axis: 'publication' }
-    ])
-    expect((await store.notices.claimNext())?.kind).toBe('failure')
-    expect(givenUp.publication.status).toBe('failed')
-    expect(givenUp.failure_code).toBe('PUBLICATION_GIVEN_UP_BY_OPERATOR')
-    // The step is untouched: it is the record of which side effect could not be confirmed.
-    expect(
-      (
-        (await store.publications.listPublicationSteps(runId))[0] as {
-          status: string
-        }
-      ).status
-    ).toBe('disconnected')
-    await pool.end()
-  } finally {
-    await store.close()
-  }
+  const givenUp = await store.operatorDecisions.giveUpDisconnectedRun(runId, 'operator stopped')
+  expect(givenUp.notices).toMatchObject([
+    { kind: 'attention', status: 'superseded', axis: 'publication' },
+    { kind: 'failure', status: 'pending', axis: 'publication' }
+  ])
+  expect((await store.notices.claimNext())?.kind).toBe('failure')
+  expect(givenUp.publication.status).toBe('failed')
+  expect(givenUp.failure_code).toBe('PUBLICATION_GIVEN_UP_BY_OPERATOR')
+  expect(await store.publications.listPublicationSteps(runId)).toStrictEqual(parked)
 })
 
-test('an operator resume publishes the parked steps again instead of only reconciling', async () => {
-  // The contract calls the publication branch of resume "published again": the operator is
-  // handing this run back to automatic recovery, the same way the preparation and execution
-  // branches reset the budget that made their axis stop. A resume that only refreshes the
-  // reconciliation budget cannot publish again - the attempt budget is what refuses the write,
-  // and a spent budget means the connector may only look, so a step it finds absent ends the
-  // publication instead of retrying it. That is "keep publishing", not "publish again".
-  //
-  // The operator decision therefore returns the attempt budget as well, so the next owner may
-  // write the side effect again. It is not capped: the admin token is the operator's own
-  // authority, and what the system owes them is a record of each decision, not a limit on it.
-  const store = await createStore()
-  const pool = new Pool({ connectionString: requireTestDatabase() })
-  try {
-    const runId = await createSuccessfulRun(store)
-    const token = await store.publicationClaims.claim(runId)
-    expect(token).not.toBe(null)
-    await store.publications.initializePublicationSteps(runId, token as string, [
-      'issue:summary-comment'
-    ])
-    await store.publications.requirePublicationStepClaim(
+test('each operator resume refreshes only the disconnected steps', async ({ store }) => {
+  const runId = await createSuccessfulRun(store)
+  const keys = ['a:published', 'b:rejected', 'c:unanswered']
+  let token = await store.publicationClaims.claim(runId)
+  expect.assert(token)
+  await store.publications.initializePublicationSteps(runId, token, keys)
+  await store.publications.requirePublicationStepClaim(runId, token, 'a:published')
+  expect(
+    await store.publications.completePublicationStep(runId, token, 'a:published', { id: '700' })
+  ).toBe(true)
+  await store.publications.requirePublicationStepClaim(runId, token, 'b:rejected')
+  expect(
+    await store.publications.failPublicationStep(
       runId,
-      token as string,
-      'issue:summary-comment'
+      token,
+      'b:rejected',
+      { message: 'rejected' },
+      { retry: false }
     )
-    // The publisher exhausted its attempts and the reconciliation budget, so the step parked.
-    await pool.query(
-      `UPDATE publication_steps SET status='disconnected', attempt_count=3,
-         unresolved_recovery_count=3, claimed_by=NULL WHERE run_id=$1`,
-      [runId]
-    )
-    await pool.query(
-      `UPDATE publications SET status='disconnected'
-       WHERE run_id=$1`,
-      [runId]
-    )
+  ).toBe(true)
+  const completed = (await store.publications.listPublicationSteps(runId)).slice(0, 2)
+  expect(completed).toMatchObject([
+    { status: 'succeeded', remote_object_id: '700' },
+    { status: 'terminal_failed' }
+  ])
 
-    await store.operatorDecisions.resumeDisconnectedRun(runId)
-    const revived = (
-      await pool.query<{ status: string; attempt_count: number }>(
-        `SELECT status, attempt_count FROM publication_steps WHERE run_id=$1`,
-        [runId]
-      )
-    ).rows[0]
-    expect(revived?.status, 'the parked step is attemptable again, not merely reconcilable').toBe(
-      'pending'
-    )
-    expect(
-      revived?.attempt_count,
-      'the operator decision returns the attempt budget, so the step may be published again'
-    ).toBe(0)
-    const resumedAxis = (
-      await pool.query<{ status: string }>(`SELECT status FROM publications WHERE run_id=$1`, [
-        runId
-      ])
-    ).rows[0]?.status
-    expect(
-      resumedAxis,
-      'the axis returns to the normal claim queue without inventing an owner'
-    ).toBe('pending')
-
-    // The normal selector gives the real publisher the claim token it needs. The resume route
-    // itself returns no credential and therefore must not leave a hidden live lease behind.
-    const resumedToken = await store.publicationClaims.claim(runId)
-    expect.assert(resumedToken)
-    await store.publications.requirePublicationStepClaim(
-      runId,
-      resumedToken,
-      'issue:summary-comment'
-    )
-    expect(
-      (
-        await pool.query<{ status: string }>(
-          `SELECT status FROM publication_steps WHERE run_id=$1`,
-          [runId]
-        )
-      ).rows[0]?.status,
-      'the resumed run publishes again instead of only reconciling'
-    ).toBe('running')
-
-    // The operator's authority is not capped: parking the run again lets them hand it back again,
-    // and each decision is recorded as its own event rather than being refused in advance.
-    await pool.query(
-      `UPDATE publication_steps SET status='disconnected', attempt_count=3, claimed_by=NULL
-       WHERE run_id=$1`,
-      [runId]
-    )
-    await pool.query(
-      `UPDATE publications SET status='disconnected'
-       WHERE run_id=$1`,
-      [runId]
-    )
-    await store.operatorDecisions.resumeDisconnectedRun(runId)
-    const resumedTwice = await store.queries.listEvents(runId)
-    expect(
-      resumedTwice.filter(
-        (event) =>
-          event.step_key === null && event.reason_code === 'PUBLICATION_RESUMED_BY_OPERATOR'
-      ),
-      'each operator decision is on the record'
-    ).toHaveLength(2)
-  } finally {
-    await pool.end()
-    await store.close()
-  }
-})
-
-test('a takeover settles a step its predecessor left uncertain instead of failing the run', async () => {
-  // The sequence the other tests stop short of: a publisher dies while a step is uncertain, its
-  // lease expires, and another owner takes the publication over. The takeover re-derives the step
-  // keys, re-claims the step, and - because the attempt budget is spent - is told to reconcile.
-  // When the reconciliation finds the side effect, the publication must go on to publish.
-  const store = await createStore()
-  const pool = new Pool({ connectionString: requireTestDatabase() })
-  try {
-    const runId = await createSuccessfulRun(store)
-    const token = await store.publicationClaims.claim(runId)
-    expect(token).not.toBe(null)
-    await store.publications.initializePublicationSteps(runId, token as string, [
-      'issue:summary-comment'
-    ])
-    await store.publications.requirePublicationStepClaim(
-      runId,
-      token as string,
-      'issue:summary-comment'
-    )
-    // Spend the attempt budget and leave the step uncertain: the last attempt may or may not have
-    // taken effect, and its publisher never concluded either way.
-    await pool.query(
-      `UPDATE publication_steps
-       SET status='uncertain', attempt_count=3, claimed_by=NULL
-       WHERE run_id=$1`,
-      [runId]
-    )
-    await pool.query(
-      `UPDATE publications SET status='uncertain',
-         claimed_at=clock_timestamp()-($2*interval '1 millisecond')
-       WHERE run_id=$1`,
-      [runId, 600_000]
-    )
-
-    const takeover = await store.publicationClaims.claim(runId)
-    expect(takeover, 'an expired lease is taken over').not.toBe(null)
-    await store.publications.initializePublicationSteps(runId, takeover as string, [
-      'issue:summary-comment'
-    ])
-
-    await expect(
-      store.publications.requirePublicationStepClaim(
-        runId,
-        takeover as string,
-        'issue:summary-comment'
-      )
-    ).rejects.toSatisfy((error: unknown) => {
-      expect((error as { code?: string }).code, 'a spent step is offered for reconciliation').toBe(
-        'PUBLICATION_STEP_RETRY_EXHAUSTED'
-      )
-      return true
+  // Operators can grant more than one new budget. Completed effects stay closed.
+  for (let cycle = 0; cycle < 2; cycle++) {
+    await parkStep(store, runId, token, 'c:unanswered')
+    const resumed = await store.operatorDecisions.resumeDisconnectedRun(runId)
+    expect(resumed.publication.status).toBe('pending')
+    const steps = await store.publications.listPublicationSteps(runId)
+    expect(steps.slice(0, 2)).toStrictEqual(completed)
+    expect(steps[2]).toMatchObject({
+      step_key: 'c:unanswered',
+      status: 'pending',
+      attempt_count: 0,
+      unresolved_recovery_count: 0
     })
-
-    // The connector looked and found the comment: the step succeeded after all.
-    expect(
-      await store.publications.settleExhaustedPublicationStep(
-        runId,
-        takeover as string,
-        'issue:summary-comment',
-        {
-          found: true,
-          remote: { id: '42', url: 'https://example.test/c/42' }
-        }
-      )
-    ).toBe(true)
-    expect(
-      await store.publications.complete(runId, takeover as string),
-      'the publication still finishes once its only step is settled'
-    ).toBe(true)
-    const finalRun = await store.queries.getRun(runId)
-    expect(finalRun?.publication.status).toBe('published')
-    expect(finalRun?.failure_code, 'no failure was recorded').toBe(null)
-  } finally {
-    await pool.end()
-    await store.close()
+    const claimed = await store.publicationClaims.claim(runId)
+    expect.assert(claimed)
+    expect(claimed).not.toBe(token)
+    token = claimed
   }
+  const events = (await store.queries.listEvents(runId))
+    .filter((e) => e.reason_code === 'PUBLICATION_RESUMED_BY_OPERATOR')
+    .map((e) => [e.axis, e.step_key, e.from_status, e.to_status])
+  expect(events).toStrictEqual([
+    ['publication', null, 'disconnected', 'pending'],
+    ['publication', 'c:unanswered', 'disconnected', 'pending'],
+    ['publication', null, 'disconnected', 'pending'],
+    ['publication', 'c:unanswered', 'disconnected', 'pending']
+  ])
 })
 
-test('an operator resume completes on a pool that has exactly one connection', async () => {
+test('a takeover settles a step its predecessor left uncertain instead of failing the run', async ({
+  store,
+  pool
+}) => {
+  const runId = await createSuccessfulRun(store)
+  const token = await store.publicationClaims.claim(runId)
+  expect.assert(token)
+  const key = 'issue:summary-comment'
+  await store.publications.initializePublicationSteps(runId, token, [key])
+  await exhaustStep(store, runId, token, key)
+  await pool.query(
+    "UPDATE publications SET claimed_at=clock_timestamp()-interval '1 hour' WHERE run_id=$1",
+    [runId]
+  )
+  const takeover = await store.publicationClaims.claim(runId)
+  expect.assert(takeover)
+  expect(takeover).not.toBe(token)
+  await store.publications.initializePublicationSteps(runId, takeover, [key])
+  await expect(
+    store.publications.requirePublicationStepClaim(runId, takeover, key)
+  ).rejects.toMatchObject({ code: 'PUBLICATION_STEP_RETRY_EXHAUSTED' })
+  expect(
+    await store.publications.settleExhaustedPublicationStep(runId, token, key, { found: false })
+  ).toBe(false)
+
+  // The connector looked and found the comment: the step succeeded after all.
+  expect(
+    await store.publications.settleExhaustedPublicationStep(runId, takeover, key, {
+      found: true,
+      remote: { id: '42', url: 'https://example.test/c/42' }
+    })
+  ).toBe(true)
+  expect(
+    await store.publications.complete(runId, takeover),
+    'the publication still finishes once its only step is settled'
+  ).toBe(true)
+  const finalRun = await store.queries.getRun(runId)
+  expect(finalRun?.publication.status).toBe('published')
+  expect(finalRun?.failure_code, 'no failure was recorded').toBe(null)
+})
+
+test('an operator resume completes on a pool that has exactly one connection', async ({
+  stores
+}) => {
   // The resume is a decision the operator makes on a run nobody is working, but the database may
   // still be busy: a small pool is a normal deployment choice, and nothing stops the resume from
   // being the request that takes the last free connection. resumeDisconnectedPublication opens a
@@ -3749,163 +3117,140 @@ test('an operator resume completes on a pool that has exactly one connection', a
     connectionString: requireTestDatabase(),
     max: 1
   })
-  const store = new ReviewRunStore({
-    pool: smallPool,
-    connectorId: connectorId()
-  })
-  await store.initialize()
-  try {
-    const runId = await createSuccessfulRun(store)
-    const token = await store.publicationClaims.claim(runId)
-    expect(token).not.toBe(null)
-    await store.publications.initializePublicationSteps(runId, token as string, [
-      'issue:summary-comment'
-    ])
-    // Park the publication the way the connector does when it cannot conclude a step.
-    await smallPool.query(`UPDATE publication_steps SET status='disconnected' WHERE run_id=$1`, [
-      runId
-    ])
-    await smallPool.query(
-      `UPDATE publications SET status='disconnected'
-       WHERE run_id=$1`,
-      [runId]
-    )
+  const store = await stores.open({ pool: smallPool })
 
-    const resumed = await store.operatorDecisions.resumeDisconnectedRun(runId)
-    expect(resumed.publication.status, 'the operator decision took effect').toBe('pending')
-  } finally {
-    await store.close()
-  }
+  const runId = await createSuccessfulRun(store)
+  const token = await store.publicationClaims.claim(runId)
+  expect.assert(token)
+  await store.publications.initializePublicationSteps(runId, token, ['issue:summary-comment'])
+  // Park the publication the way the connector does when it cannot conclude a step.
+  await smallPool.query(`UPDATE publication_steps SET status='disconnected' WHERE run_id=$1`, [
+    runId
+  ])
+  await smallPool.query(
+    `UPDATE publications SET status='disconnected'
+       WHERE run_id=$1`,
+    [runId]
+  )
+
+  const resumed = await store.operatorDecisions.resumeDisconnectedRun(runId)
+  expect(resumed.publication.status, 'the operator decision took effect').toBe('pending')
 }, 5_000)
 
-test('a second step parking later does not move the publication parked_at', async () => {
+test('a second step parking later does not move the publication parked_at', async ({
+  store,
+  pool
+}) => {
   // Step events share the publication axis. The axis parks when its first step does; a later step
   // parking changes nothing about the axis, so taking its event as the park time would make the
   // run look newer in the operator queue than it is.
-  const store = await createStore()
-  const pool = new Pool({ connectionString: requireTestDatabase() })
   const steps = ['issue:first', 'issue:second']
-  try {
-    const runId = await createSuccessfulRun(store)
-    const token = await store.publicationClaims.claim(runId)
-    expect.assert(token)
-    await store.publications.initializePublicationSteps(runId, token, steps)
-    const park = async (step: string): Promise<void> => {
-      for (let round = 0; round < 20; round += 1) {
-        const current = (await store.publications.listPublicationSteps(runId)).find(
-          (item) => item.step_key === step
-        )?.status
-        if (current === 'disconnected') {
-          return
-        }
-        if (current === 'pending' || current === 'failed') {
-          await store.publications
-            .requirePublicationStepClaim(runId, token, step)
-            .catch(() => undefined)
-        }
-        await store.publications.failPublicationStep(
-          runId,
-          token,
-          step,
-          { code: 'GITHUB_TIMEOUT', message: 'no answer' },
-          { retry: true }
-        )
-        await store.publications
-          .requirePublicationStepClaim(runId, token, step)
-          .catch(() => undefined)
-      }
-      expect.unreachable(`${step} did not park`)
-    }
-    await park('issue:first')
-    const axisParkedAt = (await store.queries.listParkedRuns()).find(
-      (item) => item.run_id === runId
-    )?.parked_at
-    expect.assert(axisParkedAt)
-    await park('issue:second')
-    const events = await store.queries.listEvents(runId)
-    const secondParkedAt = events.find(
-      (event) => event.step_key === 'issue:second' && event.to_status === 'disconnected'
-    )?.occurred_at
-    expect.assert(secondParkedAt)
-    expect.assert(
-      Date.parse(secondParkedAt) > Date.parse(axisParkedAt),
-      'the second step must park after the axis did for this test to mean anything'
-    )
-    expect(
-      (await store.queries.listParkedRuns()).find((item) => item.run_id === runId)?.parked_at
-    ).toBe(axisParkedAt)
-  } finally {
-    await pool.end()
-    await store.close()
-  }
+
+  const runId = await createSuccessfulRun(store)
+  const token = await store.publicationClaims.claim(runId)
+  expect.assert(token)
+  await store.publications.initializePublicationSteps(runId, token, steps)
+  await parkStep(store, runId, token, 'issue:first')
+  await pool.query(
+    "UPDATE review_run_events SET occurred_at = occurred_at - interval '1 hour' WHERE run_id=$1",
+    [runId]
+  )
+  const axisParkedAt = (await store.queries.listParkedRuns()).find(
+    (item) => item.run_id === runId
+  )?.parked_at
+  expect.assert(axisParkedAt)
+  await parkStep(store, runId, token, 'issue:second')
+  const events = await store.queries.listEvents(runId)
+  const secondParkedAt = events.find(
+    (event) => event.step_key === 'issue:second' && event.to_status === 'disconnected'
+  )?.occurred_at
+  expect.assert(secondParkedAt)
+  expect.assert(
+    Date.parse(secondParkedAt) > Date.parse(axisParkedAt),
+    'the second step must park after the axis did for this test to mean anything'
+  )
+  expect(
+    (await store.queries.listParkedRuns()).find((item) => item.run_id === runId)?.parked_at
+  ).toBe(axisParkedAt)
 })
 
-/** Drive one step through its attempts and reconciliation budget until it parks, the way a
- * connector whose remote checks keep failing does. */
-async function parkStep(
-  store: ReviewRunStore,
-  runId: string,
-  token: string,
-  step: string
-): Promise<void> {
-  for (let round = 0; round < 20; round += 1) {
-    const status = (await store.publications.listPublicationSteps(runId)).find(
-      (item) => item.step_key === step
-    )?.status
-    if (status === 'disconnected') {
-      return
-    }
-    if (status === 'pending' || status === 'failed') {
-      await store.publications
-        .requirePublicationStepClaim(runId, token, step)
-        .catch(() => undefined)
-    }
-    await store.publications.failPublicationStep(
-      runId,
-      token,
-      step,
-      { code: 'GITHUB_TIMEOUT', message: 'no answer' },
-      { retry: true }
-    )
-    await store.publications.requirePublicationStepClaim(runId, token, step).catch(() => undefined)
-  }
-  expect.unreachable(`${step} did not park`)
-}
-
-test('a reconciliation that keeps failing across passes parks the step instead of looping', async () => {
-  // Each pass the connector finds the step exhausted, tries to look it up, and the lookup fails
-  // with a transient fault. It records that as a retryable step failure and the publication is
-  // retried. Those records are what spend the reconciliation budget: without them the step would
-  // stay `uncertain` and the run would be retried forever, never reaching an operator.
-  const store = await createStore({ claimTimeoutMs: 0 })
-  try {
-    const runId = await createSuccessfulRun(store)
-    const step = 'repository:delivery:gone'
-    let token = await store.publicationClaims.claim(runId)
-    expect.assert(token)
-    await store.publications.initializePublicationSteps(runId, token, [step])
-    for (let attempt = 0; attempt < 3; attempt += 1) {
-      await store.publications.requirePublicationStepClaim(runId, token, step)
+// Exercise the connector's two separate budgets. The failed fourth claim
+// changes the step to uncertain, so subsequent failures are remote lookups.
+async function exhaustStep(store: ReviewRunStore, runId: string, token: string, step: string) {
+  for (let write = 1; write <= 3; write++) {
+    await store.publications.requirePublicationStepClaim(runId, token, step)
+    expect(
       await store.publications.failPublicationStep(
         runId,
         token,
         step,
-        { message: 'response lost' },
+        { code: 'WRITE_LOST', message: 'write response lost' },
         { retry: true }
       )
-    }
+    ).toBe(true)
+  }
+  await expect(
+    store.publications.requirePublicationStepClaim(runId, token, step)
+  ).rejects.toMatchObject({ code: 'PUBLICATION_STEP_RETRY_EXHAUSTED' })
+  expect(await store.publications.listPublicationSteps(runId)).toContainEqual(
+    expect.objectContaining({
+      step_key: step,
+      status: 'uncertain',
+      attempt_count: 3,
+      unresolved_recovery_count: 0
+    })
+  )
+}
 
-    let passes = 0
-    for (; passes < 10; passes += 1) {
-      const status = (await store.publications.listPublicationSteps(runId))[0]?.status
-      if (status === 'disconnected') {
-        break
-      }
-      // One connector pass: the claim is refused as exhausted, the lookup fails, the failure is
-      // recorded as a retryable reconciliation failure, and the publication is retried.
-      await expect(
-        store.publications.requirePublicationStepClaim(runId, token, step)
-      ).rejects.toSatisfy(() => true)
+async function parkStep(store: ReviewRunStore, runId: string, token: string, step: string) {
+  await exhaustStep(store, runId, token, step)
+  for (let lookup = 1; lookup <= 3; lookup++) {
+    expect(
+      await store.publications.failPublicationStep(
+        runId,
+        token,
+        step,
+        { code: 'GITHUB_TIMEOUT', message: 'lookup timed out' },
+        { retry: true }
+      )
+    ).toBe(true)
+    const record = (await store.publications.listPublicationSteps(runId)).find(
+      (item) => item.step_key === step
+    )
+    expect(record).toMatchObject({
+      status: lookup === 3 ? 'disconnected' : 'uncertain',
+      attempt_count: 3,
+      unresolved_recovery_count: lookup,
+      failure_code: 'GITHUB_TIMEOUT',
+      failure_message: 'lookup timed out'
+    })
+  }
+  const parked = (await store.queries.listEvents(runId)).filter(
+    (e) => e.step_key === step && e.to_status === 'disconnected'
+  )
+  expect(parked.at(-1)).toMatchObject({ from_status: 'uncertain', reason_code: 'GITHUB_TIMEOUT' })
+}
+
+test('a reconciliation that keeps failing across passes parks the step instead of looping', async ({
+  stores
+}) => {
+  // Each pass the connector finds the step exhausted, tries to look it up, and the lookup fails
+  // with a transient fault. It records that as a retryable step failure and the publication is
+  // retried. Those records are what spend the reconciliation budget: without them the step would
+  // stay `uncertain` and the run would be retried forever, never reaching an operator.
+  const store = await stores.open({ claimTimeoutMs: 0 })
+
+  const runId = await createSuccessfulRun(store)
+  const step = 'repository:delivery:gone'
+  let token = await store.publicationClaims.claim(runId)
+  expect.assert(token)
+  await store.publications.initializePublicationSteps(runId, token, [step])
+  await exhaustStep(store, runId, token, step)
+  for (let pass = 1; pass <= 3; pass++) {
+    await expect(
+      store.publications.requirePublicationStepClaim(runId, token, step)
+    ).rejects.toMatchObject({ code: 'PUBLICATION_STEP_RETRY_EXHAUSTED' })
+    expect(
       await store.publications.failPublicationStep(
         runId,
         token,
@@ -3913,523 +3258,386 @@ test('a reconciliation that keeps failing across passes parks the step instead o
         { code: null, message: 'GitHub answered 502' },
         { retry: true }
       )
-      if (
-        await store.publications.fail(
-          runId,
-          token,
-          { code: 'GITHUB_TRANSIENT', message: 'GitHub answered 502' },
-          { retry: true }
-        )
-      ) {
-        token = await store.publicationClaims.claim(runId)
-        expect.assert(token, 'a retried publication is claimed again')
-      }
-    }
-
-    expect.assert(passes <= 3, `parked after ${passes} passes, within the budget`)
-    expect((await store.publications.listPublicationSteps(runId))[0]?.status).toBe('disconnected')
-    expect((await store.queries.getRun(runId))?.publication.status).toBe('disconnected')
-    expect.assert(
-      (await store.queries.listParkedRuns()).some((parked) => parked.run_id === runId),
-      'the run reaches the operator queue'
+    ).toBe(true)
+    const retry = await store.publications.fail(
+      runId,
+      token,
+      { code: 'GITHUB_TRANSIENT', message: 'GitHub answered 502' },
+      { retry: true }
     )
-  } finally {
-    await store.close()
+    expect(retry).toBe(pass < 3)
+    if (retry) {
+      token = await store.publicationClaims.claim(runId)
+      expect.assert(token)
+    }
   }
+  expect(await store.publications.listPublicationSteps(runId)).toMatchObject([
+    { status: 'disconnected', attempt_count: 3, unresolved_recovery_count: 3 }
+  ])
+  expect(
+    await store.publications.failPublicationStep(
+      runId,
+      token,
+      step,
+      { message: 'too late' },
+      { retry: true }
+    )
+  ).toBe(false)
+  expect((await store.queries.getRun(runId))?.publication.status).toBe('disconnected')
+  expect.assert(
+    (await store.queries.listParkedRuns()).some((parked) => parked.run_id === runId),
+    'the run reaches the operator queue'
+  )
 })
 
-test('a terminal step failure leaves the publication to its owner, so later steps still publish', async () => {
+test('a terminal step failure leaves the publication to its owner, so later steps still publish', async ({
+  store
+}) => {
   // A connector publishing several independent side effects (one draft PR per delivery) treats a
   // deterministic rejection of one as that step's end and carries on with the rest. Concluding
   // the whole publication on that step's failure took the claim away, so every later step was
   // refused and only the first delivery was ever attempted.
-  const store = await createStore()
-  try {
-    const runId = await createSuccessfulRun(store)
-    const token = await store.publicationClaims.claim(runId)
-    expect.assert(token)
-    const [a, b] = ['repository:delivery:a', 'repository:delivery:b']
-    await store.publications.initializePublicationSteps(runId, token, [a, b])
+  const runId = await createSuccessfulRun(store)
+  const token = await store.publicationClaims.claim(runId)
+  expect.assert(token)
+  const [a, b] = ['repository:delivery:a', 'repository:delivery:b']
+  await store.publications.initializePublicationSteps(runId, token, [a, b])
 
-    await store.publications.requirePublicationStepClaim(runId, token, a)
-    await store.publications.failPublicationStep(
+  await store.publications.requirePublicationStepClaim(runId, token, a)
+  await store.publications.failPublicationStep(
+    runId,
+    token,
+    a,
+    { code: 'GITHUB_VALIDATION_REJECTED', message: 'rejected' },
+    { retry: false }
+  )
+  expect(
+    (await store.queries.getRun(runId))?.publication.status,
+    'the publication still belongs to its owner'
+  ).toBe('publishing')
+
+  await store.publications.requirePublicationStepClaim(runId, token, b)
+  expect(
+    await store.publications.completePublicationStep(runId, token, b, {
+      id: '2'
+    }),
+    'a later step still publishes'
+  ).toBe(true)
+
+  // The owner then concludes: complete is refused while a step has not succeeded, and the
+  // publication fails as incomplete, naming nothing it did not record.
+  expect(await store.publications.complete(runId, token)).toBe(false)
+  expect(
+    await store.publications.fail(
       runId,
       token,
-      a,
-      { code: 'GITHUB_VALIDATION_REJECTED', message: 'rejected' },
+      { code: 'PUBLICATION_STEPS_INCOMPLETE', message: 'incomplete' },
       { retry: false }
     )
-    expect(
-      (await store.queries.getRun(runId))?.publication.status,
-      'the publication still belongs to its owner'
-    ).toBe('publishing')
-
-    await store.publications.requirePublicationStepClaim(runId, token, b)
-    expect(
-      await store.publications.completePublicationStep(runId, token, b, {
-        id: '2'
-      }),
-      'a later step still publishes'
-    ).toBe(true)
-
-    // The owner then concludes: complete is refused while a step has not succeeded, and the
-    // publication fails as incomplete, naming nothing it did not record.
-    expect(await store.publications.complete(runId, token)).toBe(false)
-    expect(
-      await store.publications.fail(
-        runId,
-        token,
-        { code: 'PUBLICATION_STEPS_INCOMPLETE', message: 'incomplete' },
-        { retry: false }
-      )
-    ).toBe(true)
-    expect(
-      (await store.publications.listPublicationSteps(runId)).map((step) => [
-        step.step_key,
-        step.status
-      ])
-    ).toStrictEqual([
-      [a, 'terminal_failed'],
-      [b, 'succeeded']
+  ).toBe(true)
+  expect(
+    (await store.publications.listPublicationSteps(runId)).map((step) => [
+      step.step_key,
+      step.status
     ])
-    expect((await store.queries.getRun(runId))?.publication.status).toBe('failed')
-  } finally {
-    await store.close()
-  }
+  ).toStrictEqual([
+    [a, 'terminal_failed'],
+    [b, 'succeeded']
+  ])
+  expect((await store.queries.getRun(runId))?.publication.status).toBe('failed')
 })
 
-test('an owner cannot conclude a publication an operator has to decide on', async () => {
+test('an owner cannot conclude a publication an operator has to decide on', async ({ store }) => {
   // Once a step parks, the axis is `disconnected` and only an operator may move it. The owner's
   // claim is still valid, and the connector reports the reconciliation failure it just hit. If
   // that report concluded the publication, the run would be `pending` with a disconnected step:
   // refused by every claim and missing from the parked queue, so nobody could ever move it. The
   // owner's `fail` is refused, and a terminal failure of another step, which ends only that step,
   // does not move the publication either.
-  const store = await createStore()
-  try {
-    for (const conclude of ['fail', 'terminal-step'] as const) {
-      const runId = await createSuccessfulRun(store)
-      const token = await store.publicationClaims.claim(runId)
-      expect.assert(token)
-      await store.publications.initializePublicationSteps(runId, token, [
-        'issue:draft-pr',
-        'issue:summary-comment'
-      ])
-      await parkStep(store, runId, token, 'issue:draft-pr')
-      expect((await store.queries.getRun(runId))?.publication.status).toBe('disconnected')
+  for (const conclude of ['fail', 'terminal-step'] as const) {
+    const runId = await createSuccessfulRun(store)
+    const token = await store.publicationClaims.claim(runId)
+    expect.assert(token)
+    await store.publications.initializePublicationSteps(runId, token, [
+      'issue:draft-pr',
+      'issue:summary-comment'
+    ])
+    await parkStep(store, runId, token, 'issue:draft-pr')
+    expect((await store.queries.getRun(runId))?.publication.status).toBe('disconnected')
 
-      if (conclude === 'fail') {
-        expect(
-          await store.publications.fail(
-            runId,
-            token,
-            { code: 'GITHUB_TIMEOUT', message: 'reconciliation failed' },
-            { retry: true }
-          )
-        ).toBe(false)
-      } else {
-        // A different step of the same run fails terminally while the axis is parked. Its own
-        // failure is recorded; the publication is not concluded on top of it.
-        await store.publications.requirePublicationStepClaim(runId, token, 'issue:summary-comment')
-        expect(
-          await store.publications.failPublicationStep(
-            runId,
-            token,
-            'issue:summary-comment',
-            { code: 'GITHUB_VALIDATION_REJECTED', message: 'rejected' },
-            { retry: false }
-          )
-        ).toBe(true)
-        expect(
-          (await store.publications.listPublicationSteps(runId)).find(
-            (step) => step.step_key === 'issue:summary-comment'
-          )?.status
-        ).toBe('terminal_failed')
-      }
-
+    if (conclude === 'fail') {
       expect(
-        (await store.queries.getRun(runId))?.publication.status,
-        `${conclude}: the publication stays parked`
-      ).toBe('disconnected')
-      expect.assert(
-        (await store.queries.listParkedRuns()).some(
-          (parked) => parked.run_id === runId && parked.axis === 'publication'
-        ),
-        `${conclude}: the run stays in the operator queue`
-      )
+        await store.publications.fail(
+          runId,
+          token,
+          { code: 'GITHUB_TIMEOUT', message: 'reconciliation failed' },
+          { retry: true }
+        )
+      ).toBe(false)
+    } else {
+      // A different step of the same run fails terminally while the axis is parked. Its own
+      // failure is recorded; the publication is not concluded on top of it.
+      await store.publications.requirePublicationStepClaim(runId, token, 'issue:summary-comment')
+      expect(
+        await store.publications.failPublicationStep(
+          runId,
+          token,
+          'issue:summary-comment',
+          { code: 'GITHUB_VALIDATION_REJECTED', message: 'rejected' },
+          { retry: false }
+        )
+      ).toBe(true)
+      expect(
+        (await store.publications.listPublicationSteps(runId)).find(
+          (step) => step.step_key === 'issue:summary-comment'
+        )?.status
+      ).toBe('terminal_failed')
     }
-  } finally {
-    await store.close()
+
+    expect(
+      (await store.queries.getRun(runId))?.publication.status,
+      `${conclude}: the publication stays parked`
+    ).toBe('disconnected')
+    expect.assert(
+      (await store.queries.listParkedRuns()).some(
+        (parked) => parked.run_id === runId && parked.axis === 'publication'
+      ),
+      `${conclude}: the run stays in the operator queue`
+    )
   }
 })
 
-test('a disconnected publication is parked until an operator resumes it', async () => {
+test('a disconnected publication is parked until an operator resumes it', async ({
+  store,
+  pool
+}) => {
   // A step parked after its reconciliation budget ran out excludes the whole publication from
   // every automatic claim, which is what keeps a side effect with an unknown remote outcome from
   // being repeated. It also means nothing can ever retry the run, so the operator resume has to
   // return the publication to the normal claim queue.
-  const store = await createStore()
-  const pool = new Pool({ connectionString: requireTestDatabase() })
-  try {
-    const runId = await createSuccessfulRun(store)
-    const token = await store.publicationClaims.claim(runId)
-    expect(token).not.toBe(null)
-    await store.publications.initializePublicationSteps(runId, token as string, [
-      'issue:summary-comment'
-    ])
-    await store.publications.requirePublicationStepClaim(
-      runId,
-      token as string,
-      'issue:summary-comment'
-    )
-    // The shape disconnection exists for: the step may have taken effect remotely and nobody can
-    // establish whether it did. Attempts and reconciliations keep failing until the store moves
-    // the step to `uncertain`; every further reconciliation fails here (the remote check throws).
-    const stepStatus = async (): Promise<string> =>
-      (
-        (await store.publications.listPublicationSteps(runId))[0] as {
-          status: string
-        }
-      ).status
-    // Whether a claim succeeds or reports the budget spent is the budget's decision, not the
-    // test's: both mean the reconciliation budget below is what matters.
-    const claim = async (): Promise<void> => {
-      await store.publications
-        .requirePublicationStepClaim(runId, token as string, 'issue:summary-comment')
-        .catch(() => undefined)
-    }
-    const reconcile = async (): Promise<void> => {
-      await store.publications.failPublicationStep(
-        runId,
-        token as string,
-        'issue:summary-comment',
-        { code: 'GITHUB_TIMEOUT', message: 'provider did not answer' },
-        { retry: true }
-      )
-    }
-    for (let attempt = 0; attempt < 10; attempt += 1) {
-      await reconcile()
-      await claim()
-    }
-    // Reconciliation after reconciliation never reaches an answer, until the budget parks it.
-    for (let attempt = 0; attempt < 10 && (await stepStatus()) !== 'disconnected'; attempt += 1) {
-      await reconcile()
-    }
-    const parkedStep = (await store.publications.listPublicationSteps(runId))[0] as {
-      status: string
-    }
-    expect(parkedStep.status).toBe('disconnected')
-    expect(
-      (await store.queries.getRun(runId))?.publication.status,
-      'the axis reports the step uncertainty so the run surfaces for an operator'
-    ).toBe('disconnected')
-    const attention = await store.notices.claimNext()
-    expect.assert(attention)
-    expect(attention.run_id).toBe(runId)
-    expect(attention.axis).toBe('publication')
-    expect(attention.kind).toBe('attention')
-    // The axis records that it parked; the step event beside it records which step did.
-    const parkEvents = (await store.queries.listEvents(runId)).filter(
-      (event) => event.to_status === 'disconnected'
-    )
-    expect(parkEvents.map((event) => [event.axis, event.step_key]).sort()).toStrictEqual([
-      ['publication', null],
-      ['publication', 'issue:summary-comment']
-    ])
-    // Like an axis' admission, each step's history starts at its creation, so the log accounts
-    // for a step even before anything attempted it.
-    const firstStepEvent = (await store.queries.listEvents(runId)).find(
-      (event) => event.step_key === 'issue:summary-comment'
-    )
-    expect([firstStepEvent?.from_status, firstStepEvent?.to_status]).toStrictEqual([
-      null,
-      'pending'
-    ])
-    // Automation must not pick it up: no selector claims a run whose step is parked, and the
-    // internal single-run claim refuses it too. Without a way out, the run would be stuck with
-    // no owner and no writer - which is exactly why the operator resume exists.
-    expect(await store.publicationClaims.claim(runId)).toBe(null)
+  const runId = await createSuccessfulRun(store)
+  const token = await store.publicationClaims.claim(runId)
+  expect.assert(token)
+  const key = 'issue:summary-comment'
+  await store.publications.initializePublicationSteps(runId, token, [key])
+  await parkStep(store, runId, token, key)
+  expect((await store.queries.getRun(runId))?.publication.status).toBe('disconnected')
+  const attention = await store.notices.claimNext()
+  expect.assert(attention)
+  expect(attention.run_id).toBe(runId)
+  expect(attention.axis).toBe('publication')
+  expect(attention.kind).toBe('attention')
+  // The axis records that it parked; the step event beside it records which step did.
+  const parkEvents = (await store.queries.listEvents(runId)).filter(
+    (event) => event.to_status === 'disconnected'
+  )
+  expect(parkEvents.map((event) => [event.axis, event.step_key]).sort()).toStrictEqual([
+    ['publication', null],
+    ['publication', 'issue:summary-comment']
+  ])
+  // Like an axis' admission, each step's history starts at its creation, so the log accounts
+  // for a step even before anything attempted it.
+  const firstStepEvent = (await store.queries.listEvents(runId)).find(
+    (event) => event.step_key === 'issue:summary-comment'
+  )
+  expect([firstStepEvent?.from_status, firstStepEvent?.to_status]).toStrictEqual([null, 'pending'])
+  expect(await store.publicationClaims.claim(runId)).toBe(null)
+  expect(await store.publicationClaims.claimNext(0)).toBe(null)
 
-    // The operator resume hands the parked work back to automatic recovery, which is what the
-    // contract promises ("published again"): the parked step becomes attemptable again and both
-    // budgets are refreshed. It is the operator's decision that unparks a side effect whose
-    // outcome nobody established - automation never does this on its own - and it is recorded as
-    // its own event. `unresolved_recovery_count` is internal (the summary deliberately does not
-    // publish it), so the budgets are read from the row that actually holds them.
-    const readStep = async (): Promise<{
-      status: string
-      attempt_count: number
-      unresolved_recovery_count: number
-    }> =>
-      (
-        await pool.query<{
-          status: string
-          attempt_count: number
-          unresolved_recovery_count: number
-        }>(
-          `SELECT status,attempt_count,unresolved_recovery_count FROM publication_steps
-           WHERE run_id=$1`,
-          [runId]
-        )
-      ).rows[0] as {
-        status: string
-        attempt_count: number
-        unresolved_recovery_count: number
-      }
-    const resumed = await store.operatorDecisions.resumeDisconnectedRun(runId)
-    expect(
-      resumed.publication.status,
-      'the axis is immediately claimable by the normal publisher'
-    ).toBe('pending')
-    const superseded = await pool.query<{
-      status: string
-      claim_token: string | null
-      claimed_at: string | null
-    }>(
-      `SELECT status,claim_token,claimed_at FROM run_notices
+  const resumed = await store.operatorDecisions.resumeDisconnectedRun(runId)
+  expect(
+    resumed.publication.status,
+    'the axis is immediately claimable by the normal publisher'
+  ).toBe('pending')
+  const superseded = await pool.query<{
+    status: string
+    claim_token: string | null
+    claimed_at: string | null
+  }>(
+    `SELECT status,claim_token,claimed_at FROM run_notices
        WHERE notice_id=$1 AND run_id=$2`,
-      [attention.notice_id, runId]
-    )
-    expect(superseded.rows[0]).toStrictEqual({
-      status: 'superseded',
-      claim_token: null,
-      claimed_at: null
+    [attention.notice_id, runId]
+  )
+  expect(superseded.rows[0]).toStrictEqual({
+    status: 'superseded',
+    claim_token: null,
+    claimed_at: null
+  })
+  expect(await store.notices.renewClaim(attention.notice_id, attention.claim_token)).toBe(false)
+  expect(await store.publications.listPublicationSteps(runId)).toMatchObject([
+    { step_key: key, status: 'pending', attempt_count: 0, unresolved_recovery_count: 0 }
+  ])
+  const resumedToken = await store.publicationClaims.claim(runId)
+  expect.assert(resumedToken)
+  await store.publications.requirePublicationStepClaim(runId, resumedToken, key)
+  expect(await store.publications.listPublicationSteps(runId)).toMatchObject([
+    { step_key: key, status: 'running', attempt_count: 1 }
+  ])
+
+  // The resumed attempt finishes the way a first attempt would: recording its result ends the
+  // step and lets the publication conclude, so a resumed run reaches a real outcome rather
+  // than stopping at reconciliation.
+  expect(
+    await store.publications.completePublicationStep(runId, resumedToken, 'issue:summary-comment', {
+      id: '7',
+      url: 'https://example.test/c/7'
     })
-    expect(await store.notices.renewClaim(attention.notice_id, attention.claim_token)).toBe(false)
-    const revived = await readStep()
-    expect(revived.status, 'the parked step is attemptable again, not merely reconcilable').toBe(
-      'pending'
-    )
-    expect(
-      revived.unresolved_recovery_count,
-      'the operator decision refreshes the reconciliation budget'
-    ).toBe(0)
-    expect(
-      revived.attempt_count,
-      'and the attempt budget, so the side effect can be published again'
-    ).toBe(0)
-
-    // The resumed run publishes instead of only looking: the claim its spent budget refused is
-    // granted now, which is the difference between "published again" and "keep publishing".
-    const resumedToken = await store.publicationClaims.claim(runId)
-    expect.assert(resumedToken)
-    await store.publications.requirePublicationStepClaim(
-      runId,
-      resumedToken,
-      'issue:summary-comment'
-    )
-    expect(await readStep().then((step) => step.status)).toBe('running')
-
-    // The resume is on the record.
-    const events = await store.queries.listEvents(runId)
-    expect.assert(
-      events.some(
-        (event) =>
-          event.axis === 'publication' &&
-          event.step_key === null &&
-          event.step_key === null &&
-          event.to_status === 'pending' &&
-          event.reason_code === 'PUBLICATION_RESUMED_BY_OPERATOR'
-      )
-    )
-
-    // The resumed attempt finishes the way a first attempt would: recording its result ends the
-    // step and lets the publication conclude, so a resumed run reaches a real outcome rather
-    // than stopping at reconciliation.
-    expect(
-      await store.publications.completePublicationStep(
-        runId,
-        resumedToken,
-        'issue:summary-comment',
-        { id: '7', url: 'https://example.test/c/7' }
-      )
-    ).toBe(true)
-    expect(await store.publications.complete(runId, resumedToken)).toBe(true)
-    expect(
-      (await store.queries.getRun(runId))?.publication.status,
-      'the resumed publication finishes'
-    ).toBe('published')
-  } finally {
-    await pool.end()
-    await store.close()
-  }
+  ).toBe(true)
+  expect(await store.publications.complete(runId, resumedToken)).toBe(true)
+  expect(
+    (await store.queries.getRun(runId))?.publication.status,
+    'the resumed publication finishes'
+  ).toBe('published')
 })
 
-test('a takeover must re-derive the exact step set its predecessor stored', async () => {
+test('a takeover must re-derive the exact step set its predecessor stored', async ({
+  store,
+  pool
+}) => {
   // The publish paths recompute their step keys on every attempt and pass them to
   // initializePublicationSteps, which rejects any set that differs from the stored one with a
   // *terminal* code. A run whose publisher died while its steps were uncertain is taken over and
   // enters that same path again, so a takeover must be able to re-derive what was written. If it
   // cannot, the publication fails its own retry and neither resume nor give-up can recover it.
-  const store = await createStore()
-  const pool = new Pool({ connectionString: requireTestDatabase() })
-  try {
-    const runId = await createSuccessfulRun(store)
-    const token = await store.publicationClaims.claim(runId)
-    expect(token).not.toBe(null)
-    await store.publications.initializePublicationSteps(runId, token as string, [
-      'issue:draft-pr',
-      'issue:summary-comment'
-    ])
+  const runId = await createSuccessfulRun(store)
+  const token = await store.publicationClaims.claim(runId)
+  expect.assert(token)
+  await store.publications.initializePublicationSteps(runId, token, [
+    'issue:draft-pr',
+    'issue:summary-comment'
+  ])
 
-    // The publisher's lease expires while its steps are uncertain, and another owner claims the
-    // publication. This is the ordinary takeover path, not an operator resume.
-    await pool.query(
-      `UPDATE publications SET claimed_at=clock_timestamp()-($2*interval '1 millisecond')
+  // The publisher's lease expires while its steps are uncertain, and another owner claims the
+  // publication. This is the ordinary takeover path, not an operator resume.
+  await pool.query(
+    `UPDATE publications SET claimed_at=clock_timestamp()-($2*interval '1 millisecond')
        WHERE run_id=$1`,
-      [runId, 600_000]
-    )
-    const takeover = await store.publicationClaims.claim(runId)
-    expect(takeover, 'an expired lease is taken over').not.toBe(null)
+    [runId, 600_000]
+  )
+  const takeover = await store.publicationClaims.claim(runId)
+  expect.assert(takeover, 'an expired lease is taken over')
 
-    // The new owner re-runs the same derivation its predecessor did.
-    await store.publications.initializePublicationSteps(runId, takeover as string, [
-      'issue:draft-pr',
-      'issue:summary-comment'
-    ])
+  // The new owner re-runs the same derivation its predecessor did.
+  await store.publications.initializePublicationSteps(runId, takeover, [
+    'issue:draft-pr',
+    'issue:summary-comment'
+  ])
 
-    // Omitting an existing step is a contract change, not compatibility. Accepting it would leave
-    // stored work that this publisher never attempts and make completion impossible.
-    await expect(
-      store.publications.initializePublicationSteps(runId, takeover as string, [
-        'issue:summary-comment'
-      ])
-    ).rejects.toSatisfy((error: unknown) => {
-      expect((error as { code?: string }).code).toBe('PUBLICATION_STEP_SET_CHANGED')
-      return true
-    })
-  } finally {
-    await pool.end()
-    await store.close()
-  }
+  // Omitting an existing step is a contract change, not compatibility. Accepting it would leave
+  // stored work that this publisher never attempts and make completion impossible.
+  await expect(
+    store.publications.initializePublicationSteps(runId, takeover, ['issue:summary-comment'])
+  ).rejects.toMatchObject({ code: 'PUBLICATION_STEP_SET_CHANGED' })
 })
 
-test('abandoning a run that is no longer disconnected answers 409, not an opaque fault', async () => {
+test('abandoning a run that is no longer disconnected answers 409, not an opaque fault', async ({
+  store,
+  pool
+}) => {
   // The endpoint only ever concludes a run that is still waiting on an operator. When the row
   // has moved on, the request names a run in a state this operation may not act on: that is a
   // client-visible conflict rather than the opaque 500 a bare Error becomes.
-  const store = await createStore()
-  const pool = new Pool({ connectionString: requireTestDatabase() })
-  try {
-    const runId = `run-${randomUUID()}`
-    await store.admissions.create({
-      workflow: 'issue-review',
-      run_id: runId,
-      publish_context: {}
-    })
-    // The row is concluded elsewhere while the operator is looking at it. The endpoint must then
-    // answer 409 rather than act on a run that is no longer disconnected.
-    await pool.query(
-      `UPDATE preparations SET status='failed', claim_token=NULL, claimed_at=NULL,
+  const runId = `run-${randomUUID()}`
+  await store.admissions.create({
+    workflow: 'issue-review',
+    run_id: runId,
+    publish_context: {}
+  })
+  // The row is concluded elsewhere while the operator is looking at it. The endpoint must then
+  // answer 409 rather than act on a run that is no longer disconnected.
+  await pool.query(
+    `UPDATE preparations SET status='failed', claim_token=NULL, claimed_at=NULL,
          started_at=clock_timestamp(), finished_at=clock_timestamp(),
          disconnect_reason=NULL
        WHERE run_id=$1`,
-      [runId]
-    )
-    await expect(
-      store.operatorDecisions.abandonBlockedPreparation(runId, 'operator decision')
-    ).rejects.toSatisfy((error: unknown) => {
-      expect(
-        (error as { statusCode?: number }).statusCode,
-        'a contradiction the endpoint cannot act on is a client-visible conflict'
-      ).toBe(409)
-      return true
-    })
-    // Nothing was written on the refused path.
-    const stored = await pool.query<{ status: string; reason: string | null }>(
-      'SELECT status, disconnect_reason AS reason FROM preparations WHERE run_id=$1',
-      [runId]
-    )
-    expect(stored.rows[0]).toStrictEqual({
-      status: 'failed',
-      reason: null
-    })
-  } finally {
-    await pool.end()
-    await store.close()
-  }
+    [runId]
+  )
+  await expect(
+    store.operatorDecisions.abandonBlockedPreparation(runId, 'operator decision')
+  ).rejects.toMatchObject({ statusCode: 409 })
+  // Nothing was written on the refused path.
+  const stored = await pool.query<{ status: string; reason: string | null }>(
+    'SELECT status, disconnect_reason AS reason FROM preparations WHERE run_id=$1',
+    [runId]
+  )
+  expect(stored.rows[0]).toStrictEqual({
+    status: 'failed',
+    reason: null
+  })
 })
 
-test('an execution failure and an in-flight step commit converge on one outcome', async () => {
+test('an execution failure and an in-flight step commit converge on one outcome', async ({
+  store,
+  pool
+}) => {
   // A publisher can be committing a step while coordination concludes the run's execution.
   // Either order is legitimate: the step may finish first and then be abandoned with the
   // publication, or the failure may converge the publication first and refuse the commit. What
   // must never happen is a step recorded `succeeded` on a publication that was already
   // concluded, or a publication left `publishing` with nobody able to finish it.
-  const pool = new Pool({ connectionString: requireTestDatabase() })
-  try {
-    for (const executorFirst of [true, false]) {
-      const store = await createStore()
-      const runId = await createQueuedRun(store)
-      try {
-        // Model a publisher that started before the outcome was rewritten: `claimPublication`
-        // requires a successful execution, so the in-flight row is created directly.
-        const token = randomUUID()
-        await pool.query(
-          `INSERT INTO publication_steps (connector_id,run_id,step_key,status,claimed_by)
+  for (const executorFirst of [true, false]) {
+    const runId = await createQueuedRun(store)
+
+    // Model a publisher that started before the outcome was rewritten: `claimPublication`
+    // requires a successful execution, so the in-flight row is created directly.
+    const token = randomUUID()
+    await pool.query(
+      `INSERT INTO publication_steps (connector_id,run_id,step_key,status,claimed_by)
            VALUES ($1,$2,'step','running',$3)`,
-          [store.connectorId, runId, token]
-        )
-        await pool.query(
-          `UPDATE publications SET status='publishing', claim_token=$2,
+      [store.connectorId, runId, token]
+    )
+    await pool.query(
+      `UPDATE publications SET status='publishing', claim_token=$2,
              claimed_at=clock_timestamp(), started_at=clock_timestamp()
            WHERE run_id=$1`,
-          [runId, token]
-        )
+      [runId, token]
+    )
 
-        const complete = async (): Promise<boolean> =>
-          await store.publications.completePublicationStep(runId, token, 'step', {
-            url: 'https://example.test/comment'
-          })
-        const failExecution = async (): Promise<boolean> =>
-          await store.failExecution(runId, {
-            code: 'EXECUTION_FAILED',
-            message: 'execution concluded the task failed'
-          })
+    const complete = async (): Promise<boolean> =>
+      await store.publications.completePublicationStep(runId, token, 'step', {
+        url: 'https://example.test/comment'
+      })
+    const failExecution = async (): Promise<boolean> =>
+      await store.failExecution(runId, {
+        code: 'EXECUTION_FAILED',
+        message: 'execution concluded the task failed'
+      })
 
-        if (executorFirst) {
-          await failExecution()
-          expect(
-            await complete(),
-            'a step commit after the publication was abandoned is refused'
-          ).toBe(false)
-        } else {
-          expect(await complete()).toBe(true)
-          await failExecution()
-        }
-
-        const stored = await store.queries.getRun(runId)
-        expect(
-          stored?.execution.status,
-          'the execution conclusion is the run outcome in both orders'
-        ).toBe('failed')
-        expect(
-          stored?.publication.status,
-          'a publication whose execution failed is never left publishing'
-        ).toBe('skipped')
-        const steps = await store.publications.listPublicationSteps(runId)
-        expect(
-          steps[0]?.status,
-          'the step records whether its side effect had already been committed'
-        ).toBe(executorFirst ? 'running' : 'succeeded')
-        // Whatever the order produced, a further commit can no longer attach to the run.
-        expect(
-          await complete(),
-          'a step commit after the run concluded is refused, not recorded'
-        ).toBe(false)
-      } finally {
-        await store.close()
-      }
+    if (executorFirst) {
+      await failExecution()
+      expect(await complete(), 'a step commit after the publication was abandoned is refused').toBe(
+        false
+      )
+    } else {
+      expect(await complete()).toBe(true)
+      await failExecution()
     }
-  } finally {
-    await pool.end()
+
+    const stored = await store.queries.getRun(runId)
+    expect(
+      stored?.execution.status,
+      'the execution conclusion is the run outcome in both orders'
+    ).toBe('failed')
+    expect(
+      stored?.publication.status,
+      'a publication whose execution failed is never left publishing'
+    ).toBe('skipped')
+    const steps = await store.publications.listPublicationSteps(runId)
+    expect(
+      steps[0]?.status,
+      'the step records whether its side effect had already been committed'
+    ).toBe(executorFirst ? 'running' : 'succeeded')
+    // Whatever the order produced, a further commit can no longer attach to the run.
+    expect(await complete(), 'a step commit after the run concluded is refused, not recorded').toBe(
+      false
+    )
   }
 })
 
 // Vitest retries errors thrown inside expect.poll. Stop polling on early settlement
 // and await the original operation outside the callback to preserve its error.
 async function expectPublicationLockWait(
-  observer: Pool,
+  pool: Pool,
   holderPid: number,
   operation: Promise<unknown>,
   applicationName?: string
@@ -4445,7 +3653,7 @@ async function expectPublicationLockWait(
         if (settled) {
           return true
         }
-        const waiting = await observer.query(
+        const waiting = await pool.query(
           `SELECT 1 FROM pg_stat_activity
            WHERE $1 = ANY(pg_blocking_pids(pid))
              AND ($2::text IS NULL OR application_name = $2)`,
@@ -4462,7 +3670,10 @@ async function expectPublicationLockWait(
   }
 }
 
-test('a step claim is refused once another path has concluded the publication', async () => {
+test('a step claim is refused once another path has concluded the publication', async ({
+  stores,
+  pool
+}) => {
   // `claimPublicationStep` used to be a single UPDATE whose WHERE read `publications`, which
   // takes a snapshot: a concurrent path that moved the publication to `skipped` could commit in
   // between, and the step would still be claimed `running` on a concluded publication. The
@@ -4473,12 +3684,8 @@ test('a step claim is refused once another path has concluded the publication', 
     connectionString: requireTestDatabase(),
     application_name: applicationName
   })
-  const store = new ReviewRunStore({
-    pool: claimantPool,
-    connectorId: connectorId()
-  })
-  await store.initialize()
-  const pool = new Pool({ connectionString: requireTestDatabase() })
+  const store = await stores.open({ pool: claimantPool })
+
   const blocker = await pool.connect()
   let holding = false
   let claim: Promise<unknown> | undefined
@@ -4519,533 +3726,420 @@ test('a step claim is refused once another path has concluded the publication', 
     }
     await claim?.catch(() => undefined)
     blocker.release()
-    await pool.end()
-    await store.close()
   }
 })
 
-test('a step failure records its code and message on the right fields', async () => {
+test('a step failure records its code and message on the right fields', async ({ store }) => {
   // Both fields accept text, so a status assertion alone would miss swapped bindings.
-  const store = await createStore()
-  try {
-    const runId = await createSuccessfulRun(store)
-    const token = await store.publicationClaims.claim(runId)
-    expect.assert(token)
-    await store.publications.initializePublicationSteps(runId, token, ['s'])
+  const runId = await createSuccessfulRun(store)
+  const token = await store.publicationClaims.claim(runId)
+  expect.assert(token)
+  await store.publications.initializePublicationSteps(runId, token, ['s'])
+  await store.publications.requirePublicationStepClaim(runId, token, 's')
+  expect(
+    await store.publications.failPublicationStep(
+      runId,
+      token,
+      's',
+      { code: 'SOME_CODE', message: 'some message' },
+      { retry: true }
+    )
+  ).toBe(true)
+  const [step] = await store.publications.listPublicationSteps(runId)
+  expect(
+    {
+      status: step?.status,
+      code: step?.failure_code,
+      message: step?.failure_message,
+      attempt_count: step?.attempt_count
+    },
+    'the code and message must land in their own columns, not each other'
+  ).toStrictEqual({
+    status: 'failed',
+    code: 'SOME_CODE',
+    message: 'some message',
+    attempt_count: 1
+  })
+})
+
+test('a duplicate claim cannot displace the owner even on its last attempt', async ({ store }) => {
+  const runId = await createSuccessfulRun(store)
+  const token = await store.publicationClaims.claim(runId)
+  expect.assert(token)
+  await store.publications.initializePublicationSteps(runId, token, ['s'])
+  for (let attempt = 1; attempt <= 3; attempt++) {
     await store.publications.requirePublicationStepClaim(runId, token, 's')
-    expect(
+    await expect(
+      store.publications.requirePublicationStepClaim(runId, token, 's')
+    ).rejects.toMatchObject({ code: 'PUBLICATION_STEP_NOT_CLAIMABLE' })
+    expect(await store.publications.listPublicationSteps(runId)).toMatchObject([
+      { attempt_count: attempt, status: 'running' }
+    ])
+    if (attempt < 3) {
       await store.publications.failPublicationStep(
         runId,
         token,
         's',
-        { code: 'SOME_CODE', message: 'some message' },
+        { message: 'retry' },
         { retry: true }
       )
-    ).toBe(true)
-    const [step] = await store.publications.listPublicationSteps(runId)
-    expect(
-      {
-        status: step?.status,
-        code: step?.failure_code,
-        message: step?.failure_message,
-        attempt_count: step?.attempt_count
-      },
-      'the code and message must land in their own columns, not each other'
-    ).toStrictEqual({
-      status: 'failed',
-      code: 'SOME_CODE',
-      message: 'some message',
-      attempt_count: 1
-    })
-  } finally {
-    await store.close()
-  }
-})
-
-test('a duplicate claim cannot displace the owner even on its last attempt', async () => {
-  const store = await createStore()
-  try {
-    const runId = await createSuccessfulRun(store)
-    const token = await store.publicationClaims.claim(runId)
-    expect.assert(token)
-    await store.publications.initializePublicationSteps(runId, token, ['s'])
-    for (let attempt = 1; attempt <= 3; attempt++) {
-      await store.publications.requirePublicationStepClaim(runId, token, 's')
-      await expect(
-        store.publications.requirePublicationStepClaim(runId, token, 's')
-      ).rejects.toMatchObject({ code: 'PUBLICATION_STEP_NOT_CLAIMABLE' })
-      expect(await store.publications.listPublicationSteps(runId)).toMatchObject([
-        { attempt_count: attempt, status: 'running' }
-      ])
-      if (attempt < 3) {
-        await store.publications.failPublicationStep(
-          runId,
-          token,
-          's',
-          { message: 'retry' },
-          { retry: true }
-        )
-      }
     }
-    expect(await store.publications.completePublicationStep(runId, token, 's')).toBe(true)
-  } finally {
-    await store.close()
   }
+  expect(await store.publications.completePublicationStep(runId, token, 's')).toBe(true)
 })
 
-test('an uncertain submission queues no notice until the run is conclusively failed', async () => {
+test('an uncertain submission queues no notice until the run is conclusively failed', async ({
+  stores,
+  pool
+}) => {
   // Entering `uncertain` means the outcome is unknown, so a notice there would tell the requester
   // "this never started" while a replay may still be accepted and the review may complete and
   // publish normally. A posted comment cannot be taken back, so the notice waits for the
   // transition that actually concludes the run.
-  const store = await createStore({ claimTimeoutMs: 0 })
-  const runId = `run-uncertain-notice-${randomUUID()}`
-  try {
-    const admission = await store.admissions.create({
-      workflow: 'issue-review',
-      run_id: runId,
-      publish_context: {}
-    })
-    await store.submissionTransitions.savePreparedSubmission(
-      runId,
-      admission.preparation_token as string,
-      {},
-      await publishedInput(store, runId, admission.preparation_token as string, {
-        api_version: 'v1'
-      })
-    )
-    await store.preparations.fail(
-      runId,
-      admission.preparation_token as string,
-      { code: 'SUBMISSION_STATE_UNCERTAIN', message: 'response lost' },
-      { retry: false }
-    )
+  const store = await stores.open({ claimTimeoutMs: 0 })
 
-    const uncertain = await store.queries.getRun(runId)
-    expect(uncertain?.execution.status).toBe('uncertain')
-    expect(
-      uncertain?.notices,
-      'an unknown outcome must not be announced as a failure'
-    ).toStrictEqual([])
-    expect(
-      await store.notices.claimNext(),
-      'nothing may be deliverable while the run can still succeed'
-    ).toBe(null)
+  const { runId } = await createUncertainRun(store, pool)
+  const uncertain = await store.queries.getRun(runId)
+  expect(uncertain?.notices, 'an unknown outcome must not be announced as a failure').toStrictEqual(
+    []
+  )
+  expect(
+    await store.notices.claimNext(),
+    'nothing may be deliverable while the run can still succeed'
+  ).toBe(null)
 
-    // The replay is accepted: the run proceeds normally and was never announced as failed.
-    const recoveryToken = await store.executions.claimSubmissionRecovery(
-      runId,
-      MAX_UNRESOLVED_SUBMISSION_RECOVERIES
-    )
-    expect.assert(recoveryToken)
-    expect(await store.submissionTransitions.completeSubmissionRecovery(runId, recoveryToken)).toBe(
-      true
-    )
-    const recovered = await store.queries.getRun(runId)
-    expect(recovered?.execution.status).toBe('queued')
-    expect(recovered?.notices, 'a recovered run must not carry a failure notice').toStrictEqual([])
-    expect(await store.notices.claimNext()).toBe(null)
-  } finally {
-    await store.close()
-  }
+  // The replay is accepted: the run proceeds normally and was never announced as failed.
+  const recoveryToken = await store.executions.claimSubmissionRecovery(
+    runId,
+    MAX_UNRESOLVED_SUBMISSION_RECOVERIES
+  )
+  expect.assert(recoveryToken)
+  expect(await store.submissionTransitions.completeSubmissionRecovery(runId, recoveryToken)).toBe(
+    true
+  )
+  const recovered = await store.queries.getRun(runId)
+  expect(recovered?.execution.status).toBe('queued')
+  expect(recovered?.notices, 'a recovered run must not carry a failure notice').toStrictEqual([])
+  expect(await store.notices.claimNext()).toBe(null)
 })
 
-test('a rejected replay announces the failure that actually happened', async () => {
+test('a rejected replay announces the failure that actually happened', async ({ stores, pool }) => {
   // The notice belongs to the path that concludes the run, not to the one that merely loses track
   // of it. This is the write that makes the eventual comment describe a real failure.
-  const store = await createStore({ claimTimeoutMs: 0 })
-  const runId = `run-rejected-replay-notice-${randomUUID()}`
-  try {
-    const admission = await store.admissions.create({
-      workflow: 'issue-review',
-      run_id: runId,
-      publish_context: {}
-    })
-    await store.submissionTransitions.savePreparedSubmission(
-      runId,
-      admission.preparation_token as string,
-      {},
-      await publishedInput(store, runId, admission.preparation_token as string, {
-        api_version: 'v1'
-      })
-    )
-    await store.preparations.fail(
-      runId,
-      admission.preparation_token as string,
-      { code: 'SUBMISSION_STATE_UNCERTAIN', message: 'response lost' },
-      { retry: false }
-    )
-    const recoveryToken = await store.executions.claimSubmissionRecovery(
-      runId,
-      MAX_UNRESOLVED_SUBMISSION_RECOVERIES
-    )
-    expect.assert(recoveryToken)
-    expect(
-      await store.submissionTransitions.failSubmissionRecovery(runId, recoveryToken, {
-        code: 'EXECUTION_REJECTED',
-        message: 'the Execution refused the replayed submission'
-      })
-    ).toBe(true)
+  const store = await stores.open({ claimTimeoutMs: 0 })
 
-    const run = await store.queries.getRun(runId)
-    expect(run?.execution.status).toBe('failed')
-    expect(run?.publication.status).toBe('skipped')
-    expect(run?.notices).toStrictEqual([
-      {
-        notice_id: run?.notices[0]?.notice_id,
-        kind: 'failure',
-        axis: 'execution',
-        status: 'pending',
-        reason_code: 'EXECUTION_REJECTED',
-        comment_url: null
-      }
-    ])
-  } finally {
-    await store.close()
-  }
+  const { runId } = await createUncertainRun(store, pool)
+  const recoveryToken = await store.executions.claimSubmissionRecovery(
+    runId,
+    MAX_UNRESOLVED_SUBMISSION_RECOVERIES
+  )
+  expect.assert(recoveryToken)
+  expect(
+    await store.submissionTransitions.failSubmissionRecovery(runId, recoveryToken, {
+      code: 'EXECUTION_REJECTED',
+      message: 'the Execution refused the replayed submission'
+    })
+  ).toBe(true)
+
+  const run = await store.queries.getRun(runId)
+  expect(run?.execution.status).toBe('failed')
+  expect(run?.publication.status).toBe('skipped')
+  expect(run?.notices).toStrictEqual([
+    {
+      notice_id: run?.notices[0]?.notice_id,
+      kind: 'failure',
+      axis: 'execution',
+      status: 'pending',
+      reason_code: 'EXECUTION_REJECTED',
+      comment_url: null
+    }
+  ])
 })
 
-test('an uncertain submission that never resolves is concluded once its budget is spent', async () => {
+test('an uncertain submission that never resolves is concluded once its budget is spent', async ({
+  stores,
+  pool
+}) => {
   // Exhaustion stops replay and requests attention without asserting remote failure.
-  const store = await createStore({ claimTimeoutMs: 0 })
-  const pool = new Pool({ connectionString: requireTestDatabase() })
-  const runId = `run-recovery-exhausted-${randomUUID()}`
-  try {
-    const admission = await store.admissions.create({
-      workflow: 'issue-review',
-      run_id: runId,
-      publish_context: {}
-    })
-    await store.submissionTransitions.savePreparedSubmission(
-      runId,
-      admission.preparation_token as string,
-      {},
-      await publishedInput(store, runId, admission.preparation_token as string, {
-        api_version: 'v1'
-      })
-    )
-    await store.preparations.fail(
-      runId,
-      admission.preparation_token as string,
-      { code: 'SUBMISSION_STATE_UNCERTAIN', message: 'response lost' },
-      { retry: false }
-    )
+  const store = await stores.open({ claimTimeoutMs: 0 })
 
-    const recovering = await store.queries.getRun(runId)
-    expect.assert(recovering)
-    // Taking and replacing claims alone do not spend the unresolved-result budget.
-    for (let claim = 0; claim < 2; claim += 1) {
-      expect.assert(
-        await store.executions.claimSubmissionRecovery(runId, MAX_UNRESOLVED_SUBMISSION_RECOVERIES)
-      )
-    }
-    expect(
-      (
-        await pool.query<{ unresolved_recovery_count: number }>(
-          'SELECT unresolved_recovery_count FROM executions WHERE run_id=$1',
-          [runId]
-        )
-      ).rows[0]?.unresolved_recovery_count
-    ).toBe(0)
-    const lostResponse = new Error('response lost')
-    let submissions = 0
-    const dependencies = {
-      async submit() {
-        submissions += 1
-        throw lostResponse
-      },
-      classifyError: () => ({ uncertain: true, message: 'response lost' })
-    }
-    for (let replay = 0; replay < MAX_UNRESOLVED_SUBMISSION_RECOVERIES; replay += 1) {
-      expect(await recoverReviewRunSubmission(store, recovering, dependencies)).toStrictEqual({
-        outcome: 'deferred',
-        error: lostResponse
-      })
-    }
-    expect(
-      (
-        await pool.query<{ unresolved_recovery_count: number }>(
-          'SELECT unresolved_recovery_count FROM executions WHERE run_id=$1',
-          [runId]
-        )
-      ).rows[0]?.unresolved_recovery_count
-    ).toBe(MAX_UNRESOLVED_SUBMISSION_RECOVERIES)
-    expect(
+  const { runId } = await createUncertainRun(store, pool)
+  const recovering = await store.queries.getRun(runId)
+  expect.assert(recovering)
+  // Taking and replacing claims alone do not spend the unresolved-result budget.
+  for (let claim = 0; claim < 2; claim += 1) {
+    expect.assert(
       await store.executions.claimSubmissionRecovery(runId, MAX_UNRESOLVED_SUBMISSION_RECOVERIES)
-    ).toBe(null)
-    expect(
-      (await store.queries.getRun(runId))?.notices,
-      'replaying an unknown outcome is not yet a conclusion'
-    ).toStrictEqual([])
-
-    const exhaustedRun = await store.queries.getRun(runId)
-    expect.assert(exhaustedRun)
-    expect(await recoverReviewRunSubmission(store, exhaustedRun, dependencies)).toStrictEqual({
-      outcome: 'disconnected'
-    })
-    expect(submissions).toBe(MAX_UNRESOLVED_SUBMISSION_RECOVERIES)
-    const run = await store.queries.getRun(runId)
-    expect(run?.execution.status).toBe('disconnected')
-    expect(run?.failure_code).toBe('SUBMISSION_STATE_UNCERTAIN')
-    expect(run?.publication.status).toBe('pending')
-    expect(run?.notices).toStrictEqual([
-      {
-        notice_id: run?.notices[0]?.notice_id,
-        kind: 'attention',
-        axis: 'execution',
-        status: 'pending',
-        reason_code: 'SUBMISSION_RECOVERY_EXHAUSTED',
-        comment_url: null
-      }
-    ])
-    // The budget is spent, so a later pass does not replay this run again.
-    expect(
-      await store.executions.claimSubmissionRecovery(runId, MAX_UNRESOLVED_SUBMISSION_RECOVERIES)
-    ).toBe(null)
-  } finally {
-    await pool.end()
-    await store.close()
+    )
   }
+  expect(
+    (
+      await pool.query<{ unresolved_recovery_count: number }>(
+        'SELECT unresolved_recovery_count FROM executions WHERE run_id=$1',
+        [runId]
+      )
+    ).rows[0]?.unresolved_recovery_count
+  ).toBe(0)
+  const lostResponse = new Error('response lost')
+  let submissions = 0
+  const dependencies = {
+    async submit() {
+      submissions += 1
+      throw lostResponse
+    },
+    classifyError: () => ({ uncertain: true, message: 'response lost' })
+  }
+  for (let replay = 0; replay < MAX_UNRESOLVED_SUBMISSION_RECOVERIES; replay += 1) {
+    expect(await recoverReviewRunSubmission(store, recovering, dependencies)).toStrictEqual({
+      outcome: 'deferred',
+      error: lostResponse
+    })
+  }
+  expect(
+    (
+      await pool.query<{ unresolved_recovery_count: number }>(
+        'SELECT unresolved_recovery_count FROM executions WHERE run_id=$1',
+        [runId]
+      )
+    ).rows[0]?.unresolved_recovery_count
+  ).toBe(MAX_UNRESOLVED_SUBMISSION_RECOVERIES)
+  expect(
+    await store.executions.claimSubmissionRecovery(runId, MAX_UNRESOLVED_SUBMISSION_RECOVERIES)
+  ).toBe(null)
+  expect(
+    (await store.queries.getRun(runId))?.notices,
+    'replaying an unknown outcome is not yet a conclusion'
+  ).toStrictEqual([])
+
+  const exhaustedRun = await store.queries.getRun(runId)
+  expect.assert(exhaustedRun)
+  expect(await recoverReviewRunSubmission(store, exhaustedRun, dependencies)).toStrictEqual({
+    outcome: 'disconnected'
+  })
+  expect(submissions).toBe(MAX_UNRESOLVED_SUBMISSION_RECOVERIES)
+  const run = await store.queries.getRun(runId)
+  expect(run?.execution.status).toBe('disconnected')
+  expect(run?.failure_code).toBe('SUBMISSION_STATE_UNCERTAIN')
+  expect(run?.publication.status).toBe('pending')
+  expect(run?.notices).toStrictEqual([
+    {
+      notice_id: run?.notices[0]?.notice_id,
+      kind: 'attention',
+      axis: 'execution',
+      status: 'pending',
+      reason_code: 'SUBMISSION_RECOVERY_EXHAUSTED',
+      comment_url: null
+    }
+  ])
+  // The budget is spent, so a later pass does not replay this run again.
+  expect(
+    await store.executions.claimSubmissionRecovery(runId, MAX_UNRESOLVED_SUBMISSION_RECOVERIES)
+  ).toBe(null)
 })
 
-test('a step whose owners kept dying exhausts the budget and is concluded', async () => {
+test('a step whose owners kept dying exhausts the budget and is concluded', async ({
+  stores,
+  pool
+}) => {
   // The budget is spent by attempts, not by recorded failures. A publisher that dies mid-effect
   // never calls `failPublicationStep`, so a failure-only budget would let this step be taken over
   // forever: every new owner would start another attempt, die, and leave the run `publishing`
   // with nobody to finish it. Counting the attempt makes the crash loop end the same way a
   // failure loop does, and the takeover that finds no budget left is what concludes the step.
-  const store = await createStore({ claimTimeoutMs: 0 })
+  const store = await stores.open({ claimTimeoutMs: 0 })
   const runId = await createSuccessfulRun(store)
-  try {
-    const first = await store.publicationClaims.claim(runId)
-    expect.assert(first)
-    await store.publications.initializePublicationSteps(runId, first, ['s'])
-    await store.publications.requirePublicationStepClaim(runId, first, 's')
 
-    // Attempts 2 and 3 are taken over by new owners that also die without reporting.
-    for (let attempt = 2; attempt <= 3; attempt += 1) {
-      const takeover = await store.publicationClaims.claim(runId)
-      expect.assert(takeover, `attempt ${attempt} should claim a new publication owner`)
-      await store.publications.requirePublicationStepClaim(runId, takeover, 's')
-      expect((await store.publications.listPublicationSteps(runId))[0]?.attempt_count).toBe(attempt)
-    }
-    expect(
-      (await store.publications.listPublicationSteps(runId))[0]?.status,
-      'no failure was ever recorded, yet the budget is spent'
-    ).toBe('running')
+  const first = await store.publicationClaims.claim(runId)
+  expect.assert(first)
+  await store.publications.initializePublicationSteps(runId, first, ['s'])
+  await store.publications.requirePublicationStepClaim(runId, first, 's')
 
-    const last = await store.publicationClaims.claim(runId)
-    expect.assert(last)
-    await expect(
-      store.publications.requirePublicationStepClaim(runId, last, 's')
-    ).rejects.toSatisfy(
-      (error: unknown) =>
-        error instanceof Error &&
-        'code' in error &&
-        error.code === 'PUBLICATION_STEP_RETRY_EXHAUSTED'
-    )
-    // Now `uncertain`, not concluded: every one of those owners may have finished the side
-    // effect before dying, so the step must be reconciled rather than declared failed.
-    const [exhausted] = await store.publications.listPublicationSteps(runId)
-    expect(exhausted?.status).toBe('uncertain')
-    expect(exhausted?.attempt_count).toBe(3)
-
-    // Only a reconciliation that confirms absence concludes it, and it releases the claim: a
-    // concluded row that still names an owner would read as work someone is holding.
-    expect(
-      await store.publications.settleExhaustedPublicationStep(runId, last, 's', {
-        found: false
-      })
-    ).toBe(true)
-    const [step] = await store.publications.listPublicationSteps(runId)
-    expect(step?.status).toBe('terminal_failed')
-    expect(step?.attempt_count).toBe(3)
-    const observer = new Pool({ connectionString: requireTestDatabase() })
-    try {
-      const owner = await observer.query<{ claimed_by: string | null }>(
-        `SELECT claimed_by FROM publication_steps WHERE run_id=$1`,
-        [runId]
-      )
-      expect(owner.rows[0]?.claimed_by).toBe(null)
-    } finally {
-      await observer.end()
-    }
-  } finally {
-    await store.close()
+  // Attempts 2 and 3 are taken over by new owners that also die without reporting.
+  for (let attempt = 2; attempt <= 3; attempt += 1) {
+    const takeover = await store.publicationClaims.claim(runId)
+    expect.assert(takeover, `attempt ${attempt} should claim a new publication owner`)
+    await store.publications.requirePublicationStepClaim(runId, takeover, 's')
+    expect((await store.publications.listPublicationSteps(runId))[0]?.attempt_count).toBe(attempt)
   }
+  expect(
+    (await store.publications.listPublicationSteps(runId))[0]?.status,
+    'no failure was ever recorded, yet the budget is spent'
+  ).toBe('running')
+
+  const last = await store.publicationClaims.claim(runId)
+  expect.assert(last)
+  await expect(store.publications.requirePublicationStepClaim(runId, last, 's')).rejects.toThrow(
+    expect.objectContaining({ code: 'PUBLICATION_STEP_RETRY_EXHAUSTED' })
+  )
+  // Now `uncertain`, not concluded: every one of those owners may have finished the side
+  // effect before dying, so the step must be reconciled rather than declared failed.
+  const [exhausted] = await store.publications.listPublicationSteps(runId)
+  expect(exhausted?.status).toBe('uncertain')
+  expect(exhausted?.attempt_count).toBe(3)
+
+  // Only a reconciliation that confirms absence concludes it, and it releases the claim: a
+  // concluded row that still names an owner would read as work someone is holding.
+  expect(
+    await store.publications.settleExhaustedPublicationStep(runId, last, 's', {
+      found: false
+    })
+  ).toBe(true)
+  const [step] = await store.publications.listPublicationSteps(runId)
+  expect(step?.status).toBe('terminal_failed')
+  expect(step?.attempt_count).toBe(3)
+
+  const owner = await pool.query<{ claimed_by: string | null }>(
+    `SELECT claimed_by FROM publication_steps WHERE run_id=$1`,
+    [runId]
+  )
+  expect(owner.rows[0]?.claimed_by).toBe(null)
 })
 
-test('a reconciliation failure reported twice against one count spends the budget once', async () => {
+test('a reconciliation failure reported twice against one count spends the budget once', async ({
+  stores
+}) => {
   // A connector whose failure report lost its response reports it again with the same expected
   // count. The second report must not be counted, or each lost response would park the step a
   // pass early. It must also succeed rather than be refused: after the first report parked the
   // step, the status guard alone would answer false and the connector would read it as a lost
   // claim. A report against a count that is still current is a new failure and is applied.
-  const store = await createStore({ claimTimeoutMs: 0 })
-  try {
-    const runId = await createSuccessfulRun(store)
-    const step = 'repository:delivery:retry'
-    const token = await store.publicationClaims.claim(runId)
-    expect.assert(token)
-    await store.publications.initializePublicationSteps(runId, token, [step])
-    for (let attempt = 0; attempt < 3; attempt += 1) {
-      await store.publications.requirePublicationStepClaim(runId, token, step)
-      await store.publications.failPublicationStep(
-        runId,
-        token,
-        step,
-        { message: 'response lost' },
-        { retry: true }
-      )
-    }
-    // The connector may lose the first refusal. Repeating it must still request a
-    // lookup, without recording a second transition into uncertainty.
-    for (let attempt = 0; attempt < 2; attempt++) {
-      await expect(
-        store.publications.requirePublicationStepClaim(runId, token, step)
-      ).rejects.toMatchObject({ code: 'PUBLICATION_STEP_RETRY_EXHAUSTED' })
-    }
-    const transitions = (await store.queries.listEvents(runId)).filter(
-      (event) => event.step_key === step && event.to_status === 'uncertain'
+  const store = await stores.open({ claimTimeoutMs: 0 })
+
+  const runId = await createSuccessfulRun(store)
+  const step = 'repository:delivery:retry'
+  const token = await store.publicationClaims.claim(runId)
+  expect.assert(token)
+  await store.publications.initializePublicationSteps(runId, token, [step])
+  await exhaustStep(store, runId, token, step)
+  // If the first refusal is lost the retry must still request a lookup.
+  await expect(
+    store.publications.requirePublicationStepClaim(runId, token, step)
+  ).rejects.toMatchObject({ code: 'PUBLICATION_STEP_RETRY_EXHAUSTED' })
+  const transitions = (await store.queries.listEvents(runId)).filter(
+    (event) => event.step_key === step && event.to_status === 'uncertain'
+  )
+  expect(transitions).toHaveLength(1)
+  expect(transitions[0]?.from_status).toBe('failed')
+  const recoveryCount = async () =>
+    (await store.publications.listPublicationSteps(runId))[0]?.unresolved_recovery_count
+  const report = async (expected: number) =>
+    await store.publications.failPublicationStep(
+      runId,
+      token,
+      step,
+      { message: 'GitHub answered 502' },
+      { retry: true, expectedUnresolvedRecoveryCount: expected }
     )
-    expect(transitions).toHaveLength(1)
-    expect(transitions[0]?.from_status).toBe('failed')
-    const recoveryCount = async () =>
-      (await store.publications.listPublicationSteps(runId))[0]?.unresolved_recovery_count
-    const report = async (expected: number) =>
-      await store.publications.failPublicationStep(
-        runId,
-        token,
-        step,
-        { message: 'GitHub answered 502' },
-        { retry: true, expectedUnresolvedRecoveryCount: expected }
-      )
 
-    expect(await report(0)).toBe(true)
-    expect(await report(0), 'the repeat is acknowledged').toBe(true)
-    expect(await recoveryCount(), 'and counted once').toBe(1)
+  expect(await report(1), 'the connector cannot skip a lookup').toBe(false)
+  expect(await recoveryCount()).toBe(0)
+  expect(await report(0)).toBe(true)
+  expect(await report(0), 'the repeat is acknowledged').toBe(true)
+  expect(await recoveryCount(), 'and counted once').toBe(1)
 
-    expect(await report(1)).toBe(true)
-    expect(await report(2)).toBe(true)
-    expect((await store.publications.listPublicationSteps(runId))[0]?.status).toBe('disconnected')
-    expect(
-      await report(2),
-      'a repeat of the failure that parked the step is still acknowledged'
-    ).toBe(true)
-    expect(await recoveryCount()).toBe(3)
-  } finally {
-    await store.close()
-  }
+  expect(await report(1)).toBe(true)
+  expect(await report(2)).toBe(true)
+  expect((await store.publications.listPublicationSteps(runId))[0]?.status).toBe('disconnected')
+  expect(
+    await report(2),
+    'a repeat of the failure that parked the step is still acknowledged'
+  ).toBe(true)
+  expect(await recoveryCount()).toBe(3)
 })
 
 for (const selector of ['claim', 'claimNext'] as const) {
   for (const fromStatus of ['uncertain', 'pending'] as const) {
-    test(`${selector} preserves unresolved steps when claiming from ${fromStatus}`, async () => {
+    test(`${selector} preserves unresolved steps when claiming from ${fromStatus}`, async ({
+      stores
+    }) => {
       // Check each committed boundary: later reconciliation can hide claim-time drift.
-      const store = await createStore({ claimTimeoutMs: 0 })
-      try {
-        const runId = await createSuccessfulRun(store)
-        const token = await store.publicationClaims.claim(runId)
-        expect.assert(token)
-        const keys = ['unresolved', 'other']
-        await store.publications.initializePublicationSteps(runId, token, keys)
-        for (let n = 0; n < 3; n++) {
-          await store.publications.requirePublicationStepClaim(runId, token, 'unresolved')
-          await store.publications.failPublicationStep(
-            runId,
-            token,
-            'unresolved',
-            { message: 'lost' },
-            { retry: true }
-          )
-        }
-        await expect(
-          store.publications.requirePublicationStepClaim(runId, token, 'unresolved')
-        ).rejects.toSatisfy(() => true)
-        if (fromStatus === 'pending') {
-          expect(
-            await store.publications.fail(runId, token, { message: 'retry' }, { retry: true })
-          ).toBe(true)
-        }
-        const unresolved = (await store.publications.listPublicationSteps(runId)).find(
-          (s) => s.step_key === 'unresolved'
-        )
-        const events = async () =>
-          (await store.queries.listEvents(runId)).filter(
-            (e) => e.axis === 'publication' && e.step_key === null
-          )
-        const before = (await events()).length
-        const work = selector === 'claimNext' ? await store.publicationClaims.claimNext() : null
-        const claimed =
-          selector === 'claim' ? await store.publicationClaims.claim(runId) : work?.claim_token
-        expect.assert(claimed)
-        expect(claimed).not.toBe(token)
-        if (work !== null) {
-          expect(work.run_id).toBe(runId)
-          expect(work.publication.status).toBe('uncertain')
-        }
-        const expectUncertain = async () => {
-          expect((await store.queries.getRun(runId))?.publication.status).toBe('uncertain')
-          expect(
-            (await store.publications.listPublicationSteps(runId)).find(
-              (s) => s.step_key === 'unresolved'
-            )
-          ).toStrictEqual(unresolved)
-        }
-        await expectUncertain()
+      const store = await stores.open({ claimTimeoutMs: 0 })
+
+      const runId = await createSuccessfulRun(store)
+      const token = await store.publicationClaims.claim(runId)
+      expect.assert(token)
+      const keys = ['unresolved', 'other']
+      await store.publications.initializePublicationSteps(runId, token, keys)
+      await exhaustStep(store, runId, token, 'unresolved')
+      if (fromStatus === 'pending') {
         expect(
-          (await events()).slice(before).map((e) => ({
-            from: e.from_status,
-            to: e.to_status,
-            reason: e.reason_code
-          }))
-        ).toStrictEqual([
-          {
-            from: fromStatus,
-            to: 'uncertain',
-            reason: fromStatus === 'uncertain' ? 'PUBLICATION_LEASE_EXPIRED' : null
-          }
-        ])
-        expect(await store.publications.renewClaim(runId, token)).toBe(false)
-        await store.publications.initializePublicationSteps(runId, claimed, keys)
-        await expectUncertain()
-        await store.publications.requirePublicationStepClaim(runId, claimed, 'other')
-        expect(await store.publications.completePublicationStep(runId, token, 'other')).toBe(false)
-        expect(await store.publications.completePublicationStep(runId, claimed, 'other')).toBe(true)
-        await expectUncertain()
-        expect(await events()).toHaveLength(before + 1)
-        await expect(
-          store.publications.requirePublicationStepClaim(runId, claimed, 'unresolved')
-        ).rejects.toSatisfy(() => true)
-        expect(
-          await store.publications.settleExhaustedPublicationStep(runId, claimed, 'unresolved', {
-            found: true,
-            remote: { id: 'remote' }
-          })
+          await store.publications.fail(runId, token, { message: 'retry' }, { retry: true })
         ).toBe(true)
-        expect((await store.queries.getRun(runId))?.publication.status).toBe('publishing')
-        expect(await store.publications.complete(runId, claimed)).toBe(true)
-      } finally {
-        await store.close()
       }
+      const unresolved = (await store.publications.listPublicationSteps(runId)).find(
+        (s) => s.step_key === 'unresolved'
+      )
+      const events = async () =>
+        (await store.queries.listEvents(runId)).filter(
+          (e) => e.axis === 'publication' && e.step_key === null
+        )
+      const before = (await events()).length
+      const work = selector === 'claimNext' ? await store.publicationClaims.claimNext() : null
+      const claimed =
+        selector === 'claim' ? await store.publicationClaims.claim(runId) : work?.claim_token
+      expect.assert(claimed)
+      expect(claimed).not.toBe(token)
+      if (work !== null) {
+        expect(work.run_id).toBe(runId)
+        expect(work.publication.status).toBe('uncertain')
+      }
+      const expectUncertain = async () => {
+        expect((await store.queries.getRun(runId))?.publication.status).toBe('uncertain')
+        expect(
+          (await store.publications.listPublicationSteps(runId)).find(
+            (s) => s.step_key === 'unresolved'
+          )
+        ).toStrictEqual(unresolved)
+      }
+      await expectUncertain()
+      expect(
+        (await events()).slice(before).map((e) => ({
+          from: e.from_status,
+          to: e.to_status,
+          reason: e.reason_code
+        }))
+      ).toStrictEqual([
+        {
+          from: fromStatus,
+          to: 'uncertain',
+          reason: fromStatus === 'uncertain' ? 'PUBLICATION_LEASE_EXPIRED' : null
+        }
+      ])
+      expect(await store.publications.renewClaim(runId, token)).toBe(false)
+      await store.publications.initializePublicationSteps(runId, claimed, keys)
+      await expectUncertain()
+      await store.publications.requirePublicationStepClaim(runId, claimed, 'other')
+      expect(await store.publications.completePublicationStep(runId, token, 'other')).toBe(false)
+      expect(await store.publications.completePublicationStep(runId, claimed, 'other')).toBe(true)
+      await expectUncertain()
+      expect(await events()).toHaveLength(before + 1)
+      await expect(
+        store.publications.requirePublicationStepClaim(runId, claimed, 'unresolved')
+      ).rejects.toMatchObject({ code: 'PUBLICATION_STEP_RETRY_EXHAUSTED' })
+      expect(
+        await store.publications.settleExhaustedPublicationStep(runId, claimed, 'unresolved', {
+          found: true,
+          remote: { id: 'remote' }
+        })
+      ).toBe(true)
+      expect((await store.queries.getRun(runId))?.publication.status).toBe('publishing')
+      expect(await store.publications.complete(runId, claimed)).toBe(true)
     })
   }
 }
 
-test('a waiting publication claim reads step uncertainty committed by the lock holder', async () => {
+test('a waiting publication claim reads step uncertainty committed by the lock holder', async ({
+  stores,
+  pool
+}) => {
   const applicationName = `claim-snapshot:${randomUUID()}`
   const claimantPool = new Pool({
     connectionString: requireTestDatabase(),
     application_name: applicationName
   })
-  const store = new ReviewRunStore({
-    pool: claimantPool,
-    connectorId: connectorId(),
-    claimTimeoutMs: 0
-  })
-  const observer = new Pool({ connectionString: requireTestDatabase() })
-  await store.initialize()
-  const holder = await observer.connect()
+  const store = await stores.open({ pool: claimantPool, claimTimeoutMs: 0 })
+
+  const holder = await pool.connect()
   let holding = false
   let pending: Promise<string | null> | undefined
   try {
@@ -5077,7 +4171,7 @@ test('a waiting publication claim reads step uncertainty committed by the lock h
     )
     await holder.query(`UPDATE publications SET status='uncertain' WHERE run_id=$1`, [runId])
     pending = store.publicationClaims.claim(runId)
-    await expectPublicationLockWait(observer, lock.rows[0].pid, pending, applicationName)
+    await expectPublicationLockWait(pool, lock.rows[0].pid, pending, applicationName)
     await holder.query('COMMIT')
     holding = false
     const claimed = await pending
@@ -5093,116 +4187,102 @@ test('a waiting publication claim reads step uncertainty committed by the lock h
     }
     await pending?.catch(() => undefined)
     holder.release()
-    await observer.end()
-    await store.close()
   }
 })
 
 for (const outcome of ['complete', 'retry', 'fail'] as const) {
-  test(`publication ${outcome} releases its token and lease together`, async () => {
-    const store = await createStore()
-    const pool = new Pool({ connectionString: requireTestDatabase() })
-    try {
-      const runId = await createSuccessfulRun(store)
-      const token = await store.publicationClaims.claim(runId)
-      expect.assert(token)
-      const before = (await store.queries.getRun(runId))?.publication.started_at
-      const changed =
-        outcome === 'complete'
-          ? await store.publications.complete(runId, token)
-          : await store.publications.fail(
-              runId,
-              token,
-              { message: 'publication failed' },
-              { retry: outcome === 'retry' }
-            )
-      expect(changed).toBe(true)
-      const row = (
-        await pool.query<{
-          status: string
-          claim_token: string | null
-          claimed_at: Date | null
-        }>('SELECT status, claim_token, claimed_at FROM publications WHERE run_id=$1', [runId])
-      ).rows[0]
-      expect(row).toStrictEqual({
-        status: outcome === 'complete' ? 'published' : outcome === 'retry' ? 'pending' : 'failed',
-        claim_token: null,
-        claimed_at: null
-      })
-      expect((await store.queries.getRun(runId))?.publication.started_at).toBe(before)
-      expect(await store.publications.renewClaim(runId, token)).toBe(false)
-      if (outcome === 'retry') {
-        const replacement = await store.publicationClaims.claim(runId)
-        expect.assert(replacement)
-        expect(replacement).not.toBe(token)
-        expect(await store.publications.complete(runId, token)).toBe(false)
-        expect(await store.publications.complete(runId, replacement)).toBe(true)
-      }
-    } finally {
-      await pool.end()
-      await store.close()
+  test(`publication ${outcome} releases its token and lease together`, async ({ store, pool }) => {
+    const runId = await createSuccessfulRun(store)
+    const token = await store.publicationClaims.claim(runId)
+    expect.assert(token)
+    const before = (await store.queries.getRun(runId))?.publication.started_at
+    const changed =
+      outcome === 'complete'
+        ? await store.publications.complete(runId, token)
+        : await store.publications.fail(
+            runId,
+            token,
+            { message: 'publication failed' },
+            { retry: outcome === 'retry' }
+          )
+    expect(changed).toBe(true)
+    const row = (
+      await pool.query<{
+        status: string
+        claim_token: string | null
+        claimed_at: Date | null
+      }>('SELECT status, claim_token, claimed_at FROM publications WHERE run_id=$1', [runId])
+    ).rows[0]
+    expect(row).toStrictEqual({
+      status: outcome === 'complete' ? 'published' : outcome === 'retry' ? 'pending' : 'failed',
+      claim_token: null,
+      claimed_at: null
+    })
+    expect((await store.queries.getRun(runId))?.publication.started_at).toBe(before)
+    expect(await store.publications.renewClaim(runId, token)).toBe(false)
+    if (outcome === 'retry') {
+      const replacement = await store.publicationClaims.claim(runId)
+      expect.assert(replacement)
+      expect(replacement).not.toBe(token)
+      expect(await store.publications.complete(runId, token)).toBe(false)
+      expect(await store.publications.complete(runId, replacement)).toBe(true)
     }
   })
 }
 
-test('publication ownership constraints reject missing, partial and unexpected leases', async () => {
-  const store = await createStore()
-  const pool = new Pool({ connectionString: requireTestDatabase() })
-  try {
-    const runId = await createSuccessfulRun(store)
-    // Probe every status with complete timestamp shapes, so failures identify ownership
-    // protection rather than accidentally exercising the phase timestamp constraint.
-    for (const status of [
-      'pending',
-      'publishing',
-      'uncertain',
-      'disconnected',
-      'published',
-      'failed',
-      'skipped'
-    ]) {
-      const owned = ['publishing', 'uncertain', 'disconnected'].includes(status)
-      for (const hasToken of [false, true]) {
-        for (const hasLease of [false, true]) {
-          const client = await pool.connect()
-          try {
-            await client.query('BEGIN')
-            const update = client.query(
-              `UPDATE publications SET status=$2, claim_token=$3, claimed_at=$4,
+test('publication ownership constraints reject missing, partial and unexpected leases', async ({
+  store,
+  pool
+}) => {
+  const runId = await createSuccessfulRun(store)
+  // Probe every status with complete timestamp shapes, so failures identify ownership
+  // protection rather than accidentally exercising the phase timestamp constraint.
+  for (const status of [
+    'pending',
+    'publishing',
+    'uncertain',
+    'disconnected',
+    'published',
+    'failed',
+    'skipped'
+  ]) {
+    const owned = ['publishing', 'uncertain', 'disconnected'].includes(status)
+    for (const hasToken of [false, true]) {
+      for (const hasLease of [false, true]) {
+        const client = await pool.connect()
+        try {
+          await client.query('BEGIN')
+          const update = client.query(
+            `UPDATE publications SET status=$2, claim_token=$3, claimed_at=$4,
                  started_at=clock_timestamp(),
                  finished_at=CASE WHEN $2 IN ('published','failed','skipped') THEN clock_timestamp() ELSE NULL END
                WHERE run_id=$1`,
-              [runId, status, hasToken ? randomUUID() : null, hasLease ? new Date() : null]
+            [runId, status, hasToken ? randomUUID() : null, hasLease ? new Date() : null]
+          )
+          if (hasToken === owned && hasLease === owned) {
+            await update
+          } else {
+            await expect(update).rejects.toThrow(
+              expect.objectContaining({
+                code: '23514',
+                constraint: 'publications_ownership_check'
+              })
             )
-            if (hasToken === owned && hasLease === owned) {
-              await update
-            } else {
-              await expect(update).rejects.toSatisfy(
-                (error: unknown) =>
-                  error instanceof Error &&
-                  'code' in error &&
-                  error.code === '23514' &&
-                  'constraint' in error &&
-                  error.constraint === 'publications_ownership_check'
-              )
-            }
-          } finally {
-            await client.query('ROLLBACK')
-            client.release()
           }
+        } finally {
+          await client.query('ROLLBACK')
+          client.release()
         }
       }
     }
-  } finally {
-    await pool.end()
-    await store.close()
   }
 })
 
-test('publication completion sees steps committed while waiting for the publication lock', async () => {
-  const store = await createStore()
-  const observer = new Pool({ connectionString: requireTestDatabase() })
-  const holder = await observer.connect()
+test('publication completion sees steps committed while waiting for the publication lock', async ({
+  store,
+  pool
+}) => {
+  const holder = await pool.connect()
   let completion: Promise<boolean> | undefined
   try {
     const runId = await createSuccessfulRun(store)
@@ -5224,7 +4304,7 @@ test('publication completion sees steps committed while waiting for the publicat
       [store.connectorId, runId]
     )
     completion = store.publications.complete(runId, token)
-    await expectPublicationLockWait(observer, holderPid, completion)
+    await expectPublicationLockWait(pool, holderPid, completion)
     await holder.query('COMMIT')
 
     expect(await completion).toBe(false)
@@ -5237,7 +4317,5 @@ test('publication completion sees steps committed while waiting for the publicat
     // Disconnect to release the lock even if polling failed before COMMIT.
     holder.release(true)
     await completion?.catch(() => undefined)
-    await observer.end()
-    await store.close()
   }
 })

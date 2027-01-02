@@ -4,7 +4,7 @@ Use this inventory to choose an explicit probe; ordinary test commands and owner
 
 ## Model Setup
 
-Real LLM probes are skipped by default and must be enabled one at a time with an explicit environment variable. There is intentionally no "run every LLM probe" switch because some probes use Docker, clone public repositories, or run full workflow agents.
+Real LLM probes are skipped by default and must be enabled one at a time with an explicit environment variable. Pytest checks external prerequisites such as Docker images only after you enable the probe and select any required deployment. Some probes use Docker, clone public repositories, or run full workflow agents, so there is no switch to enable them all.
 
 LLM probes intentionally do not load the full application `.env`. They only pick up `LANGFUSE_*` tracing settings and `MODEL_PROVIDERS_CONFIG_TOML` from `agents/.env`; values passed in the shell still take precedence. Probe enable flags such as `RUN_LLM_SKILL_CASES=1` should be set explicitly in the command that runs the probe.
 
@@ -62,16 +62,31 @@ docker build -f agents/docker/workspace-tools.Dockerfile \
 
 ## Other Environment-Dependent Tests
 
-| Test group                   | Entrypoint                                                                                                      | Prerequisites and CI policy                                                                                                                                     |
-| ---------------------------- | --------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| MCP capability               | `tests/mcp/test_capability.py`                                                                                  | Docker and `sec-review-bot-workspace:tools`; ordinary CI does not build this image, so capability cases skip when it is absent. See [MCP tests](mcp/README.md). |
-| External CLI capability      | `tests/external_tools/test_capability.py`                                                                       | Docker and `sec-review-bot-workspace:tools`; skips when the image is absent. See [external tool tests](external_tools/README.md).                               |
-| S3 adapter                   | `tests/artifacts/test_s3_adapter_integration.py`, S3 integration case in `tests/artifacts/test_s3_adapter.py`   | `SEC_REVIEW_TEST_S3_ENDPOINT`, `SEC_REVIEW_TEST_S3_BUCKET` and suitable AWS credentials; skips without endpoint or bucket.                                      |
-| Execution archive recovery   | `tests/execution_archives/test_recovery_integration.py`                                                         | Same S3 configuration; exercises recovery after a successful upload whose response is lost.                                                                     |
-| Legacy Python runtime        | `tests/filesystem/test_legacy_python_skill_loading.py`                                                          | `LEGACY_PYTHON_TEST_IMAGE` selecting Python 3.5 or 3.6; see the command below.                                                                                  |
-| GitHub Integration S3 upload | `apps/github-integration/test/integration/artifacts/s3-input-storage.integration.test.ts` (repository-relative) | Run `pnpm run test:integration` from `apps/github-integration/`; requires dedicated S3 configuration. The main CI deliberately omits this suite.                |
+<!-- doc-default: DEFAULT_TOOLS_IMAGE; source=agents/tests/tool_images.py -->
 
-Ordinary Docker backend tests are selected by CI and build their own small image; they skip only when Docker is unavailable. Temporal time-skipping tests are also selected, but skip if their test server cannot start. Neither group is excluded merely because it carries the `integration` marker. A successful CI status alone does not establish that environment-dependent cases executed.
+The MCP and external CLI capability tests default to `sec-review-bot-workspace:tools`. To check a different local tag, set `AGENT_MCP_DOCKER_IMAGE` and `AGENT_EXTERNAL_TOOLS_DOCKER_IMAGE` for the test command. Each suite skips when its selected image is unavailable.
+
+```bash
+image=sec-review-bot-workspace:tools-candidate
+docker image inspect "$image" >/dev/null &&
+  AGENT_MCP_DOCKER_IMAGE="$image" AGENT_EXTERNAL_TOOLS_DOCKER_IMAGE="$image" \
+  uv run python -m pytest -rs tests/mcp/test_capability.py tests/external_tools/test_capability.py
+```
+
+| Test group                   | Entrypoint                                                                                                      | Prerequisites and CI policy                                                                                                                      |
+| ---------------------------- | --------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
+| MCP capability               | `tests/mcp/test_capability.py`                                                                                  | Docker and the selected tools image. Ordinary CI does not build the image. See [MCP tests](mcp/README.md).                                       |
+| External CLI capability      | `tests/external_tools/test_capability.py`                                                                       | Docker and the selected tools image. See [external tool tests](external_tools/README.md).                                                        |
+| S3 adapter                   | `tests/artifacts/test_s3_adapter_integration.py`, S3 integration case in `tests/artifacts/test_s3_adapter.py`   | `SEC_REVIEW_TEST_S3_ENDPOINT`, `SEC_REVIEW_TEST_S3_BUCKET` and suitable AWS credentials; skips without endpoint or bucket.                       |
+| Execution archive recovery   | `tests/execution_archives/test_recovery_integration.py`                                                         | Same S3 configuration; exercises recovery after a successful upload whose response is lost.                                                      |
+| Legacy Python runtime        | `tests/filesystem/test_legacy_python_skill_loading.py`                                                          | `LEGACY_PYTHON_TEST_IMAGE` selecting Python 3.5 or 3.6; see the command below.                                                                   |
+| GitHub Integration S3 upload | `apps/github-integration/test/integration/artifacts/s3-input-storage.integration.test.ts` (repository-relative) | Run `pnpm run test:integration` from `apps/github-integration/`; requires dedicated S3 configuration. The main CI deliberately omits this suite. |
+
+<!-- doc-default: docker-backend-test-image; source=agents/tests/filesystem/docker/conftest.py -->
+
+Run `uv run python -m pytest tests/filesystem/docker` to check the sandbox backend. Local runs and CI use `buildpack-deps:noble-scm`. Docker pulls the image if the tag is missing locally. The host runs the Agents package. The container runs Git, shell commands and Python file helpers.
+
+CI selects these tests and the Temporal time-skipping tests. Cases can skip when Docker is unavailable or the Temporal test server cannot start. Use `-rs` to check which cases skipped.
 
 For the legacy runtime test, use an existing image whose `python3` selects Python 3.5 or 3.6:
 

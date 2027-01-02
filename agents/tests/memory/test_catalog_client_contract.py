@@ -1,4 +1,6 @@
 import json
+from collections.abc import Generator
+from contextlib import contextmanager
 from email.message import Message
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from io import BytesIO
@@ -6,10 +8,11 @@ from threading import Thread
 from typing import Any
 from unittest.mock import patch
 from urllib.error import HTTPError
+from urllib.parse import parse_qsl, urlsplit
+from urllib.request import Request
+from urllib.response import addinfourl
 
 import pytest
-import yaml
-from jsonschema import Draft202012Validator
 from jsonschema.exceptions import ValidationError
 from pydantic import ValidationError as ModelValidationError
 
@@ -25,40 +28,11 @@ from sec_review_agents.memory.catalog_client import (
     MemoryCatalogConflictError,
     MemoryPublicationAbandonedError,
 )
+from sec_review_agents.memory.catalog_schema import _validator
 from sec_review_agents.memory.version_commit_input import MemoryTreeVersionCommitInput
-from tests.project_paths import CONTRACTS_ROOT
+from tests.contract_fixtures import memory_catalog_fixture
 
-CONTRACT_PATH = CONTRACTS_ROOT / "memory-catalog-api" / "v1" / "openapi.yaml"
 API_ROOT = f"/{MEMORY_CATALOG_API_VERSION}"
-
-
-def _validator(schema_name: str) -> Draft202012Validator:
-    document = yaml.safe_load(CONTRACT_PATH.read_text(encoding="utf-8"))
-    schemas = json.loads(
-        json.dumps(document["components"]["schemas"]).replace(
-            "#/components/schemas/", "#/$defs/"
-        )
-    )
-    return Draft202012Validator({"$defs": schemas, "$ref": f"#/$defs/{schema_name}"})
-
-
-class _RecordingClient(MemoryCatalogClient):
-    responses: list[dict[str, Any]]
-    requests: list[tuple[str, str, dict[str, Any] | None]]
-
-    def __init__(self, responses: list[dict[str, Any]]) -> None:
-        super().__init__(base_url="http://catalog", token="secret")
-        object.__setattr__(self, "responses", responses)
-        object.__setattr__(self, "requests", [])
-
-    def _request(
-        self,
-        method: str,
-        path: str,
-        body: dict[str, Any] | None = None,
-    ) -> dict[str, Any]:
-        self.requests.append((method, path, body))
-        return self.responses.pop(0)
 
 
 def _report(observation_ids: list[str]) -> dict[str, object]:
@@ -66,12 +40,12 @@ def _report(observation_ids: list[str]) -> dict[str, object]:
         "summary": "Maintained memory.",
         "observation_decisions": [
             {
-                "observation_id": extraction_id,
+                "observation_id": observation_id,
                 "action": "added",
                 "topics": ["/memory/topics/example.md"],
                 "reason": "Adds durable guidance.",
             }
-            for extraction_id in observation_ids
+            for observation_id in observation_ids
         ],
     }
 
@@ -87,34 +61,6 @@ def _artifact(
         media_type=media_type,
         size_bytes=42,
     )
-
-
-def test_learning_preserves_independent_observation_ids() -> None:
-    ids = ["obs.01_a-b:2", "Obs.01_a-b:2"]
-    report = memory_maintenance_output_model(ids).model_validate(_report(ids))
-    commit = MemoryTreeVersionCommitInput(
-        operation_id="maintenance-1",
-        expected_active_version=0,
-        observation_ids=tuple(ids),
-        memory_tree_reference=_artifact("tree"),
-        trajectory_reference=_artifact("trajectory", media_type="application/zstd"),
-        maintenance_report=report,
-    )
-    client = _RecordingClient([{}])
-    client.create_learning_version(
-        operation_id=commit.operation_id,
-        expected_active_version=commit.expected_active_version,
-        observation_ids=list(commit.observation_ids),
-        memory_tree_reference=commit.memory_tree_reference,
-        trajectory_reference=commit.trajectory_reference,
-        maintenance_report=commit.maintenance_report,
-    )
-    _, _, body = client.requests[0]
-    assert body is not None
-    source = body["source"]
-    _validator("LearningVersionSource").validate(source)
-    assert source["observation_ids"] == ids
-    assert source["maintenance_report"] == _report(ids)
 
 
 @pytest.mark.parametrize(
@@ -134,235 +80,235 @@ def test_maintainer_matches_local_filename_stems_exactly() -> None:
         model.model_validate(_report([" 经验 01 "]))
 
 
-def test_client_wire_values_match_memory_catalog_contract() -> None:
-    memory_tree = {
-        "version": 1,
-        "memory_tree_reference": _artifact("memory").as_dict(),
-    }
-    version = {
-        "version": 1,
-        "predecessor_version": None,
-        "memory_tree_reference": _artifact("memory").as_dict(),
-        "source": {
-            "kind": "learning",
-            "operation_id": "maintenance-1",
-            "observation_ids": ["extraction-1"],
-            "trajectory_reference": _artifact(
-                "maintenance-trajectory.jsonl.zst",
-                media_type="application/zstd",
-            ).as_dict(),
-            "maintenance_report": _report(["extraction-1"]),
-        },
-        "created_at": "2026-10-23T00:00:00Z",
-    }
-    learning_input = {
-        "expected_active_version": 1,
-        "active_memory_tree_reference": _artifact("memory").as_dict(),
-        "observations": [
-            {"observation_id": "observation-1", "body_markdown": "Remember this."}
-        ],
-    }
-    extraction = {
+@contextmanager
+def _exchange(
+    path: str,
+    response: object,
+    *,
+    body: dict[str, Any] | None = None,
+    status: int = 200,
+) -> Generator[MemoryCatalogClient]:
+    url = f"http://catalog{API_ROOT}/{path}"
+    reply = addinfourl(BytesIO(json.dumps(response).encode()), Message(), url, status)
+    client = MemoryCatalogClient("http://catalog/", "unused", timeout_seconds=7)
+    with patch(
+        "sec_review_agents.memory.catalog_client._open_catalog_request",
+        return_value=reply,
+    ) as send:
+        yield client
+    send.assert_called_once()
+    request: Request = send.call_args.args[0]
+    assert send.call_args.kwargs["timeout"] == 7
+    assert request.get_header("Accept") == "application/json"
+    assert request.get_method() == ("GET" if body is None else "POST")
+    actual, expected = urlsplit(request.full_url), urlsplit(url)
+    assert actual._replace(query="") == expected._replace(query="")
+    assert sorted(parse_qsl(actual.query, keep_blank_values=True)) == sorted(
+        parse_qsl(expected.query)
+    )
+    if body is None:
+        assert request.data is None
+    else:
+        assert request.get_header("Content-type") == "application/json"
+        assert isinstance(request.data, bytes)
+        assert json.loads(request.data) == body
+
+
+def _sample(name: str) -> dict[str, Any]:
+    return memory_catalog_fixture(f"valid-{name}.json")
+
+
+@pytest.mark.parametrize(
+    "read,path,fixture",
+    [
+        (lambda c: c.get_extraction("id/a"), "extractions/id%2Fa", "extraction-record"),
+        (
+            MemoryCatalogClient.get_observation_backlog,
+            "observation-backlog",
+            "observation-backlog",
+        ),
+        (
+            MemoryCatalogClient.get_memory_tree_automation,
+            "memory-tree/automation",
+            "memory-tree-automation",
+        ),
+        (MemoryCatalogClient.get_memory_tree, "memory-tree", "memory-tree"),
+        (
+            lambda c: c.get_memory_tree_version(7),
+            "memory-tree/versions/7",
+            "memory-tree-version",
+        ),
+        (
+            MemoryCatalogClient.list_extractions,
+            "extractions?limit=50",
+            "extraction-list",
+        ),
+        (
+            MemoryCatalogClient.list_observations,
+            "observations?limit=50",
+            "observation-list",
+        ),
+        (
+            MemoryCatalogClient.list_memory_tree_versions,
+            "memory-tree/versions?limit=50",
+            "memory-tree-version-list",
+        ),
+        (
+            lambda c: c.list_memory_tree_versions(before_version=2, limit=10),
+            "memory-tree/versions?limit=10&before_version=2",
+            "memory-tree-version-list",
+        ),
+        (
+            lambda c: c.list_observations(
+                cursor="observations+/=",
+                limit=20,
+                status="consumed",
+                consumed_version=1,
+            ),
+            "observations?limit=20&status=consumed&consumed_version=1&cursor=observations%2B%2F%3D",
+            "observation-list",
+        ),
+    ],
+)
+def test_catalog_reads(read, path: str, fixture: str) -> None:
+    response = _sample(fixture)
+    with _exchange(path, response) as client:
+        assert read(client) == response
+
+
+@pytest.mark.parametrize("observed,flag", [(True, "true"), (False, "false")])
+def test_extraction_filters_keep_false_and_opaque_cursors(
+    observed: bool, flag: str
+) -> None:
+    response = {**_sample("extraction-list"), "next_cursor": "page-2"}
+    path = (
+        "extractions?limit=10&cursor=page%2B%2F%3D"
+        f"&source_workflow=issue-review&source_run_id=run+1&has_observation={flag}"
+    )
+    with _exchange(path, response) as client:
+        assert (
+            client.list_extractions(
+                cursor="page+/=",
+                limit=10,
+                source_workflow="issue-review",
+                source_run_id="run 1",
+                has_observation=observed,
+            )
+            == response
+        )
+
+
+@pytest.mark.parametrize(
+    "fixture", ["learning-input-result", "learning-input-result-empty"]
+)
+def test_learning_input_unwraps_optional_batch(fixture: str) -> None:
+    response = _sample(fixture)
+    with _exchange("learning-input?limit=10", response) as client:
+        assert client.get_learning_input(limit=10) == response["input"]
+
+
+@pytest.mark.parametrize("created", [True, False])
+def test_extraction_registration_returns_creation_flag(created: bool) -> None:
+    trajectory = _artifact(
+        "extraction-trajectory.jsonl.zst", media_type="application/zstd"
+    )
+    fields = {
         "extraction_id": "extraction-1",
         "source_workflow": "issue-review",
         "source_run_id": "run-1",
         "source_unit_id": "review",
         "execution_archive_digest": f"sha256:{'b' * 64}",
-        "trajectory_reference": _artifact(
-            "extraction-trajectory.jsonl.zst",
-            media_type="application/zstd",
-        ).as_dict(),
         "observations": [
-            {"observation_id": "observation-1", "body_markdown": "Remember this."}
+            {"observation_id": "obs-1", "body_markdown": "Remember this."}
         ],
-        "created_at": "2026-10-23T00:00:00Z",
     }
-    extraction_list = {"extractions": [extraction], "next_cursor": "next-page"}
-    observation_list = {
-        "observations": [
-            {
-                "extraction_id": "extraction-1",
-                "observation_id": "observation-1",
-                "source_run_id": "run-1",
-                "source_unit_id": "review",
-                "body_markdown": "Remember this.",
-                "consumed_version": 1,
-                "created_at": "2026-10-23T00:00:00Z",
-            }
-        ],
-        "next_cursor": None,
-    }
-    memory_tree_automation = {
-        "state": "enabled",
-        "version": 0,
-        "changed_by": {"kind": "service", "id": "memory-catalog"},
-        "changed_at": "2026-10-23T00:00:00Z",
-    }
-    client = _RecordingClient(
-        [
-            {"ok": True, "created": True},
-            extraction,
-            extraction_list,
-            observation_list,
-            {"pending_count": 1, "oldest_pending_created_at": None},
-            memory_tree_automation,
-            {"input": learning_input},
-            {
-                "created": True,
-                "version": 2,
-                "source": {"kind": "learning", "operation_id": "maintenance-2"},
-            },
-            memory_tree,
-            version,
-            {"versions": [version], "next_before_version": None},
-        ]
-    )
-
-    assert client.register_extraction(
-        extraction_id="extraction-1",
-        source_workflow="issue-review",
-        source_run_id="run-1",
-        source_unit_id="review",
-        execution_archive_digest=f"sha256:{'b' * 64}",
-        trajectory_reference=_artifact(
-            "extraction-trajectory.jsonl.zst",
-            media_type="application/zstd",
-        ),
-        observations=[
-            {"observation_id": "observation-1", "body_markdown": "Remember this."}
-        ],
-    )
-    assert client.get_extraction("extraction-1") == extraction
-    assert (
-        client.list_extractions(
-            cursor="page+/=",
-            limit=10,
-            source_workflow="issue-review",
-            source_run_id="run 1",
-            has_observation=True,
+    body = {**fields, "trajectory_reference": trajectory.as_dict()}
+    _validator("ExtractionRegistration").validate(body)
+    with _exchange(
+        "extractions", {"ok": True, "created": created}, body=body
+    ) as client:
+        assert (
+            client.register_extraction(**fields, trajectory_reference=trajectory)
+            is created
         )
-        == extraction_list
+
+
+@pytest.mark.parametrize(
+    "kind,created", [("learning", True), ("reorganization", False)]
+)
+def test_version_commit_keeps_independent_observation_ids_only_for_learning(
+    kind, created: bool
+) -> None:
+    ids = ["obs.01_a-b:2", "Obs.01_a-b:2"] if kind == "learning" else []
+    report = memory_maintenance_output_model(ids).model_validate(_report(ids))
+    commit = MemoryTreeVersionCommitInput(
+        operation_id="maintenance-1",
+        expected_active_version=4,
+        observation_ids=tuple(ids),
+        memory_tree_reference=_artifact("tree"),
+        trajectory_reference=_artifact("trajectory", media_type="application/zstd"),
+        maintenance_report=report,
+        source_kind=kind,
     )
-    assert (
-        client.list_observations(
-            cursor="observations+/=",
-            limit=20,
-            status="consumed",
-            consumed_version=1,
-        )
-        == observation_list
-    )
-    assert client.get_observation_backlog()["pending_count"] == 1
-    assert client.get_memory_tree_automation() == memory_tree_automation
-    assert client.get_learning_input(limit=10) == learning_input
-    assert client.create_learning_version(
-        operation_id="maintenance-2",
-        expected_active_version=1,
-        observation_ids=["extraction-1"],
-        memory_tree_reference=_artifact("memory-2"),
-        trajectory_reference=_artifact(
-            "maintenance-trajectory.jsonl.zst",
-            media_type="application/zstd",
-        ),
-        maintenance_report=MemoryMaintenanceOutput.model_validate(
-            _report(["extraction-1"])
-        ),
-    ) == {
-        "created": True,
-        "version": 2,
-        "source": {"kind": "learning", "operation_id": "maintenance-2"},
+    owner = {"kind": kind, "operation_id": "maintenance-1"}
+    response = {"version": 5, "created": created, "source": owner}
+    body = {
+        "expected_active_version": 4,
+        "memory_tree_reference": commit.memory_tree_reference.as_dict(),
+        "source": {
+            **owner,
+            "trajectory_reference": commit.trajectory_reference.as_dict(),
+            "maintenance_report": _report(ids),
+            **({"observation_ids": ids} if ids else {}),
+        },
     }
-    assert client.get_memory_tree() == memory_tree
-    assert client.get_memory_tree_version(1) == version
-    assert client.list_memory_tree_versions(before_version=2, limit=10) == {
-        "versions": [version],
-        "next_before_version": None,
-    }
-    assert [(method, path) for method, path, _body in client.requests] == [
-        ("POST", f"{API_ROOT}/extractions"),
-        ("GET", f"{API_ROOT}/extractions/extraction-1"),
-        (
-            "GET",
-            (
-                f"{API_ROOT}/extractions?limit=10&cursor=page%2B%2F%3D"
-                "&source_workflow=issue-review&source_run_id=run+1"
-                "&has_observation=true"
-            ),
-        ),
-        (
-            "GET",
-            (
-                f"{API_ROOT}/observations?limit=20&cursor=observations%2B%2F%3D"
-                "&status=consumed&consumed_version=1"
-            ),
-        ),
-        ("GET", f"{API_ROOT}/observation-backlog"),
-        ("GET", f"{API_ROOT}/memory-tree/automation"),
-        ("GET", f"{API_ROOT}/learning-input?limit=10"),
-        ("POST", f"{API_ROOT}/memory-tree/versions"),
-        ("GET", f"{API_ROOT}/memory-tree"),
-        ("GET", f"{API_ROOT}/memory-tree/versions/1"),
-        (
-            "GET",
-            f"{API_ROOT}/memory-tree/versions?limit=10&before_version=2",
-        ),
-    ]
-
-    request_schemas = {
-        f"{API_ROOT}/extractions": "ExtractionRegistration",
-        f"{API_ROOT}/memory-tree/versions": "MemoryTreeVersionCreation",
-    }
-    for _method, path, body in client.requests:
-        schema_name = request_schemas.get(path)
-        if schema_name is not None:
-            _validator(schema_name).validate(body)
-
-    for schema_name, value in (
-        ("ExtractionRegistrationResult", {"ok": True, "created": True}),
-        ("ExtractionRecord", extraction),
-        ("ExtractionList", extraction_list),
-        ("ObservationList", observation_list),
-        (
-            "ObservationBacklog",
-            {"pending_count": 1, "oldest_pending_created_at": None},
-        ),
-        ("MemoryTreeAutomation", memory_tree_automation),
-        ("LearningInputResult", {"input": learning_input}),
-        (
-            "MemoryTreeVersionCreationResult",
-            {
-                "created": True,
-                "version": 2,
-                "source": {"kind": "learning", "operation_id": "maintenance-2"},
-            },
-        ),
-        ("MemoryTree", memory_tree),
-        ("MemoryTreeVersion", version),
-        (
-            "MemoryTreeVersionList",
-            {"versions": [version], "next_before_version": None},
-        ),
-    ):
-        _validator(schema_name).validate(value)
+    _validator("MemoryTreeVersionCreation").validate(body)
+    with _exchange(
+        "memory-tree/versions", response, body=body, status=201 if created else 200
+    ) as client:
+        fields = {
+            "operation_id": commit.operation_id,
+            "expected_active_version": commit.expected_active_version,
+            "memory_tree_reference": commit.memory_tree_reference,
+            "trajectory_reference": commit.trajectory_reference,
+            "maintenance_report": commit.maintenance_report,
+        }
+        if kind == "learning":
+            result = client.create_learning_version(
+                **fields, observation_ids=list(commit.observation_ids)
+            )
+        else:
+            result = client.create_reorganization_version(**fields)
+        assert result == response
 
 
-def test_extraction_conflict_preserves_non_retryable_catalog_semantics() -> None:
-    client = MemoryCatalogClient(base_url="http://catalog", token="secret")
-    conflict = HTTPError(
-        f"http://catalog{API_ROOT}/extractions",
+@contextmanager
+def _conflict(
+    path: str, expected: type[MemoryCatalogConflictError], *, code: str | None = None
+) -> Generator[MemoryCatalogClient]:
+    payload = {"error": "Conflict"}
+    if code is not None:
+        payload["code"] = code
+    error = HTTPError(
+        f"http://catalog{API_ROOT}/{path}",
         409,
         "Conflict",
         Message(),
-        BytesIO(b'{"error":"different content"}'),
+        BytesIO(json.dumps(payload).encode()),
     )
-
     with (
         patch(
             "sec_review_agents.memory.catalog_client._open_catalog_request",
-            side_effect=conflict,
+            side_effect=error,
         ),
-        pytest.raises(MemoryCatalogConflictError, match="HTTP 409"),
+        pytest.raises(expected, match="HTTP 409") as caught,
     ):
+        yield MemoryCatalogClient("http://catalog", "unused")
+    assert type(caught.value) is expected
+
+
+def test_extraction_conflict_preserves_non_retryable_catalog_semantics() -> None:
+    with _conflict("extractions", MemoryCatalogConflictError) as client:
         client.register_extraction(
             extraction_id="extraction-1",
             source_workflow="issue-review",
@@ -382,48 +328,23 @@ def test_extraction_conflict_preserves_non_retryable_catalog_semantics() -> None
         )
 
 
-def test_automation_pause_preserves_its_own_conflict_semantics() -> None:
-    for obsolete_code in ["MAINTENANCE_PAUSED", "MEMORY_MAINTENANCE_PAUSED"]:
-        with pytest.raises(ValidationError):
-            _validator("ErrorResponse").validate(
-                {"error": "Paused.", "code": obsolete_code}
-            )
-    _validator("ErrorResponse").validate(
-        {
-            "error": "Automatic memory-tree version commits are paused.",
-            "code": "AUTOMATION_PAUSED",
-        }
-    )
-    client = MemoryCatalogClient(base_url="http://catalog", token="secret")
-    paused = HTTPError(
-        f"http://catalog{API_ROOT}/memory-tree/versions",
-        409,
-        "Conflict",
-        Message(),
-        BytesIO(
-            b'{"error":"Automatic memory-tree version commits are paused.",'
-            b'"code":"AUTOMATION_PAUSED"}'
-        ),
-    )
+@pytest.mark.parametrize("code", ["MAINTENANCE_PAUSED", "MEMORY_MAINTENANCE_PAUSED"])
+def test_obsolete_automation_errors_are_rejected(code: str) -> None:
+    assert not _validator("ErrorResponse").is_valid({"error": "Paused.", "code": code})
 
-    with (
-        patch(
-            "sec_review_agents.memory.catalog_client._open_catalog_request",
-            side_effect=paused,
-        ),
-        pytest.raises(MemoryAutomationPausedError, match="HTTP 409"),
-    ):
+
+def test_automation_pause_preserves_its_own_conflict_semantics() -> None:
+    with _conflict(
+        "memory-tree/versions", MemoryAutomationPausedError, code="AUTOMATION_PAUSED"
+    ) as client:
         client.create_learning_version(
             operation_id="maintenance-1",
             expected_active_version=1,
-            observation_ids=["extraction-1"],
-            memory_tree_reference=_artifact("memory"),
-            trajectory_reference=_artifact(
-                "maintenance-trajectory.jsonl.zst",
-                media_type="application/zstd",
-            ),
+            observation_ids=["obs-1"],
+            memory_tree_reference=_artifact("tree"),
+            trajectory_reference=_artifact("trajectory", media_type="application/zstd"),
             maintenance_report=MemoryMaintenanceOutput.model_validate(
-                _report(["extraction-1"])
+                _report(["obs-1"])
             ),
         )
 
@@ -560,82 +481,108 @@ def test_version_kind_contract_uses_explicit_version_types(
         validator.validate(value)
 
 
-@pytest.mark.parametrize(
-    ("state", "action"), [("paused", "pause"), ("enabled", "resume")]
-)
+@pytest.mark.parametrize("state,action", [("paused", "pause"), ("enabled", "resume")])
 def test_automation_control_request_matches_contract(state: str, action: str) -> None:
-    automation = {
-        "state": state,
-        "version": 1,
-        "changed_by": {"kind": "service", "id": "memory-catalog"},
-        "changed_at": "2026-11-10T00:00:00Z",
-    }
-    expected = {"created": True, "automation": automation}
-    client = _RecordingClient([expected])
-    result = client.change_memory_tree_automation(
-        target_state=state, operation_id="automation-1", expected_version=0
-    )
-    assert result == expected
-    method, path, body = client.requests[0]
-    assert (method, path) == ("POST", f"{API_ROOT}/memory-tree/automation/{action}")
+    automation = {**_sample("memory-tree-automation"), "state": state, "version": 4}
+    response = {"created": True, "automation": automation}
+    body = {"operation_id": "automation-1", "expected_version": 3}
     _validator("MemoryTreeAutomationOperation").validate(body)
-    _validator("MemoryTreeAutomationOperationResult").validate(result)
+    with _exchange(
+        f"memory-tree/automation/{action}", response, body=body, status=201
+    ) as client:
+        assert (
+            client.change_memory_tree_automation(target_state=state, **body) == response
+        )
+
+
+def test_invalid_automation_state_does_not_send_a_pause() -> None:
+    with patch("sec_review_agents.memory.catalog_client._open_catalog_request") as send:
+        with pytest.raises(ValueError):
+            MemoryCatalogClient(
+                "http://catalog", "unused"
+            ).change_memory_tree_automation(
+                target_state="pause", operation_id="automation-1", expected_version=0
+            )
+        send.assert_not_called()
+
+
+def test_publications_use_encoded_owner_and_default_to_learning() -> None:
+    extractions = [_sample("extraction-publication")]
+    with _exchange(
+        "extractions/publications/id%2Fa", {"publications": extractions}
+    ) as client:
+        assert client.list_extraction_publications("id/a") == extractions
+    versions = [_sample("version-publication")]
+    with _exchange(
+        "memory-tree/versions/publications/learning/id%2Fa", {"publications": versions}
+    ) as client:
+        assert client.list_version_publications("id/a") == versions
 
 
 @pytest.mark.parametrize("kind", ["learning", "reorganization"])
-def test_publication_abandonment_matches_worker_contract(kind):
-    client = _RecordingClient([{"publications": []}])
-    client.abandon_version_publications("operation-1", kind=kind)
-    method, path, body = client.requests[0]
-    assert method == "POST"
-    assert path == f"{API_ROOT}/memory-tree/versions/publications/abandon"
+def test_version_publication_list_and_abandon_use_the_same_owner(kind):
+    path = "memory-tree/versions/publications"
+    with _exchange(f"{path}/{kind}/m-1", {"publications": []}) as client:
+        assert client.list_version_publications("m-1", kind=kind) == []
+    body = {"kind": kind, "operation_id": "m-1"}
     _validator("AutomaticVersionPublicationOwner").validate(body)
-    assert body == {"kind": kind, "operation_id": "operation-1"}
+    with _exchange(f"{path}/abandon", {"publications": []}, body=body) as client:
+        client.abandon_version_publications("m-1", kind=kind)
+
+
+@pytest.mark.parametrize(
+    "publish,path,fixture",
+    [
+        (
+            MemoryCatalogClient.reserve_extraction_publication,
+            "extractions/publications/reserve",
+            "extraction-publication",
+        ),
+        (
+            MemoryCatalogClient.confirm_extraction_publication,
+            "extractions/publications/confirm",
+            "extraction-publication",
+        ),
+        (
+            MemoryCatalogClient.reserve_version_publication,
+            "memory-tree/versions/publications/reserve",
+            "version-publication",
+        ),
+        (
+            MemoryCatalogClient.confirm_version_publication,
+            "memory-tree/versions/publications/confirm",
+            "version-publication-present",
+        ),
+    ],
+)
+def test_publication_submits_complete_intent(publish, path: str, fixture: str) -> None:
+    response = _sample(fixture)
+    with _exchange(path, response, body=response["intent"]) as client:
+        publish(client, response["intent"])
 
 
 @pytest.mark.parametrize("action", ["reserve", "confirm"])
-def test_abandoned_publication_responses_stop_preparation(action):
-    intent = {
-        "expected_active_version": 0,
-        "memory_tree_reference": _artifact("tree").as_dict(),
-        "source": {
-            "kind": "reorganization",
-            "operation_id": "operation-1",
-            "trajectory_reference": _artifact(
-                "trajectory", media_type="application/zstd"
-            ).as_dict(),
-            "maintenance_report": _report([]),
-        },
-    }
-    response = {"intent": intent, "status": "abandoned"}
-    _validator("VersionPublication").validate(response)
-    client = _RecordingClient([response])
-    with pytest.raises(MemoryPublicationAbandonedError):
+def test_abandoned_publication_responses_stop_preparation(action: str) -> None:
+    response = _sample("version-publication-abandoned")
+    intent = response["intent"]
+    with (
+        _exchange(
+            f"memory-tree/versions/publications/{action}", response, body=intent
+        ) as client,
+        pytest.raises(MemoryPublicationAbandonedError),
+    ):
         if action == "reserve":
             client.reserve_version_publication(intent)
         else:
             client.confirm_version_publication(intent)
 
 
-def test_abandoned_publication_http_conflict_preserves_its_semantics():
-    client = MemoryCatalogClient(base_url="http://catalog", token="secret")
-    error = HTTPError(
-        "http://catalog",
-        409,
-        "Conflict",
-        Message(),
-        BytesIO(b'{"error":"Abandoned.","code":"PUBLICATION_ABANDONED"}'),
-    )
-    _validator("ErrorResponse").validate(
-        {"error": "Abandoned.", "code": "PUBLICATION_ABANDONED"}
-    )
-    with (
-        patch(
-            "sec_review_agents.memory.catalog_client._open_catalog_request",
-            side_effect=error,
-        ),
-        pytest.raises(MemoryPublicationAbandonedError),
-    ):
+def test_abandoned_publication_http_conflict_preserves_its_semantics() -> None:
+    with _conflict(
+        "memory-tree/versions",
+        MemoryPublicationAbandonedError,
+        code="PUBLICATION_ABANDONED",
+    ) as client:
         client.create_reorganization_version(
             operation_id="operation-1",
             expected_active_version=0,
@@ -664,20 +611,11 @@ def test_maintainer_output_limits_match_catalog_report_contract(
     """
 
     def report(value: object) -> dict[str, Any]:
-        decision: dict[str, Any] = {
-            "observation_id": "extraction-1",
-            "action": "added",
-            "topics": ["/memory/topics/example.md"],
-            "reason": "Adds durable guidance.",
-        }
-        value_report: dict[str, Any] = {
-            "summary": "Maintained memory.",
-            "observation_decisions": [decision],
-        }
+        value_report: dict[str, Any] = _report(["obs-1"])
         if field == "summary":
             value_report["summary"] = value
         else:
-            decision[field] = value
+            value_report["observation_decisions"][0][field] = value
         return value_report
 
     contract = _validator("MaintenanceReport")
