@@ -39,8 +39,9 @@ test('parent value synchronization does not report an edit and subsequent input 
   await expect.element(editor).toMatchTextContent('Replaced by parent')
   expect(changed).not.toHaveBeenCalled()
   await userEvent.click(editor)
-  await userEvent.keyboard('{End} edited')
-  expect(changed.mock.lastCall?.[0]).toBe('Replaced by parent edited')
+  // One keystroke has one undo step regardless of how CodeMirror groups typing.
+  await userEvent.keyboard('{End}x')
+  expect(changed).toHaveBeenCalledExactlyOnceWith('Replaced by parentx')
   await userEvent.keyboard('{ControlOrMeta>}z{/ControlOrMeta}')
   expect(changed.mock.lastCall?.[0]).toBe('Replaced by parent')
   changed.mockClear()

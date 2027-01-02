@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs'
 
 import { expect } from '@playwright/test'
 
-import { runViewerFlow } from '../browser-flows/viewer.ts'
+import { reopenViewerInput, runViewerFlow } from '../browser-flows/viewer.ts'
 import { trajectoryCorpus } from '../support/contract-fixtures.ts'
 import { openAuthenticatedRuns, test } from './fixtures.ts'
 
@@ -20,10 +20,9 @@ test('runtime recordings show natural flat order with subagent and summary label
   page
 }) => {
   await page.goto('/viewer', { waitUntil: 'domcontentloaded' })
-  for (const name of ['subagents', 'summarization']) {
-    const edit = page.getByRole('button', { name: 'Edit input' })
-    if (await edit.isVisible()) {
-      await edit.click()
+  for (const [index, name] of ['subagents', 'summarization'].entries()) {
+    if (index > 0) {
+      await reopenViewerInput(page)
     }
     const raw = trajectoryCorpus(`${name}.jsonl`)
     await page.getByLabel('Paste trajectory JSONL').fill(raw)

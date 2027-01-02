@@ -32,6 +32,16 @@ function patchKeyFor(args: Record<string, unknown>): string | undefined {
   )
 }
 
+function isTodo(item: unknown): item is { content: string; status?: string } {
+  return (
+    typeof item === 'object' &&
+    item !== null &&
+    'content' in item &&
+    typeof item.content === 'string' &&
+    (!('status' in item) || typeof item.status === 'string')
+  )
+}
+
 export function ToolArguments({
   args,
   query
@@ -41,37 +51,34 @@ export function ToolArguments({
 }): React.JSX.Element {
   // Different agents spell the same before/after pair differently; the tool
   // name is not a reliable discriminator, so capability (keys) decides.
-  const oldKey =
-    'old_string' in args
-      ? 'old_string'
-      : 'oldString' in args
-        ? 'oldString'
-        : 'search_block' in args
-          ? 'search_block'
-          : undefined
-  const newKey =
-    'new_string' in args
-      ? 'new_string'
-      : 'newString' in args
-        ? 'newString'
-        : 'replace_block' in args
-          ? 'replace_block'
-          : undefined
+  const oldKey = ['old_string', 'oldString', 'search_block'].find(
+    (key) => typeof args[key] === 'string'
+  )
+  const newKey = ['new_string', 'newString', 'replace_block'].find(
+    (key) => typeof args[key] === 'string'
+  )
+  const edit = oldKey && newKey ? { oldKey, newKey } : undefined
+  const todos =
+    Array.isArray(args.todos) && args.todos.length > 0 && args.todos.every(isTodo)
+      ? args.todos
+      : undefined
   const patchKey = patchKeyFor(args)
   // Shell commands are data, not prose: markdown rendering collapses them into
   // an unreadable paragraph. Show them in a terminal-style block instead.
   const commandKey = ['command', 'cmd', 'script'].find((key) => typeof args[key] === 'string')
   const ordinary = Object.entries(args).filter(
     ([key]) =>
-      key !== oldKey && key !== newKey && key !== 'todos' && key !== patchKey && key !== commandKey
+      key !== edit?.oldKey &&
+      key !== edit?.newKey &&
+      !(key === 'todos' && todos) &&
+      key !== patchKey &&
+      key !== commandKey
   )
   return (
     <Stack gap="sm">
-      {Array.isArray(args.todos) && (
+      {todos && (
         <Stack gap={4} className="trajectory-todos">
-          {args.todos.map((item, index) => {
-            const todo =
-              typeof item === 'object' && item !== null ? (item as Record<string, unknown>) : {}
+          {todos.map((todo, index) => {
             const color =
               todo.status === 'completed'
                 ? 'green'
@@ -81,16 +88,10 @@ export function ToolArguments({
             return (
               <Group key={index} gap="xs" wrap="nowrap">
                 <Badge size="xs" variant="light" color={color}>
-                  <HighlightText
-                    value={typeof todo.status === 'string' ? todo.status : 'pending'}
-                    query={query}
-                  />
+                  <HighlightText value={todo.status ?? 'pending'} query={query} />
                 </Badge>
                 <Text size="sm">
-                  <HighlightText
-                    value={typeof todo.content === 'string' ? todo.content : ''}
-                    query={query}
-                  />
+                  <HighlightText value={todo.content} query={query} />
                 </Text>
               </Group>
             )
@@ -126,28 +127,22 @@ export function ToolArguments({
           ))}
         </div>
       )}
-      {oldKey && newKey && (
+      {edit && (
         <SimpleGrid cols={{ base: 1, md: 2 }} spacing="sm" className="trajectory-diff">
           <div className="trajectory-diff-old">
             <Text size="xs" fw={700} mb={6} className="trajectory-arg-key">
-              {oldKey}
+              {edit.oldKey}
             </Text>
             <Code block>
-              <HighlightText
-                value={typeof args[oldKey] === 'string' ? args[oldKey] : ''}
-                query={query}
-              />
+              <HighlightText value={String(args[edit.oldKey])} query={query} />
             </Code>
           </div>
           <div className="trajectory-diff-new">
             <Text size="xs" fw={700} mb={6} className="trajectory-arg-key">
-              {newKey}
+              {edit.newKey}
             </Text>
             <Code block>
-              <HighlightText
-                value={typeof args[newKey] === 'string' ? args[newKey] : ''}
-                query={query}
-              />
+              <HighlightText value={String(args[edit.newKey])} query={query} />
             </Code>
           </div>
         </SimpleGrid>

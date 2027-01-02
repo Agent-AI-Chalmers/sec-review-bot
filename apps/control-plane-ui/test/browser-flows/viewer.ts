@@ -3,6 +3,14 @@ import { Buffer } from 'node:buffer'
 
 import { expect, type Page } from '@playwright/test'
 
+export async function reopenViewerInput(page: Page) {
+  await page.getByRole('button', { name: 'Edit input' }).click()
+  // Focusing the textarea mid-expansion scrolls the clipped panel and can move Render during a click.
+  await expect(page.getByRole('button', { name: 'Render', exact: true })).toBeInViewport({
+    ratio: 1
+  })
+}
+
 export async function runViewerFlow({ page }: { page: Page }) {
   await page.goto('/viewer', { waitUntil: 'domcontentloaded' })
   await page.getByRole('heading', { name: 'Trajectory Viewer' }).waitFor()
@@ -218,7 +226,7 @@ export async function runViewerFlow({ page }: { page: Page }) {
         }
       })
     ).join('\n')
-    await page.getByRole('button', { name: 'Edit input' }).click()
+    await reopenViewerInput(page)
     await page.getByLabel('Paste trajectory JSONL').fill(denseTrajectory)
     await page.getByRole('button', { name: 'Render' }).click()
     await expect(slider).toHaveAttribute('aria-valuemax', '130')

@@ -63,517 +63,300 @@ test('a filter round trip preserves the last expand or collapse action', () => {
   )
 })
 
-test('argument rendering is decided by key, not by content heuristics', () => {
-  const policyEvents: TrajectoryEvent[] = [
+function renderTool(
+  name: string,
+  args: Record<string, unknown>,
+  result?: { diff: string; diff_truncated?: boolean }
+) {
+  const timeline: TrajectoryEvent[] = [
     {
       seq: 1,
       event: 'message',
       message: {
         role: 'assistant',
-        id: 'assistant-policy',
+        id: 'assistant-1',
         content: '',
-        tool_calls: [
-          {
-            id: 'report-1',
-            name: 'report',
-            args: {
-              description: '**Important** notes',
-              payload: 'line one\nline two with **stars**'
-            }
-          }
-        ]
+        tool_calls: [{ id: 'call-1', name, args }]
       }
     }
   ]
-  renderComponent(<TrajectoryTimeline events={policyEvents} />)
-
-  // A known prose key is markdown.
-  const markdown = document.querySelector('.json-markdown')
-  expect(markdown?.querySelector('strong')).toMatchTextContent('Important')
-  // An unknown key is data: whitespace preserved, markdown not interpreted.
-  const block = document.querySelector('.json-code-block')
-  expect(block).toMatchTextContent('line two with **stars**')
-  expect(block?.querySelector('strong')).toBeNull()
-})
-
-test('hunk content starting with --- or +++ is data, not a file header', () => {
-  const trickyDiff: TrajectoryEvent[] = [
-    {
-      seq: 1,
-      event: 'message',
-      message: {
-        role: 'assistant',
-        id: 'assistant-tricky',
-        content: '',
-        tool_calls: [
-          {
-            id: 'edit-tricky',
-            name: 'edit',
-            args: { filePath: '/workspace/src/sample.txt' }
-          }
-        ]
-      }
-    },
-    {
+  if (result) {
+    timeline.push({
       seq: 2,
       event: 'message',
       message: {
         role: 'tool',
-        id: 'tool-tricky',
-        name: 'edit',
-        tool_call_id: 'edit-tricky',
-        content: 'Edit applied successfully.',
-        additional_kwargs: {
-          diff: [
-            'Index: /workspace/src/sample.txt',
-            '--- a/src/sample.txt',
-            '+++ b/src/sample.txt',
-            '@@ -1,2 +1,2 @@',
-            ' keep',
-            '--- old',
-            '+++ new'
-          ].join('\n')
-        }
-      }
-    }
-  ]
-  renderComponent(<TrajectoryTimeline events={trickyDiff} />)
-
-  const stats = document.querySelector('.trajectory-diff-file-stats')
-  expect(stats).toMatchTextContent('+1')
-  expect(stats).toMatchTextContent('−1')
-  expect(document.querySelector('[data-patch-line="remove"]')).toMatchTextContent('--- old')
-  expect(document.querySelector('[data-patch-line="add"]')).toMatchTextContent('+++ new')
-})
-
-test('a deleted file keeps its own path and does not join the previous file', () => {
-  const deleteDiff: TrajectoryEvent[] = [
-    {
-      seq: 1,
-      event: 'message',
-      message: {
-        role: 'assistant',
-        id: 'assistant-delete',
-        content: '',
-        tool_calls: [
-          {
-            id: 'edit-delete',
-            name: 'edit',
-            args: { filePath: '/workspace/gone.txt' }
-          }
-        ]
-      }
-    },
-    {
-      seq: 2,
-      event: 'message',
-      message: {
-        role: 'tool',
-        id: 'tool-delete',
-        name: 'edit',
-        tool_call_id: 'edit-delete',
-        content: 'Edit applied successfully.',
-        additional_kwargs: {
-          diff: [
-            'Index: /workspace/keep.txt',
-            '--- a/keep.txt',
-            '+++ b/keep.txt',
-            '@@ -1 +1 @@',
-            '-old',
-            '+new',
-            'Index: /workspace/gone.txt',
-            '--- a/gone.txt',
-            '+++ /dev/null',
-            '@@ -1,2 +0,0 @@',
-            '-line one',
-            '-line two'
-          ].join('\n')
-        }
-      }
-    }
-  ]
-  renderComponent(<TrajectoryTimeline events={deleteDiff} />)
-
-  const files = document.querySelectorAll('.trajectory-diff-file')
-  expect(files).toHaveLength(2)
-  expect(files[1]?.querySelector('.trajectory-diff-file-path')).toMatchTextContent('gone.txt')
-  expect(files[1]?.querySelectorAll('[data-patch-line="remove"]')).toHaveLength(2)
-  expect(files[1]).toMatchTextContent('line two')
-  expect(within(files[1] as HTMLElement).getByText('Deleted')).toBeVisible()
-})
-
-test('Begin Patch delete and move keep their operation metadata', () => {
-  const opsDiff: TrajectoryEvent[] = [
-    {
-      seq: 1,
-      event: 'message',
-      message: {
-        role: 'assistant',
-        id: 'assistant-ops',
-        content: '',
-        tool_calls: [
-          {
-            id: 'edit-ops',
-            name: 'apply_patch',
-            args: { patchText: '*** Begin Patch' }
-          }
-        ]
-      }
-    },
-    {
-      seq: 2,
-      event: 'message',
-      message: {
-        role: 'tool',
-        id: 'tool-ops',
-        name: 'apply_patch',
-        tool_call_id: 'edit-ops',
+        id: 'tool-1',
+        name,
+        tool_call_id: 'call-1',
         content: 'Success.',
-        additional_kwargs: {
-          diff: [
-            '*** Begin Patch',
-            '*** Update File: /workspace/old.py',
-            '*** Move to: /workspace/new.py',
-            '@@',
-            '-x = 1',
-            '+x = 2',
-            '*** Delete File: /workspace/gone.py',
-            '*** End Patch'
-          ].join('\n')
-        }
+        additional_kwargs: result
       }
-    }
-  ]
-  renderComponent(<TrajectoryTimeline events={opsDiff} />)
+    })
+  }
+  renderComponent(<TrajectoryTimeline events={timeline} />)
+}
 
-  const files = document.querySelectorAll('.trajectory-diff-file')
-  expect(files).toHaveLength(2)
-  const moved = files[0] as HTMLElement
-  expect(moved.querySelector('.trajectory-diff-file-path')).toMatchTextContent('old.py → new.py')
-  expect(within(moved).getByText('Moved')).toBeVisible()
-  expect(moved.querySelector('.trajectory-diff-file-stats')).toMatchTextContent('+1 −1')
+test('known prose keys allow markdown while data keeps its whitespace and punctuation', () => {
+  const payload = 'line one\n  line two with **stars**'
+  renderTool('inspect', { description: '**Important** notes', payload, patch: 'no patch marker' })
 
-  const deleted = files[1] as HTMLElement
-  expect(deleted.querySelector('.trajectory-diff-file-path')).toMatchTextContent('gone.py')
-  expect(within(deleted).getByText('Deleted')).toBeVisible()
-  // An operation-only file has no line stats to show.
-  expect(deleted.querySelector('.trajectory-diff-file-stats')).toBeNull()
+  expect(document.querySelector('.json-markdown strong')).toMatchTextContent('Important')
+  expect(document.querySelector('.json-code-block')?.textContent).toBe(payload)
+  expect(screen.getByText('no patch marker')).toBeVisible()
+  expect(document.querySelector('[data-trajectory-patch]')).toBeNull()
 })
 
-test('a damaged patch falls back to raw text instead of a wrong diff', () => {
-  const brokenDiff: TrajectoryEvent[] = [
-    {
-      seq: 1,
-      event: 'message',
-      message: {
-        role: 'assistant',
-        id: 'assistant-broken',
-        content: '',
-        tool_calls: [
-          {
-            id: 'edit-broken',
-            name: 'edit',
-            args: { filePath: '/workspace/src/a.txt' }
-          }
-        ]
-      }
-    },
-    {
-      seq: 2,
-      event: 'message',
-      message: {
-        role: 'tool',
-        id: 'tool-broken',
-        name: 'edit',
-        tool_call_id: 'edit-broken',
-        content: 'Edit applied successfully.',
-        additional_kwargs: {
-          diff: [
-            'Index: /workspace/src/a.txt',
-            '--- a/src/a.txt',
-            '+++ b/src/a.txt',
-            '@@ -1,4 +1,4 @@',
-            ' keep'
-          ].join('\n')
-        }
-      }
-    }
-  ]
-  renderComponent(<TrajectoryTimeline events={brokenDiff} />)
-
-  // No structured diff view: the advertised counts never complete.
-  expect(document.querySelector('[data-diff-mode]')).toBeNull()
-  const raw = document.querySelector('[data-trajectory-patch]')
-  expect(raw).not.toBeNull()
-  expect(raw).toMatchTextContent('@@ -1,4 +1,4 @@')
-  expect(raw).toMatchTextContent('--- a/src/a.txt')
-  expect(screen.getByText(/Patch structure could not be parsed/)).toBeVisible()
+test('an empty argument object is explicit', () => {
+  renderTool('inspect', {})
+  expect(screen.getByText('Recorded arguments: {}')).toBeVisible()
 })
 
-test('a truncated diff is labelled as partial', () => {
-  const truncated: TrajectoryEvent[] = [
-    {
-      seq: 1,
-      event: 'message',
-      message: {
-        role: 'assistant',
-        id: 'assistant-truncated',
-        content: '',
-        tool_calls: [
-          {
-            id: 'edit-truncated',
-            name: 'edit',
-            args: { filePath: '/workspace/src/a.txt' }
-          }
-        ]
-      }
-    },
-    {
-      seq: 2,
-      event: 'message',
-      message: {
-        role: 'tool',
-        id: 'tool-truncated',
-        name: 'edit',
-        tool_call_id: 'edit-truncated',
-        content: 'Edit applied successfully.',
-        additional_kwargs: {
-          diff: [
-            'Index: /workspace/src/a.txt',
-            '--- /workspace/src/a.txt',
-            '+++ /workspace/src/a.txt',
-            '@@ -1 +1 @@',
-            '-old',
-            '+new'
-          ].join('\n'),
-          diff_truncated: true
-        }
-      }
-    }
-  ]
-  renderComponent(<TrajectoryTimeline events={truncated} />)
-
-  expect(screen.getByText(/tool truncated this diff/i)).toBeVisible()
-  expect(document.querySelector('[data-diff-mode="unified"]')).not.toBeNull()
+test('the todo list preserves order and defaults a missing status to pending', () => {
+  renderTool('write_todos', {
+    todos: [{ content: 'Open the file', status: 'completed' }, { content: 'Save the file' }]
+  })
+  const todos = document.querySelector('.trajectory-todos')
+  expect(todos).toMatchTextContent(/completed.*Open the file.*pending.*Save the file/)
+  expect(screen.getAllByText('Open the file')).toHaveLength(1)
 })
 
-test('content left after a hunk ends also falls back to raw text', () => {
-  const earlyEnd: TrajectoryEvent[] = [
-    {
-      seq: 1,
-      event: 'message',
-      message: {
-        role: 'assistant',
-        id: 'assistant-early',
-        content: '',
-        tool_calls: [
-          {
-            id: 'edit-early',
-            name: 'edit',
-            args: { filePath: '/workspace/src/a.txt' }
-          }
-        ]
-      }
-    },
-    {
-      seq: 2,
-      event: 'message',
-      message: {
-        role: 'tool',
-        id: 'tool-early',
-        name: 'edit',
-        tool_call_id: 'edit-early',
-        content: 'Edit applied successfully.',
-        additional_kwargs: {
-          diff: [
-            'Index: /workspace/src/a.txt',
-            '--- a/src/a.txt',
-            '+++ b/src/a.txt',
-            '@@ -1 +1 @@',
-            ' keep',
-            '+leftover'
-          ].join('\n')
-        }
-      }
-    }
-  ]
-  renderComponent(<TrajectoryTimeline events={earlyEnd} />)
-
-  expect(document.querySelector('[data-diff-mode]')).toBeNull()
-  const raw = document.querySelector('[data-trajectory-patch]')
-  expect(raw).toMatchTextContent('+leftover')
+test.each([
+  { old_string: 'previous value' },
+  { newString: 'replacement only' },
+  { search_block: 'find this', replace_block: 42 },
+  { todos: 'check results' }
+])('incomplete tool arguments stay visible as data %j', (args) => {
+  renderTool('custom', args)
+  for (const [key, value] of Object.entries(args)) {
+    expect(screen.getByText(key)).toBeVisible()
+    expect(screen.getByText(String(value))).toBeVisible()
+  }
 })
 
-test('command arguments render as a terminal block, not markdown', () => {
-  const commandEvents: TrajectoryEvent[] = [
-    {
-      seq: 1,
-      event: 'message',
-      message: {
-        role: 'assistant',
-        id: 'assistant-command',
-        content: '',
-        tool_calls: [
-          {
-            id: 'exec-1',
-            name: 'execute',
-            args: {
-              command: 'cd /tmp && python -c "print(1)"\necho done'
-            }
-          }
-        ]
-      }
-    }
-  ]
-  renderComponent(<TrajectoryTimeline events={commandEvents} />)
+test.each([
+  { todos: [], value: '[]' },
+  { todos: ['inspect logs'], value: 'inspect logs' },
+  { todos: [{ title: 'pending job', status: 'in_progress' }], value: 'pending job' }
+])('a todo list without renderable entries falls back to JSON %j', ({ todos, value }) => {
+  renderTool('custom', { todos })
+  expect(screen.getByText('todos')).toBeVisible()
+  expect(screen.getByText(value)).toBeVisible()
+})
 
-  const block = document.querySelector('[data-trajectory-command]')
-  expect(block).not.toBeNull()
-  expect(block).toMatchTextContent('cd /tmp')
-  expect(block).toMatchTextContent('echo done')
-  // The markdown heuristic used to collapse commands into a paragraph.
+test('an empty string is a valid side of an edit', () => {
+  renderTool('edit', { old_string: '', new_string: 'first line' })
+  expect(document.querySelector('.trajectory-diff-old')).toMatchTextContent('old_string')
+  expect(document.querySelector('.trajectory-diff-new')).toMatchTextContent('first line')
+})
+
+test.each(['command', 'cmd', 'script'])('%s preserves terminal input in a single block', (key) => {
+  const command = 'cd /tmp && python -c "print(1)"\n  echo done'
+  renderTool('run', { [key]: command })
+
+  expect(document.querySelector('[data-trajectory-command]')?.textContent).toBe(command)
+  expect(screen.getAllByText(key)).toHaveLength(1)
   expect(document.querySelector('.memory-markdown')).toBeNull()
 })
 
-test('camelCase edit arguments fall back to a before/after pair', () => {
-  const editEvents: TrajectoryEvent[] = [
-    {
-      seq: 1,
-      event: 'message',
-      message: {
-        role: 'assistant',
-        id: 'assistant-edit',
-        content: '',
-        tool_calls: [
-          {
-            id: 'edit-1',
-            name: 'edit',
-            args: {
-              filePath: '/workspace/src/main.js',
-              oldString: 'const old = 1',
-              newString: 'const fresh = 2'
-            }
-          }
-        ]
-      }
-    }
-  ]
-  renderComponent(<TrajectoryTimeline events={editEvents} />)
+test.each([
+  ['old_string', 'new_string'],
+  ['oldString', 'newString'],
+  ['search_block', 'replace_block']
+])('an edit places %s and %s on their respective sides', (before, after) => {
+  renderTool('edit', {
+    filePath: 'src/main.js',
+    [before]: 'const old = 1',
+    [after]: 'const fresh = 2'
+  })
 
-  // Labels are the actual argument names, not generic Before/After.
-  expect(screen.getByText('oldString')).toBeVisible()
-  expect(screen.getByText('newString')).toBeVisible()
-  expect(screen.getByText('const old = 1')).toBeVisible()
-  expect(screen.getByText('const fresh = 2')).toBeVisible()
+  expect(screen.getByText('src/main.js')).toBeVisible()
+  for (const [side, key, code] of [
+    ['old', before, 'const old = 1'],
+    ['new', after, 'const fresh = 2']
+  ] as const) {
+    const cell = document.querySelector('.trajectory-diff-' + side)
+    expect(cell).toMatchTextContent(key)
+    expect(cell).toMatchTextContent(code)
+    expect(screen.getByText(code)).toBeVisible()
+  }
 })
 
-test('a tool-provided diff wins over the call arguments', () => {
-  const diffEvents: TrajectoryEvent[] = [
-    {
-      seq: 1,
-      event: 'message',
-      message: {
-        role: 'assistant',
-        id: 'assistant-diff',
-        content: '',
-        tool_calls: [
-          {
-            id: 'edit-1',
-            name: 'edit',
-            args: {
-              filePath: '/workspace/src/main.js',
-              oldString: 'const old = 1',
-              newString: 'const fresh = 2'
-            }
-          }
-        ]
-      }
-    },
-    {
-      seq: 2,
-      event: 'message',
-      message: {
-        role: 'tool',
-        id: 'tool-edit',
-        name: 'edit',
-        tool_call_id: 'edit-1',
-        content: 'Edit applied successfully.',
-        additional_kwargs: {
-          diff: [
-            'Index: /workspace/src/main.js',
-            '--- a/src/main.js',
-            '+++ b/src/main.js',
-            '@@ -1 +1 @@',
-            '-const old = 1',
-            '+const fresh = 2'
-          ].join('\n')
-        }
-      }
-    }
-  ]
-  renderComponent(<TrajectoryTimeline events={diffEvents} />)
-
-  expect(document.querySelector('[data-patch-line="add"]')).toMatchTextContent('+const fresh = 2')
-  expect(document.querySelector('[data-patch-line="remove"]')).toMatchTextContent('-const old = 1')
-  // The real diff replaces the argument preview entirely.
-  expect(screen.queryByText('oldString')).not.toBeInTheDocument()
-  expect(screen.queryByText('newString')).not.toBeInTheDocument()
+test.each(['patchText', 'patch'])('%s shows a parsed patch once', (key) => {
+  renderTool('apply_patch', {
+    [key]: [
+      '*** Begin Patch',
+      '*** Update File: src/main.js',
+      '@@',
+      '-const unsafe = true',
+      '+const safe = true',
+      '*** End Patch'
+    ].join('\n')
+  })
+  expect(screen.getByText('src/main.js')).toBeVisible()
+  expect(document.querySelector('[data-patch-line="add"]')).toMatchTextContent('+const safe = true')
+  expect(document.querySelector('[data-patch-line="remove"]')).toMatchTextContent(
+    '-const unsafe = true'
+  )
+  expect(screen.queryByText(key)).not.toBeInTheDocument()
 })
 
-test('a real diff can switch to side-by-side', async () => {
+test('the reported diff replaces the proposed edit and keeps header-like hunk content', () => {
+  renderTool(
+    'edit',
+    { oldString: 'proposed old', newString: 'proposed new' },
+    {
+      diff: [
+        'Index: /workspace/src/sample.txt',
+        '--- a/src/sample.txt',
+        '+++ b/src/sample.txt',
+        '@@ -1,2 +1,2 @@',
+        ' keep',
+        '--- old',
+        '+++ new',
+        '\\ No newline at end of file'
+      ].join('\n')
+    }
+  )
+
+  expect(screen.queryByText(/oldString|newString|proposed/)).toBeNull()
+  expect(screen.queryByText(/tool truncated this diff/i)).toBeNull()
+  expect(document.querySelector('.trajectory-diff-file-stats')).toMatchTextContent('+1 −1')
+  expect(document.querySelector('[data-patch-line="remove"]')).toMatchTextContent('--- old')
+  const added = document.querySelector('[data-patch-line="add"]')
+  expect(added).toMatchTextContent('+++ new')
+  expect(added).toMatchTextContent('\\ No newline at end of file')
+})
+
+test('a deleted file keeps its path, stats and lines separate from the previous file', () => {
+  renderTool(
+    'edit',
+    {},
+    {
+      diff: [
+        'Index: /workspace/keep.txt',
+        '--- a/keep.txt',
+        '+++ b/keep.txt',
+        '@@ -1 +1 @@',
+        '-old',
+        '+new',
+        'Index: /workspace/gone.txt',
+        '--- a/gone.txt',
+        '+++ /dev/null',
+        '@@ -1,2 +0,0 @@',
+        '-line one',
+        '-line two'
+      ].join('\n')
+    }
+  )
+
+  const files = document.querySelectorAll<HTMLElement>('.trajectory-diff-file')
+  expect(files).toHaveLength(2)
+  const deleted = files[1]!
+  expect(within(deleted).getByText('gone.txt')).toBeVisible()
+  expect(within(deleted).getByText('Deleted')).toBeVisible()
+  expect(deleted.querySelector('.trajectory-diff-file-stats')).toMatchTextContent('+0 −2')
+  expect(
+    Array.from(deleted.querySelectorAll('[data-patch-line="remove"]'), (line) => line.textContent)
+  ).toEqual(['-line one', '-line two'])
+})
+
+test('Begin Patch delete and move keep their operation metadata', () => {
+  renderTool(
+    'apply_patch',
+    { patchText: '*** Begin Patch' },
+    {
+      diff: [
+        '*** Begin Patch',
+        '*** Update File: /workspace/old.py',
+        '*** Move to: /workspace/new.py',
+        '@@',
+        '-x = 1',
+        '+x = 2',
+        '*** Delete File: /workspace/gone.py',
+        '*** End Patch'
+      ].join('\n')
+    }
+  )
+
+  const files = document.querySelectorAll<HTMLElement>('.trajectory-diff-file')
+  expect(files).toHaveLength(2)
+  const moved = files[0]!
+  expect(within(moved).getByText('old.py → new.py')).toBeVisible()
+  expect(within(moved).getByText('Moved')).toBeVisible()
+  expect(moved.querySelector('.trajectory-diff-file-stats')).toMatchTextContent('+1 −1')
+
+  const deleted = files[1]!
+  expect(within(deleted).getByText('gone.py')).toBeVisible()
+  expect(within(deleted).getByText('Deleted')).toBeVisible()
+  expect(deleted.querySelector('.trajectory-diff-file-stats')).toBeNull()
+})
+
+test.each([
+  ['incomplete', '@@ -1,4 +1,4 @@\n keep'],
+  ['overlong', '@@ -1 +1 @@\n keep\n+leftover']
+])('an %s hunk falls back to every raw line and keeps the truncation warning', (_, hunk) => {
+  const diff = 'Index: /workspace/src/a.txt\n--- a/src/a.txt\n+++ b/src/a.txt\n' + hunk
+  renderTool('edit', {}, { diff, diff_truncated: true })
+
+  expect(document.querySelector('[data-diff-mode]')).toBeNull()
+  expect(screen.getByText(/Patch structure could not be parsed/)).toBeVisible()
+  expect(screen.getByText(/tool truncated this diff/i)).toBeVisible()
+  expect(
+    Array.from(document.querySelectorAll('[data-patch-line]'), (line) => line.textContent)
+  ).toEqual(diff.split('\n'))
+})
+
+test('side-by-side pairs edits within a run and keeps unmatched rows on their own side', async () => {
   const user = userEvent.setup()
-  const diffEvents: TrajectoryEvent[] = [
+  renderTool(
+    'edit',
+    {},
     {
-      seq: 1,
-      event: 'message',
-      message: {
-        role: 'assistant',
-        id: 'assistant-diff',
-        content: '',
-        tool_calls: [
-          {
-            id: 'edit-1',
-            name: 'edit',
-            args: { filePath: '/workspace/src/main.js' }
-          }
-        ]
-      }
-    },
-    {
-      seq: 2,
-      event: 'message',
-      message: {
-        role: 'tool',
-        id: 'tool-edit',
-        name: 'edit',
-        tool_call_id: 'edit-1',
-        content: 'Edit applied successfully.',
-        additional_kwargs: {
-          diff: [
-            'Index: /workspace/src/main.js',
-            '--- a/src/main.js',
-            '+++ b/src/main.js',
-            '@@ -1 +1 @@',
-            '-const old = 1',
-            '+const fresh = 2'
-          ].join('\n')
-        }
-      }
+      diff: [
+        'Index: /workspace/src/main.js',
+        '--- a/src/main.js',
+        '+++ b/src/main.js',
+        '@@ -1,3 +1,3 @@',
+        '-first',
+        '-second',
+        '+fresh',
+        ' keep',
+        '+last'
+      ].join('\n'),
+      diff_truncated: true
     }
-  ]
-  renderComponent(<TrajectoryTimeline events={diffEvents} />)
-
+  )
+  expect(screen.getByText(/tool truncated this diff/i)).toBeVisible()
   expect(document.querySelector('[data-diff-mode="unified"]')).not.toBeNull()
   await user.click(screen.getByText('Side by side'))
   expect(document.querySelector('[data-diff-mode="side-by-side"]')).not.toBeNull()
-  expect(document.querySelector('[data-diff-kind="add"]')).toMatchTextContent('const fresh = 2')
-  // Both sides of a paired row are marked as changed, not just the row kind.
-  const pairedRow = document.querySelector('[data-diff-kind="add"]')
-  expect(pairedRow?.querySelector('.trajectory-diff-cell.old.changed')).not.toBeNull()
-  expect(pairedRow?.querySelector('.trajectory-diff-cell.new.changed')).not.toBeNull()
+
+  const rows = document.querySelectorAll('[data-diff-kind]')
+  expect(
+    Array.from(rows, (row) => [
+      row.getAttribute('data-diff-kind'),
+      row.querySelector('.old')?.textContent,
+      row.querySelector('.new')?.textContent
+    ])
+  ).toEqual([
+    ['add', 'first', 'fresh'],
+    ['remove', 'second', ''],
+    ['context', 'keep', 'keep'],
+    ['add', '', 'last']
+  ])
+  expect(
+    Array.from(
+      document.querySelectorAll('.trajectory-diff-cell.changed'),
+      (cell) => cell.textContent
+    )
+  ).toEqual(['first', 'fresh', 'second', 'last'])
+  await user.click(screen.getByText('Unified'))
+  expect(document.querySelector('[data-diff-mode="unified"]')).not.toBeNull()
+  expect(screen.getByText('+last')).toBeVisible()
 })
 
-test('assistant messages show model provenance before the agent name', () => {
+test('assistant messages show model provenance and omit overloaded names', () => {
   const modelEvents: TrajectoryEvent[] = [
     {
       seq: 1,
@@ -596,50 +379,6 @@ test('assistant messages show model provenance before the agent name', () => {
   // Agent names are not rendered on assistant turns: the name field is an
   // overloaded label, so the header shows provenance instead.
   expect(screen.queryByText(/issue-analyzer/)).not.toBeInTheDocument()
-})
-
-test('apply_patch arguments render as a line-oriented patch', async () => {
-  const user = userEvent.setup()
-  const patchEvents: TrajectoryEvent[] = [
-    {
-      seq: 1,
-      event: 'message',
-      message: {
-        role: 'assistant',
-        id: 'assistant-patch',
-        content: '',
-        tool_calls: [
-          {
-            id: 'patch-1',
-            name: 'apply_patch',
-            args: {
-              patchText: [
-                '*** Begin Patch',
-                '*** Update File: src/main.js',
-                '@@',
-                '-const unsafe = true',
-                '+const safe = true',
-                '*** End Patch'
-              ].join('\n')
-            }
-          }
-        ]
-      }
-    }
-  ]
-  renderComponent(<TrajectoryTimeline events={patchEvents} />)
-
-  await user.click(screen.getByRole('button', { name: 'Expand all' }))
-
-  expect(document.querySelector('[data-trajectory-patch]')).not.toBeNull()
-  expect(document.querySelector('[data-patch-line="add"]')).toMatchTextContent('+const safe = true')
-  expect(document.querySelector('[data-patch-line="remove"]')).toMatchTextContent(
-    '-const unsafe = true'
-  )
-  // The parsed file header is shown as a path, not as a raw patch line.
-  expect(screen.getByText('src/main.js')).toBeVisible()
-  // The raw argument key must not also appear as a JSON field.
-  expect(screen.queryByText('patchText')).not.toBeInTheDocument()
 })
 
 test('tool results show result data without repeating call arguments', async () => {

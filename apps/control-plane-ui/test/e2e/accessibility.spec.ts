@@ -1,6 +1,7 @@
 import AxeBuilder from '@axe-core/playwright'
 import type { Page } from '@playwright/test'
 
+import { reopenViewerInput } from '../browser-flows/viewer.ts'
 import { reviewRunsFixture, trajectoryCorpus } from '../support/contract-fixtures.ts'
 import { expect, openAuthenticatedRuns, test } from './fixtures.ts'
 
@@ -118,7 +119,7 @@ test('trajectory viewer has no detectable WCAG A/AA violations', async ({ page }
   await page.getByRole('button', { name: 'Render', exact: true }).click()
   await expect(page.getByText('Tokens: at least 0')).toBeVisible()
   await expectNoAccessibilityViolations(page)
-  await page.getByRole('button', { name: 'Edit input' }).click()
+  await reopenViewerInput(page)
   await page.getByLabel('Paste trajectory JSONL').fill(trajectoryCorpus('usage-normalized.jsonl'))
   await page.getByRole('button', { name: 'Render', exact: true }).click()
   await page.getByRole('button', { name: /Tokens: 15.*Usage details/ }).click()
