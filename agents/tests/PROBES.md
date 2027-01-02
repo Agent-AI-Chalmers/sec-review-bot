@@ -62,14 +62,25 @@ docker build -f agents/docker/workspace-tools.Dockerfile \
 
 ## Other Environment-Dependent Tests
 
-| Test group                   | Entrypoint                                                                                                      | Prerequisites and CI policy                                                                                                                                     |
-| ---------------------------- | --------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| MCP capability               | `tests/mcp/test_capability.py`                                                                                  | Docker and `sec-review-bot-workspace:tools`; ordinary CI does not build this image, so capability cases skip when it is absent. See [MCP tests](mcp/README.md). |
-| External CLI capability      | `tests/external_tools/test_capability.py`                                                                       | Docker and `sec-review-bot-workspace:tools`; skips when the image is absent. See [external tool tests](external_tools/README.md).                               |
-| S3 adapter                   | `tests/artifacts/test_s3_adapter_integration.py`, S3 integration case in `tests/artifacts/test_s3_adapter.py`   | `SEC_REVIEW_TEST_S3_ENDPOINT`, `SEC_REVIEW_TEST_S3_BUCKET` and suitable AWS credentials; skips without endpoint or bucket.                                      |
-| Execution archive recovery   | `tests/execution_archives/test_recovery_integration.py`                                                         | Same S3 configuration; exercises recovery after a successful upload whose response is lost.                                                                     |
-| Legacy Python runtime        | `tests/filesystem/test_legacy_python_skill_loading.py`                                                          | `LEGACY_PYTHON_TEST_IMAGE` selecting Python 3.5 or 3.6; see the command below.                                                                                  |
-| GitHub Integration S3 upload | `apps/github-integration/test/integration/artifacts/s3-input-storage.integration.test.ts` (repository-relative) | Run `pnpm run test:integration` from `apps/github-integration/`; requires dedicated S3 configuration. The main CI deliberately omits this suite.                |
+<!-- doc-default: DEFAULT_TOOLS_IMAGE; source=agents/tests/tool_images.py -->
+
+The MCP and external CLI capability tests default to `sec-review-bot-workspace:tools`. To check a different local tag, set `AGENT_MCP_DOCKER_IMAGE` and `AGENT_EXTERNAL_TOOLS_DOCKER_IMAGE` for the test command. Each suite skips when its selected image is unavailable.
+
+```bash
+image=sec-review-bot-workspace:tools-candidate
+docker image inspect "$image" >/dev/null &&
+  AGENT_MCP_DOCKER_IMAGE="$image" AGENT_EXTERNAL_TOOLS_DOCKER_IMAGE="$image" \
+  uv run python -m pytest -rs tests/mcp/test_capability.py tests/external_tools/test_capability.py
+```
+
+| Test group                   | Entrypoint                                                                                                      | Prerequisites and CI policy                                                                                                                      |
+| ---------------------------- | --------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
+| MCP capability               | `tests/mcp/test_capability.py`                                                                                  | Docker and the selected tools image. Ordinary CI does not build the image. See [MCP tests](mcp/README.md).                                       |
+| External CLI capability      | `tests/external_tools/test_capability.py`                                                                       | Docker and the selected tools image. See [external tool tests](external_tools/README.md).                                                        |
+| S3 adapter                   | `tests/artifacts/test_s3_adapter_integration.py`, S3 integration case in `tests/artifacts/test_s3_adapter.py`   | `SEC_REVIEW_TEST_S3_ENDPOINT`, `SEC_REVIEW_TEST_S3_BUCKET` and suitable AWS credentials; skips without endpoint or bucket.                       |
+| Execution archive recovery   | `tests/execution_archives/test_recovery_integration.py`                                                         | Same S3 configuration; exercises recovery after a successful upload whose response is lost.                                                      |
+| Legacy Python runtime        | `tests/filesystem/test_legacy_python_skill_loading.py`                                                          | `LEGACY_PYTHON_TEST_IMAGE` selecting Python 3.5 or 3.6; see the command below.                                                                   |
+| GitHub Integration S3 upload | `apps/github-integration/test/integration/artifacts/s3-input-storage.integration.test.ts` (repository-relative) | Run `pnpm run test:integration` from `apps/github-integration/`; requires dedicated S3 configuration. The main CI deliberately omits this suite. |
 
 <!-- doc-default: docker-backend-test-image; source=agents/tests/filesystem/docker/conftest.py -->
 

@@ -1,14 +1,9 @@
 import os
-import subprocess
 from pathlib import Path
 from uuid import uuid4
 
 import pytest
 
-from sec_review_agents.filesystem.docker_runtime import (
-    default_docker_bin,
-    is_docker_runtime_available,
-)
 from tests.external_tools.cases.loader import (
     cases_for_mode,
     load_external_tool_cases,
@@ -21,17 +16,12 @@ from tests.external_tools.cases.runner import (
     write_external_tool_comparison_summary,
 )
 from tests.llm_probe import ProbeRequirement, llm_probe
+from tests.tool_images import docker_image_exists, external_tools_image
 
-_DOCKER_IMAGE_ENV = "AGENT_EXTERNAL_TOOLS_DOCKER_IMAGE"
-_DEFAULT_DOCKER_IMAGE = "sec-review-bot-workspace:tools"
 _BASELINE_DOCKER_IMAGE_ENV = "AGENT_EXTERNAL_TOOLS_BASELINE_DOCKER_IMAGE"
 _DEFAULT_BASELINE_DOCKER_IMAGE = "mcr.microsoft.com/devcontainers/universal:6-noble"
 _OUTPUT_DIR_ENV = "EXTERNAL_TOOL_CASE_OUTPUT_DIR"
 _DEFAULT_OUTPUT_DIR = Path(".agent-artifacts/external-tool-cases")
-
-
-def _docker_image() -> str:
-    return os.environ.get(_DOCKER_IMAGE_ENV) or _DEFAULT_DOCKER_IMAGE
 
 
 def _baseline_docker_image() -> str:
@@ -47,19 +37,6 @@ def _case_run_root(case_id: str) -> Path:
     return output_root / f"{case_id}-{uuid4().hex[:8]}"
 
 
-def _docker_image_exists(image: str) -> bool:
-    if not is_docker_runtime_available(default_docker_bin()):
-        return False
-    result = subprocess.run(
-        [default_docker_bin(), "image", "inspect", image],
-        check=False,
-        capture_output=True,
-        text=True,
-        timeout=10,
-    )
-    return result.returncode == 0
-
-
 CASES = load_external_tool_cases()
 PROBE = llm_probe(
     run_env="RUN_LLM_EXTERNAL_TOOL_CASES",
@@ -69,7 +46,7 @@ PROBE = llm_probe(
     requirements=(
         ProbeRequirement(
             name="external tools Docker image",
-            is_met=lambda: _docker_image_exists(_docker_image()),
+            is_met=lambda: docker_image_exists(external_tools_image()),
             instruction=(
                 "build it with: docker build -f "
                 "agents/docker/workspace-tools.Dockerfile -t "
@@ -86,7 +63,7 @@ COMPARISON_PROBE = llm_probe(
     requirements=(
         ProbeRequirement(
             name="baseline Docker image without external tools",
-            is_met=lambda: _docker_image_exists(_baseline_docker_image()),
+            is_met=lambda: docker_image_exists(_baseline_docker_image()),
             instruction=(
                 "pull or build the base image: "
                 "mcr.microsoft.com/devcontainers/universal:6-noble"
@@ -111,7 +88,7 @@ async def test_external_tool_discovery_case(case) -> None:
         case,
         mode="discovery",
         run_root=_case_run_root(case.id),
-        docker_image=_docker_image(),
+        docker_image=external_tools_image(),
     )
     assert_external_tool_case_oracles(case, observation)
     print(observation)
@@ -137,7 +114,7 @@ async def test_external_tool_comparison_case(case) -> None:
         case,
         mode="compare",
         run_root=run_root / "with-tool",
-        docker_image=_docker_image(),
+        docker_image=external_tools_image(),
         external_tool_enabled=True,
         workspace_source=source_workspace,
     )
