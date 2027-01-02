@@ -10,17 +10,9 @@ from sec_review_agents.filesystem.backend_factory import (
     create_backend_with_path_views,
 )
 from sec_review_agents.filesystem.docker_backend import DockerSandboxBackend
-from sec_review_agents.filesystem.docker_runtime import (
-    default_docker_bin,
-    is_docker_runtime_available,
-)
 from sec_review_agents.runtime.backend_cleanup import amanaged_backend
 
 pytestmark = pytest.mark.integration
-
-
-def _docker_available() -> bool:
-    return is_docker_runtime_available(default_docker_bin())
 
 
 @dataclass(frozen=True)
@@ -36,10 +28,6 @@ class _ModelRequest:
         return replace(self, **changes)
 
 
-@pytest.mark.skipif(
-    not _docker_available(),
-    reason="Docker runtime is not available in this environment.",
-)
 @pytest.mark.asyncio
 async def test_deepagents_human_message_offload_is_readable_in_docker() -> None:
     backend = create_backend_with_path_views(
@@ -84,10 +72,6 @@ async def test_deepagents_human_message_offload_is_readable_in_docker() -> None:
         assert read_result.file_data["content"] == payload
 
 
-@pytest.mark.skipif(
-    not _docker_available(),
-    reason="Docker runtime is not available in this environment.",
-)
 @pytest.mark.asyncio
 async def test_deepagents_tool_result_offload_is_readable_in_docker() -> None:
     backend = create_backend_with_path_views(

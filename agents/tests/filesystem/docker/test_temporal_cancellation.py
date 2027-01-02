@@ -11,10 +11,6 @@ from temporalio.worker import Worker
 
 from sec_review_agents.filesystem.backend_factory import create_backend_with_path_views
 from sec_review_agents.filesystem.docker_backend import DockerSandboxBackend
-from sec_review_agents.filesystem.docker_runtime import (
-    default_docker_bin,
-    is_docker_runtime_available,
-)
 from sec_review_agents.runtime.backend_cleanup import aclose_backend
 from sec_review_agents.scan_stages.discovery.input import (
     DiscoveryChunk,
@@ -33,13 +29,7 @@ from tests.prepared_input_fixtures import prepared_repository_input
 from tests.runtime.fake_chat_models import ToolCallingFakeMessagesListChatModel
 from tests.temporal_test_utils import temporal_time_skipping_environment
 
-pytestmark = [
-    pytest.mark.integration,
-    pytest.mark.skipif(
-        not is_docker_runtime_available(default_docker_bin()),
-        reason="Docker runtime is not available.",
-    ),
-]
+pytestmark = pytest.mark.integration
 
 
 @pytest.mark.asyncio

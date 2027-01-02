@@ -8,15 +8,14 @@ from pathlib import Path
 from fastmcp import FastMCP
 
 
+def record(event: str) -> None:
+    if path := os.environ.get("MCP_TEST_LIFECYCLE_PATH"):
+        with Path(path).open("a") as handle:
+            handle.write(event + "\n")
+
+
 @asynccontextmanager
 async def lifespan(server):
-    lifecycle_path = os.environ.get("MCP_TEST_LIFECYCLE_PATH")
-
-    def record(event):
-        if lifecycle_path:
-            with Path(lifecycle_path).open("a") as handle:
-                handle.write(event + "\n")
-
     record(str(os.getpid()))
     try:
         yield {}
@@ -37,6 +36,7 @@ async def count() -> int:
 
 @server.tool()
 async def stall() -> str:
+    record("stall")
     await asyncio.Event().wait()
     return "unreachable"
 

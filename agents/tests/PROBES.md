@@ -71,7 +71,11 @@ docker build -f agents/docker/workspace-tools.Dockerfile \
 | Legacy Python runtime        | `tests/filesystem/test_legacy_python_skill_loading.py`                                                          | `LEGACY_PYTHON_TEST_IMAGE` selecting Python 3.5 or 3.6; see the command below.                                                                                  |
 | GitHub Integration S3 upload | `apps/github-integration/test/integration/artifacts/s3-input-storage.integration.test.ts` (repository-relative) | Run `pnpm run test:integration` from `apps/github-integration/`; requires dedicated S3 configuration. The main CI deliberately omits this suite.                |
 
-Ordinary Docker backend tests are selected by CI and build their own small image; they skip only when Docker is unavailable. Temporal time-skipping tests are also selected, but skip if their test server cannot start. Neither group is excluded merely because it carries the `integration` marker. A successful CI status alone does not establish that environment-dependent cases executed.
+<!-- doc-default: docker-backend-test-image; source=agents/tests/filesystem/docker/conftest.py -->
+
+Run `uv run python -m pytest tests/filesystem/docker` to check the sandbox backend. Local runs and CI use `buildpack-deps:noble-scm`. Docker pulls the image if the tag is missing locally. The host runs the Agents package. The container runs Git, shell commands and Python file helpers.
+
+CI selects these tests and the Temporal time-skipping tests. Cases can skip when Docker is unavailable or the Temporal test server cannot start. Use `-rs` to check which cases skipped.
 
 For the legacy runtime test, use an existing image whose `python3` selects Python 3.5 or 3.6:
 

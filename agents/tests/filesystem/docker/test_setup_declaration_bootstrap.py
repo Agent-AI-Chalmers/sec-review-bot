@@ -14,10 +14,6 @@ from sec_review_agents.filesystem.backend_factory import (
     create_backend_with_path_views,
 )
 from sec_review_agents.filesystem.docker_backend import DockerSandboxBackend
-from sec_review_agents.filesystem.docker_runtime import (
-    default_docker_bin,
-    is_docker_runtime_available,
-)
 from sec_review_agents.filesystem.path_views import workspace_view
 from sec_review_agents.runtime.backend_cleanup import amanaged_backend
 from sec_review_agents.runtime.setup_bootstrap import (
@@ -26,10 +22,6 @@ from sec_review_agents.runtime.setup_bootstrap import (
 )
 
 pytestmark = pytest.mark.integration
-
-
-def _docker_available() -> bool:
-    return is_docker_runtime_available(default_docker_bin())
 
 
 def _backend(tmp_path: Path, prefix: str) -> DockerSandboxBackend:
@@ -45,10 +37,6 @@ def _backend(tmp_path: Path, prefix: str) -> DockerSandboxBackend:
 
 
 @pytest.mark.asyncio
-@pytest.mark.skipif(
-    not _docker_available(),
-    reason="Docker runtime is not available in this environment.",
-)
 async def test_bootstrap_applies_working_directory_and_env(tmp_path: Path) -> None:
     backend = _backend(tmp_path, "bootstrap-it")
     setup_declaration = "\n".join(
@@ -73,10 +61,6 @@ async def test_bootstrap_applies_working_directory_and_env(tmp_path: Path) -> No
 
 
 @pytest.mark.asyncio
-@pytest.mark.skipif(
-    not _docker_available(),
-    reason="Docker runtime is not available in this environment.",
-)
 async def test_bootstrap_marks_incomplete_on_nonzero_step(tmp_path: Path) -> None:
     backend = _backend(tmp_path, "bootstrap-it-fail")
     async with amanaged_backend(backend):

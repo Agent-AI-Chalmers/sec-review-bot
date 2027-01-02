@@ -5,46 +5,18 @@ with mocks. They do not start an MCP server or prove that browser state survives
 multiple tool calls; the real capability check lives in test_capability.py.
 """
 
+import shlex
+from itertools import pairwise
 from unittest.mock import Mock, patch
 
 import pytest
 
-from sec_review_agents.filesystem.docker_backend import (
-    DockerRoute,
-    DockerSandboxBackend,
-)
-from sec_review_agents.filesystem.docker_runtime import DockerContainerResource
 from sec_review_agents.mcp.playwright import playwright_mcp_connections_for_backend
-
-
-def _docker_backend(*, writable: bool = True) -> DockerSandboxBackend:
-    container = DockerContainerResource(
-        container_name="test-container",
-        image="test-image:latest",
-        shell="/bin/sh",
-        start_command="while true; do sleep 3600; done",
-        mounts=[],
-        working_directory="/workspace",
-        environment={},
-        auto_remove=True,
-        network_mode="none",
-        user=None,
-        timeout_ms=None,
-    )
-    return DockerSandboxBackend(
-        container=container,
-        routes=[
-            DockerRoute(
-                container_path="/mnt/material/workspace",
-                agent_path="/workspace",
-                writable=writable,
-            )
-        ],
-    )
+from tests.mcp.docker_workspace import docker_backend
 
 
 def test_returns_docker_exec_connection_for_workspace_browser() -> None:
-    backend = _docker_backend()
+    backend = docker_backend()
     execute_result = Mock(
         exit_code=0,
         output="/ms-playwright/chromium-123/chrome-linux/chrome\n",
@@ -71,25 +43,36 @@ def test_returns_docker_exec_connection_for_workspace_browser() -> None:
         "/mnt/material/workspace",
         "test-container",
     ]
-    launch_command = connection["args"][-1]
-    assert "exec playwright-mcp" in launch_command
-    assert "--headless" in launch_command
-    assert "--no-sandbox" in launch_command
-    assert "--image-responses omit" in launch_command
-    assert "--executable-path /ms-playwright/chromium-123/chrome-linux/chrome" in (
-        launch_command
-    )
+    launch = shlex.split(connection["args"][-1])
+    assert launch[:2] == ["exec", "playwright-mcp"]
+    assert {
+        "--headless",
+        "--isolated",
+        "--no-sandbox",
+        "--block-service-workers",
+    } <= set(launch)
+    options = set(pairwise(launch))
+    assert ("--image-responses", "omit") in options
+    assert (
+        "--executable-path",
+        "/ms-playwright/chromium-123/chrome-linux/chrome",
+    ) in options
 
 
-def test_skips_docker_backend_without_browser_runtime() -> None:
-    backend = _docker_backend()
+@pytest.mark.parametrize(
+    ("writable", "runtime"),
+    [(True, ""), (False, "/ms-playwright/chrome")],
+    ids=["missing-browser", "read-only-workspace"],
+)
+def test_skips_unusable_browser_workspace(writable, runtime) -> None:
+    backend = docker_backend(writable=writable)
 
     with (
         patch.object(backend.container, "ensure_started"),
         patch.object(
             backend,
             "execute",
-            return_value=Mock(exit_code=1, output=""),
+            return_value=Mock(exit_code=0 if runtime else 1, output=runtime),
         ),
         patch(
             "sec_review_agents.mcp.playwright.log_diagnostic",
@@ -118,7 +101,7 @@ def test_skips_non_docker_backend() -> None:
 
 
 def test_resolver_does_not_close_borrowed_backend_on_failure() -> None:
-    backend = _docker_backend()
+    backend = docker_backend()
 
     with (
         patch.object(

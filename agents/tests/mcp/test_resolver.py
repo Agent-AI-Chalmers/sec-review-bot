@@ -1,114 +1,47 @@
 import asyncio
 import threading
-import time
+from unittest.mock import Mock
 
 import pytest
 from deepagents.backends.protocol import ExecuteResponse
 
-from sec_review_agents.filesystem.docker_backend import (
-    DockerRoute,
-    DockerSandboxBackend,
-)
-from sec_review_agents.filesystem.docker_runtime import DockerContainerResource
 from sec_review_agents.mcp.resolver import (
     _AGENT_MCP_CONNECTIONS,
     resolve_agent_mcp_connections,
 )
-
-
-def _docker_backend() -> DockerSandboxBackend:
-    container = DockerContainerResource(
-        container_name="test-container",
-        image="test-image:latest",
-        shell="/bin/sh",
-        start_command="while true; do sleep 3600; done",
-        mounts=[],
-        working_directory="/workspace",
-        environment={},
-        auto_remove=True,
-        network_mode="none",
-        user=None,
-        timeout_ms=None,
-    )
-    return DockerSandboxBackend(
-        container=container,
-        routes=[
-            DockerRoute(
-                container_path="/mnt/material/workspace",
-                agent_path="/workspace",
-                writable=True,
-            )
-        ],
-    )
+from tests.mcp.docker_workspace import docker_backend
 
 
 @pytest.mark.asyncio
-async def test_mcp_connections_resolve_declared_codegraph_tool(monkeypatch) -> None:
+@pytest.mark.parametrize("tool", ["codegraph", "playwright"])
+async def test_mcp_connections_resolve_declared_tool(monkeypatch, tool) -> None:
     monkeypatch.setenv("AGENT_MCP_ENABLED", "true")
     backend = object()
-    calls = []
+    builder = Mock(return_value={tool: {"command": "test-server"}})
+    monkeypatch.setitem(_AGENT_MCP_CONNECTIONS, tool, builder)
 
-    def fake_codegraph_connections(received_backend):
-        calls.append(received_backend)
-        return {"codegraph": {"command": "test-server"}}
+    connections = await resolve_agent_mcp_connections((tool,), backend)
 
-    monkeypatch.setitem(
-        _AGENT_MCP_CONNECTIONS,
-        "codegraph",
-        fake_codegraph_connections,
-    )
-
-    connections = await resolve_agent_mcp_connections(("codegraph",), backend)
-
-    assert connections == {"codegraph": {"command": "test-server"}}
-    assert calls == [backend]
-
-
-@pytest.mark.asyncio
-async def test_mcp_connections_resolve_declared_playwright_tool(
-    monkeypatch,
-) -> None:
-    monkeypatch.setenv("AGENT_MCP_ENABLED", "true")
-    backend = object()
-    calls = []
-
-    def fake_playwright_connections(received_backend):
-        calls.append(received_backend)
-        return {"playwright": {"command": "test-server"}}
-
-    monkeypatch.setitem(
-        _AGENT_MCP_CONNECTIONS,
-        "playwright",
-        fake_playwright_connections,
-    )
-
-    connections = await resolve_agent_mcp_connections(("playwright",), backend)
-
-    assert connections == {"playwright": {"command": "test-server"}}
-    assert calls == [backend]
-
-
-@pytest.mark.asyncio
-async def test_mcp_connections_reject_unknown_tool() -> None:
-    with pytest.raises(ValueError, match="Unknown agent MCP tool: osv"):
-        await resolve_agent_mcp_connections(("osv",), object())
+    assert connections == {tool: {"command": "test-server"}}
+    builder.assert_called_once_with(backend)
 
 
 @pytest.mark.asyncio
 async def test_mcp_connections_global_disable_skips_resolution(monkeypatch) -> None:
     monkeypatch.setenv("AGENT_MCP_ENABLED", "false")
+    builder = Mock(return_value={})
+    monkeypatch.setitem(_AGENT_MCP_CONNECTIONS, "codegraph", builder)
 
     connections = await resolve_agent_mcp_connections(("codegraph",), object())
 
     assert connections == {}
+    builder.assert_not_called()
 
 
 @pytest.mark.asyncio
-async def test_mcp_connections_global_disable_still_rejects_unknown_tool(
-    monkeypatch,
-) -> None:
-    monkeypatch.setenv("AGENT_MCP_ENABLED", "false")
-
+@pytest.mark.parametrize("enabled", ["true", "false"])
+async def test_mcp_connections_reject_unknown_tool(monkeypatch, enabled) -> None:
+    monkeypatch.setenv("AGENT_MCP_ENABLED", enabled)
     with pytest.raises(ValueError, match="Unknown agent MCP tool: osv"):
         await resolve_agent_mcp_connections(("osv", "codegraph"), object())
 
@@ -117,46 +50,27 @@ async def test_mcp_connections_global_disable_still_rejects_unknown_tool(
 async def test_mcp_connection_preparation_does_not_block_the_event_loop(
     monkeypatch,
 ) -> None:
-    """Agent runners await MCP preparation on their event loop.
-
-    CodeGraph indexing can take minutes; a blocking call there stalls every other
-    task on the loop, including activity heartbeats, and delays cancellation.
-    """
+    """Both commands must let the event loop service heartbeats while they run."""
     monkeypatch.setenv("AGENT_MCP_ENABLED", "true")
-    backend = _docker_backend()
-    command_seconds = 0.3
+    backend = docker_backend()
+    loop = asyncio.get_running_loop()
 
-    def blocking_execute(command, *, timeout=None):
-        time.sleep(command_seconds)
-        return ExecuteResponse(output="unavailable", exit_code=1)
-
-    async def awaiting_execute(command, *, timeout=None):
-        await asyncio.sleep(command_seconds)
+    def execute(command, *, timeout=None):
+        heartbeat = threading.Event()
+        loop.call_soon_threadsafe(heartbeat.set)
+        assert heartbeat.wait(5), "MCP preparation blocked the event loop"
         return ExecuteResponse(output="unavailable", exit_code=1)
 
     monkeypatch.setattr(backend.container, "ensure_started", lambda: None)
-    monkeypatch.setattr(backend, "execute", blocking_execute)
-    monkeypatch.setattr(backend, "aexecute", awaiting_execute)
+    run = Mock(side_effect=execute)
+    monkeypatch.setattr(backend, "execute", run)
 
-    ticks = 0
-
-    async def ticker() -> None:
-        nonlocal ticks
-        while True:
-            await asyncio.sleep(0.02)
-            ticks += 1
-
-    ticker_task = asyncio.create_task(ticker())
-    try:
-        connections = await resolve_agent_mcp_connections(
-            ("codegraph", "playwright"), backend
-        )
-    finally:
-        ticker_task.cancel()
+    connections = await resolve_agent_mcp_connections(
+        ("codegraph", "playwright"), backend
+    )
 
     assert connections == {}
-    # Two commands of 0.3 s each leave room for ~30 ticks; a blocked loop allows ~0.
-    assert ticks >= 10
+    assert run.call_count == 2
 
 
 @pytest.mark.asyncio
@@ -167,7 +81,7 @@ async def test_cancellation_waits_for_worker_completion(monkeypatch, fails):
     A worker failure during cancellation must not replace CancelledError.
     """
     monkeypatch.setenv("AGENT_MCP_ENABLED", "true")
-    backend = _docker_backend()
+    backend = docker_backend()
     started, release, finished = [threading.Event() for _ in range(3)]
 
     def execute(command, *, timeout=None):
@@ -247,7 +161,7 @@ async def test_failure_joins_sibling_worker_before_returning(monkeypatch, cancel
         resolve_agent_mcp_connections(("codegraph", "playwright"), object())
     )
     try:
-        await failed.wait()
+        await asyncio.wait_for(failed.wait(), timeout=5)
         await asyncio.sleep(0)
         assert not task.done()
         if cancel:
