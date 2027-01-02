@@ -1,351 +1,181 @@
-import { expect, test, vi } from 'vitest'
+import { setImmediate } from 'node:timers/promises'
 
-import type { RunRowsProjection } from '../src/persistence/review-run-store.ts'
+import { afterEach, expect, test, vi } from 'vitest'
+
+import type { ExecutionRunStatusBatch } from '../src/execution-client.ts'
+import type { ActiveRun } from '../src/persistence/review-run-queries.ts'
 import {
   coordinateReviewRunsOnce,
   startReviewRunCoordinatorLoop,
-  type CoordinationStore
+  type CoordinationStore,
+  type ReviewRunCoordinationHandlers as Handlers
 } from '../src/runtime/coordinator.ts'
-import type { ReviewRunRecord } from '../src/shapes.ts'
+import { submissionRun } from './submission-run.ts'
 
-/** The coordinator reads through the queries axis; this keeps the doubles flat and readable. */
-function coordinationStore(store: {
-  expireStalePreparations: CoordinationStore['preparations']['expireStale']
-  listSubmissionRecoveries: CoordinationStore['queries']['listSubmissionRecoveries']
-  listActiveRuns: CoordinationStore['queries']['listActiveRuns']
-}): CoordinationStore {
+const recoveries = [
+  submissionRun('recover-1', 'uncertain'),
+  submissionRun('recover-2', 'uncertain')
+]
+const active: ActiveRun[] = [
+  { run_id: 'one', workflow: 'issue-review', execution: { status: 'queued' } },
+  { run_id: 'two', workflow: 'repository-review', execution: { status: 'running' } }
+]
+const statuses: ExecutionRunStatusBatch = {
+  runs: [{ run_id: 'one', status: 'running' }],
+  missing: ['two'],
+  byRunId: new Map([['one', 'running']])
+}
+
+function pass() {
+  const expire = vi
+    .fn<CoordinationStore['preparations']['expireStale']>()
+    .mockResolvedValue({ concluded: 0, blocked: [] })
+  const pending = vi
+    .fn<CoordinationStore['queries']['listSubmissionRecoveries']>()
+    .mockResolvedValue({ runs: recoveries, dropped: [] })
+  const list = vi
+    .fn<CoordinationStore['queries']['listActiveRuns']>()
+    .mockResolvedValue({ runs: active, dropped: [] })
+  const store = {
+    preparations: { expireStale: expire },
+    queries: { listSubmissionRecoveries: pending, listActiveRuns: list }
+  }
+  const handlers = {
+    recoverSubmission: vi.fn<Handlers['recoverSubmission']>().mockResolvedValue(undefined),
+    readExecutionStatuses: vi.fn<Handlers['readExecutionStatuses']>().mockResolvedValue(statuses),
+    observeActiveRun: vi.fn<Handlers['observeActiveRun']>().mockResolvedValue(undefined),
+    onDroppedRunRow: vi.fn<Handlers['onDroppedRunRow']>(),
+    onBlockedPreparationExpiry: vi.fn<Handlers['onBlockedPreparationExpiry']>()
+  }
   return {
-    preparations: { expireStale: () => store.expireStalePreparations() },
-    queries: {
-      listSubmissionRecoveries: () => store.listSubmissionRecoveries(),
-      listActiveRuns: () => store.listActiveRuns()
-    }
+    expire,
+    pending,
+    list,
+    ...handlers,
+    run: () => coordinateReviewRunsOnce(store, handlers)
   }
 }
 
-const run: ReviewRunRecord = {
-  run_id: 'run-1',
-  workflow: 'issue-review',
-  source_platform: 'github',
-  connector_id: 'github-integration:test',
-  publish_context: {},
-  preparation: {
-    status: 'submitted',
-    attempt_count: 1,
-    started_at: '2026-01-01T00:00:01.000Z',
-    finished_at: '2026-01-01T00:00:02.000Z',
-    updated_at: '2026-01-01T00:00:03.000Z',
-    failure_code: null,
-    disconnect_reason: null
-  },
-  execution: {
-    status: 'queued',
-    started_at: null,
-    finished_at: null,
-    updated_at: '2026-01-01T00:00:00.000Z'
-  },
-  publication: {
-    status: 'pending',
-    started_at: null,
-    finished_at: null,
-    updated_at: '2026-01-01T00:00:00.000Z'
-  },
-  created_at: '2026-01-01T00:00:00.000Z',
-  failure_code: null,
-  failure_message: null,
-  artifact_storage: null,
-  notices: []
+test('one pass expires, recovers, then shares one batch across all active runs', async () => {
+  const { expire, pending, list, recoverSubmission, readExecutionStatuses, observeActiveRun, run } =
+    pass()
+  const replayed = Promise.withResolvers<void>()
+  recoverSubmission.mockReturnValueOnce(replayed.promise)
+  const finished = run()
+  await setImmediate()
+  expect(list).not.toHaveBeenCalled()
+  replayed.resolve()
+  await finished
+  expect(expire).toHaveBeenCalledBefore(pending)
+  expect(pending).toHaveBeenCalledBefore(recoverSubmission)
+  expect(recoverSubmission.mock.calls).toStrictEqual(recoveries.map((entry) => [entry]))
+  expect(recoverSubmission).toHaveBeenCalledBefore(list)
+  expect(readExecutionStatuses).toHaveBeenCalledExactlyOnceWith(active)
+  expect(observeActiveRun.mock.calls).toStrictEqual(active.map((entry) => [entry, statuses]))
+})
+
+test('blocked expiries and unrepresentable rows are reported without losing healthy neighbors', async () => {
+  const {
+    expire,
+    pending,
+    list,
+    recoverSubmission,
+    observeActiveRun,
+    onDroppedRunRow,
+    onBlockedPreparationExpiry,
+    run
+  } = pass()
+  const blocked = { run_id: 'overdue', reason: 'EXECUTION_ALREADY_ADVANCED' } as const
+  const badRecovery = { run_id: 'broken-recovery', error: new Error('input') }
+  const badActive = { run_id: 'broken-execution', error: new Error('artifact') }
+  expire.mockResolvedValue({ concluded: 2, blocked: [blocked] })
+  pending.mockResolvedValue({ runs: recoveries, dropped: [badRecovery] })
+  list.mockResolvedValue({ runs: active, dropped: [badActive] })
+  await run()
+  expect(onBlockedPreparationExpiry).toHaveBeenCalledExactlyOnceWith(blocked)
+  expect(onDroppedRunRow.mock.calls).toStrictEqual([[badRecovery], [badActive]])
+  expect(recoverSubmission).toHaveBeenCalledTimes(2)
+  expect(observeActiveRun).toHaveBeenCalledTimes(2)
+})
+
+test('an empty active set skips the status request', async () => {
+  const { list, readExecutionStatuses, observeActiveRun, run } = pass()
+  list.mockResolvedValue({ runs: [], dropped: [] })
+  await run()
+  expect(readExecutionStatuses).not.toHaveBeenCalled()
+  expect(observeActiveRun).not.toHaveBeenCalled()
+})
+
+test.each(['recoverSubmission', 'readExecutionStatuses', 'observeActiveRun'] as const)(
+  'unclassified failure in %s aborts the shared pass',
+  async (step) => {
+    const attempt = pass()
+    const failure = new Error('storage unavailable')
+    attempt[step].mockRejectedValueOnce(failure)
+    await expect(attempt.run()).rejects.toBe(failure)
+    expect(attempt[step]).toHaveBeenCalledTimes(1)
+    if (step === 'recoverSubmission') {
+      expect(attempt.list).not.toHaveBeenCalled()
+      expect(attempt.readExecutionStatuses).not.toHaveBeenCalled()
+    }
+    if (step !== 'observeActiveRun') {
+      expect(attempt.observeActiveRun).not.toHaveBeenCalled()
+    }
+  }
+)
+
+// Both cancellation imports must use the same clock as the fake global timers.
+vi.mock(import('node:timers'), async (original) => ({
+  ...(await original()),
+  clearInterval: (timer) => globalThis.clearInterval(timer),
+  clearImmediate: (timer) => globalThis.clearImmediate(timer)
+}))
+
+afterEach(() => {
+  vi.useRealTimers()
+})
+
+function loop() {
+  vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'setImmediate', 'clearImmediate'] })
+  const runOnce = vi.fn<() => Promise<void>>().mockResolvedValue(undefined)
+  const onError = vi.fn<(error: unknown) => void>()
+  const { stop } = startReviewRunCoordinatorLoop({ intervalMs: 50, runOnce, onError })
+  return { runOnce, onError, stop }
 }
 
-/** A pass result with nothing dropped, for the common stub case. */
-function projected(runs: ReviewRunRecord[]): RunRowsProjection {
-  return { runs, dropped: [] }
-}
-
-test('coordination expires preparations before recovery and active observation', async () => {
-  const events: string[] = []
-  const store = {
-    async expireStalePreparations() {
-      events.push('expire')
-      return { concluded: 0, blocked: [] }
-    },
-    async listSubmissionRecoveries() {
-      return projected([{ ...run, run_id: 'recover-1' }])
-    },
-    async listActiveRuns() {
-      return projected([{ ...run, run_id: 'active-1' }])
-    }
-  }
-
-  await coordinateReviewRunsOnce(coordinationStore(store), {
-    async recoverSubmission(entry) {
-      events.push(`recover:${entry.run_id}`)
-    },
-    async readExecutionStatuses() {
-      events.push('read')
-      return { runs: [], missing: [], byRunId: new Map() }
-    },
-    async observeActiveRun(entry) {
-      events.push(`observe:${entry.run_id}`)
-    },
-    onDroppedRunRow() {
-      throw new Error('this pass drops no rows')
-    },
-    onBlockedPreparationExpiry() {
-      throw new Error('this pass blocks no expiries')
-    }
-  })
-
-  expect(events).toStrictEqual(['expire', 'recover:recover-1', 'read', 'observe:active-1'])
+test('stopping before the first tick cancels both timers', async () => {
+  const { runOnce, stop } = loop()
+  await stop()
+  expect(vi.getTimerCount()).toBe(0)
+  await vi.advanceTimersByTimeAsync(100)
+  expect(runOnce).not.toHaveBeenCalled()
 })
 
-test('one pass reads every active run status in a single request', async () => {
-  // The per-run shape made the request count grow with the number of runs in flight, so
-  // the moments with the most runs were the ones that checked least often. A pass must
-  // ask once, whatever the number of runs.
-  const store = {
-    async expireStalePreparations() {
-      return { concluded: 0, blocked: [] }
-    },
-    async listSubmissionRecoveries() {
-      return projected([])
-    },
-    async listActiveRuns() {
-      return projected([1, 2, 3].map((index) => ({ ...run, run_id: `active-${index}` })))
-    }
-  }
-  const reads: string[][] = []
-  const observed: string[] = []
-
-  await coordinateReviewRunsOnce(coordinationStore(store), {
-    async recoverSubmission() {
-      throw new Error('this pass has nothing to recover')
-    },
-    async readExecutionStatuses(runs) {
-      reads.push(runs.map((entry) => entry.run_id))
-      return { runs: [], missing: [], byRunId: new Map() }
-    },
-    async observeActiveRun(entry) {
-      observed.push(entry.run_id)
-    },
-    onDroppedRunRow() {
-      throw new Error('this pass drops no rows')
-    },
-    onBlockedPreparationExpiry() {
-      throw new Error('this pass blocks no expiries')
-    }
-  })
-
-  expect(reads).toStrictEqual([['active-1', 'active-2', 'active-3']])
-  expect(observed).toStrictEqual(['active-1', 'active-2', 'active-3'])
-})
-
-test('a pass with no active runs asks the Execution nothing', async () => {
-  const reads: number[] = []
-  const store = {
-    async expireStalePreparations() {
-      return { concluded: 0, blocked: [] }
-    },
-    async listSubmissionRecoveries() {
-      return projected([])
-    },
-    async listActiveRuns() {
-      return projected([])
-    }
-  }
-
-  await coordinateReviewRunsOnce(coordinationStore(store), {
-    async recoverSubmission() {
-      throw new Error('this pass has nothing to recover')
-    },
-    async readExecutionStatuses() {
-      reads.push(1)
-      return { runs: [], missing: [], byRunId: new Map() }
-    },
-    async observeActiveRun() {
-      throw new Error('this pass has nothing to observe')
-    },
-    onDroppedRunRow() {
-      throw new Error('this pass drops no rows')
-    },
-    onBlockedPreparationExpiry() {
-      throw new Error('this pass blocks no expiries')
-    }
-  })
-
-  expect(reads).toStrictEqual([])
-})
-
-test('a single row the contract cannot represent degrades that run, not the pass', async () => {
-  // The reads are fan-outs, so a bad row would otherwise abort the whole result set and the
-  // pass would observe nothing (ordered, sticky). Report the bad row and keep going: the
-  // healthy runs on both sides of it are still observed.
-  const store = {
-    async expireStalePreparations() {
-      return { concluded: 0, blocked: [] }
-    },
-    async listSubmissionRecoveries() {
-      return {
-        runs: [],
-        dropped: [{ run_id: 'recover-bad', error: new Error('poison') }]
-      }
-    },
-    async listActiveRuns() {
-      return {
-        runs: [
-          { ...run, run_id: 'active-1' },
-          { ...run, run_id: 'active-2' }
-        ],
-        dropped: [{ run_id: 'active-bad', error: new Error('unrepresentable artifact') }]
-      }
-    }
-  }
-  const observed: string[] = []
-  const reported: Array<{ run_id: string; message: string }> = []
-
-  await coordinateReviewRunsOnce(coordinationStore(store), {
-    async recoverSubmission() {},
-    async readExecutionStatuses() {
-      return { runs: [], missing: [], byRunId: new Map() }
-    },
-    async observeActiveRun(entry) {
-      observed.push(entry.run_id)
-    },
-    onBlockedPreparationExpiry() {
-      throw new Error('this pass blocks no expiries')
-    },
-    onDroppedRunRow({ run_id, error }) {
-      reported.push({
-        run_id,
-        message: error instanceof Error ? error.message : String(error)
-      })
-    }
-  })
-
-  expect(observed, 'the healthy runs are still observed').toStrictEqual(['active-1', 'active-2'])
-  expect(reported).toStrictEqual([
-    { run_id: 'recover-bad', message: 'poison' },
-    { run_id: 'active-bad', message: 'unrepresentable artifact' }
-  ])
-})
-
-test('an unclassified submission recovery failure aborts the coordination pass', async () => {
-  const store = {
-    async expireStalePreparations() {
-      return { concluded: 0, blocked: [] }
-    },
-    async listSubmissionRecoveries() {
-      return projected([
-        { ...run, run_id: 'recover-failing' },
-        { ...run, run_id: 'recover-later' }
-      ])
-    },
-    async listActiveRuns() {
-      expect.unreachable('active runs must not be read after recovery aborts the pass')
-    }
-  }
-  const recovered: string[] = []
-
-  await expect(
-    coordinateReviewRunsOnce(coordinationStore(store), {
-      async recoverSubmission(entry) {
-        recovered.push(entry.run_id)
-        throw new Error('database unavailable')
-      },
-      async readExecutionStatuses() {
-        expect.unreachable('Execution must not be read after recovery aborts the pass')
-      },
-      async observeActiveRun() {
-        expect.unreachable('no active run can be observed after recovery aborts the pass')
-      },
-      onDroppedRunRow() {
-        expect.unreachable('this pass drops no rows')
-      },
-      onBlockedPreparationExpiry() {
-        expect.unreachable('this pass blocks no expiries')
-      }
-    })
-  ).rejects.toThrow(/database unavailable/)
-
-  expect(recovered).toStrictEqual(['recover-failing'])
-})
-
-test('an unclassified execution observation failure aborts the coordination pass', async () => {
-  const store = {
-    async expireStalePreparations() {
-      return { concluded: 0, blocked: [] }
-    },
-    async listSubmissionRecoveries() {
-      return projected([])
-    },
-    async listActiveRuns() {
-      return projected([
-        { ...run, run_id: 'active-failing' },
-        { ...run, run_id: 'active-later' }
-      ])
-    }
-  }
-  const observed: string[] = []
-
-  await expect(
-    coordinateReviewRunsOnce(coordinationStore(store), {
-      async recoverSubmission() {
-        expect.unreachable('this pass has no submission recovery')
-      },
-      async readExecutionStatuses() {
-        return { runs: [], missing: [], byRunId: new Map() }
-      },
-      async observeActiveRun(entry) {
-        observed.push(entry.run_id)
-        throw new Error('transaction failed')
-      },
-      onDroppedRunRow() {
-        expect.unreachable('this pass drops no rows')
-      },
-      onBlockedPreparationExpiry() {
-        expect.unreachable('this pass blocks no expiries')
-      }
-    })
-  ).rejects.toThrow(/transaction failed/)
-
-  expect(observed).toStrictEqual(['active-failing'])
-})
-
-test('coordinator loop does not overlap passes and stop drains the active pass', async ({
+test('the loop retries on schedule, skips overlapping ticks and drains the active pass', async ({
   onTestFinished
 }) => {
-  vi.useFakeTimers({
-    toFake: ['setInterval', 'clearInterval', 'setImmediate', 'clearImmediate']
-  })
-  onTestFinished(() => {
-    vi.useRealTimers()
-  })
-  const { promise: gate, resolve: release } = Promise.withResolvers<void>()
-  let passes = 0
-  const loop = startReviewRunCoordinatorLoop({
-    intervalMs: 1,
-    async runOnce() {
-      passes += 1
-      await gate
-    },
-    onError: (error) => {
-      throw error
-    }
-  })
-
+  const { runOnce, onError, stop } = loop()
+  const failure = new Error('database offline')
+  const current = Promise.withResolvers<void>()
+  runOnce.mockRejectedValueOnce(failure).mockReturnValueOnce(current.promise)
   onTestFinished(async () => {
-    release()
-    await loop.stop()
+    current.resolve()
+    await stop()
   })
-  await vi.advanceTimersByTimeAsync(10)
-  const stopping = loop.stop()
-  let stopped = false
-  void stopping.then(() => {
-    stopped = true
-  })
-  await Promise.resolve()
-  expect(stopped).toBe(false)
-  expect(passes).toBe(1)
-  release()
+  await vi.advanceTimersByTimeAsync(0)
+  expect(onError).toHaveBeenCalledExactlyOnceWith(failure)
+  await vi.advanceTimersByTimeAsync(49)
+  expect(runOnce).toHaveBeenCalledTimes(1)
+  await vi.advanceTimersByTimeAsync(1)
+  expect(runOnce).toHaveBeenCalledTimes(2)
+  await vi.advanceTimersByTimeAsync(100)
+  expect(runOnce).toHaveBeenCalledTimes(2)
+  const stopped = vi.fn()
+  const stopping = stop().then(stopped)
+  await vi.advanceTimersByTimeAsync(50)
+  expect(stopped).not.toHaveBeenCalled()
+  current.resolve()
   await stopping
+  expect(stopped).toHaveBeenCalledOnce()
+  expect(vi.getTimerCount()).toBe(0)
 })

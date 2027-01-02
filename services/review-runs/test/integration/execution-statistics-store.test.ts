@@ -1,641 +1,457 @@
 import { randomUUID } from 'node:crypto'
 
 import { Pool } from 'pg'
-import { expect, test } from 'vitest'
+import { expect, test, type TestContext } from 'vitest'
 
 import { ReviewRunStore } from '../../src/persistence/review-run-store.ts'
 import { ExecutionStatisticsStore } from '../../src/statistics/execution-statistics-store.ts'
 import { aggregateExecutionStatistics } from '../../src/statistics/execution-statistics.ts'
 import { TOKEN_FIELDS } from '../../src/statistics/token-usage.ts'
 
-function databaseUrl(): string {
-  const value = process.env.TEST_DATABASE_URL ?? process.env.DATABASE_URL
-  if (value === undefined) {
-    throw new Error('A disposable test database is required.')
+const start = '2025-02-03T04:00:00.000Z'
+const finish = '2025-02-03T04:10:00.000Z'
+
+async function setup(t: TestContext) {
+  const connectionString = process.env.TEST_DATABASE_URL ?? process.env.DATABASE_URL
+  expect.assert(connectionString, 'A disposable test database is required')
+  const owner = randomUUID()
+  const runId = randomUUID()
+  const reviews = new ReviewRunStore({ connectionString, connectorId: owner })
+  const db = new Pool({ connectionString })
+  const queue = (connectorId: string) => {
+    const store = new ExecutionStatisticsStore({
+      connectionString,
+      connectorId,
+      claimTimeoutMs: 60_000,
+      initialDelayMs: 30_000,
+      settlementWindowMs: 600_000
+    })
+    t.onTestFinished(() => store.close())
+    return store
   }
-  return value
+  t.onTestFinished(async () => {
+    await Promise.all([db.end(), reviews.close()])
+  })
+  await reviews.initialize()
+  const statistics = queue(owner)
+  const runs: string[] = []
+  t.onTestFinished(async () => {
+    await db.query('DELETE FROM review_runs WHERE run_id = ANY($1)', [runs])
+  })
+  async function add(
+    id: string = runId,
+    {
+      connectorId = owner,
+      status = 'succeeded',
+      startedAt = start,
+      finishedAt = finish,
+      workflow = 'issue-review'
+    }: {
+      connectorId?: string
+      status?: string | null
+      startedAt?: string | null
+      finishedAt?: string
+      workflow?: string
+    } = {}
+  ) {
+    await db.query(
+      "INSERT INTO review_runs (run_id,connector_id,workflow,source_platform) VALUES ($1,$2,$3,'github')",
+      [id, connectorId, workflow]
+    )
+    runs.push(id)
+    if (status !== null) {
+      await db.query(
+        'INSERT INTO executions (run_id,connector_id,status,started_at,finished_at) VALUES ($1,$2,$3,$4,$5)',
+        [id, connectorId, status, startedAt, finishedAt]
+      )
+    }
+  }
+  async function claim() {
+    const work = await statistics.claimNext()
+    expect.assert(work)
+    return work
+  }
+  async function read() {
+    const summary = (await reviews.queries.getExecutionStatistics([runId])).get(runId)
+    expect.assert(summary)
+    return summary
+  }
+  return { db, owner, runId, reviews, statistics, queue, add, claim, read }
 }
 
-test('statistics settle only after two identical reads and persist relational groups', async () => {
-  const connectorId = `statistics:${randomUUID()}`
-  const runId = `run-${randomUUID()}`
-  const reviewStore = new ReviewRunStore({
-    connectionString: databaseUrl(),
-    connectorId
-  })
-  await reviewStore.initialize()
-  const observer = new Pool({ connectionString: databaseUrl() })
-  const statistics = new ExecutionStatisticsStore({
-    connectionString: databaseUrl(),
-    connectorId,
-    claimTimeoutMs: 1_000,
-    initialDelayMs: 0,
-    settlementWindowMs: 60_000
-  })
-  try {
-    await observer.query(
-      `INSERT INTO review_runs
-         (run_id,connector_id,workflow,source_platform)
-       VALUES ($1,$2,'issue-review','github')`,
-      [runId, connectorId]
-    )
-    await observer.query(
-      `INSERT INTO executions
-         (run_id,connector_id,status,started_at,finished_at)
-       VALUES ($1,$2,'succeeded',clock_timestamp()-interval '61 minutes',clock_timestamp()-interval '1 hour')`,
-      [runId, connectorId]
-    )
-    const snapshot = {
-      observationSetHash: 'a'.repeat(64),
-      rootTraceCount: 1,
-      excludedNonReviewRootCount: 0,
-      observedCallCount: 1,
-      usageReportedCallCount: 1,
-      completeTokenCallCount: 1,
-      partialTokens: null,
-      tokenUsage: {
-        input_tokens: 10,
-        output_tokens: 2,
-        total_tokens: 12,
+const usage = {
+  input_tokens: 10,
+  output_tokens: 2,
+  total_tokens: 12,
+  cache_read_input_tokens: 4,
+  cache_creation_input_tokens: 3,
+  reasoning_tokens: 1
+}
+const empty = aggregateExecutionStatistics({
+  roots: [],
+  generations: [],
+  excludedNonReviewRootCount: 0
+})
+const root = { id: 'root', traceId: 'trace', metadata: { sec_review_agent: 'issue-analyzer' } }
+const snapshot = aggregateExecutionStatistics({
+  roots: [root],
+  excludedNonReviewRootCount: 0,
+  generations: [
+    {
+      id: 'generation',
+      traceId: 'trace',
+      model: 'test-model',
+      metadata: {
+        ...root.metadata,
+        sec_review_agent_phase: 'initial',
+        sec_review_batch_index: '1',
+        sec_review_chunk_id: 'chunk',
+        ls_provider: 'test-provider'
+      },
+      usageDetails: {
+        input: 3,
+        output: 1,
+        total: 12,
         cache_read_input_tokens: 4,
         cache_creation_input_tokens: 3,
-        reasoning_tokens: 1
-      },
-      groups: [
-        {
-          agentName: 'issue-analyzer',
-          caseId: null,
-          deliveryId: null,
-          agentPhase: 'initial',
-          feedbackRetryIndex: null,
-          batchIndex: 1,
-          chunkId: 'discovery-chunk-0001',
-          provider: 'anthropic',
-          model: 'deepseek-v4-pro',
-          modelCallCount: 1,
-          usageReportedCallCount: 1,
-          tokenUsage: {
-            input_tokens: 10,
-            output_tokens: 2,
-            total_tokens: 12,
-            cache_read_input_tokens: 4,
-            cache_creation_input_tokens: 3,
-            reasoning_tokens: 1
-          }
-        }
-      ]
+        reasoning: 1
+      }
     }
+  ]
+})
 
-    await statistics.admitTerminalExecutions()
-    const first = await statistics.claimNext()
-    expect.assert(first)
-    expect(await statistics.recordSnapshot(first, snapshot, 0)).toBe('pending')
-    const deadline = await observer.query<{ future: boolean }>(
-      `SELECT reconciliation_deadline_at > clock_timestamp() AS future
-       FROM execution_statistics WHERE run_id=$1`,
-      [runId]
+test('snapshot rollback retains the prior groups and claim until a matching read settles them', async (t) => {
+  const { db, statistics, runId, add, claim, read } = await setup(t)
+  await add()
+  await statistics.admitTerminalExecutions()
+  const first = await claim()
+  expect(first).toMatchObject({ runId, executionStartedAt: start, executionFinishedAt: finish })
+  expect(await statistics.recordSnapshot(first, snapshot, 0)).toBe('pending')
+  const second = await claim()
+  // Fail after replacing the parent row and deleting its old groups.
+  const duplicate = { ...snapshot.groups[0]!, model: 'different' }
+  await expect(
+    statistics.recordSnapshot(
+      second,
+      { ...snapshot, rootTraceCount: 9, groups: [duplicate, duplicate] },
+      0
     )
-    expect(deadline.rows[0]?.future).toBe(true)
-    const second = await statistics.claimNext()
-    expect.assert(second)
-    // A duplicate group fails after the old groups have been deleted. Both the previous
-    // snapshot and this claim must survive the rollback.
-    await expect(
-      statistics.recordSnapshot(
-        second,
-        {
-          ...snapshot,
-          groups: [...snapshot.groups, ...snapshot.groups]
-        },
-        0
-      )
-    ).rejects.toMatchObject({ code: '23505' })
-    const retained = (await reviewStore.queries.getExecutionStatistics([runId])).get(runId)
-    expect(retained?.groups).toHaveLength(1)
-    expect(retained?.reconciliation_status).toBe('reconciling')
-    expect(await statistics.recordRateLimit(second, 0)).toBe('pending')
-    const third = await statistics.claimNext()
-    expect.assert(third)
-    expect(await statistics.recordFailure(third, 8, 0)).toBe('pending')
-    const failuresBeforeRateLimit = await observer.query<{
-      consecutive_failure_count: number
-    }>('SELECT consecutive_failure_count FROM execution_statistics WHERE run_id=$1', [runId])
-    expect(failuresBeforeRateLimit.rows[0]?.consecutive_failure_count).toBe(1)
-    const fourth = await statistics.claimNext()
-    expect.assert(fourth)
-    expect(await statistics.recordRateLimit(fourth, 0)).toBe('pending')
-    const failuresAfterRateLimit = await observer.query<{
-      consecutive_failure_count: number
-    }>('SELECT consecutive_failure_count FROM execution_statistics WHERE run_id=$1', [runId])
-    expect(failuresAfterRateLimit.rows[0]?.consecutive_failure_count).toBe(1)
-    const fifth = await statistics.claimNext()
-    expect.assert(fifth)
-    expect(await statistics.recordSnapshot(fifth, snapshot, 0)).toBe('settled')
-
-    const total = await observer.query<{
-      status: string
-      ingestion_status: string
-      total_tokens: string
-      consecutive_failure_count: number
-    }>(
-      `SELECT status,ingestion_status,total_tokens::text,consecutive_failure_count
-       FROM execution_statistics WHERE run_id=$1`,
-      [runId]
-    )
-    expect(total.rows[0]).toStrictEqual({
-      status: 'settled',
-      ingestion_status: 'settled',
-      total_tokens: '12',
-      consecutive_failure_count: 0
-    })
-    const groups = await observer.query<{
-      agent_name: string
-      agent_phase: string
-      feedback_retry_index: number | null
-      batch_index: number
-      chunk_id: string
-      provider: string
-      model: string
-      model_call_count: number
-    }>(
-      `SELECT agent_name,agent_phase,feedback_retry_index,batch_index,chunk_id,provider,model,model_call_count
-       FROM execution_statistics_groups WHERE run_id=$1`,
-      [runId]
-    )
-    expect(groups.rows).toStrictEqual([
+  ).rejects.toMatchObject({ code: '23505' })
+  expect(await read()).toMatchObject({
+    reconciliation_status: 'reconciling',
+    root_trace_count: 1,
+    groups: [{ model: 'test-model' }]
+  })
+  expect(await statistics.recordSnapshot(second, snapshot, 0)).toBe('settled')
+  expect(await statistics.claimNext()).toBeNull()
+  const { updated_at, settled_at, ...summary } = await read()
+  expect(summary).toStrictEqual({
+    reconciliation_status: 'settled',
+    ingestion_status: 'settled',
+    complete_token_call_count: 1,
+    partial_tokens: null,
+    root_trace_count: 1,
+    excluded_non_review_root_count: 0,
+    observed_call_count: 1,
+    usage_reported_call_count: 1,
+    token_usage: usage,
+    groups: [
       {
         agent_name: 'issue-analyzer',
+        case_id: null,
+        delivery_id: null,
         agent_phase: 'initial',
         feedback_retry_index: null,
         batch_index: 1,
-        chunk_id: 'discovery-chunk-0001',
-        provider: 'anthropic',
-        model: 'deepseek-v4-pro',
-        model_call_count: 1
+        chunk_id: 'chunk',
+        provider: 'test-provider',
+        model: 'test-model',
+        model_call_count: 1,
+        usage_reported_call_count: 1,
+        token_usage: usage
       }
-    ])
-    const readModel = await reviewStore.queries.getExecutionStatistics([runId])
-    expect(readModel.get(runId)).toStrictEqual({
-      reconciliation_status: 'settled',
-      ingestion_status: 'settled',
-      complete_token_call_count: 1,
-      partial_tokens: null,
-      root_trace_count: 1,
-      excluded_non_review_root_count: 0,
-      observed_call_count: 1,
-      usage_reported_call_count: 1,
-      token_usage: {
-        input_tokens: 10,
-        output_tokens: 2,
-        total_tokens: 12,
-        cache_read_input_tokens: 4,
-        cache_creation_input_tokens: 3,
-        reasoning_tokens: 1
-      },
-      groups: [
-        {
-          agent_name: 'issue-analyzer',
-          case_id: null,
-          delivery_id: null,
-          agent_phase: 'initial',
-          feedback_retry_index: null,
-          batch_index: 1,
-          chunk_id: 'discovery-chunk-0001',
-          provider: 'anthropic',
-          model: 'deepseek-v4-pro',
-          model_call_count: 1,
-          usage_reported_call_count: 1,
-          token_usage: {
-            input_tokens: 10,
-            output_tokens: 2,
-            total_tokens: 12,
-            cache_read_input_tokens: 4,
-            cache_creation_input_tokens: 3,
-            reasoning_tokens: 1
-          }
-        }
-      ],
-      settled_at: (readModel.get(runId) as { settled_at: string }).settled_at,
-      updated_at: (readModel.get(runId) as { updated_at: string }).updated_at
-    })
-    expect(readModel.get(runId)?.settled_at ?? '').toMatch(/^2026-|^20/)
-    expect(readModel.get(runId)?.updated_at ?? '').toMatch(/^2026-|^20/)
-    // The read projection serializes bigint counters as JSON numbers.
-    for (const table of ['execution_statistics', 'execution_statistics_groups']) {
-      for (const field of TOKEN_FIELDS) {
-        await expect(
-          observer.query(`UPDATE ${table} SET ${field}=$2 WHERE run_id=$1`, [
-            runId,
-            Number.MAX_SAFE_INTEGER + 1
-          ])
-        ).rejects.toMatchObject({ code: '23514' })
-      }
+    ]
+  })
+  const persisted = await db.query<{ updated_at: string; settled_at: string }>(
+    'SELECT updated_at::text,settled_at::text FROM execution_statistics WHERE run_id=$1',
+    [runId]
+  )
+  expect.assert(settled_at)
+  expect(Date.parse(updated_at)).toBe(Date.parse(persisted.rows[0]!.updated_at))
+  expect(Date.parse(settled_at)).toBe(Date.parse(persisted.rows[0]!.settled_at))
+  // Both tables project bigint counters as JSON numbers.
+  for (const table of ['execution_statistics', 'execution_statistics_groups']) {
+    for (const field of TOKEN_FIELDS) {
+      await expect(
+        db.query('UPDATE ' + table + ' SET ' + field + '=$2 WHERE run_id=$1', [
+          runId,
+          Number.MAX_SAFE_INTEGER + 1
+        ])
+      ).rejects.toMatchObject({ code: '23514' })
     }
-  } finally {
-    await statistics.close()
-    await observer.end()
-    await reviewStore.close()
   }
 })
 
-test.each(['no_observations', 'partial_window'] as const)(
-  'empty reads wait until the deadline and a final read yields %s',
-  async (outcome) => {
-    const connectorId = `statistics-empty:${randomUUID()}`
-    const runId = `run-${randomUUID()}`
-    const reviewStore = new ReviewRunStore({
-      connectionString: databaseUrl(),
-      connectorId
-    })
-    await reviewStore.initialize()
-    const observer = new Pool({ connectionString: databaseUrl() })
-    const statistics = new ExecutionStatisticsStore({
-      connectionString: databaseUrl(),
-      connectorId,
-      claimTimeoutMs: 1_000,
-      initialDelayMs: 0,
-      settlementWindowMs: 60_000
-    })
-    const emptySnapshot = {
-      observationSetHash: '0'.repeat(64),
-      rootTraceCount: 0,
-      excludedNonReviewRootCount: 0,
-      observedCallCount: 0,
-      usageReportedCallCount: 0,
-      completeTokenCallCount: 0,
-      partialTokens: null,
-      tokenUsage: {
-        input_tokens: null,
-        output_tokens: null,
-        total_tokens: null,
-        cache_read_input_tokens: null,
-        cache_creation_input_tokens: null,
-        reasoning_tokens: null
-      },
-      groups: []
+test.for(['no_observations', 'partial_window', 'settled'] as const)(
+  'only identical non-empty reads settle early, final outcome %s',
+  async (outcome, t) => {
+    const { db, statistics, runId, add, claim, read } = await setup(t)
+    await add()
+    await statistics.admitTerminalExecutions()
+    expect(await statistics.recordSnapshot(await claim(), empty, 0)).toBe('pending')
+    expect(await statistics.recordSnapshot(await claim(), empty, 0)).toBe('pending')
+    if (outcome === 'settled') {
+      expect(await statistics.recordSnapshot(await claim(), snapshot, 0)).toBe('pending')
     }
-    try {
-      await observer.query(
-        `INSERT INTO review_runs
-         (run_id,connector_id,workflow,source_platform)
-       VALUES ($1,$2,'issue-review','github')`,
-        [runId, connectorId]
-      )
-      await observer.query(
-        `INSERT INTO executions
-         (run_id,connector_id,status,started_at,finished_at)
-       VALUES ($1,$2,'succeeded',clock_timestamp()-interval '2 minutes',clock_timestamp()-interval '1 minute')`,
-        [runId, connectorId]
-      )
-
-      await statistics.admitTerminalExecutions()
-      const first = await statistics.claimNext()
-      expect.assert(first)
-      expect(await statistics.recordSnapshot(first, emptySnapshot, 0)).toBe('pending')
-      const second = await statistics.claimNext()
-      expect.assert(second)
-      expect(await statistics.recordSnapshot(second, emptySnapshot, 0)).toBe('pending')
-
-      await observer.query(
-        `UPDATE execution_statistics
-       SET reconciliation_deadline_at=clock_timestamp()-interval '1 second'
-       WHERE run_id=$1`,
-        [runId]
-      )
-      const final = await statistics.claimNext()
-      expect.assert(final)
-      const lastRead =
-        outcome === 'no_observations'
-          ? emptySnapshot
-          : {
-              ...emptySnapshot,
-              rootTraceCount: 1,
-              observationSetHash: '1'.repeat(64)
-            }
-      expect(await statistics.recordSnapshot(final, lastRead, 0)).toBe(outcome)
-
-      const persisted = await observer.query<{
-        status: string
-        ingestion_status: string
-        total_tokens: string | null
-      }>(
-        `SELECT status,ingestion_status,total_tokens::text
-       FROM execution_statistics WHERE run_id=$1`,
-        [runId]
-      )
-      expect(persisted.rows[0]).toStrictEqual({
-        status: 'settled',
-        ingestion_status: outcome,
-        total_tokens: null
-      })
-    } finally {
-      await statistics.close()
-      await observer.end()
-      await reviewStore.close()
-    }
+    await db.query(
+      "UPDATE execution_statistics SET reconciliation_deadline_at=now()-interval '1 second' WHERE run_id=$1",
+      [runId]
+    )
+    const last = outcome === 'no_observations' ? empty : snapshot
+    expect(await statistics.recordSnapshot(await claim(), last, 0)).toBe(outcome)
+    expect(await read()).toMatchObject({
+      reconciliation_status: 'settled',
+      ingestion_status: outcome,
+      token_usage: last.tokenUsage
+    })
   }
 )
 
-test('rate limiting concludes at the reconciliation deadline without spending failures', async () => {
-  const connectorId = `statistics-rate-limit:${randomUUID()}`
-  const runId = `run-${randomUUID()}`
-  const reviewStore = new ReviewRunStore({
-    connectionString: databaseUrl(),
-    connectorId
-  })
-  await reviewStore.initialize()
-  const observer = new Pool({ connectionString: databaseUrl() })
-  const statistics = new ExecutionStatisticsStore({
-    connectionString: databaseUrl(),
-    connectorId,
-    claimTimeoutMs: 1_000,
-    initialDelayMs: 0,
-    settlementWindowMs: 60_000
-  })
-  try {
-    await observer.query(
-      `INSERT INTO review_runs
-         (run_id,connector_id,workflow,source_platform)
-       VALUES ($1,$2,'issue-review','github')`,
-      [runId, connectorId]
-    )
-    await observer.query(
-      `INSERT INTO executions
-         (run_id,connector_id,status,started_at,finished_at)
-       VALUES ($1,$2,'succeeded',clock_timestamp()-interval '2 minutes',clock_timestamp()-interval '1 minute')`,
-      [runId, connectorId]
-    )
-
-    await statistics.admitTerminalExecutions()
-    const claimed = await statistics.claimNext()
-    expect.assert(claimed)
-    await observer.query(
-      `UPDATE execution_statistics
-       SET reconciliation_deadline_at=clock_timestamp()-interval '1 second'
-       WHERE run_id=$1`,
-      [runId]
-    )
-
-    expect(await statistics.recordRateLimit(claimed, 30_000)).toBe('unavailable')
-    const persisted = await observer.query<{
-      status: string
-      ingestion_status: string
-      failure_code: string
-      consecutive_failure_count: number
-      settled: boolean
-    }>(
-      `SELECT status,ingestion_status,failure_code,consecutive_failure_count,
-              settled_at IS NOT NULL AS settled
+test('confirmation, failures and rate limiting defer only their own next attempts', async (t) => {
+  const { db, statistics, runId, add, claim, read } = await setup(t)
+  await add()
+  await statistics.admitTerminalExecutions()
+  const schedule = await db.query<{ when: Date }>(
+    'SELECT next_attempt_at AS "when" FROM execution_statistics WHERE run_id=$1',
+    [runId]
+  )
+  expect(schedule.rows[0]?.when.toISOString()).toBe('2025-02-03T04:10:30.000Z')
+  for (const [step, delay, failures] of [
+    ['snapshot', 60_000, 0],
+    ['failure', 70_000, 1],
+    ['rate', 80_000, 1]
+  ] as const) {
+    const work = await claim()
+    const before = await db.query<{ instant: string }>('SELECT clock_timestamp()::text AS instant')
+    const result =
+      step === 'snapshot'
+        ? await statistics.recordSnapshot(work, snapshot, delay)
+        : step === 'failure'
+          ? await statistics.recordFailure(work, 2, delay)
+          : await statistics.recordRateLimit(work, delay)
+    expect(result).toBe('pending')
+    expect(await statistics.claimNext()).toBeNull()
+    const scheduled = await db.query(
+      `SELECT consecutive_failure_count, claim_token, claimed_at, settled_at,
+          next_attempt_at - $2::bigint * interval '1 millisecond'
+          BETWEEN $3::timestamptz AND clock_timestamp() AS delayed
        FROM execution_statistics WHERE run_id=$1`,
+      [runId, delay, before.rows[0]?.instant]
+    )
+    expect(scheduled.rows).toEqual([
+      {
+        consecutive_failure_count: failures,
+        claim_token: null,
+        claimed_at: null,
+        settled_at: null,
+        delayed: true
+      }
+    ])
+    await db.query('UPDATE execution_statistics SET next_attempt_at=now() WHERE run_id=$1', [runId])
+  }
+  expect(await statistics.recordSnapshot(await claim(), snapshot, 0)).toBe('settled')
+  expect((await read()).ingestion_status).toBe('settled')
+  const reset = await db.query(
+    'SELECT consecutive_failure_count FROM execution_statistics WHERE run_id=$1',
+    [runId]
+  )
+  expect(reset.rows).toEqual([{ consecutive_failure_count: 0 }])
+})
+
+test.for(['already expired', 'backoff crosses deadline'])(
+  'rate limit closes at the deadline when %s',
+  async (mode, t) => {
+    const { db, statistics, runId, add, claim } = await setup(t)
+    await add()
+    await statistics.admitTerminalExecutions()
+    const work = await claim()
+    await db.query(
+      "UPDATE execution_statistics SET reconciliation_deadline_at=now()+$2::int*interval '1 second' WHERE run_id=$1",
+      [runId, mode === 'already expired' ? -1 : 60]
+    )
+    expect(await statistics.recordRateLimit(work, 120_000)).toBe('unavailable')
+    const result = await db.query(
+      `SELECT status,ingestion_status,failure_code,consecutive_failure_count,settled_at IS NOT NULL AS settled,
+    next_attempt_at=reconciliation_deadline_at AS capped FROM execution_statistics WHERE run_id=$1`,
       [runId]
     )
-    expect(persisted.rows[0]).toStrictEqual({
-      status: 'unavailable',
+    expect(result.rows).toEqual([
+      {
+        status: 'unavailable',
+        ingestion_status: 'unavailable',
+        failure_code: 'LANGFUSE_RATE_LIMITED',
+        consecutive_failure_count: 0,
+        settled: true,
+        capped: true
+      }
+    ])
+  }
+)
+
+test('statistics require an execution owned by the same connector', async (t) => {
+  const { owner, runId, db, add } = await setup(t)
+  await add(runId, { status: null })
+  const insert = (connectorId: string) =>
+    db.query(
+      "INSERT INTO execution_statistics (run_id,connector_id,status,next_attempt_at) VALUES ($1,$2,'pending',now())",
+      [runId, connectorId]
+    )
+  await expect(insert(owner)).rejects.toMatchObject({ code: '23503' })
+  await db.query("INSERT INTO executions (run_id,connector_id,status) VALUES ($1,$2,'pending')", [
+    runId,
+    owner
+  ])
+  await expect(insert(randomUUID())).rejects.toMatchObject({ code: '23503' })
+  await insert(owner)
+})
+
+test('concurrent discovery and claims isolate connectors and skip incomplete executions', async (t) => {
+  const { db, runId, statistics, queue, add, read, reviews } = await setup(t)
+  const otherId = randomUUID()
+  const excluded = randomUUID()
+  const otherRun = randomUUID()
+  const other = queue(otherId)
+  await add(runId, { status: 'failed' })
+  await add(excluded, { status: 'failed', startedAt: null })
+  await add(otherRun, { connectorId: otherId })
+  expect(await statistics.claimNext()).toBeNull()
+  await Promise.all([statistics.admitTerminalExecutions(), statistics.admitTerminalExecutions()])
+  const rows = await db.query(
+    'SELECT run_id,status,reconciliation_deadline_at FROM execution_statistics WHERE run_id=ANY($1)',
+    [[runId, excluded, otherRun]]
+  )
+  expect(rows.rows).toEqual([
+    { run_id: runId, status: 'pending', reconciliation_deadline_at: null }
+  ])
+  expect((await read()).reconciliation_status).toBe('pending')
+  expect(await other.claimNext()).toBeNull()
+  await other.admitTerminalExecutions()
+  expect((await reviews.queries.getExecutionStatistics([otherRun])).size).toBe(0)
+  const claims = await Promise.all([statistics.claimNext(), statistics.claimNext()])
+  expect(claims.map((c) => c?.runId).filter(Boolean)).toEqual([runId])
+  expect((await other.claimNext())?.runId).toBe(otherRun)
+})
+
+test('eligible work follows due time and breaks ties by run id', async (t) => {
+  const { runId, add, statistics, claim } = await setup(t)
+  const ids = ['a-', 'b-', 'c-'].map((prefix) => prefix + runId)
+  await add(ids[0], { finishedAt: '2025-02-03T04:11:00.000Z' })
+  await add(ids[2])
+  await add(ids[1])
+  await statistics.admitTerminalExecutions()
+  expect([(await claim()).runId, (await claim()).runId, (await claim()).runId]).toEqual([
+    ids[1],
+    ids[2],
+    ids[0]
+  ])
+})
+
+test('takeover preserves the first deadline and fences every write by the former owner', async (t) => {
+  const { db, statistics, runId, add, claim } = await setup(t)
+  await add()
+  await statistics.admitTerminalExecutions()
+  const first = await claim()
+  const firstWindow = await db.query<{ future: boolean; deadline: string }>(
+    'SELECT reconciliation_deadline_at > now() AS future, reconciliation_deadline_at::text AS deadline FROM execution_statistics WHERE run_id=$1',
+    [runId]
+  )
+  expect(firstWindow.rows[0]?.future).toBe(true)
+  await statistics.admitTerminalExecutions()
+  await db.query(
+    "UPDATE execution_statistics SET claimed_at=now()-interval '10 seconds' WHERE run_id=$1",
+    [runId]
+  )
+  expect(await statistics.claimNext()).toBeNull()
+  await db.query(
+    "UPDATE execution_statistics SET claimed_at=now()-interval '2 minutes' WHERE run_id=$1",
+    [runId]
+  )
+  const replacement = await claim()
+  expect(replacement.claimToken).not.toBe(first.claimToken)
+  await expect(statistics.recordSnapshot(first, snapshot, 0)).rejects.toThrow(/claim was lost/)
+  await expect(statistics.recordFailure(first, 1, 0)).rejects.toThrow(/claim was lost/)
+  await expect(statistics.recordRateLimit(first, 10_000)).rejects.toThrow(/claim was lost/)
+  expect(await statistics.recordFailure(replacement, 1, 0)).toBe('unavailable')
+  const result = await db.query(
+    `SELECT consecutive_failure_count,failure_code,ingestion_status,reconciliation_deadline_at::text AS deadline
+    FROM execution_statistics WHERE run_id=$1`,
+    [runId]
+  )
+  expect(result.rows).toEqual([
+    {
+      consecutive_failure_count: 1,
+      failure_code: 'LANGFUSE_UNAVAILABLE',
       ingestion_status: 'unavailable',
-      failure_code: 'LANGFUSE_RATE_LIMITED',
-      consecutive_failure_count: 0,
-      settled: true
-    })
-  } finally {
-    await statistics.close()
-    await observer.end()
-    await reviewStore.close()
-  }
-})
-
-test('statistics claims skip work belonging to another connector', async () => {
-  const runId = randomUUID()
-  const owner = randomUUID()
-  const reviewStore = new ReviewRunStore({ connectionString: databaseUrl(), connectorId: owner })
-  await reviewStore.initialize()
-  const observer = new Pool({ connectionString: databaseUrl() })
-  const queue = (connectorId: string) =>
-    new ExecutionStatisticsStore({
-      connectionString: databaseUrl(),
-      connectorId,
-      claimTimeoutMs: 60_000,
-      initialDelayMs: 0,
-      settlementWindowMs: 60_000
-    })
-  const own = queue(owner)
-  const other = queue(randomUUID())
-  try {
-    await observer.query(
-      `INSERT INTO review_runs (run_id, connector_id, workflow, source_platform)
-       VALUES ($1, $2, 'issue-review', 'github')`,
-      [runId, owner]
-    )
-    await observer.query(
-      `INSERT INTO executions (run_id, connector_id, status, started_at, finished_at)
-       VALUES ($1, $2, 'succeeded', now() - interval '2 minutes', now() - interval '1 minute')`,
-      [runId, owner]
-    )
-    await own.admitTerminalExecutions()
-    expect((await reviewStore.queries.getExecutionStatistics([runId])).has(runId)).toBe(true)
-    expect(await other.claimNext()).toBeNull()
-    const claims = await Promise.all([own.claimNext(), own.claimNext()])
-    expect(claims.map((work) => work?.runId).filter(Boolean)).toEqual([runId])
-  } finally {
-    await observer.query('DELETE FROM review_runs WHERE run_id = $1', [runId])
-    await Promise.all([observer.end(), own.close(), other.close(), reviewStore.close()])
-  }
-})
-
-test('statistics require an execution owned by the same connector', async () => {
-  const connectorId = `statistics-owner:${randomUUID()}`
-  const runId = `run-${randomUUID()}`
-  const reviewStore = new ReviewRunStore({
-    connectionString: databaseUrl(),
-    connectorId
-  })
-  await reviewStore.initialize()
-  const observer = new Pool({ connectionString: databaseUrl() })
-  try {
-    await observer.query(
-      `INSERT INTO review_runs
-         (run_id,connector_id,workflow,source_platform)
-       VALUES ($1,$2,'issue-review','github')`,
-      [runId, connectorId]
-    )
-    await expect(
-      observer.query(
-        `INSERT INTO execution_statistics
-           (run_id,connector_id,status,next_attempt_at,reconciliation_deadline_at)
-         VALUES ($1,$2,'pending',clock_timestamp(),clock_timestamp())`,
-        [runId, connectorId]
-      )
-    ).rejects.toSatisfy(
-      (error: unknown) =>
-        typeof error === 'object' && error !== null && 'code' in error && error.code === '23503'
-    )
-    await observer.query(
-      `INSERT INTO executions (run_id,connector_id,status)
-       VALUES ($1,$2,'pending')`,
-      [runId, connectorId]
-    )
-    await expect(
-      observer.query(
-        `INSERT INTO execution_statistics (run_id,connector_id,status,next_attempt_at)
-         VALUES ($1,$2,'pending',clock_timestamp())`,
-        [runId, randomUUID()]
-      )
-    ).rejects.toMatchObject({ code: '23503' })
-    await observer.query(
-      `INSERT INTO execution_statistics
-           (run_id,connector_id,status,next_attempt_at,reconciliation_deadline_at)
-         VALUES ($1,$2,'pending',clock_timestamp(),clock_timestamp())`,
-      [runId, connectorId]
-    )
-  } finally {
-    await observer.query('DELETE FROM review_runs WHERE run_id=$1', [runId])
-    await observer.end()
-    await reviewStore.close()
-  }
-})
-
-test('task phases and feedback retries survive snapshot persistence and read projection', async () => {
-  const connectorId = `statistics-phases:${randomUUID()}`
-  const runId = `run-${randomUUID()}`
-  const reviewStore = new ReviewRunStore({
-    connectionString: databaseUrl(),
-    connectorId
-  })
-  await reviewStore.initialize()
-  const observer = new Pool({ connectionString: databaseUrl() })
-  const statistics = new ExecutionStatisticsStore({
-    connectionString: databaseUrl(),
-    connectorId,
-    claimTimeoutMs: 1_000,
-    initialDelayMs: 0,
-    settlementWindowMs: 60_000
-  })
-  try {
-    await observer.query(
-      "INSERT INTO review_runs (run_id,connector_id,workflow,source_platform) VALUES ($1,$2,'repository-review','github')",
-      [runId, connectorId]
-    )
-    await observer.query(
-      "INSERT INTO executions (run_id,connector_id,status,started_at,finished_at) VALUES ($1,$2,'succeeded',clock_timestamp(),clock_timestamp())",
-      [runId, connectorId]
-    )
-    const coordinates = [
-      { agent: 'repository-triager', phase: 'draft', retry: null },
-      { agent: 'repository-triager', phase: 'refinement', retry: null },
-      { agent: 'repository-mitigator', phase: 'initial', retry: null },
-      { agent: 'repository-mitigator', phase: 'feedback', retry: 1 },
-      { agent: 'repository-mitigator', phase: 'feedback', retry: 2 }
-    ]
-    const snapshot = aggregateExecutionStatistics({
-      roots: [{ id: 'root', traceId: 'trace', metadata: {} }],
-      excludedNonReviewRootCount: 3,
-      generations: coordinates.map(({ agent, phase, retry }, index) => ({
-        id: `generation-${index}`,
-        traceId: 'trace',
-        model: 'probe-model',
-        metadata: {
-          sec_review_agent: agent,
-          sec_review_agent_phase: phase,
-          ...(retry === null ? {} : { sec_review_feedback_retry_index: String(retry) }),
-          ls_provider: 'probe'
-        },
-        ...(index === 0 ? {} : { usageDetails: { input: 1, output: 1, total: 2 } })
-      }))
-    })
-    await statistics.admitTerminalExecutions()
-    for (const expected of ['pending', 'settled']) {
-      const work = await statistics.claimNext()
-      expect.assert(work)
-      expect(await statistics.recordSnapshot(work, snapshot, 0)).toBe(expected)
+      deadline: firstWindow.rows[0]?.deadline
     }
-    const read = (await reviewStore.queries.getExecutionStatistics([runId])).get(runId)
-    expect.assert(read)
-    expect(read).toMatchObject({
-      root_trace_count: 1,
-      excluded_non_review_root_count: 3,
-      observed_call_count: 5,
-      usage_reported_call_count: 4,
-      complete_token_call_count: 4,
-      partial_tokens: 8
-    })
-    expect(read.token_usage.total_tokens).toBeNull()
-    expect(
-      read.groups.map((group) => [
-        group.agent_phase,
-        group.feedback_retry_index,
-        group.model_call_count
-      ])
-    ).toStrictEqual([
-      ['initial', null, 1],
-      ['draft', null, 1],
-      ['refinement', null, 1],
-      ['feedback', 1, 1],
-      ['feedback', 2, 1]
-    ])
-  } finally {
-    await statistics.close()
-    await observer.query('DELETE FROM review_runs WHERE run_id=$1', [runId])
-    await observer.end()
-    await reviewStore.close()
-  }
+  ])
+  await statistics.admitTerminalExecutions()
+  expect(await statistics.claimNext()).toBeNull()
 })
 
-test('concurrent discovery admits only eligible runs and preserves ownership until takeover', async () => {
-  const connectionString = databaseUrl()
-  const connectorId = randomUUID()
-  const store = new ReviewRunStore({ connectionString, connectorId })
-  const observer = new Pool({ connectionString })
-  const statistics = new ExecutionStatisticsStore({
-    connectionString,
-    connectorId,
-    claimTimeoutMs: 60_000,
-    initialDelayMs: 0,
-    settlementWindowMs: 600_000
+test('changed observations replace old groups, preserve feedback phases and retain partial usage', async (t) => {
+  const { runId, statistics, add, claim, read } = await setup(t)
+  await add(runId, { workflow: 'repository-review' })
+  const coordinates = [
+    { agent: 'repository-triager', phase: 'draft', retry: null },
+    { agent: 'repository-triager', phase: 'refinement', retry: null },
+    { agent: 'repository-mitigator', phase: 'initial', retry: null },
+    { agent: 'repository-mitigator', phase: 'feedback', retry: 1 },
+    { agent: 'repository-mitigator', phase: 'feedback', retry: 2 }
+  ]
+  const next = aggregateExecutionStatistics({
+    roots: [root],
+    excludedNonReviewRootCount: 3,
+    generations: coordinates.map(({ agent, phase, retry }, index) => ({
+      id: 'generation-' + index,
+      traceId: 'trace',
+      model: 'probe-model',
+      metadata: {
+        sec_review_agent: agent,
+        sec_review_agent_phase: phase,
+        ...(retry === null ? {} : { sec_review_feedback_retry_index: String(retry) }),
+        ls_provider: 'probe'
+      },
+      ...(index === 0
+        ? {}
+        : { usageDetails: index === 1 ? { input: 7 } : { input: 1, output: 1, total: 2 } })
+    }))
   })
-  const run = randomUUID()
-  const rejected = randomUUID()
-  const other = randomUUID()
-  try {
-    await store.initialize()
-    await observer.query(
-      `INSERT INTO review_runs (run_id, connector_id, workflow, source_platform)
-       VALUES ($1, $4, 'issue-review', 'github'), ($2, $4, 'issue-review', 'github'),
-              ($3, $5, 'issue-review', 'github')`,
-      [run, rejected, other, connectorId, randomUUID()]
-    )
-    await observer.query(
-      `INSERT INTO executions (run_id, connector_id, status, started_at, finished_at)
-       SELECT run_id, connector_id, 'failed',
-              CASE WHEN run_id <> $1 THEN now() - INTERVAL '1 minute' END, now()
-       FROM review_runs WHERE run_id = ANY($2)`,
-      [rejected, [run, rejected, other]]
-    )
-    expect(await statistics.claimNext()).toBeNull()
-    await Promise.all([statistics.admitTerminalExecutions(), statistics.admitTerminalExecutions()])
-    const rows = await observer.query(
-      'SELECT run_id, status, reconciliation_deadline_at FROM execution_statistics WHERE run_id = ANY($1)',
-      [[run, rejected, other]]
-    )
-    expect(rows.rows).toStrictEqual([
-      { run_id: run, status: 'pending', reconciliation_deadline_at: null }
+  await statistics.admitTerminalExecutions()
+  expect(await statistics.recordSnapshot(await claim(), snapshot, 0)).toBe('pending')
+  expect(await statistics.recordSnapshot(await claim(), next, 0)).toBe('pending')
+  expect(await statistics.recordSnapshot(await claim(), next, 0)).toBe('settled')
+  const summary = await read()
+  expect(summary).toMatchObject({
+    root_trace_count: 1,
+    excluded_non_review_root_count: 3,
+    observed_call_count: 5,
+    usage_reported_call_count: 4,
+    complete_token_call_count: 3,
+    partial_tokens: 13,
+    token_usage: { total_tokens: null }
+  })
+  expect(
+    summary.groups.map((group) => [
+      group.agent_phase,
+      group.feedback_retry_index,
+      group.model_call_count
     ])
-    const first = await statistics.claimNext()
-    expect.assert(first)
-    await statistics.admitTerminalExecutions()
-    expect(await statistics.claimNext()).toBeNull()
-    await observer.query(
-      `UPDATE execution_statistics SET claimed_at = now() - INTERVAL '2 minutes'
-       WHERE run_id = $1 AND claim_token = $2`,
-      [run, first.claimToken]
-    )
-    const replacement = await statistics.claimNext()
-    expect.assert(replacement)
-    await expect(statistics.recordFailure(first, 1, 0)).rejects.toThrow(/claim was lost/)
-    expect(await statistics.recordFailure(replacement, 1, 0)).toBe('unavailable')
-    await statistics.admitTerminalExecutions()
-    expect(await statistics.claimNext()).toBeNull()
-  } finally {
-    await statistics.close()
-    await observer.end()
-    await store.close()
-  }
+  ).toEqual([
+    ['initial', null, 1],
+    ['draft', null, 1],
+    ['refinement', null, 1],
+    ['feedback', 1, 1],
+    ['feedback', 2, 1]
+  ])
 })
