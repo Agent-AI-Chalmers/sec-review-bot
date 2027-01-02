@@ -1,715 +1,549 @@
+from compression.zstd import decompress
+from io import BytesIO
 from pathlib import Path
-from types import SimpleNamespace
-from unittest.mock import AsyncMock, Mock, patch
+from unittest.mock import AsyncMock, Mock
 
 import pytest
+from deepagents.backends import CompositeBackend
 
 from sec_review_agents.agents.memory_extractor.model import MemoryObservationOutput
+from sec_review_agents.agents.memory_extractor.prompts import build_extractor_prompt
 from sec_review_agents.agents.memory_maintainer.model import (
     MemoryMaintenanceOutput,
     ObservationDecision,
 )
-from sec_review_agents.artifacts.reference import ArtifactReference
-from sec_review_agents.memory.coordinated_maintenance import (
-    prepare_coordinated_memory_learning,
-    prepare_coordinated_memory_reorganization,
-)
-from sec_review_agents.memory.extractor import preview_memory_observation_from_paths
-from sec_review_agents.memory.maintainer import maintain_memory_tree
+from sec_review_agents.agents.memory_maintainer.prompts import build_maintenance_prompt
+from sec_review_agents.artifacts import s3_adapter
+from sec_review_agents.memory import coordinated_maintenance as coordinated
+from sec_review_agents.memory import extractor, maintainer
+from sec_review_agents.memory.catalog_client import MemoryCatalogClient
 from sec_review_agents.memory.memory_tree_artifact import (
     build_memory_tree_artifact,
     materialize_memory_tree,
+    memory_tree_artifact_s3_key,
 )
+from sec_review_agents.memory.trajectory_artifact import memory_agent_trajectory_s3_key
 from sec_review_agents.resources.loader import load_prompt_resource
 
-
-def _s3_reference(name: str) -> ArtifactReference:
-    return ArtifactReference(
-        uri=f"s3://sec-review/{name}",
-        digest=f"sha256:{'a' * 64}",
-        media_type="application/tar+zstd",
-        size_bytes=42,
-    )
+pytestmark = pytest.mark.asyncio
 
 
-@pytest.mark.asyncio
-async def test_extractor_returns_preview_and_records_to_explicit_trajectory(
-    tmp_path: Path,
-) -> None:
-    trajectory = tmp_path / "review.jsonl"
-    trajectory.write_text("{}\n", encoding="utf-8")
-    agent_trajectory = tmp_path / "extractor.jsonl"
-
-    with (
-        patch(
-            "sec_review_agents.memory.extractor.create_chat_model",
-            return_value=Mock(name="memory-extractor-model"),
-        ) as create_model,
-        patch(
-            "sec_review_agents.memory.extractor.run_memory_extractor_agent",
-            AsyncMock(
-                return_value=MemoryObservationOutput(
-                    observations=[
-                        "Reuse the verified boundary.",
-                        "Preserve format compatibility.",
-                    ],
-                )
-            ),
-        ) as invoke,
-    ):
-        result = await preview_memory_observation_from_paths(
-            [trajectory],
-            extraction_id_value="extraction-1",
-            source_workflow="issue-review",
-            run_id="run-1",
-            extractor_trajectory_path=agent_trajectory,
-        )
-
-    assert result.extractor_trajectory_path == agent_trajectory
-    assert len(result.observations) == 2
-    assert "Reuse the verified boundary." in result.observations[0]
-    assert "Preserve format compatibility." in result.observations[1]
-    create_model.assert_called_once_with(
-        agent_name="memory-extractor",
-        deployment_override=None,
-    )
-    assert invoke.await_args is not None
-    assert invoke.await_args.kwargs["extractor_trajectory_path"] == agent_trajectory
-
-
-@pytest.mark.asyncio
-async def test_extractor_skips_without_trajectories_or_agent_execution(
-    tmp_path: Path,
-) -> None:
-    empty_review = tmp_path / "empty-review"
-    empty_review.mkdir()
-    invoke = AsyncMock()
-
-    with (
-        patch(
-            "sec_review_agents.memory.extractor.run_memory_extractor_agent",
-            invoke,
-        ),
-    ):
-        result = await preview_memory_observation_from_paths(
-            [empty_review],
-            extraction_id_value="Explicit Extraction/1",
-            extractor_trajectory_path=tmp_path / "extractor.jsonl",
-        )
-
-    assert result.extraction_id == "explicit-extraction-1"
-    assert result.skipped is True
-    assert result.observations == []
-    assert result.extractor_trajectory_path is None
-    invoke.assert_not_awaited()
-
-
-@pytest.mark.asyncio
-async def test_extractor_skips_when_agent_produces_no_observation(
-    tmp_path: Path,
-) -> None:
-    trajectory = tmp_path / "review.jsonl"
-    trajectory.write_text("{}\n", encoding="utf-8")
-    agent_trajectory = tmp_path / "extractor.jsonl"
-
-    with (
-        patch(
-            "sec_review_agents.memory.extractor.create_chat_model",
-            return_value=Mock(name="memory-extractor-model"),
-        ) as create_model,
-        patch(
-            "sec_review_agents.memory.extractor.run_memory_extractor_agent",
-            AsyncMock(return_value=MemoryObservationOutput(observations=[])),
-        ),
-    ):
-        result = await preview_memory_observation_from_paths(
-            [trajectory],
-            extraction_id_value="extraction-1",
-            extractor_trajectory_path=agent_trajectory,
-        )
-
-    assert result.skipped is True
-    assert result.observations == []
-    assert result.extractor_trajectory_path == agent_trajectory
-    create_model.assert_called_once_with(
-        agent_name="memory-extractor",
-        deployment_override=None,
-    )
-
-
-@pytest.mark.asyncio
-async def test_maintainer_builds_candidate_tree_from_explicit_inputs(
-    tmp_path: Path,
-) -> None:
-    base_tree = tmp_path / "base"
-    (base_tree / "topics").mkdir(parents=True)
-    (base_tree / "MEMORY.md").write_text("# Existing\n", encoding="utf-8")
-    (base_tree / "topics" / "existing.md").write_text(
-        "Existing topic.\n", encoding="utf-8"
-    )
-    observation = tmp_path / "observation.md"
-    observation.write_text("New lesson.\n", encoding="utf-8")
-    candidate = tmp_path / "candidate"
-    agent_trajectory = tmp_path / "maintainer.jsonl"
-
-    async def invoke_agent(**kwargs) -> MemoryMaintenanceOutput:
-        worktree = candidate
-        assert (worktree / "observations" / "observation-0001.md").read_text(
-            encoding="utf-8"
-        ) == "New lesson.\n"
-        (worktree / "MEMORY.md").write_text("# Updated\n", encoding="utf-8")
-        return MemoryMaintenanceOutput(observation_decisions=[], summary="Updated.")
-
-    with (
-        patch(
-            "sec_review_agents.memory.maintainer.create_chat_model",
-            return_value=Mock(name="memory-maintainer-model"),
-        ) as create_model,
-        patch(
-            "sec_review_agents.memory.maintainer.run_memory_maintainer_agent",
-            AsyncMock(side_effect=invoke_agent),
-        ) as invoke,
-    ):
-        result = await maintain_memory_tree(
-            base_memory_tree=base_tree,
-            observations=[("extraction-1", observation)],
-            worktree_root=candidate,
-            maintainer_trajectory_path=agent_trajectory,
-        )
-
-    assert result.memory_tree_path == candidate
-    assert result.maintainer_trajectory_path == agent_trajectory
-    assert (candidate / "MEMORY.md").read_text(encoding="utf-8") == "# Updated\n"
-    assert (candidate / "topics" / "existing.md").is_file()
-    create_model.assert_called_once_with(
-        agent_name="memory-maintainer",
-        deployment_override=None,
-    )
-    assert invoke.await_args is not None
-    assert invoke.await_args.kwargs["trajectory_paths"] == (agent_trajectory,)
-    assert invoke.await_args.kwargs["observation_ids"] == ["extraction-1"]
-    assert (
-        "/memory/observations/observation-0001.md"
-        in invoke.await_args.kwargs["user_prompt"]
-    )
-    assert (candidate / "observations" / "observation-0001.md").is_file()
-
-    reference = build_memory_tree_artifact(
-        memory_content_root=result.memory_tree_path,
-        output_dir=tmp_path / "published",
-    )
-    materialized = materialize_memory_tree(
-        reference,
-        destination=tmp_path / "materialized",
-    )
-
-    assert sorted(path.name for path in materialized.iterdir()) == [
-        "MEMORY.md",
-        "topics",
-    ]
-    assert not (materialized / "observations").exists()
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize("topic_path", ["topics/existing.md", "topics/web/auth.md"])
-async def test_maintainer_reorganization_accepts_base_without_observations(
-    tmp_path: Path,
-    topic_path: str,
-) -> None:
-    base_tree = tmp_path / "base"
-    (base_tree / "topics").mkdir(parents=True)
-    (base_tree / "MEMORY.md").write_text("# Existing\n", encoding="utf-8")
-    (base_tree / topic_path).parent.mkdir(parents=True, exist_ok=True)
-    (base_tree / topic_path).write_text("Existing topic.\n", encoding="utf-8")
-    candidate = tmp_path / "candidate"
-    agent_trajectory = tmp_path / "maintainer.jsonl"
-
-    async def invoke_agent(**kwargs) -> MemoryMaintenanceOutput:
-        assert (candidate / "observations").is_dir()
-        assert not list((candidate / "observations").iterdir())
-        assert "None. No observations" in kwargs["user_prompt"]
-        (candidate / "MEMORY.md").write_text("# Reorganized\n", encoding="utf-8")
-        return MemoryMaintenanceOutput(observation_decisions=[], summary="Updated.")
-
-    with (
-        patch(
-            "sec_review_agents.memory.maintainer.create_chat_model",
-            return_value=Mock(name="memory-maintainer-model"),
-        ),
-        patch(
-            "sec_review_agents.memory.maintainer.run_memory_maintainer_agent",
-            AsyncMock(side_effect=invoke_agent),
-        ),
-    ):
-        result = await maintain_memory_tree(
-            base_memory_tree=base_tree,
-            observations=[],
-            worktree_root=candidate,
-            maintainer_trajectory_path=agent_trajectory,
-            reorganization=True,
-        )
-
-    assert (result.memory_tree_path / "MEMORY.md").read_text() == "# Reorganized\n"
-    assert (result.memory_tree_path / topic_path).is_file()
-
-
-@pytest.mark.asyncio
 @pytest.mark.parametrize(
-    ("with_base", "with_observation"),
+    ("explicit", "job", "expected_id", "bodies"),
     [
-        (False, False),
-        (True, False),
-        (True, True),
+        ("Explicit Extraction/1", "job-2", "explicit-extraction-1", ["One.", "Two."]),
+        (None, "Job 2", "job-2", []),
+        (None, None, None, ["One."]),
     ],
 )
-async def test_maintainer_rejects_invalid_reorganization_inputs(
-    tmp_path: Path,
-    with_base: bool,
-    with_observation: bool,
-) -> None:
-    base_tree = tmp_path / "base"
-    (base_tree / "topics").mkdir(parents=True)
-    (base_tree / "MEMORY.md").write_text("# Existing\n", encoding="utf-8")
-    observation = tmp_path / "observation.md"
-    observation.write_text("New lesson.\n", encoding="utf-8")
-    invoke = AsyncMock()
-    with (
-        patch(
-            "sec_review_agents.memory.maintainer.run_memory_maintainer_agent",
-            invoke,
-        ),
-        pytest.raises(ValueError),
+async def test_extractor_stages_unique_sources_in_prompt_and_provenance_order(
+    tmp_path, monkeypatch, explicit, job, expected_id, bodies
+):
+    root = tmp_path / "review"
+    published = root / "trajectories"
+    published.mkdir(parents=True)
+    analyzer = published / "0001-analyzer-initial.jsonl"
+    verifier = published / "0003-verifier-follow-up.jsonl"
+    notes = tmp_path / "Notes.jsonl"
+    verifier.write_bytes(b'{"seq":3}\n')
+    (published / "0002-cvss-initial.jsonl").write_bytes(b'{"seq":2}\n')
+    analyzer.write_bytes(b'{"seq":1}\n')
+    notes.write_bytes(b'{"seq":4}\n')
+    output = tmp_path / "extractor.jsonl"
+    create = Mock()
+    monkeypatch.setattr(extractor, "create_chat_model", create)
+
+    async def invoke(
+        *,
+        model,
+        backend,
+        user_prompt,
+        source_trajectory_root,
+        extractor_trajectory_path,
     ):
-        await maintain_memory_tree(
-            base_memory_tree=base_tree if with_base else None,
-            observations=([("extraction-1", observation)] if with_observation else []),
-            worktree_root=tmp_path / "candidate",
-            maintainer_trajectory_path=tmp_path / "maintainer.jsonl",
-            reorganization=True,
+        assert model is create.return_value
+        assert isinstance(backend, CompositeBackend)
+        assert extractor_trajectory_path == output
+        assert {p.name: p.read_bytes() for p in source_trajectory_root.iterdir()} == {
+            "0001-analyzer-initial.jsonl": analyzer.read_bytes(),
+            "0002-verifier-follow-up.jsonl": verifier.read_bytes(),
+            "0003-notes.jsonl": notes.read_bytes(),
+        }
+        assert user_prompt == build_extractor_prompt(
+            [
+                ("analyzer initial", Path("/trajectories/0001-analyzer-initial.jsonl")),
+                (
+                    "verifier follow-up",
+                    Path("/trajectories/0002-verifier-follow-up.jsonl"),
+                ),
+                ("Notes", Path("/trajectories/0003-notes.jsonl")),
+            ]
         )
-    invoke.assert_not_awaited()
+        return MemoryObservationOutput(observations=bodies)
+
+    monkeypatch.setattr(extractor, "run_memory_extractor_agent", invoke)
+    preview = await extractor.preview_memory_observation_from_paths(
+        [root, analyzer, verifier, notes],
+        extraction_id_value=explicit,
+        job_id=job,
+        deployment="extract",
+        source_workflow="issue-review",
+        run_id="run-1",
+        extractor_trajectory_path=output,
+    )
+
+    create.assert_called_once_with(
+        agent_name="memory-extractor", deployment_override="extract"
+    )
+    assert preview.extraction_id == (
+        expected_id or extractor.extraction_id([analyzer, verifier, notes])
+    )
+    assert preview.skipped is (not bodies)
+    assert preview.extractor_trajectory_path == output
+    assert preview.summary
+    assert len(preview.observations) == len(bodies)
+    for document, body in zip(preview.observations, bodies, strict=True):
+        assert "issue-review" in document and "run-1" in document
+        assert "analyzer initial, verifier follow-up, Notes" in document
+        assert document.endswith(f"\n{body}\n")
 
 
-@pytest.mark.asyncio
+async def test_extractor_distinguishes_empty_review_from_missing_input(
+    tmp_path, monkeypatch
+):
+    create = Mock()
+    monkeypatch.setattr(extractor, "create_chat_model", create)
+    output = tmp_path / "extractor.jsonl"
+    preview = await extractor.preview_memory_observation_from_paths(
+        [tmp_path],
+        extraction_id_value="---",
+        job_id="job-1",
+        extractor_trajectory_path=output,
+    )
+    assert preview.extraction_id == "trajectory"
+    assert preview.skipped is True
+    assert preview.summary
+    assert preview.observations == []
+    assert preview.extractor_trajectory_path is None
+    missing = tmp_path / "missing.jsonl"
+    with pytest.raises(FileNotFoundError) as error:
+        await extractor.preview_memory_observation_from_paths(
+            [missing], extractor_trajectory_path=output
+        )
+    assert str(missing) in str(error.value)
+    create.assert_not_called()
+
+
+def _base_tree(root: Path, topic: str | None) -> Path:
+    (root / "topics").mkdir(parents=True)
+    (root / "MEMORY.md").write_text("# Existing\n")
+    if topic:
+        (root / topic).parent.mkdir(parents=True, exist_ok=True)
+        (root / topic).write_text("Existing topic.\n")
+    return root
+
+
+async def test_maintainer_edits_only_the_candidate_and_uses_the_requested_trajectory(
+    tmp_path, monkeypatch
+):
+    base = _base_tree(tmp_path / "base", "topics/existing.md")
+    candidate = tmp_path / "candidate"
+    trajectory = tmp_path / "custom.jsonl"
+    source = tmp_path / "source.md"
+    source.write_text("New lesson.\n")
+    report = MemoryMaintenanceOutput(
+        observation_decisions=[
+            ObservationDecision(
+                observation_id="one", action="added", topics=["new.md"], reason="New."
+            )
+        ],
+        summary="Updated.",
+    )
+
+    async def invoke(*, backend, worktree_root, trajectory_paths, **kwargs):
+        assert worktree_root == candidate
+        assert trajectory_paths == (trajectory,)
+        assert backend.write("/memory/topics/new.md", "Added").error is None
+        (worktree_root / "observations/observation-0001.md").write_text("Changed")
+        return report
+
+    create = Mock()
+    monkeypatch.setattr(maintainer, "create_chat_model", create)
+    monkeypatch.setattr(maintainer, "run_memory_maintainer_agent", invoke)
+    result = await maintainer.maintain_memory_tree(
+        base_memory_tree=base,
+        observations=[("one", source)],
+        worktree_root=candidate,
+        maintainer_trajectory_path=trajectory,
+    )
+
+    create.assert_called_once_with(
+        agent_name="memory-maintainer", deployment_override=None
+    )
+    assert result == maintainer.MemoryMaintenanceResult(candidate, trajectory, report)
+    assert (candidate / "topics/new.md").read_text() == "Added"
+    assert (candidate / "topics/existing.md").read_text() == "Existing topic.\n"
+    assert not (base / "topics/new.md").exists()
+    assert not (base / "observations").exists()
+    assert source.read_text() == "New lesson.\n"
+
+
 @pytest.mark.parametrize(
-    ("base_index", "observations", "expected_exception"),
+    ("reorganize", "base", "ids", "error"),
     [
-        (None, [("extraction-1", "lesson")], ValueError),
-        ("# Memory\n", [("duplicate", "one"), ("duplicate", "two")], ValueError),
-        ("# Memory\n", [("missing", None)], FileNotFoundError),
+        (True, None, [], ValueError),
+        (True, "empty", [], ValueError),
+        (True, "active", ["one"], ValueError),
+        (False, "active", [], ValueError),
+        (False, "no-index", ["one"], ValueError),
+        (False, "active", ["same", "same"], ValueError),
+        (False, "active", ["missing"], FileNotFoundError),
     ],
 )
-async def test_maintainer_rejects_invalid_explicit_inputs_before_agent_execution(
-    tmp_path: Path,
-    base_index: str | None,
-    observations: list[tuple[str, str | None]],
-    expected_exception: type[Exception],
-) -> None:
-    base_tree = tmp_path / "base"
-    base_tree.mkdir()
-    if base_index is not None:
-        (base_tree / "MEMORY.md").write_text(base_index, encoding="utf-8")
-    inputs: list[tuple[str, Path]] = []
-    for index, (extraction_id, body) in enumerate(observations):
-        path = tmp_path / f"observation-{index}.md"
-        if body is not None:
-            path.write_text(body, encoding="utf-8")
-        inputs.append((extraction_id, path))
-    invoke = AsyncMock()
-
-    with (
-        patch(
-            "sec_review_agents.memory.maintainer.run_memory_maintainer_agent",
-            invoke,
-        ),
-        pytest.raises(expected_exception),
-    ):
-        await maintain_memory_tree(
-            base_memory_tree=base_tree,
-            observations=inputs,
+async def test_maintainer_rejects_invalid_inputs_before_model_creation(
+    tmp_path, monkeypatch, reorganize, base, ids, error
+):
+    tree = _base_tree(
+        tmp_path / "base", None if base == "empty" else "topics/existing.md"
+    )
+    if base == "no-index":
+        (tree / "MEMORY.md").unlink()
+    observations = []
+    for i, name in enumerate(ids):
+        source = tmp_path / f"{i}.md"
+        if name != "missing":
+            source.write_text(f"Lesson {i}.\n")
+        observations.append((name, source))
+    create = Mock()
+    monkeypatch.setattr(maintainer, "create_chat_model", create)
+    with pytest.raises(error):
+        await maintainer.maintain_memory_tree(
+            base_memory_tree=tree if base else None,
+            observations=observations,
             worktree_root=tmp_path / "candidate",
             maintainer_trajectory_path=tmp_path / "maintainer.jsonl",
+            reorganization=reorganize,
         )
+    create.assert_not_called()
 
-    invoke.assert_not_awaited()
 
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize(
-    ("expected_active_version", "active_reference"),
-    [(0, None), (1, _s3_reference("memory-tree").as_dict())],
-)
-async def test_coordinated_maintenance_accepts_catalog_version_reference_pairs(
-    tmp_path: Path,
-    expected_active_version: int,
-    active_reference: dict[str, object] | None,
-) -> None:
-    client = Mock()
+@pytest.fixture
+def catalog() -> Mock:
+    client = Mock(spec=MemoryCatalogClient)
     client.list_version_publications.return_value = []
-    client.get_learning_input.return_value = {
-        "expected_active_version": expected_active_version,
-        "active_memory_tree_reference": active_reference,
+    return client
+
+
+@pytest.fixture
+def objects(monkeypatch, catalog) -> dict[str, bytes]:
+    """Keep real archive bytes across the temporary worktree's lifetime."""
+    blobs: dict[str, bytes] = {}
+    storage = Mock()
+
+    def upload(*, Bucket, Key, Body, **kwargs):
+        catalog.reserve_version_publication.assert_called_once()
+        catalog.confirm_version_publication.assert_not_called()
+        assert Bucket == "artifacts" and Key not in blobs
+        blobs[Key] = Body.read()
+
+    storage.put_object.side_effect = upload
+    storage.get_object.side_effect = lambda *, Bucket, Key: {
+        "ContentLength": len(blobs[Key]),
+        "Body": BytesIO(blobs[Key]),
+    }
+    monkeypatch.setenv("SEC_REVIEW_ARTIFACT_S3_BUCKET", "artifacts")
+    monkeypatch.setattr(s3_adapter, "_s3_client", lambda: storage)
+    return blobs
+
+
+def _active_reference(tmp_path: Path, objects: dict[str, bytes], topic: str | None):
+    tree = _base_tree(tmp_path / "existing", topic)
+    archive = build_memory_tree_artifact(
+        memory_content_root=tree, output_dir=tmp_path / "active"
+    )
+    key = memory_tree_artifact_s3_key(archive.digest)
+    objects[key] = Path.from_uri(archive.uri).read_bytes()
+    return s3_adapter.planned_s3_artifact(archive, key=key).as_dict()
+
+
+@pytest.mark.parametrize(
+    ("kind", "version", "topic"),
+    [
+        ("learning", 0, None),
+        ("learning", 3, "topics/existing.md"),
+        ("reorganization", 1, "topics/web/auth.md"),
+        ("reorganization", 2, "topics/existing.md"),
+    ],
+)
+async def test_prepared_version_round_trips_the_candidate_trajectory_and_decisions(
+    tmp_path, monkeypatch, catalog, objects, kind, version, topic
+):
+    active = _active_reference(tmp_path, objects, topic) if version else None
+    learning = kind == "learning"
+    lessons = {"obs-z": "First lesson.\n", "obs-a": "第二条。\n"} if learning else {}
+    catalog.get_memory_tree.return_value = {
+        "version": version,
+        "memory_tree_reference": active,
+    }
+    catalog.get_learning_input.return_value = {
+        "expected_active_version": version,
+        "active_memory_tree_reference": active,
         "observations": [
-            {"observation_id": "extraction-1", "body_markdown": "Remember this."}
+            {"observation_id": oid, "body_markdown": body}
+            for oid, body in lessons.items()
         ],
     }
-    base_tree = tmp_path / "active"
-    base_tree.mkdir()
-    report = MemoryMaintenanceOutput.model_validate(
-        {
-            "observation_decisions": [
-                {
-                    "observation_id": "extraction-1",
-                    "action": "added",
-                    "topics": ["/memory/topics/example.md"],
-                    "reason": "Adds durable guidance.",
-                }
-            ],
-            "summary": "Added one observation.",
-        }
+    report = MemoryMaintenanceOutput(
+        observation_decisions=[
+            ObservationDecision(
+                observation_id=oid,
+                action="added",
+                topics=["new.md"],
+                reason="Relevant.",
+            )
+            for oid in lessons
+        ],
+        summary="Updated the index.",
     )
-    result = SimpleNamespace(
-        memory_tree_path=tmp_path / "candidate",
-        maintainer_trajectory_path=tmp_path / "maintainer.jsonl",
-        output=report,
-    )
-    memory_reference = _s3_reference("published-memory-tree")
-    trajectory_reference = _s3_reference("maintainer-trajectory")
+    trace = b'{"seq":1,"stage":"maintainer"}\n'
+    create = Mock()
 
-    with (
-        patch(
-            "sec_review_agents.memory.coordinated_maintenance.planned_s3_artifact",
-            side_effect=lambda reference, **_: reference,
-        ),
-        patch(
-            "sec_review_agents.memory.coordinated_maintenance.publish_immutable_s3_artifact"
-        ),
-        patch(
-            "sec_review_agents.memory.coordinated_maintenance.materialize_memory_tree",
-            return_value=base_tree,
-        ) as materialize,
-        patch(
-            "sec_review_agents.memory.coordinated_maintenance.maintain_memory_tree",
-            AsyncMock(return_value=result),
-        ) as maintain,
-        patch(
-            "sec_review_agents.memory.coordinated_maintenance.build_memory_agent_trajectory",
-            return_value=trajectory_reference,
-        ),
-        patch(
-            "sec_review_agents.memory.coordinated_maintenance.build_memory_tree_artifact",
-            return_value=memory_reference,
-        ),
+    async def invoke(
+        *, model, backend, worktree_root, user_prompt, observation_ids, trajectory_paths
     ):
-        prepared = await prepare_coordinated_memory_learning(
-            catalog_client=client,
-            operation_id="maintenance-1",
-            batch_size=10,
+        assert model is create.return_value
+        assert observation_ids == list(lessons)
+        expected_index = (
+            "# Existing\n"
+            if version
+            else load_prompt_resource("memory/initial-index.md") + "\n"
         )
+        assert (worktree_root / "MEMORY.md").read_text() == expected_index
+        assert (worktree_root / "topics").is_dir()
+        staged = sorted((worktree_root / "observations").iterdir())
+        assert [p.name for p in staged] == [
+            f"observation-{i:04d}.md" for i in range(1, len(lessons) + 1)
+        ]
+        assert [p.read_text() for p in staged] == list(lessons.values())
+        assert user_prompt == build_maintenance_prompt(
+            [
+                (oid, f"/memory/observations/observation-{i:04d}.md")
+                for i, oid in enumerate(lessons, 1)
+            ],
+            reorganization=not learning,
+        )
+        assert backend.write("/memory/topics/new.md", "New topic.").error is None
+        (worktree_root / "MEMORY.md").write_text("# Updated\n")
+        (path,) = trajectory_paths
+        path.parent.mkdir(exist_ok=True, parents=True)
+        path.write_bytes(trace)
+        return report
 
-    assert prepared is not None
-    assert prepared.expected_active_version == expected_active_version
-    assert prepared.observation_ids == ("extraction-1",)
-    assert prepared.maintenance_report == report
-    intent = client.reserve_version_publication.call_args.args[0]
-    assert intent["source"]["maintenance_report"] == report.model_dump(mode="json")
-    assert maintain.await_args is not None
-    assert maintain.await_args.kwargs["base_memory_tree"] == (
-        None if active_reference is None else base_tree
-    )
-    if active_reference is None:
-        materialize.assert_not_called()
+    monkeypatch.setattr(maintainer, "create_chat_model", create)
+    monkeypatch.setattr(maintainer, "run_memory_maintainer_agent", invoke)
+    if learning:
+        commit = await coordinated.prepare_coordinated_memory_learning(
+            catalog_client=catalog,
+            operation_id="op-1",
+            batch_size=5,
+            deployment="memory",
+        )
+        catalog.get_learning_input.assert_called_once_with(limit=5)
+        catalog.get_memory_tree.assert_not_called()
     else:
-        materialize.assert_called_once()
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize("topic_path", ["topics/existing.md", "topics/web/auth.md"])
-async def test_coordinated_reorganization_uses_active_memory_without_observations(
-    tmp_path: Path,
-    topic_path: str,
-) -> None:
-    client = Mock()
-    client.list_version_publications.return_value = []
-    active_reference = _s3_reference("active-memory-tree")
-    client.get_memory_tree.return_value = {
-        "version": 2,
-        "memory_tree_reference": active_reference.as_dict(),
-    }
-    active_tree = tmp_path / "active"
-    (active_tree / "topics").mkdir(parents=True)
-    (active_tree / "MEMORY.md").write_text("# Existing\n", encoding="utf-8")
-    (active_tree / topic_path).parent.mkdir(parents=True, exist_ok=True)
-    (active_tree / topic_path).write_text("Existing topic.\n", encoding="utf-8")
-    candidate_tree = tmp_path / "candidate"
-    candidate_tree.mkdir()
-    result = SimpleNamespace(
-        memory_tree_path=candidate_tree,
-        maintainer_trajectory_path=tmp_path / "maintainer.jsonl",
-        output=MemoryMaintenanceOutput(
-            observation_decisions=[], summary="Merged duplicate topics."
-        ),
-    )
-    candidate_reference = ArtifactReference(
-        uri="s3://sec-review/candidate-memory-tree",
-        digest=f"sha256:{'b' * 64}",
-        media_type="application/tar+zstd",
-        size_bytes=42,
-    )
-    trajectory_reference = _s3_reference("maintainer-trajectory")
-
-    with (
-        patch(
-            "sec_review_agents.memory.coordinated_maintenance.planned_s3_artifact",
-            side_effect=lambda reference, **_: reference,
-        ),
-        patch(
-            "sec_review_agents.memory.coordinated_maintenance.publish_immutable_s3_artifact"
-        ),
-        patch(
-            "sec_review_agents.memory.coordinated_maintenance.materialize_memory_tree",
-            return_value=active_tree,
-        ),
-        patch(
-            "sec_review_agents.memory.coordinated_maintenance.maintain_memory_tree",
-            AsyncMock(return_value=result),
-        ) as maintain,
-        patch(
-            "sec_review_agents.memory.coordinated_maintenance.build_memory_agent_trajectory",
-            return_value=trajectory_reference,
-        ),
-        patch(
-            "sec_review_agents.memory.coordinated_maintenance.build_memory_tree_artifact",
-            side_effect=[
-                SimpleNamespace(digest=candidate_reference.digest),
-                candidate_reference,
-            ],
-        ),
-    ):
-        reorganized = await prepare_coordinated_memory_reorganization(
-            catalog_client=client,
-            operation_id="maintenance-1",
+        result = await coordinated.prepare_coordinated_memory_reorganization(
+            catalog_client=catalog, operation_id="op-1", deployment="memory"
         )
+        assert result.summary
+        commit = result.commit_input
+        catalog.get_memory_tree.assert_called_once_with()
+        catalog.get_learning_input.assert_not_called()
 
-    assert reorganized.commit_input is not None
-    assert reorganized.commit_input.source_kind == "reorganization"
-    assert reorganized.commit_input.observation_ids == ()
-    assert reorganized.commit_input.expected_active_version == 2
-    assert maintain.await_args is not None
-    assert maintain.await_args.kwargs["observations"] == []
-    assert maintain.await_args.kwargs["reorganization"] is True
-    client.list_version_publications.assert_called_once_with(
-        "maintenance-1", kind="reorganization"
+    create.assert_called_once_with(
+        agent_name="memory-maintainer", deployment_override="memory"
     )
-    intent = client.reserve_version_publication.call_args.args[0]
-    assert intent["source"]["kind"] == "reorganization"
-    assert "observation_ids" not in intent["source"]
-    assert intent["source"]["maintenance_report"] == {
-        "observation_decisions": [],
-        "summary": "Merged duplicate topics.",
+    catalog.list_version_publications.assert_called_once_with("op-1", kind=kind)
+    assert commit is not None
+    assert commit.operation_id == "op-1"
+    assert commit.expected_active_version == version
+    assert commit.source_kind == kind
+    assert commit.observation_ids == tuple(lessons)
+    assert commit.maintenance_report == report
+    intent = {
+        "expected_active_version": version,
+        "memory_tree_reference": commit.memory_tree_reference.as_dict(),
+        "source": {
+            "kind": kind,
+            "operation_id": "op-1",
+            "trajectory_reference": commit.trajectory_reference.as_dict(),
+            "maintenance_report": report.model_dump(mode="json"),
+            **({"observation_ids": list(lessons)} if learning else {}),
+        },
     }
+    catalog.reserve_version_publication.assert_called_once_with(intent)
+    catalog.confirm_version_publication.assert_called_once_with(intent)
+
+    key = memory_agent_trajectory_s3_key(
+        agent_name="memory-maintainer", digest=commit.trajectory_reference.digest
+    )
+    assert commit.trajectory_reference.uri == f"s3://artifacts/{key}"
+    assert decompress(objects[key]) == trace
+    tree = materialize_memory_tree(
+        commit.memory_tree_reference, destination=tmp_path / "readback"
+    )
+    assert {p.name for p in tree.iterdir()} == {"MEMORY.md", "topics"}
+    assert (tree / "MEMORY.md").read_text() == "# Updated\n"
+    assert (tree / "topics/new.md").read_text() == "New topic."
+    if topic:
+        assert (tree / topic).read_text() == "Existing topic.\n"
 
 
-@pytest.mark.asyncio
-async def test_coordinated_reorganization_skips_unchanged_tree(
-    tmp_path: Path,
-) -> None:
-    client = Mock()
-    client.list_version_publications.return_value = []
-    active_reference = _s3_reference("active-memory-tree")
-    client.get_memory_tree.return_value = {
-        "version": 2,
-        "memory_tree_reference": active_reference.as_dict(),
+@pytest.mark.parametrize("topic", [None, "topics/existing.md"])
+async def test_reorganization_does_not_publish_an_empty_or_unchanged_tree(
+    tmp_path, monkeypatch, catalog, objects, topic
+):
+    catalog.get_memory_tree.return_value = {
+        "version": 1,
+        "memory_tree_reference": _active_reference(tmp_path, objects, topic),
     }
-    active_tree = tmp_path / "active"
-    (active_tree / "topics").mkdir(parents=True)
-    (active_tree / "MEMORY.md").write_text("# Existing\n", encoding="utf-8")
-    (active_tree / "topics" / "existing.md").write_text(
-        "Existing topic.\n", encoding="utf-8"
-    )
-    result = SimpleNamespace(
-        memory_tree_path=tmp_path / "candidate",
-        maintainer_trajectory_path=tmp_path / "maintainer.jsonl",
-        output=MemoryMaintenanceOutput(observation_decisions=[], summary="No change."),
-    )
-
-    with (
-        patch(
-            "sec_review_agents.memory.coordinated_maintenance.materialize_memory_tree",
-            return_value=active_tree,
-        ),
-        patch(
-            "sec_review_agents.memory.coordinated_maintenance.maintain_memory_tree",
-            AsyncMock(return_value=result),
-        ),
-        patch(
-            "sec_review_agents.memory.coordinated_maintenance.build_memory_tree_artifact",
-            return_value=SimpleNamespace(digest=active_reference.digest),
-        ),
-    ):
-        reorganized = await prepare_coordinated_memory_reorganization(
-            catalog_client=client,
-            operation_id="maintenance-1",
+    invoke = AsyncMock(
+        return_value=MemoryMaintenanceOutput(
+            observation_decisions=[], summary="No change."
         )
-
-    assert reorganized.commit_input is None
-    assert reorganized.summary == "Reorganization produced no memory changes."
-    client.reserve_version_publication.assert_not_called()
-
-
-@pytest.mark.asyncio
-async def test_coordinated_reorganization_rejects_empty_active_memory() -> None:
-    client = Mock()
-    client.list_version_publications.return_value = []
-    client.get_memory_tree.return_value = {
-        "version": 0,
-        "memory_tree_reference": None,
-    }
-
-    reorganized = await prepare_coordinated_memory_reorganization(
-        catalog_client=client,
-        operation_id="maintenance-1",
+    )
+    monkeypatch.setattr(maintainer, "create_chat_model", Mock())
+    monkeypatch.setattr(maintainer, "run_memory_maintainer_agent", invoke)
+    result = await coordinated.prepare_coordinated_memory_reorganization(
+        catalog_client=catalog, operation_id="op-1"
     )
 
-    assert reorganized.commit_input is None
-    assert reorganized.summary == "No active memory to reorganize."
+    assert result.commit_input is None
+    assert result.summary
+    if topic:
+        invoke.assert_awaited_once()
+        assert result.summary == "Reorganization produced no memory changes."
+    else:
+        invoke.assert_not_awaited()
+    catalog.reserve_version_publication.assert_not_called()
+    catalog.confirm_version_publication.assert_not_called()
 
 
-@pytest.mark.asyncio
 @pytest.mark.parametrize(
-    ("learning_input", "message"),
+    ("version", "reference"), [(0, {}), (True, {}), ("1", {}), (1, None), (1, [])]
+)
+async def test_reorganization_skips_missing_active_memory(catalog, version, reference):
+    catalog.get_memory_tree.return_value = {
+        "version": version,
+        "memory_tree_reference": reference,
+    }
+    result = await coordinated.prepare_coordinated_memory_reorganization(
+        catalog_client=catalog, operation_id="op-1"
+    )
+    assert result.commit_input is None
+    assert result.summary == "No active memory to reorganize."
+    catalog.reserve_version_publication.assert_not_called()
+
+
+async def test_empty_learning_queue_stops_before_reservation(catalog):
+    catalog.get_learning_input.return_value = None
+    assert (
+        await coordinated.prepare_coordinated_memory_learning(
+            catalog_client=catalog, operation_id="op-1", batch_size=4
+        )
+        is None
+    )
+    catalog.reserve_version_publication.assert_not_called()
+
+
+@pytest.mark.parametrize("learning", [True, False])
+async def test_catalog_must_not_select_a_local_memory_archive(
+    tmp_path, catalog, learning
+):
+    tree = _base_tree(tmp_path / "base", "topics/existing.md")
+    active = build_memory_tree_artifact(
+        memory_content_root=tree, output_dir=tmp_path / "published"
+    ).as_dict()
+    catalog.get_memory_tree.return_value = {
+        "version": 1,
+        "memory_tree_reference": active,
+    }
+    catalog.get_learning_input.return_value = {
+        "expected_active_version": 1,
+        "active_memory_tree_reference": active,
+        "observations": [{"observation_id": "one", "body_markdown": "One."}],
+    }
+    with pytest.raises(ValueError, match="S3"):
+        if learning:
+            await coordinated.prepare_coordinated_memory_learning(
+                catalog_client=catalog, operation_id="op-1", batch_size=3
+            )
+        else:
+            await coordinated.prepare_coordinated_memory_reorganization(
+                catalog_client=catalog, operation_id="op-1"
+            )
+    catalog.reserve_version_publication.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    ("invalid", "diagnostic"),
     [
+        ({"expected_active_version": "0"}, "expected active version"),
+        ({"expected_active_version": False}, "expected active version"),
+        ({"expected_active_version": -1}, "expected active version"),
+        ({"expected_active_version": 1}, "null exactly at version 0"),
+        ({"active_memory_tree_reference": []}, "active memory reference"),
+        ({"active_memory_tree_reference": {}}, "null exactly at version 0"),
+        ({"observations": ["one"]}, "observation"),
         (
-            {
-                "expected_active_version": "0",
-                "active_memory_tree_reference": None,
-                "observations": [
-                    {
-                        "observation_id": "extraction-1",
-                        "body_markdown": "Remember this.",
-                    }
-                ],
-            },
-            "expected active version",
-        ),
-        (
-            {
-                "expected_active_version": 0,
-                "active_memory_tree_reference": [],
-                "observations": [
-                    {
-                        "observation_id": "extraction-1",
-                        "body_markdown": "Remember this.",
-                    }
-                ],
-            },
-            "active memory reference",
-        ),
-        (
-            {
-                "expected_active_version": 0,
-                "active_memory_tree_reference": _s3_reference(
-                    "unexpected-memory-tree"
-                ).as_dict(),
-                "observations": [
-                    {
-                        "observation_id": "extraction-1",
-                        "body_markdown": "Remember this.",
-                    }
-                ],
-            },
-            "null exactly at version 0",
-        ),
-        (
-            {
-                "expected_active_version": 1,
-                "active_memory_tree_reference": None,
-                "observations": [
-                    {
-                        "observation_id": "extraction-1",
-                        "body_markdown": "Remember this.",
-                    }
-                ],
-            },
-            "null exactly at version 0",
-        ),
-        (
-            {
-                "expected_active_version": 0,
-                "active_memory_tree_reference": None,
-                "observations": [
-                    {"observation_id": 1, "body_markdown": "Remember this."}
-                ],
-            },
+            {"observations": [{"observation_id": 1, "body_markdown": "Text."}]},
             "observation_id",
         ),
         (
-            {
-                "expected_active_version": 0,
-                "active_memory_tree_reference": None,
-                "observations": [
-                    {"observation_id": "extraction-1", "body_markdown": 1}
-                ],
-            },
+            {"observations": [{"observation_id": "", "body_markdown": "Text."}]},
+            "observation_id",
+        ),
+        (
+            {"observations": [{"observation_id": "one", "body_markdown": 1}]},
             "body_markdown",
         ),
+        (
+            {"observations": [{"observation_id": "one", "body_markdown": ""}]},
+            "body_markdown",
+        ),
+        (None, "active memory"),
     ],
 )
-async def test_coordinated_maintenance_rejects_invalid_catalog_payloads(
-    learning_input: dict[str, object],
-    message: str,
-) -> None:
-    client = Mock()
-    client.list_version_publications.return_value = []
-    client.get_learning_input.return_value = learning_input
-
-    with pytest.raises(ValueError, match=message):
-        await prepare_coordinated_memory_learning(
-            catalog_client=client,
-            operation_id="maintenance-1",
-            batch_size=10,
+async def test_learning_rejects_invalid_catalog_inputs_before_model_creation(
+    catalog, monkeypatch, invalid, diagnostic
+):
+    create = Mock()
+    monkeypatch.setattr(maintainer, "create_chat_model", create)
+    payload = {
+        "expected_active_version": 0,
+        "observations": [{"observation_id": "one", "body_markdown": "Text."}],
+    }
+    if invalid is not None:
+        payload.update({"active_memory_tree_reference": None, **invalid})
+    catalog.get_learning_input.return_value = payload
+    with pytest.raises(ValueError, match=diagnostic):
+        await coordinated.prepare_coordinated_memory_learning(
+            catalog_client=catalog, operation_id="op-1", batch_size=3
         )
+    create.assert_not_called()
+    catalog.reserve_version_publication.assert_not_called()
 
 
-@pytest.mark.asyncio
-async def test_maintainer_seeds_empty_base_with_initial_index_resource(
-    tmp_path: Path,
-) -> None:
-    observation = tmp_path / "observation.md"
-    observation.write_text("New lesson.\n", encoding="utf-8")
-    candidate = tmp_path / "candidate"
-    seeded: dict[str, str] = {}
-
-    async def invoke_agent(**kwargs) -> MemoryMaintenanceOutput:
-        seeded["index"] = (candidate / "MEMORY.md").read_text(encoding="utf-8")
-        return MemoryMaintenanceOutput(
-            observation_decisions=[
-                ObservationDecision(
-                    observation_id="extraction-1",
-                    action="skipped",
-                    topics=[],
-                    reason="Test.",
-                )
-            ],
-            summary="Seeded.",
+@pytest.mark.parametrize("observations", [[], "one", None])
+async def test_learning_requires_a_nonempty_batch_when_catalog_returns_input(
+    catalog, observations
+):
+    catalog.get_learning_input.return_value = {
+        "expected_active_version": 0,
+        "active_memory_tree_reference": None,
+        "observations": observations,
+    }
+    with pytest.raises(RuntimeError):
+        await coordinated.prepare_coordinated_memory_learning(
+            catalog_client=catalog, operation_id="op-1", batch_size=3
         )
-
-    with (
-        patch(
-            "sec_review_agents.memory.maintainer.create_chat_model",
-            return_value=Mock(name="memory-maintainer-model"),
-        ),
-        patch(
-            "sec_review_agents.memory.maintainer.run_memory_maintainer_agent",
-            AsyncMock(side_effect=invoke_agent),
-        ),
-    ):
-        await maintain_memory_tree(
-            base_memory_tree=None,
-            observations=[("extraction-1", observation)],
-            worktree_root=candidate,
-            maintainer_trajectory_path=tmp_path / "maintainer.jsonl",
-        )
-
-    assert seeded["index"] == load_prompt_resource("memory/initial-index.md") + "\n"
-    assert (candidate / "topics").is_dir()
+    catalog.reserve_version_publication.assert_not_called()

@@ -1,4 +1,3 @@
-import time
 from datetime import timedelta
 from unittest.mock import Mock, patch
 
@@ -14,7 +13,10 @@ from sec_review_agents.workflows.memory.extraction import (
     MemoryExtractionRequest,
     prepare_memory_extraction_activity,
 )
-from tests.temporal_test_utils import temporal_time_skipping_environment
+from tests.temporal_test_utils import (
+    hold_requests_until_heartbeat,
+    temporal_time_skipping_environment,
+)
 
 
 @workflow.defn(sandboxed=False)
@@ -36,22 +38,14 @@ class ExtractionIoWorkflow:
                 timeout_seconds=10,
             ),
             schedule_to_close_timeout=timedelta(seconds=10),
-            heartbeat_timeout=timedelta(milliseconds=200) if heartbeat else None,
+            heartbeat_timeout=timedelta(seconds=1) if heartbeat else None,
             retry_policy=RetryPolicy(maximum_attempts=1),
         )
 
 
-def slow(value):
-    def request(*args, **kwargs):
-        time.sleep(0.3)
-        return value
-
-    return request
-
-
 @pytest.mark.asyncio
 async def test_slow_successful_extraction_io_keeps_heartbeats_running():
-    """Recovery must succeed even when Catalog/S3 calls exceed the heartbeat budget."""
+    """Recovery must keep sending heartbeats through both Catalog and S3 calls."""
     catalog = Mock()
     registration = {
         "extraction_id": "probe",
@@ -67,15 +61,13 @@ async def test_slow_successful_extraction_io_keeps_heartbeats_running():
         },
         "observations": [],
     }
-    catalog.list_extraction_publications.side_effect = slow(
-        [
-            {
-                "status": "selected",
-                "intent": {"registration": registration, "summary": "Recovered"},
-            }
-        ]
-    )
-    catalog.confirm_extraction_publication.side_effect = slow(None)
+    catalog.list_extraction_publications.return_value = [
+        {
+            "status": "selected",
+            "intent": {"registration": registration, "summary": "Recovered"},
+        }
+    ]
+    catalog.confirm_extraction_publication.return_value = None
     with (
         patch(
             "sec_review_agents.features.memory_processing_enabled", return_value=True
@@ -86,8 +78,8 @@ async def test_slow_successful_extraction_io_keeps_heartbeats_running():
         ),
         patch(
             "sec_review_agents.artifacts.s3_adapter.s3_artifact_exists",
-            side_effect=slow(True),
-        ),
+            return_value=True,
+        ) as artifact_exists,
     ):
         async with (
             temporal_time_skipping_environment() as env,
@@ -101,12 +93,24 @@ async def test_slow_successful_extraction_io_keeps_heartbeats_running():
             ),
         ):
             for enabled in [False, True]:
+                workflow_id = f"probe-{enabled}"
+                if enabled:
+                    hold_requests_until_heartbeat(
+                        env.client.get_workflow_handle(workflow_id),
+                        catalog.list_extraction_publications,
+                        artifact_exists,
+                        catalog.confirm_extraction_publication,
+                    )
                 result = await env.client.execute_workflow(
                     ExtractionIoWorkflow.run,
                     enabled,
-                    id=f"probe-{enabled}",
+                    id=workflow_id,
                     task_queue="extraction-io",
                 )
                 assert result.kind == "prepared"
                 assert result.registration_payload is not None
                 assert result.registration_payload.summary == "Recovered"
+
+    assert catalog.list_extraction_publications.call_count == 2
+    assert artifact_exists.call_count == 2
+    assert catalog.confirm_extraction_publication.call_count == 2

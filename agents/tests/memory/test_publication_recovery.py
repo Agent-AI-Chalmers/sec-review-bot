@@ -1,7 +1,8 @@
 """Recover immutable intents before considering another model execution."""
 
 from pathlib import Path
-from unittest.mock import AsyncMock, Mock
+from typing import Any
+from unittest.mock import AsyncMock, Mock, call
 
 import pytest
 
@@ -9,6 +10,7 @@ from sec_review_agents.agents.memory_maintainer.model import MemoryMaintenanceOu
 from sec_review_agents.artifacts.reference import ArtifactReference
 from sec_review_agents.memory.coordinated_maintenance import (
     prepare_coordinated_memory_learning,
+    prepare_coordinated_memory_reorganization,
 )
 from sec_review_agents.memory.maintainer import MemoryMaintenanceResult
 from sec_review_agents.workflows.memory.extraction import (
@@ -102,33 +104,40 @@ async def test_extraction_recovers_full_intent_without_rerunning_model(
     catalog.confirm_extraction_publication.assert_called_once_with(intent)
 
 
-@pytest.mark.asyncio
-@pytest.mark.parametrize("storage_result", [False, RuntimeError("S3 unavailable")])
-async def test_selected_maintenance_never_rebuilds_a_missing_or_uncertain_artifact(
-    monkeypatch, storage_result
-):
-    intent = {
-        "expected_active_version": 2,
-        "memory_tree_reference": reference("a"),
+def _intent(version: int, tree: str, trace: str, ids: list[str]) -> dict[str, Any]:
+    return {
+        "expected_active_version": version,
+        "memory_tree_reference": reference(tree),
         "source": {
-            "kind": "learning",
+            "kind": "learning" if ids else "reorganization",
             "operation_id": "maintain-1",
-            "observation_ids": ["extract-1"],
-            "trajectory_reference": reference("b"),
-            "maintenance_report": _report(["extract-1"]),
+            **({"observation_ids": ids} if ids else {}),
+            "trajectory_reference": reference(trace),
+            "maintenance_report": _report(ids),
         },
     }
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "probes",
+    [
+        [False],
+        [RuntimeError("S3 unavailable")],
+        [True, False],
+        [True, RuntimeError("S3 unavailable")],
+    ],
+)
+async def test_selected_maintenance_never_rebuilds_a_missing_or_uncertain_artifact(
+    monkeypatch, probes
+):
     catalog = Mock()
     catalog.list_version_publications.return_value = [
-        {"status": "selected", "intent": intent}
+        {"status": "selected", "intent": _intent(2, "a", "b", ["extract-1"])}
     ]
-    probe = (
-        Mock(side_effect=storage_result)
-        if isinstance(storage_result, Exception)
-        else Mock(return_value=storage_result)
-    )
     monkeypatch.setattr(
-        "sec_review_agents.memory.coordinated_maintenance.s3_artifact_exists", probe
+        "sec_review_agents.memory.coordinated_maintenance.s3_artifact_exists",
+        Mock(side_effect=probes),
     )
     with pytest.raises(RuntimeError):
         await prepare_coordinated_memory_learning(
@@ -136,25 +145,18 @@ async def test_selected_maintenance_never_rebuilds_a_missing_or_uncertain_artifa
         )
     catalog.get_learning_input.assert_not_called()
     catalog.reserve_version_publication.assert_not_called()
+    catalog.confirm_version_publication.assert_not_called()
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "ids", [["extract-2", "extract-1"], []], ids=["learning", "reorganization"]
+)
 async def test_maintenance_recovery_reuses_tree_trajectory_and_observations(
-    monkeypatch,
+    monkeypatch, ids
 ):
-    trajectory_reference = reference("b")
-    maintenance_report = _report(["extract-1", "extract-2"])
-    intent = {
-        "expected_active_version": 2,
-        "memory_tree_reference": reference("a"),
-        "source": {
-            "kind": "learning",
-            "operation_id": "maintain-1",
-            "observation_ids": ["extract-1", "extract-2"],
-            "trajectory_reference": trajectory_reference,
-            "maintenance_report": maintenance_report,
-        },
-    }
+    intent = _intent(2, "a", "b", ids)
+    source = intent["source"]
     catalog = Mock()
     catalog.list_version_publications.return_value = [
         {"status": "reserved", "intent": intent}
@@ -163,20 +165,39 @@ async def test_maintenance_recovery_reuses_tree_trajectory_and_observations(
     monkeypatch.setattr(
         "sec_review_agents.memory.coordinated_maintenance.s3_artifact_exists", probe
     )
-    result = await prepare_coordinated_memory_learning(
-        catalog_client=catalog, operation_id="maintain-1", batch_size=10
-    )
+    if ids:
+        result = await prepare_coordinated_memory_learning(
+            catalog_client=catalog, operation_id="maintain-1", batch_size=10
+        )
+    else:
+        recovered = await prepare_coordinated_memory_reorganization(
+            catalog_client=catalog, operation_id="maintain-1"
+        )
+        assert recovered.summary
+        result = recovered.commit_input
+
     assert result is not None
+    assert result.operation_id == "maintain-1"
+    assert result.source_kind == source["kind"]
     assert result.expected_active_version == 2
-    assert result.observation_ids == ("extract-1", "extract-2")
+    assert result.observation_ids == tuple(ids)
     assert result.memory_tree_reference.as_dict() == intent["memory_tree_reference"]
-    assert result.trajectory_reference.as_dict() == trajectory_reference
-    # The commit body must equal the confirmed intent, so the recovered report
-    # has to serialize back to exactly what was reserved.
-    assert result.maintenance_report.model_dump(mode="json") == maintenance_report
-    assert probe.call_count == 2
+    assert result.trajectory_reference.as_dict() == source["trajectory_reference"]
+    assert (
+        result.maintenance_report.model_dump(mode="json")
+        == source["maintenance_report"]
+    )
+    probe.assert_has_calls(
+        [call(result.memory_tree_reference), call(result.trajectory_reference)],
+        any_order=True,
+    )
+    catalog.list_version_publications.assert_called_once_with(
+        "maintain-1", kind=source["kind"]
+    )
     catalog.confirm_version_publication.assert_called_once_with(intent)
     catalog.get_learning_input.assert_not_called()
+    catalog.get_memory_tree.assert_not_called()
+    catalog.reserve_version_publication.assert_not_called()
 
 
 @pytest.fixture
@@ -242,29 +263,8 @@ async def test_partial_upload_leaves_the_reservation_unconfirmed(
 async def test_partial_maintenance_upload_does_not_mix_artifacts_from_different_attempts(
     monkeypatch,
 ):
-    first = {
-        "expected_active_version": 2,
-        "memory_tree_reference": reference("a"),
-        "source": {
-            "kind": "learning",
-            "operation_id": "maintain-1",
-            "observation_ids": ["extract-1"],
-            "trajectory_reference": reference("b"),
-            "maintenance_report": _report(["extract-1"]),
-        },
-    }
-    complete_trajectory_reference = reference("d")
-    complete = {
-        "expected_active_version": 3,
-        "memory_tree_reference": reference("c"),
-        "source": {
-            "kind": "learning",
-            "operation_id": "maintain-1",
-            "observation_ids": ["extract-2"],
-            "trajectory_reference": complete_trajectory_reference,
-            "maintenance_report": _report(["extract-2"]),
-        },
-    }
+    first = _intent(2, "a", "b", ["extract-1"])
+    complete = _intent(3, "c", "d", ["extract-2"])
     catalog = Mock()
     catalog.list_version_publications.return_value = [
         {"status": "reserved", "intent": first},
@@ -281,7 +281,10 @@ async def test_partial_maintenance_upload_does_not_mix_artifacts_from_different_
     assert result.expected_active_version == 3
     assert result.observation_ids == ("extract-2",)
     assert result.memory_tree_reference.as_dict() == complete["memory_tree_reference"]
-    assert result.trajectory_reference.as_dict() == complete_trajectory_reference
+    assert (
+        result.trajectory_reference.as_dict()
+        == complete["source"]["trajectory_reference"]
+    )
     catalog.confirm_version_publication.assert_called_once_with(complete)
     catalog.get_learning_input.assert_not_called()
 
